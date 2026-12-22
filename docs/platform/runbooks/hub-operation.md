@@ -379,6 +379,7 @@ None of them holds a request's content, a path ID, a token, a client address or 
   `clean=no` means that the process before ended without its orderly shutdown: killed by the kernel for memory, killed after the stop timeout, or the host went down; `first` is the first start the database records.
   Docker starts the container of a process that ended in a new cgroup, so the kill of the hub process itself does not count in `oom_kill`; it shows as `clean=no`.
   `oom_kill` above 0 names a kill of another process of the same container.
+  A process killed before the first pass of its job, right after its start, leaves no row; the next start then reads the stop before it as `clean=yes`.
   Tell a kill for memory apart with the kernel log of the host (`journalctl -k | grep -i 'out of memory'`; Docker's `State.OOMKilled` is reset when it restarts the container); the `hub.memory` lines before the gap show the growth.
   The counts are also in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom`; the alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours was unclean.
   Read the starts of a period from the database: `SELECT kind, at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE at > now() - interval '24 hours' ORDER BY at`.

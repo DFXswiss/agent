@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,12 +15,18 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
+from starlette.testclient import TestClient
 
 from agent_hub import __version__, cli
+from agent_hub.app import create_app
+from agent_hub.config import HubConfig
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import restarts
+from agent_hub.jobs import Job
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
+from tests.platform.hub.conftest import FixedClock
 
 NOW = datetime(2026, 12, 22, 20, 0, tzinfo=UTC)
 COMMIT = "a" * 40
@@ -68,6 +75,10 @@ def lines(caplog: pytest.LogCaptureFixture) -> Iterator[pytest.LogCaptureFixture
     finally:
         logger.removeHandler(caplog.handler)
         logger.setLevel(level)
+
+
+def started() -> bool:
+    return restarts.STATE.started
 
 
 def events_of(state: restarts.State) -> dict[str, int] | None:
@@ -244,6 +255,41 @@ def test_later_passes_only_read_the_memory_events(writer: psycopg.Connection[Any
     assert len(rows(writer)) == 1
 
 
+def test_no_pass_records_a_start_once_the_shutdown_began(writer: psycopg.Connection[Any], tmp_path: Path) -> None:
+    """A pass of the job that still runs after `stop` records no start for the hub that is stopping; a hub started
+    later in the same process (another context) records its own."""
+    state = restarts.State()
+    stopping = context_of(writer, Clock(NOW))
+    assert restarts.stop(stopping, state=state) is False  # its first pass had not run yet
+    assert restarts.refresh(stopping, state=state, path=str(tmp_path / "missing")) is False
+    assert rows(writer) == []
+    later = context_of(writer, Clock(NOW + timedelta(minutes=1)))
+    assert restarts.refresh(later, state=state, path=str(tmp_path / "missing")) is True
+    assert [row[0] for row in rows(writer)] == ["start"]
+
+
+def test_the_orderly_shutdown_of_the_app_writes_the_stop_row(
+    hub_config: HubConfig, clock: FixedClock, hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """The served app: the job `health.restarts` records the start, the orderly shutdown (`app._shutdown_begun`, before
+    the jobs are stopped) appends the row `stop`; the rows are start, then stop."""
+    restarts.STATE.reset()
+    try:
+        job = Job("health.restarts", 60.0, restarts.refresh)
+        app = create_app(hub_config, pool=hub_pool, clock=clock, jobs=[job])
+        with TestClient(app, base_url=hub_config.public.origin):
+            deadline = time.monotonic() + 30
+            while not started() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert started()
+        assert not started()
+        with hub_pool.connection() as connection:
+            found = connection.execute("SELECT kind, clean FROM hub.hub_start ORDER BY at, kind").fetchall()
+        assert found == [("start", None), ("stop", None)]
+    finally:
+        restarts.STATE.reset()
+
+
 def test_a_stop_without_a_recorded_start_writes_nothing(writer: psycopg.Connection[Any]) -> None:
     assert restarts.stop(context_of(writer, Clock(NOW)), state=restarts.State()) is False
     assert rows(writer) == []
@@ -253,7 +299,8 @@ def test_a_failed_stop_is_logged_and_never_raised(lines: pytest.LogCaptureFixtur
     caplog = lines
 
     class Broken:
-        def connection(self) -> Any:
+        def connection(self, timeout: float | None = None) -> Any:
+            assert timeout == restarts.STOP_TIMEOUT_SECONDS
             raise psycopg.OperationalError("gone")
 
     state = restarts.State(started=True)

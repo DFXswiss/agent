@@ -17,20 +17,27 @@ textfile.
   stop in order (`clean=no`) or `starts_1h` reaches `STARTS_1H_WARNING`, else at INFO:
   `hub.start oom_kill=<n|-> starts_1h=<n> starts_24h=<n> unclean_24h=<n> clean=<yes|no|first>`.
 - Every later pass reads `memory.events` again, without a statement.
-- The orderly shutdown of the hub appends a row `stop` (`record_stop`, from the app's lifespan), only in a process
-  that recorded its start.
+- The orderly shutdown of the hub appends a row `stop` (`stop`, from the app's lifespan), only in a process that
+  recorded its start. It is the first step of the shutdown, before the jobs are stopped (up to 10 s), so Docker's
+  default stop timeout of 10 s does not turn an orderly deploy into an unclean start; it waits at most
+  `STOP_TIMEOUT_SECONDS` for a connection, and a failure is logged and never holds the shutdown up.
+- **The gap.** The start is recorded by the job's first pass, right after the start, not in the start itself: a
+  failure there must never stop the hub, and the start waits for nothing. A process that ends before its first pass
+  (killed within its first moments) leaves no row at all, so the next start reads the `stop` before it and says
+  `clean=yes`. Every start that got its first pass is counted.
 - The counts are kept in memory (`STATE`): the start times of the last `WINDOW` read at the start (at most
   `WINDOW_LIMIT`) and this start. `GET /v1/platform/fleet` (`hub_starts`) and `agent_hub.prom` count them when they
   are read, without a statement and without a file (ADR-1191).
 
 **The container's counter.** Checked with Docker on cgroup v2 (systemd cgroup driver, restart policy `always`): when
 the main process of a container ends, Docker starts the container again in a new cgroup, and its `memory.events`
-starts at 0. A container whose main process was killed for memory five times in a row read `oom_kill 0` at each of its
-starts. The counter survives only the kill of another process of the container, which leaves the container running
-(a child killed for memory read `oom_kill 1` in the same container). So `oom_kill` above 0 at a start names a kill of
-another process of the container since it was created; the kill of the hub process itself shows as `clean=no`: the
-process before it wrote no `stop`. A stop that was not orderly for another reason (a kill after the stop timeout, a
-crash of the host) shows the same, so `clean=no` says that the process ended without its shutdown, not why.
+starts at 0. A container whose main process was killed for memory again and again (Docker's restart count 7 after 25
+seconds) read `oom_kill 0` at each of the seven starts it logged. The counter survives only the kill of another process
+of the container, which leaves the container running (a child killed for memory read `oom_kill 1` in the same
+container). So `oom_kill` above 0 at a start names a kill of another process of the container since it was created;
+the kill of the hub process itself shows as `clean=no`: the process before it wrote no `stop`. A stop that was not
+orderly for another reason (a kill after the stop timeout, a crash of the host) shows the same, so `clean=no` says
+that the process ended without its shutdown, not why.
 
 Nothing about a request, a user or a value is recorded: the times, the version, the commit and the counters only.
 Rule E-66: the rows are never changed or deleted (append-only, a few per day; a `record` of `agent_hub.storage.bounds`).
@@ -68,6 +75,8 @@ HOUR = timedelta(hours=1)
 WINDOW_LIMIT = 1000
 """At most this many starts of the last `WINDOW` are read: about one start every 90 seconds for a whole day, far
 beyond any crash loop worth counting more precisely; the counts then say `WINDOW_LIMIT`."""
+STOP_TIMEOUT_SECONDS = 2.0
+"""The longest the row `stop` waits for a pooled connection at the shutdown."""
 STARTS_1H_WARNING = 3
 """From this many starts within an hour (this one included) the line `hub.start` is a warning."""
 
@@ -163,11 +172,14 @@ def _word(clean: bool | None) -> str:
 @dataclass
 class State:
     """What the process recorded: its starts of the last `WINDOW` (newest first, its own first) and the newest
-    `memory.events`. `started` is False until this process recorded its start."""
+    `memory.events`. `started` is False until this process recorded its start; `stopping` is the context of the hub
+    whose orderly shutdown began, so a pass of its job that still runs then records no start (a hub started later in
+    the same process, as in the tests, has a context of its own)."""
 
     starts: tuple[tuple[datetime, bool | None], ...] = ()
     events: dict[str, int] | None = None
     started: bool = False
+    stopping: object = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def counts(self, now: datetime) -> Counts | None:
@@ -192,7 +204,7 @@ class State:
 
     def reset(self) -> None:
         with self.lock:
-            self.starts, self.events, self.started = (), None, False
+            self.starts, self.events, self.started, self.stopping = (), None, False, None
 
 
 STATE = State()
@@ -227,7 +239,9 @@ def record_start(context: Any, *, state: State = STATE, path: str = MEMORY_EVENT
 
 def refresh(context: Any, *, state: State = STATE, path: str = MEMORY_EVENTS) -> bool:
     """One pass of `health.restarts`: the first records the start (`record_start`), every later one reads
-    `memory.events` again; True when this pass recorded the start."""
+    `memory.events` again, and a pass after the shutdown began does neither; True when this pass recorded the start."""
+    if state.stopping is context:
+        return False
     if not state.started:
         record_start(context, state=state, path=path)
         return True
@@ -242,7 +256,7 @@ def record_stop(context: Any, *, state: State = STATE) -> bool:
     start."""
     if not state.started:
         return False
-    with context.pool.connection() as connection, connection.transaction():
+    with context.pool.connection(timeout=STOP_TIMEOUT_SECONDS) as connection, connection.transaction():
         insert(connection, "stop", context.clock(), context.config.commit)
     with state.lock:
         state.started = False
@@ -250,7 +264,10 @@ def record_stop(context: Any, *, state: State = STATE) -> bool:
 
 
 def stop(context: Any, *, state: State = STATE) -> bool:
-    """`record_stop` for the app's shutdown: a failure is logged and never holds the shutdown up."""
+    """`record_stop` for the app's shutdown, after which no pass records a start: a failure is logged and never
+    holds the shutdown up."""
+    with state.lock:
+        state.stopping = context
     try:
         return record_stop(context, state=state)
     except Exception:

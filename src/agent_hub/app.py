@@ -169,11 +169,13 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     return run_jobs and merge_engine.install(context)
 
 
-async def _jobs_stopped(runner: JobRunner, context: HubContext) -> None:
-    """Stop the jobs, then append the row `stop` of the orderly shutdown (`agent_hub.health.restarts.stop`: only in a
-    process that recorded its start, and a failure never holds the shutdown up)."""
-    await runner.stop()
+async def _shutdown_begun(context: HubContext, stream: StreamService) -> None:
+    """The first steps of the orderly shutdown: the row `stop` of `agent_hub.health.restarts` (before the jobs are
+    stopped, which may take up to 10 s, so Docker's stop timeout does not turn an orderly deploy into an unclean
+    start; only in a process that recorded its start, and a failure never holds the shutdown up), then the live
+    streams."""
     await asyncio.to_thread(hub_restarts.stop, context)
+    await stream.stop()
 
 
 def _merging_stopped(*, installed: bool) -> None:
@@ -249,9 +251,9 @@ def create_app(
         try:
             yield
         finally:
-            await stream.stop()
+            await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
-            await _jobs_stopped(runner, context)
+            await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
             if own_pool:

@@ -571,6 +571,8 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
   - `starts_1h` and `starts_24h` count the starts of the last hour and 24 hours with this one, `unclean_24h` those of the 24 hours whose process before ended without its orderly stop, from `hub.hub_start` (one row per start and per orderly stop, hub migration `20261222203500_hub_start`).
   - `clean=no`: the process before wrote no stop row, so it ended without its shutdown - killed for memory, killed after the stop timeout, or the host went down; `first` for the first row of the database.
+  - The stop row is the first step of the orderly shutdown, before the jobs are stopped, so Docker's stop timeout of 10 s does not turn a deploy into `clean=no`.
+  - The gap: the start is recorded by the job's first pass right after the start, so a process killed before that pass leaves no row, and the next start reads the stop before it as `clean=yes`.
   - `oom_kill` is the count of the container's cgroup v2 `memory.events` at the start, `-` where the file cannot be read.
     Docker starts a container whose main process ended in a new cgroup, whose counters start at 0 (checked with Docker on cgroup v2 and the systemd cgroup driver), so a kill of the hub process itself shows as `clean=no`, not in `oom_kill`; `oom_kill` above 0 names a kill of another process of the same container since it was created.
   - The same counts stand in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom` (`agent_hub_starts`, `agent_hub_unclean_starts`, `agent_hub_memory_events_total`, §3), counted from the memory of the process without a statement; `memory.events` is read again every 60 s.

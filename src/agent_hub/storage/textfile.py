@@ -49,11 +49,13 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 
-The last three are kept in the hub process (`agent_hub.github_calls`, `agent_hub.webhooks.sizes`, ADR-2032 package S0):
-cumulative since its start, no statement; the bytes per delivery are `agent_hub_github_delivery_bytes_total` over
-`agent_hub_github_deliveries_total`, which counts the stored deliveries per event already. The alert rule
-`agent-hub-github-deliveries-fill-disk` fires while the free bytes of the data volume would last fewer than 30 days at
-the stored deliveries' bytes per day of the last six hours (W4 of ADR-1937).
+`agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
+`agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
+`agent_hub.webhooks.sizes`, ADR-2032 package S0): cumulative since its start, no statement; the bytes per delivery
+are `agent_hub_github_delivery_bytes_total` over `agent_hub_github_deliveries_total`, which counts the stored
+deliveries per event already. The alert rule `agent-hub-github-deliveries-fill-disk` fires while the free bytes of the
+data volume would last fewer than 30 days at the stored deliveries' bytes per day of the last six hours (W4 of
+ADR-1937).
 
 The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
 statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert
