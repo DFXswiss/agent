@@ -845,7 +845,7 @@
       "source": "03-api §4.1"
     },
     {
-      "code": "device_outdated",
+      "code": "decision_ignored",
       "statuses": [
         409
       ],

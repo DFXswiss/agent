@@ -388,7 +388,7 @@
         "combination_unavailable",
         "vm_size_invalid",
         "backup_unhealthy",
-        "device_outdated"
+        "decision_ignored"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },

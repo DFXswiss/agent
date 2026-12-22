@@ -33,6 +33,7 @@
   "counter_regressed",
   "credential_invalid",
   "credit_exhausted",
+  "decision_ignored",
   "decision_missing",
   "decrypt_failed",
   "delivery_failed",

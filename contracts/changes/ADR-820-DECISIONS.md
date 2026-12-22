@@ -55,9 +55,11 @@ Additive.
 - `PUT /v1/platform/decisions` refuses a size leaf (`vm_size.cpus`, `workvm.max_size`) that is no size of the class
   table with `400 vm_size_invalid` (pointer `/value`): for a device override a size of the device's class, for a
   platform or kind default a size every class offers.
-- `enums/error-codes.json`: `device_outdated` (409, until now only a waiting reason of a task): a device override of
-  `PUT /v1/platform/decisions` and `PUT /v1/orgs/{org}/devices/{device}/operator-root` are refused for a device whose
-  runner is below version 8 (it ignores `decisions`), with the pointer of the device (`/device_id`, `/device`).
+- `enums/error-codes.json`: `decision_ignored` (409, new; with its web text): a decision runners below version 8 would
+  ignore. A device override of `PUT /v1/platform/decisions` and `PUT /v1/orgs/{org}/devices/{device}/operator-root`
+  for a device whose runner is below 8, with the pointer of the device (`/device_id`, `/device`); and, while the
+  minimum runner version is below 8, a platform or kind default of `PUT /v1/platform/decisions` other than the former
+  runner default (pointer `/value`) - setting the former default stays allowed.
 - `runner.alert {alert: "guest_operator_root_on", value: 1}`: a former `GUEST_OPERATOR_ROOT=on`; the push leaves one
   row of `hub.device_decision_carry`, and the job `device.decision_carry` writes the device override
   `guest_operator_root` true once for an organisation's device without an override row and hints the device

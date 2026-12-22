@@ -802,7 +802,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `decisions.guest_operator_root`, `hub.device_decision`); null lets the default of organisation devices (off) apply.
     The same value again writes nothing (`changed: false`); a change writes the audit row `device.decision` and sends
     the device a `reconcile` hint. `403 forbidden` for anyone but an admin of the organisation, `404 not_found` for a
-    device that is no active device of the organisation (a platform device too), `409 device_outdated` (pointer
+    device that is no active device of the organisation (a platform device too), `409 decision_ignored` (pointer
     `/device`) while the device's runner is below version 8, which ignores
     `decisions` and keeps its own former setting, `400 request_invalid` for another value.
     The hub's minimum runner version stays 6 (ADR-1932); a later release raises it to 8 once every device runs 8.
@@ -3383,10 +3383,12 @@ row a reader does not see.
     `reconcile` hint. A size leaf (`vm_size.cpus`, `workvm.max_size`) takes only a size of the class table (rule E-84):
     for a device override one its class offers (a device without a class: one every class offers), for a platform or
     kind default one every class offers; any other number is `400 vm_size_invalid` with the pointer `/value`.
-    A device override is `409 device_outdated` (pointer `/device_id`; the device lists show its running version) while the
-    device's runner is below version 8: such a runner ignores `decisions` and keeps its own former defaults, which the
-    platform and kind defaults equal until the minimum runner version reaches 8 (it stays 6, ADR-1932; a later release
-    raises it once every device runs 8).
+    A device override is `409 decision_ignored` (pointer `/device_id`; the device lists show its running version)
+    while the device's runner is below version 8: such a runner ignores `decisions` and keeps its own former defaults.
+    While the minimum runner version is below 8 (it stays 6, ADR-1932; a later release raises it once every device runs
+    8), a platform or kind default takes only the former runner default (`agent_hub.device.decisions.FORMER_DEFAULTS`,
+    the seeded values): any other value is `409 decision_ignored` with the pointer `/value`, because the runners below 8
+    would keep the former one; setting the former default and withdrawing a kind default stay allowed.
     `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
     `400 request_invalid` for anything else.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
@@ -6603,7 +6605,7 @@ Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pai
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);
 the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`, `exists` (`POST /v1/tasks` with `orchestrator: true` while the user has a hosted orchestrator, ADR-763));
 `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2).
-Decisions of one device (ADR-820, §4.5 and §4.11): `device_outdated` (409, the pointer of the device) for a decision of a device whose runner is below version 8, which ignores `decisions`; also a task's waiting reason of the same name (`contracts/enums/task-states.json`).
+Decisions of the devices (ADR-820, §4.5 and §4.11): `decision_ignored` (409) for a decision that runners below version 8, which ignore `decisions`, would not carry out: a device override of such a device (the pointer of the device), and, while the minimum runner version is below 8, a platform or kind default other than the former runner default (pointer `/value`).
 VM packages (`13-work-vm.md` §2): `vm_size_invalid` (400, `detail.reason` `cores_missing`, `cores_not_offered` or `size_name` with the pointer of the field) for a request that creates a workgroup or changes its session VM without one of the offered sizes (`sizes` of `contracts/vm/packages.json`: 1, 2, 4, 8 or 12 cores); `cores_out_of_range` is the former code of an older hub.
 Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`, `decision_missing` (the runner refuses work whose decision the hub has not sent: `decision_missing <field>`, ADR-820, `contracts/changes/ADR-820-DECISIONS.md`).
 All enumerations of this section are closed lists in `contracts/enums/` (`error-codes.json`, `operation-error-codes.json`, `session-failure-reasons.json`); every document and implementation references them.

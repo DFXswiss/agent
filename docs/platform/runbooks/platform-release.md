@@ -175,7 +175,8 @@ limits, the browser's limits and operator root - only from the device state's `d
 Beside a hub without the field it leaves its running work alone and refuses new work (`decision_missing decisions`,
 `runner.alert decision_missing`), so the hub of the release goes first, as always.
 The release keeps the hub's `MINIMUM` at 6: a runner before 8 keeps working with its own former defaults, which the
-hub's platform and kind defaults equal, and the hub refuses a decision of one such device (`409 device_outdated`); a
+hub's platform and kind defaults equal, and the hub refuses a decision of one such device and, while `MINIMUM` is
+below 8, any platform or kind default other than the former runner default (`409 decision_ignored`); a
 later release raises `MINIMUM` to 8 once every device, also an organisation's own, runs 8 (§1.2).
 **Before a hub way back to a release older than the runners'** (§3, and the hub steps of §0) check which runners are
 of version 8 or later; if any is, the way back stops new work on them until the hub is forward again:

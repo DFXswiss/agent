@@ -8,6 +8,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import pytest
+
 from agent_hub.device import runner_version
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -43,7 +45,12 @@ def _scene(world: World) -> Desk:
     return desk
 
 
-def test_an_operator_sets_a_decision_per_platform_kind_and_device(world: World, fleet: Fleet) -> None:
+def test_an_operator_sets_a_decision_per_platform_kind_and_device(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every scope as it works once the minimum runner version is `DECISIONS_VERSION` (until then a default other than
+    the former runner default is refused, `test_a_decision_runners_below_8_would_ignore_is_refused`)."""
+    monkeypatch.setattr(runner_version, "MINIMUM", runner_version.DECISIONS_VERSION)
     desk = _scene(world)
     device, operator = desk.scene.device, desk.scene.writer
     body = {"field": "idle.session_s", "value": 900, "scope": "device", "device_id": device.id}
@@ -152,11 +159,19 @@ def test_a_platform_operators_override_shows_in_the_owners_audit(world: World, f
     assert [(row["actor_id"], row["detail"]["field"]) for row in rows] == [(operator.id, "guest_operator_root")]
 
 
-def test_a_device_whose_runner_ignores_decisions_is_refused(world: World, fleet: Fleet) -> None:
-    """A runner before `DECISIONS_VERSION` ignores a decision of its own device (it keeps its former defaults, the
-    minimum runner version stays 6, Review 1 of #1966): both routes refuse a decision of such a device with
-    `409 device_outdated` and the pointer of the device, write nothing and no audit row; platform and kind defaults stay
-    open (every runner of 8 takes them, an older one keeps the equal former default)."""
+def _ignored(pointer: str) -> dict[str, Any]:
+    return {"error": "decision_ignored", "detail": {"pointers": [pointer]}}
+
+
+def test_a_decision_runners_below_8_would_ignore_is_refused(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner before `DECISIONS_VERSION` ignores `decisions` and keeps its former defaults; the minimum runner version
+    stays 6 (Review 1 of #1966). Both routes refuse a decision of such a device (`409 decision_ignored`, the pointer of
+    the device), and `PUT /v1/platform/decisions` refuses a platform or kind default other than the former runner
+    default (pointer `/value`) - the former default itself and the withdrawal of a kind default pass, a value outside
+    its form is still `400`; nothing is written for a refusal. Once the minimum is 8 the default passes."""
+    assert runner_version.MINIMUM < runner_version.DECISIONS_VERSION
     desk = _scene(world)
     scene = desk.scene
     grant_operator(desk, fleet, scene.writer)
@@ -164,19 +179,41 @@ def test_a_device_whose_runner_ignores_decisions_is_refused(world: World, fleet:
     for version in (None, runner_version.DECISIONS_VERSION - 1):
         _runner(desk, scene.device.id, version)
         answer = _put(scene.writer, body, contract=False)
-        assert (answer.status_code, answer.json()) == (
-            409,
-            {"error": "device_outdated", "detail": {"pointers": ["/device_id"]}},
-        ), version
+        assert (answer.status_code, answer.json()) == (409, _ignored("/device_id")), version
         answer = _root(scene.admin, scene.draft.id, scene.device.id, True, contract=False)
-        assert (answer.status_code, answer.json()) == (
-            409,
-            {"error": "device_outdated", "detail": {"pointers": ["/device"]}},
-        ), version
-    assert _put(scene.writer, {"field": "idle.vm_s", "value": 900, "scope": "kind", "kind": "org"}).status_code == 200
-    assert [row[3]["scope"] for row in audit_rows(desk, "device.decision")] == ["kind"]
+        assert (answer.status_code, answer.json()) == (409, _ignored("/device")), version
+    for refused in (
+        {"field": "idle.vm_s", "value": 900, "scope": "kind", "kind": "org"},
+        {"field": "pool.workvm", "value": 0, "scope": "platform"},
+        {"field": "browser.search_url", "value": "https://search.example/?q={q}", "scope": "platform"},
+        {"field": "workvm.max_size", "value": 4, "scope": "platform"},
+        {"field": "guest_operator_root", "value": True, "scope": "platform"},  # the former default was per kind
+        {"field": "guest_operator_root", "value": True, "scope": "kind", "kind": "org"},
+        {"field": "pool.session", "value": True, "scope": "platform"},  # true is no 1: the former 1 is an integer
+    ):
+        answer = _put(scene.writer, refused, contract=False)
+        expected = 400 if refused["field"] == "pool.session" else 409
+        assert answer.status_code == expected, refused
+        if expected == 409:
+            assert answer.json() == _ignored("/value"), refused
+    assert _put(scene.writer, {"field": "vm_size.cpus", "value": 3, "scope": "platform"}, contract=False).json() == {
+        "error": "vm_size_invalid",
+        "detail": {"pointers": ["/value"], "reason": "cores_not_offered"},
+    }  # the form first
+    assert not audit_rows(desk, "device.decision")
+    # the former runner default passes: a new kind row with it, the seeded values unchanged, a withdrawal
+    for allowed, changed in (
+        ({"field": "idle.vm_s", "value": 1800, "scope": "kind", "kind": "org"}, True),
+        ({"field": "pool.workvm", "value": 1, "scope": "platform"}, False),
+        ({"field": "guest_operator_root", "value": True, "scope": "kind", "kind": "platform"}, False),
+        ({"field": "idle.vm_s", "value": None, "scope": "kind", "kind": "org"}, True),
+    ):
+        answer = _put(scene.writer, allowed)
+        assert (answer.status_code, answer.json()["changed"]) == (200, changed), allowed
     _runner(desk, scene.device.id)
     assert _put(scene.writer, body).status_code == 200
+    monkeypatch.setattr(runner_version, "MINIMUM", runner_version.DECISIONS_VERSION)
+    assert _put(scene.writer, {"field": "idle.vm_s", "value": 900, "scope": "kind", "kind": "org"}).status_code == 200
 
 
 def test_both_routes_answer_within_100_ms(world: World, fleet: Fleet) -> None:
@@ -217,11 +254,19 @@ def test_both_routes_answer_within_100_ms(world: World, fleet: Fleet) -> None:
         response = _root(scene.admin, scene.draft.id, scene.device.id, True, contract=False)
         outdated.append(time.perf_counter() - started)
         assert response.status_code == 409
+    default = {"field": "idle.vm_s", "value": 900, "scope": "kind", "kind": "org"}
+    defaults: list[float] = []
+    for _ in range(20):  # a default other than the former runner default (memory only, after the role check)
+        started = time.perf_counter()
+        response = _put(scene.writer, default, contract=False)
+        defaults.append(time.perf_counter() - started)
+        assert response.status_code == 409
     for name, found in (
         ("decisions", decision),
         ("operator-root", root),
         ("decisions size", size),
-        ("device_outdated", outdated),
+        ("decision_ignored device", outdated),
+        ("decision_ignored default", defaults),
     ):
         print(f"timing {name} slowest/median ms {max(found) * 1000:.1f}/{sorted(found)[len(found) // 2] * 1000:.1f}")
-    assert max(decision + root + size + outdated) < BUDGET_S
+    assert max(decision + root + size + outdated + defaults) < BUDGET_S

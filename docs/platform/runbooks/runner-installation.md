@@ -244,7 +244,9 @@ hub writes the device's override `guest_operator_root` true once, while the devi
 audit row `device.decision` with the device as actor, in the organisation's audit; the hub's job `device.decision_carry`
 writes it within about 30 s and the device takes it at once). The hub takes a decision of one device only from a
 runner of version 8 or later: for an older runner, which keeps its own former settings, both routes answer
-`409 device_outdated` until the device is updated. From then on only the hub decides:
+`409 decision_ignored` until the device is updated. Until every device runs 8 (the hub's minimum runner version
+then rises to 8), an operator sets a platform or kind default only to the former runner default; any other value is
+`409 decision_ignored`, since the older runners would keep their former one. From then on only the hub decides:
 the admin switches it off with the route above, and a later report changes nothing. Remove the variable from the
 device's service environment at the next `service install`; the installation no longer writes it.
 

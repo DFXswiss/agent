@@ -20,7 +20,7 @@ What fails here:
 from __future__ import annotations
 
 from agent_hub.automerge.rules import policy
-from agent_hub.device import runner_version
+from agent_hub.device import decisions, runner_version
 from agent_hub.sessions import review2
 from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import HubDatabase
@@ -96,6 +96,8 @@ def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_dec
         ).fetchall()
     stored = {(row[0], row[1]): row[2] for row in rows}
     assert stored == FORMER_DEFAULTS
+    # the hub's own copy, which `PUT /v1/platform/decisions` takes as the only allowed default meanwhile
+    assert dict(decisions.FORMER_DEFAULTS) == FORMER_DEFAULTS
 
 
 def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:

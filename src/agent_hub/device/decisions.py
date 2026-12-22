@@ -28,8 +28,9 @@ every value before it is written (`write`) and `compose` before it is sent, so a
 device. A size leaf (`SIZE_LEAVES`) takes only a size of the class table (`validate`, `400 vm_size_invalid`). An older
 runner reads past the field and keeps its own former defaults, which the seeded platform and kind defaults equal, so
 the hub's minimum runner version does not rise for it (ADR-1932): the hub refuses a decision of one device whose runner
-is below `runner_version.DECISIONS_VERSION` (`409 device_outdated`, `set_value`, `set_operator_root`), and a guard test
-keeps the platform and kind defaults at the former runner defaults until `MINIMUM` reaches that version. One statement
+is below `runner_version.DECISIONS_VERSION` (`409 decision_ignored`, `set_value`, `set_operator_root`); until
+`MINIMUM` reaches that version, `set_value` takes as a platform or kind default only the former runner default
+(`FORMER_DEFAULTS`), and a guard test holds the migrations' defaults there. One statement
 per device state (ADR-1191): an index lookup of at most a few dozen rows.
 
 The carry of a former operator root (`carry_operator_root`) is left by the device's outbox push as one row of
@@ -442,13 +443,57 @@ def _insert(
     )
 
 
+IGNORED = "decision_ignored"
+"""The refusal of a decision that runners below `runner_version.DECISIONS_VERSION` would ignore (`409`)."""
+FORMER_DEFAULTS: Mapping[tuple[str | None, str], object] = {
+    (None, "vm_size.cpus"): 4,
+    (None, "idle.session_s"): 1800,
+    (None, "idle.vm_s"): 1800,
+    (None, "idle.workvm_s"): 600,
+    (None, "idle.workvm_keep_stopped_s"): 86_400,
+    (None, "idle.browser_s"): 600,
+    (None, "idle.mac_s"): 3600,
+    (None, "idle.mac_lost_s"): 300,
+    (None, "queue.workvm_s"): 900,
+    (None, "queue.mac_s"): 3600,
+    (None, "pool.session"): 1,
+    (None, "pool.workvm"): 1,
+    (None, "workvm.max_size"): 8,
+    (None, "context.interval_s"): 600,
+    (None, "context.workspace_mib"): 4096,
+    (None, "context.transcript_mib"): 4096,
+    (None, "context.wait_s"): 180,
+    (None, "log_max_mib"): 256,
+    (None, "browser.live_max_kbps"): 3000,
+    (None, "browser.search_url"): "",
+    ("platform", "guest_operator_root"): True,
+    ("org", "guest_operator_root"): False,
+}
+"""The defaults a runner before `runner_version.DECISIONS_VERSION` holds in its own code (`agent_runner.config` of
+`develop` c9625021, the last before WP-00), by device kind (None: every kind) and leaf - the seeds of the migration
+`20261221211500_device_decision`. Such a runner ignores `decisions` and runs with these."""
+_NO_FORMER = object()
+
+
 def _takes_decisions(version: int | None, pointer: str) -> None:
-    """`409 device_outdated` with the pointer of the device unless its running runner takes `decisions`
+    """`409 decision_ignored` with the pointer of the device unless its running runner takes `decisions`
     (`runner_version.DECISIONS_VERSION`): a runner before it ignores a decision of its own device, so no admin or
     operator may believe it took effect. The version comes from the device row the caller reads anyway (no extra
     statement)."""
     if version is None or version < runner_version.DECISIONS_VERSION:
-        raise HubError("device_outdated", detail={"pointers": [pointer]})
+        raise HubError(IGNORED, detail={"pointers": [pointer]})
+
+
+def _former_default_only(field: str, value: object, kind: str | None) -> None:
+    """`409 decision_ignored` (pointer `/value`) for a platform or kind default other than the former runner default
+    (`FORMER_DEFAULTS`) while the hub still accepts runners that ignore `decisions` (`runner_version.MINIMUM` below
+    `DECISIONS_VERSION`): those runners would keep the former default. The former default itself, and a withdrawal
+    (null) of a kind default, stay allowed. Memory only, no statement."""
+    if runner_version.MINIMUM >= runner_version.DECISIONS_VERSION or value is None:
+        return
+    former = FORMER_DEFAULTS.get((kind, field), FORMER_DEFAULTS.get((None, field), _NO_FORMER))
+    if not _same(former, value):
+        raise HubError(IGNORED, detail={"pointers": ["/value"]})
 
 
 ACTION = "device.decision"
@@ -544,7 +589,9 @@ def set_value(
     """`PUT /v1/platform/decisions` (03-api.md section 4.11): a platform operator sets the value of `field` for the
     platform (`scope` platform), one device kind or one device; null withdraws a kind default or a device override
     (`write`). `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
-    `400 vm_size_invalid` (pointer `/value`) for a size the scope's classes do not offer (`SIZE_LEAVES`),
+    `409 decision_ignored` for a device override of a device whose runner ignores `decisions` (`/device_id`) and, while
+    `runner_version.MINIMUM` is below `DECISIONS_VERSION`, for a default other than the former runner default
+    (`/value`), `400 vm_size_invalid` (pointer `/value`) for a size the scope's classes do not offer (`SIZE_LEAVES`),
     `400 request_invalid` for any other field, value or scope outside the form."""
     from agent_hub.platform.fleet import is_admin  # noqa: PLC0415 - the platform area imports the device area
     from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415
@@ -564,6 +611,9 @@ def set_value(
         _takes_decisions(found[1], "/device_id")
         org = found[0]  # an organization's device: the row shows in that organization's audit
     try:
+        if device_id is None:  # a default: the form first, then only the former runner default (Review 1 of #1966)
+            validate(connection, field, value, kind=kind)
+            _former_default_only(field, value, kind)
         return _change(connection, user, field, value, scope=scope, kind=kind, device_id=device_id, now=now, org=org)
     except DecisionSizeInvalid as error:
         raise vm_size.invalid(error.error, "/value") from None

@@ -94,10 +94,10 @@ ignores `work_max_cpus` of the device state and would start an ordinary work VM 
 to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
 DECISIONS_VERSION = 8
 """The first runner version that takes the hub's `decisions` (`RAISES[8]`, ADR-820 WP-00). While `MINIMUM` is below it,
-the hub refuses a decision of one device whose runner is older (`agent_hub.device.decisions`, `409 device_outdated`),
-and the platform and kind defaults stay the former runner defaults
-(`tests/platform/hub/device/test_runner_minimum_vm_only.py`); a later release raises `MINIMUM` to it once every device
-runs it."""
+the hub refuses a decision of one device whose runner is older and a platform or kind default other than the former
+runner default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former
+runner defaults (`tests/platform/hub/device/test_runner_minimum_vm_only.py`); a later release raises `MINIMUM` to it
+once every device runs it."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"

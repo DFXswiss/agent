@@ -68,8 +68,8 @@ SPEC_ERRORS: dict[int, str] = {
     " combination_fixed"
     # ADR-1027 section 8: a combination of another program named while the switch `multi_agent` is off
     " combination_unavailable"
-    # ADR-820 (contracts/changes/ADR-820-DECISIONS.md): a decision of a device whose runner ignores `decisions`
-    " device_outdated",
+    # ADR-820 (contracts/changes/ADR-820-DECISIONS.md): a decision that runners below version 8 would ignore
+    " decision_ignored",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
