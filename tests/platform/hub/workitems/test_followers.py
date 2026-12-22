@@ -620,6 +620,44 @@ def test_a_sub_task_left_behind_by_a_failed_follow_is_still_written(desk: Desk) 
     assert refusal(fields(desk, subs[0], {"topic_id": b})) == (409, "conflict", {"reason": "keys_exhausted"})
 
 
+def test_a_move_after_a_failed_follow_starts_a_new_one(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #1957: a move of the parent that finds a failed follow records a new one, also when every sub-task
+    has the new topic already (it ends `done` in the request); the next move of the parent tries again."""
+    a, b, c = topic(desk), topic(desk), topic(desk)
+    assert start(desk, b).status_code == 200
+    story, subs = _story(desk, a, 2)
+    assert fields(desk, story, {"topic_id": b}).status_code == 200
+    desk.execute("UPDATE hub.topic_key_counter SET last = %s WHERE topic_id = %s", KEY_NUMBER_MAX, b)
+    assert _run(desk) == 0
+    assert _state(desk, story) == ("failed", 1, "keys_exhausted", UUID(b))
+    # back to the topic the sub-tasks still have: a new follow, done at once - no failed answer stays
+    desk.hub.clock.advance(1)
+    assert fields(desk, story, {"topic_id": a}).status_code == 200
+    assert _state(desk, story) == ("done", 0, None, UUID(a))
+    found = _read(desk, story).json()["follow"]
+    assert (found["state"], found["pending"], found["reason"]) == ("done", 0, None)
+    assert found["finished_at"] is not None
+    assert _run(desk) == 0
+    # attempts exhausted, then each sub-task written to the parent's topic: the failed follow has nothing pending, and
+    # the next move of the parent starts a new follow again
+    assert fields(desk, story, {"topic_id": c}).status_code == 200
+    _failing(monkeypatch, psycopg.errors.DeadlockDetected("deadlock detected"), 10)
+    for pause in (1, 2, 4, 8, 0):
+        assert _run(desk) == 0
+        desk.hub.clock.advance(pause)
+    assert _state(desk, story) == ("failed", 5, "attempts_exhausted", UUID(c))
+    monkeypatch.undo()
+    for sub in subs:
+        assert fields(desk, sub, {"topic_id": c}).status_code == 200
+    found = _read(desk, story).json()["follow"]
+    assert (found["state"], found["pending"]) == ("failed", 0)
+    desk.hub.clock.advance(1)
+    assert fields(desk, story, {"topic_id": a}).status_code == 200
+    assert _state(desk, story) == ("running", 0, None, UUID(a))
+    assert _run(desk) == 2
+    assert _topics(desk, subs) == {a}
+
+
 def test_a_sub_task_s_topic_is_the_job_s_while_its_parent_follows(desk: Desk) -> None:
     a, b = topic(desk), topic(desk)
     story, subs = _story(desk, a, 2)

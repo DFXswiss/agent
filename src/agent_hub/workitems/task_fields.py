@@ -256,8 +256,9 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     _BEFORE.set({})
     deferred = _DEFERRED.get()
     _DEFERRED.set(0)
-    # a move whose sub-tasks follow, or one that finds a follow still running (it names the parent's topic now)
-    moved = TOPIC in changed and (deferred > 0 or follow.running(connection, task.id))
+    # a move whose sub-tasks follow, or one that finds a follow still running (it names the parent's topic now) or a
+    # failed one (the next move starts a new follow: a failed one never stays the answer after a move)
+    moved = TOPIC in changed and (deferred > 0 or follow.unfinished(connection, task.id))
     reparented = PARENT_ID in changed and follow.has_subtasks(connection, task.id)
     if not (moved or reparented):
         return
@@ -265,6 +266,9 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
         follow.room(connection, changed[TOPIC], deferred)
     topic = changed[TOPIC] if TOPIC in changed else _topic(connection, task.id)
     follow.record(connection, task, topic, actor, now, frames=reparented)
+    if moved and not deferred:
+        # nothing is off the new topic: the new follow ends `done` in the request, unless frames are owed
+        follow.settled(connection, task.id, now)
 
 
 def _topic(connection: Connection, task: UUID) -> UUID | None:

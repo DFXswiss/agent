@@ -2339,7 +2339,8 @@ followed a move of it, else `{state, topic_id, requested_at, finished_at, attemp
 `attempts_exhausted` (the job's step failed five times in a row), the topic the task was moved to, when, when it
 ended, the failed steps in a row, and the task's sub-tasks now and those without its topic; a tree lives in one
 workgroup, so every sub-task counted is one the reader reads (invariant 2).
-A failed follow is final; the next move of the task starts a new one, and a new move while one runs replaces it.
+A failed follow is final; the next move of the task starts a new one (`done` in the move's own request when every
+sub-task has the new topic already), and a new move while one runs replaces it.
 A move of a task with sub-tasks under another epic follows the same way: the epic each sub-task derives changed, and
 their frames come from the job after the request (the follow runs, with `pending` 0, until they are sent).
 A task that

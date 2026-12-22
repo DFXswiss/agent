@@ -543,6 +543,15 @@ describe('the sub-tasks that follow a moved task (inventory V39)', () => {
       );
       view.unmount();
     }
+    // a failed follow whose sub-tasks were each written to the task's topic since has nobody left behind: no line
+    for (const reason of ['keys_exhausted', 'attempts_exhausted'] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ state: 'failed', reason, pending: 0 }));
+      const view = mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+      await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1));
+      expect(screen.queryByTestId('task.children.follow')).toBeNull();
+      view.unmount();
+    }
     const { t, row } = await world(1);
     t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ subtasks: 5, pending: 3 }));
     mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />, { locale: 'de' });

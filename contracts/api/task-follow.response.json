@@ -27,7 +27,7 @@
   "$defs": {
     "follow": {
       "type": "object",
-      "description": "The last follow of the task: running until every sub-task has the task's topic (done), or failed with its reason; a new move of the task starts a new one.",
+      "description": "The last follow of the task: running until every sub-task has the task's topic (done), or failed with its reason; a new move of the task starts a new one (done at once when every sub-task has the new topic already).",
       "properties": {
         "state": {
           "enum": [

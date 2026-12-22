@@ -4,9 +4,9 @@ subtasks-follow`.
 A move of a task to another topic answers once the task is moved; its sub-tasks follow in a job of the hub.
 `task subtasks-follow` (`GET /v1/tasks/{task}/follow`) shows that follow: `running`, `done` or `failed` with its
 reason, when the task was moved and when the follow ended, how many steps failed in a row, and the sub-tasks of the
-task - all of them and those still without its topic. `--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS`
-while the follow runs, until it ended or the seconds passed (`timed_out`: it still runs then). A task whose sub-tasks
-never followed it answers `follow` null.
+task - all of them and those still without its topic; `outcome` says what that means now (`outcome`).
+`--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS` while the follow runs, until it ended or the
+seconds passed (`timed_out`: it still runs then). A task whose sub-tasks never followed it answers `follow` null.
 
 It is a command of work management (`agent_platform.work.command`): a hub that has the feature off ends it with
 `work_management_off` before any request to the route. The answer carries the task's link `url`
@@ -87,8 +87,25 @@ def state(
         found = _read(account, task)
         running = found is not None and found["state"] == "running"
         if not running or now() >= until:
-            return {"task_id": task, **link, "follow": found, "timed_out": wait > 0 and running}
+            return {
+                "task_id": task,
+                **link,
+                "follow": found,
+                "outcome": outcome(found),
+                "timed_out": wait > 0 and running,
+            }
         pause(POLL_SECONDS)
+
+
+def outcome(found: dict[str, Any] | None) -> str | None:
+    """What the follow means for the sub-tasks now, as the task page shows it: None (they never followed a move),
+    `running`, `failed` while a failed follow left sub-tasks without the task's topic, else `done` - also a failed
+    follow whose sub-tasks all have the task's topic by now (each written to it)."""
+    if found is None:
+        return None
+    if found["state"] == "running" or (found["state"] == "failed" and found["pending"]):
+        return str(found["state"])
+    return "done"
 
 
 # --- commands ---

@@ -168,6 +168,25 @@ def running(connection: Connection, task: UUID) -> bool:
     return found is not None
 
 
+def unfinished(connection: Connection, task: UUID) -> bool:
+    """Whether the last follow of `task` did not end `done`: it runs, or it failed. A move of the task then records a
+    new follow even when no sub-task is off its new topic, so a failed one never stays the answer after a move."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.task_follow WHERE task_id = %s AND state IN ('running', 'failed')", (task,)
+    ).fetchone()
+    return found is not None
+
+
+def settled(connection: Connection, task: UUID, now: datetime) -> None:
+    """The follow the request just recorded ends `done` at once when nothing is left to move and no frames are owed:
+    within the request, one statement, whatever the number of sub-tasks."""
+    connection.execute(
+        "UPDATE hub.task_follow SET state = 'done', finished_at = %s WHERE task_id = %s AND state = 'running'"
+        " AND NOT frames",
+        (now, task),
+    )
+
+
 # --- the job ---
 
 

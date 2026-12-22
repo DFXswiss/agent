@@ -472,7 +472,8 @@ the contract changes `contracts/changes/WM-03.md`).
   or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
   A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
   sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
-  left stay in their topic, and the next move of the parent starts a new follow.
+  left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
+  sub-task has the new topic already).
   A second move of the parent replaces the follow (the job takes the parent's topic as it is at each step, under
   `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is
   `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no

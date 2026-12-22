@@ -77,11 +77,28 @@ def test_the_follow_as_the_hub_answers_it() -> None:
         "task_id": TASK,
         "url": URL,
         "follow": _follow(),
+        "outcome": "running",
         "timed_out": False,
     }
-    assert _state(Hub({"task_id": TASK, "follow": None}))["follow"] is None
+    never = _state(Hub({"task_id": TASK, "follow": None}))
+    assert (never["follow"], never["outcome"]) == (None, None)
     failed = _follow(state="failed", reason="keys_exhausted", finished_at="2026-12-22T12:00:02.000Z")
-    assert _state(Hub({"task_id": TASK, "follow": failed}))["follow"] == failed
+    found = _state(Hub({"task_id": TASK, "follow": failed}))
+    assert (found["follow"], found["outcome"]) == (failed, "failed")
+
+
+@pytest.mark.parametrize(
+    ("fields", "outcome"),
+    [
+        ({"state": "done", "pending": 0}, "done"),
+        ({"state": "running", "pending": 0}, "running"),
+        # every sub-task a failed follow left behind was written to the task's topic since: nothing is left
+        ({"state": "failed", "reason": "attempts_exhausted", "pending": 0}, "done"),
+        ({"state": "failed", "reason": "keys_exhausted", "pending": 1}, "failed"),
+    ],
+)
+def test_the_outcome_says_what_is_left(fields: Json, outcome: str) -> None:
+    assert _state(Hub({"task_id": TASK, "follow": _follow(**fields)}))["outcome"] == outcome
 
 
 def test_it_waits_while_the_follow_runs() -> None:
