@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-history.response.json",
   "title": "GET /v1/orgs/{org}/pulls/open-history response",
-  "description": "ADR-1516 section 8: how many pull requests were open at each slot of slot_seconds, from the hub's own snapshots of the counts of GET /v1/orgs/{org}/pulls/open-counts, taken from the activation on (no rebuilt history). first_at is the first slot of the organization's history and latest_at the hub's time of its newest snapshot, both null without one. points holds one {at, open, state} per slot from the later of the window's start and first_at up to the newest slot, oldest first: state complete with the count (the total, or with person the sum of that person's rows in the workgroups the caller reads, 0 without one), partial (a count of the setting was missing) or missing (no snapshot), both with open null. Empty without a snapshot.",
+  "description": "ADR-1516 section 8: how many pull requests were open at each slot of slot_seconds, from the hub's own snapshots of the counts of GET /v1/orgs/{org}/pulls/open-counts, taken from the activation on (no rebuilt history). first_at is the first slot of the organization's history and latest_at the hub's time of its newest snapshot, both null without one. points holds one {at, open, state} per slot from the later of the window's start and first_at up to the newest slot, oldest first: state complete with the count (the total, or with person the sum of that person's rows in the workgroups the caller reads, 0 without one), partial (a count of the setting was missing) or missing (no snapshot), both with open null. Empty without a snapshot. With the query age (ADR-1516 section 11, the feature pulls_age_filter) the answer names it (age) and the first slot whose snapshot holds the figures by age (age_since, null while none does); each complete point counts the pull requests that were open and older than the age at that slot, and a complete snapshot written before the figures by age existed is absent with open null, never a zero.",
   "type": "object",
   "properties": {
     "slot_seconds": { "type": "integer", "const": 1800 },
@@ -16,6 +16,10 @@
     "latest_at": {
       "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
     },
+    "age": { "type": "string", "enum": ["24h", "3d", "7d"] },
+    "age_since": {
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
+    },
     "points": {
       "type": "array",
       "maxItems": 1440,
@@ -24,7 +28,7 @@
         "properties": {
           "at": { "$ref": "../common.json#/$defs/time" },
           "open": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
-          "state": { "type": "string", "enum": ["complete", "partial", "missing"] }
+          "state": { "type": "string", "enum": ["complete", "partial", "missing", "absent"] }
         },
         "required": ["at", "open", "state"],
         "additionalProperties": false
