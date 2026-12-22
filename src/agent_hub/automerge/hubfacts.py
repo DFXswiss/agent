@@ -167,11 +167,11 @@ rebuild (`REBUILD_S`), long enough for the builds of one pass."""
 class AppRead:
     """`rules.read.GitHubRead` over the reader's App client (module docstring, "Read"). One instance serves the builds
     of one pass (`build_due`) and gives an answer it already read in the last `MEMO_S` again without a request
-    (`_memo`): the rules of one build read the same pull request, its files and the checks of its head several times,
+    (`memo`): the rules of one build read the same pull request, its files and the checks of its head several times,
     and the builds of one repository read the same repository, branch rules and files of the base (incident of
     2026-12-22: each build was 30 to 40 sequential reads, about two builds a minute). A `not_found` is kept like an
-    answer; every other failure, a hold of the budget among them, is not. `fresh` always asks GitHub: the build's last
-    read of the pull request, which finds a head that moved during the build."""
+    answer; every other failure, a hold of the budget among them, is not, and neither is a git blob (E-67). `fresh`
+    always asks GitHub: the build's last read of the pull request, which finds a head that moved during the build."""
 
     def __init__(self, app: GitHubApp, clock: Callable[[], float] = time.monotonic) -> None:
         self.app = app

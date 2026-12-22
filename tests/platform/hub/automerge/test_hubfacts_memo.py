@@ -1,8 +1,7 @@
 """The memo of the hub's facts read (`hubfacts.AppRead`, incident of 2026-12-22; its REST read over the App client is
-`test_hubfacts_read.py`): one instance serves the builds of
-one pass and gives an answer it read in the last `MEMO_S` again without a request, so the rules of a build and the
-builds of a repository do not ask GitHub for the same answer again; the build's last read of the pull request always
-asks (`AppRead.fresh`).
+`test_hubfacts_read.py`): one instance serves the builds of one pass and gives an answer it read in the last `MEMO_S`
+again without a request, so the rules of a build and the builds of a repository do not ask GitHub for the same answer
+again; the build's last read of the pull request always asks (`AppRead.fresh`).
 
 Red on the old state: every read of a build was a request - the same pull request, its files and the checks of its
 head several times per build, and the same repository, branch rules and files of the base for every build of a pass."""
