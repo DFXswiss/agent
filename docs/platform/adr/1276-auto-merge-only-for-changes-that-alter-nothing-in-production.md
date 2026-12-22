@@ -177,6 +177,36 @@ The owner, 2026-12-16, about how the kind of a pull request is decided, verbatim
   Since [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21) an authorized session asks the hub's executor for the merge of a pull request in no class, under its task owner's grant; the classes decide only the hub's own merges.
 - Built in: `agent_hub.automerge.declared`, `hubfacts.head_class`, `conditions.CLASSES` and `CLASS_REASONS`, migration `20261216185925_auto_merge_declared_classes`, `contracts/changes/ADR-1276.md`, the web client's and the agent tool's lists of class reasons.
 
+## Addendum of 2026-12-21: the feature switch files of DFXswiss/app (#1908)
+
+The check of `feature_off` above names the switch file of this repository, `src/agent_hub/features.json` (`features/v1`, snake_case names).
+The hub applies it to every repository, so a genuine `feature_off` pull request of DFXswiss/app, whose switches are camelCase names in one flat file per environment (`src/config/features/<env>.json`, read only through `src/config/feature-flags.ts`, CONTRIBUTING.md of DFXswiss/app), always waited `class_declaration` (the name) or `switch_unread` (the file).
+The owner asked on 2026-12-21 for narrowly scoped support of that existing format, within every rule of this ADR and of ADR-1433, without a shadow switch and without any rule a pull request writes.
+
+- The layout of the switches is a constant of the protected hub module (`declared.LAYOUTS`), chosen by the repository's full name (without case), never by a file of the pull request or of the repository.
+  DFXswiss/app has the layout `app`; every other repository keeps the layout `features/v1` unchanged.
+- Layout `app`:
+  - a switch name is `[a-z][A-Za-z0-9]{0,63}` (camelCase, as `FEATURE_FLAG_NAMES` has it); any other name is `class_declaration`;
+  - the guarded values are `src/config/features/stg.json` for `stg` and `src/config/features/prd.json` for `prd`.
+    Each is a JSON object without a repeated key whose every value is `true` or `false`, and both name the same switches - else the files do not read (`switch_unread`);
+  - the rules of `feature_off` stay as above: every declared switch exists and is `false` in both files at the head.
+    When the pull request changes either file (also by a rename or a deletion), no value of either changes against the merge base, a new switch is `false` in both and a removed one was `false` in both (`switch_on`, `switch_unread`);
+  - `src/config/feature-flags.ts` decides which file an environment loads, so a declared class may change it only inside the list `FEATURE_FLAG_NAMES`.
+    Read at the head and at the merge base, the file outside the lines between `export const FEATURE_FLAG_NAMES = [` and `] as const;` is identical, and every line inside is one entry `'<name>',` with an optional `//` comment that no line terminator of JavaScript ends early.
+    Else the head is `class_paths`, and a file that does not read is `switch_unread`;
+  - the production build runs more than the switch files: `scripts/build.sh` chooses the environment's file, and `npm run build` runs `scripts/generate-version.js` and `react-app-rewired`, which loads `config-overrides.js` and further files of `scripts/`.
+    So neither declared class changes a file of `scripts/`, an environment file (`.env*`) or a file at the top of the repository other than a Markdown file (`config-overrides.js`, `tsconfig*.json`, `postcss.config.js`, `tailwind.config.js`, `.npmrc` and the like), beside `EXCEPT` (`class_paths`);
+  - the build resolves `./config/feature-flags` with `.web.mjs`, `.mjs`, `.web.js`, `.js` and `.web.ts` before `.ts`, so a sibling file would replace `feature-flags.ts` unseen.
+    Neither declared class changes a path `src/config/feature-flags*` or below `src/config/feature-flags/` other than `feature-flags.ts` itself, nor a path below `src/config/features/` other than a `.json` file directly there (`class_paths`);
+  - production is also built by hand on file systems without case (`scripts/deploy-prd-by-hand.sh` on macOS), where `Prd.json` is `prd.json`, so the path rules of the layout hold without case and only exact lower-case paths are allowed there (`class_paths`);
+  - a bug fix changes neither `src/config/features/**` nor `src/config/feature-flags.ts` (`class_paths`), as it changes no switch file in this repository.
+- Unchanged: the declaration and confirmation lines, both reviews confirming the class on exactly the head, the protected paths, `EXCEPT`, the migration fact, the reasons (`REASONS`, no new one, so no contract and no client changes), the class `tests` decided by the trusted `.github/auto-merge.json` alone, the merge executor, its account and every condition of ADR-695 §3, ADR-1153 and ADR-1433.
+  `dev.json`, `loc.json` and `test.json` are not guarded, as `dev` and `local` are not for `features/v1`.
+- Reads: a `feature_off` head of DFXswiss/app reads both switch files at the head, both again at the merge base when it changes one of them, and `feature-flags.ts` at the head and at the merge base when it changes that file - at most six file reads, four more than the two of `features/v1`, and the one comparison of the base with the head both layouts make.
+  They run in the hub's background build of the facts (`hubfacts.build`, rule E-88); no API request path, endpoint or SQL statement changes (ADR-1191).
+- Built in: `agent_hub.automerge.declared` and `tests/platform/hub/automerge/test_declared_app.py` (with the switch files and `feature-flags.ts` of DFXswiss/app `develop` at 4ac2568 as fixtures below `tests/platform/hub/automerge/fixtures/app/`); the runbook auto-merge and CONTRIBUTING.md name the layout.
+- Alternatives considered: a switch file or layout named by the repository itself (a rule a pull request could write, rejected); a converted copy of the app's switches in `features/v1` (a shadow switch, rejected); reading the patch of `feature-flags.ts` instead of the two files (a cut patch and lines outside the list are harder to fail closed, rejected).
+
 ## Alternatives considered
 
 - **The checks of `feature_off` and `bugfix` on the device**: drafted first in this pull request; Review 1 found them to be new coordination on the runner, which rule E-88 forbids; moved to P5 on the hub.

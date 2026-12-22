@@ -54,6 +54,12 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - A non-admin member is no reader; a removed or demoted admin is no reader from the entry on.
 - Writes of an organization's subscription are sealed under the current epoch, as a user's further subscription; unlike a company GitHub record they create no new epoch.
   Authors: an active admin, an admin's agent that is not revoked, or a device that holds the key.
+- **The hub's verdict follows the same readers** (`agent_hub.subscriptions.verdict`, ADR-082 §9.14, read by "My subscriptions", the attention count, the subscription health check and the access decision of ADR-818):
+  a stored record of the organization is `verified` exactly when its author is a reader of `OCK` by the organization's own verified log (`cred_readers` of that log, the rule of `org_cred_readers` with its admins),
+  its signature verifies under the key that log names for the author, and its epoch is an epoch of `OCK` the hub holds; else it is `unverifiable`.
+  A member that is no admin, a removed or demoted admin, a revoked agent, a device outside the organization's workgroups or decertified, and an admin of another organization write nothing that verifies.
+  Like the stored wraps of the admins, the verdict does not read the switch `org_subscriptions`.
+  *Fixed 2026-12-22:* the verdict looked for the readers only in the organizations the owner is a member of; an organization is a member of none, so every record of an organization was `unverifiable` and no session was placed on it.
 - **Platform devices**: `OCK` is never sealed for the platform key (amended after the review after the merge of #1913): a platform device holds it only as a device reader, that is while it is assigned to a workgroup of the organization (KM-35), like every other device.
   (Superseded on 2026-12-21: a device is a reader only while a valid central certificate names it, section 6 "Amended 2026-12-21"; a platform runner device never.)
   The organization's member platform devices outside its workgroups therefore read neither its subscriptions nor its company records; the readers stay those of the owner's decision of 2026-12-21 (the devices of KM-35 and the admins).

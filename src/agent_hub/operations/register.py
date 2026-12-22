@@ -98,9 +98,12 @@ registration runs in one transaction:
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
-   no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
-   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
-   `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
+   no subagent yet), before any child or device. One with the rights profile `review` of a task without a pin whose
+   model the hub's catalog does not offer is `rejected` `model_not_allowed` unless it is the reviewer of ADR-1882
+   decision 4 (the runner passes such a request on, ADR-1882 amendment of 2026-12-21). H4c (ADR-1259 section 3, rule
+   E-76, `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
+   `workflow`) is `rejected` `params_invalid`, one whose workflow file is no state the default branch held (`changed`)
+   or one the branch added (`new`) (ADR-1259 amendment of 2026-12-21),
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
    repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
@@ -835,7 +838,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     """H4b: a `subagent.request` of a task pinned to a combination (ADR-1027 section 6) that names a model outside the
     combination is `rejected` `params_invalid` - the child runs the pinned program, family and access kind, only a
     model of them (`combinations.model_allowed`); naming a program, family or kind is no parameter of the type at all
-    (the contract refuses it). None for every other request, a task without a pin and while the pin does not hold."""
+    (the contract refuses it). A task without a pin (or while the pin does not hold) refuses a `review` request whose
+    model the hub's catalog does not offer, `rejected` `model_not_allowed`: the runner passes such a request on
+    unchecked (ADR-1882 decision 4 as amended 2026-12-21) and only the reviewer the hub decided leaves the catalog.
+    None for every other request."""
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
@@ -850,11 +856,15 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
         # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
-    if held is None or request.child_model is None:
+    if request.child_model is None:
         return None
-    if combinations.model_allowed(known.catalog, held, str(request.child_model)):
-        return None
-    return "rejected", "params_invalid"
+    model = str(request.child_model)
+    if held is None:
+        # ADR-1882 decision 4 as amended 2026-12-21: the runner passes on a `review` request whose model its packaged
+        # catalog does not list, so a task without a pin takes only a model the hub's catalog offers
+        unknown = request.child_profile == review_child.PROFILE and not known.catalog.offered(model)
+        return ("rejected", "model_not_allowed") if unknown else None
+    return None if combinations.model_allowed(known.catalog, held, model) else ("rejected", "params_invalid")
 
 
 def _review_decision(

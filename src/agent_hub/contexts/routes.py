@@ -15,6 +15,7 @@
 | `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`store.set_assignee`) | `task:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
 | `GET /v1/device/core-repos` (ADR-1137 section 6, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
+| `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 | `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
@@ -58,7 +59,8 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import core_repos, tasks
+from agent_hub.pulls import core_repos, device_pull, tasks
+from agent_hub.pulls import routes as pull_routes
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
@@ -520,10 +522,12 @@ def _pr_links(
     cursor: str | None,
     limit: int,
     state: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
+        person_id = None if person is None else UUID(person)
         return store.list_links(
             connection,
             wg,
@@ -535,7 +539,13 @@ def _pr_links(
             open_only=state == "open",
             obligation_only=state == "obligation",
             by_person=_by_person(context),
+            person=person_id,
+            open_people_too=context.config.features.enabled(features.PULLS_ONE_PAGE),
         )
+
+
+PERSON_STATES = ("open", "obligation")
+"""The lists of a workgroup that take the query `person` (`get_pr_links`): `state=open` and `state=obligation`."""
 
 
 def _by_person(context: HubContext) -> bool:
@@ -544,7 +554,13 @@ def _by_person(context: HubContext) -> bool:
     return context.config.features.enabled(features.PULLS_STALE_BY_PERSON)
 
 
-@router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
+@router.get(
+    "/v1/workgroups/{wg}/pr-links",
+    auth="browser",
+    right="wg:read",
+    read_resource="workgroup.pr_links",
+    query_features={"person": features.PULLS_ONE_PAGE},
+)
 async def get_pr_links(
     context: Context,
     principal: CurrentPrincipal,
@@ -554,13 +570,28 @@ async def get_pr_links(
     cursor: str | None = None,
     limit: str | None = None,
     state: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
+    """The links of a workgroup (03-api.md); `person` (the feature `pulls_one_page`, a parameter of the route only while
+    it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
-    found_state = _query("state", state, STATE_RE)
+    found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
+    if found_person is not None and (found_task is not None or found_state not in PERSON_STATES):
+        # `person` is a parameter of the workgroup's open list and its list of open obligations only (the two lists
+        # the one page reads, each measured, PULLS-ONE-PAGE): with any other list it is refused like an unknown query
+        raise HubError("request_invalid")
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     work = functools.partial(
-        _pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count, state=found_state
+        _pr_links,
+        context,
+        user,
+        wg_id,
+        task=found_task,
+        cursor=found_cursor,
+        limit=count,
+        state=found_state,
+        person=found_person,
     )
     return await asyncio.to_thread(work)
 
@@ -672,6 +703,31 @@ async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str,
         context,
         principal,
         lambda connection, view, _device: tasks.device_list(connection, view, core_org),
+        read=True,
+    )
+
+
+@router.get(
+    "/v1/device/core-pulls/{owner}/{name}/{number}", auth="device", right="device:wg", read_resource="device.core_pull"
+)
+async def get_core_pull(
+    context: Context, principal: ActiveDevice, owner: str, name: str, number: str, *, session: str | None = None
+) -> dict[str, Any]:
+    """One pull request of a core repository as the hub's reader keeps it, for the device's session `session`
+    (`pulls.device_pull`, ADR-1417 addendum of 2026-12-21): a malformed owner, name or number names nothing (`404
+    not_found`), as for the org's pull route; a missing or malformed `session` is `400 request_invalid`."""
+    if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
+        raise HubError("not_found")
+    if not pull_routes.NUMBER_RE.fullmatch(number) or int(number) > pull_routes.NUMBER_MAX:
+        raise HubError("not_found")
+    if session is None or UUID7_RE.fullmatch(session) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/session"]})
+    core_org, now = context.config.core_repos_org, context.clock()
+    pull = (f"{owner}/{name}", int(number), UUID(session))
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: device_pull.device_pull(connection, view, device, core_org, pull, now=now),
         read=True,
     )
 

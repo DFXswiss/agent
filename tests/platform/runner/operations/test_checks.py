@@ -566,40 +566,23 @@ def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:
     assert failed.message == "The model is not in the model catalog of any model access."
 
 
-def test_a_review_subagent_of_the_decided_preferred_model_is_left_to_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1882 decision 4 (ADR-820): the preferred Review 2 model of an accepted program is no model of the first
-    program's catalog, so the device's check lets a `subagent.request` of the profile `review` for exactly the model the
-    hub's decision names for a base pass, and the hub places the reviewer or refuses it. Another profile, another model
-    of the family, no device state or a decision of the base's other model keep `model_not_allowed`."""
-    from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
-
-    bases = approval_policy.load().rule.bases.items()
-    name, base = next((name, base) for name, base in bases if base.review2_preferred is not None)
-    preferred = str(base.review2_preferred)
-    other = replace(SESSION, model_access="subscription")
-    review = with_("subagent.request", model_id=preferred, profile="review")
-    try:
-        review2_decision.forget()
-        assert refused("subagent.request", review, session=other).code == "model_not_allowed"  # no device state
-        review2_decision.take({"review2_models": {name: base.review2_model}})
-        assert refused("subagent.request", review, session=other).code == "model_not_allowed"  # the pending decision
-        review2_decision.take({"review2_models": {name: preferred}})
-        assert checks.check(request("subagent.request", review, session=other))["model_id"] == preferred
-        developer = with_("subagent.request", model_id=preferred, profile="development")
-        assert refused("subagent.request", developer, session=other).code == "model_not_allowed"
-        plain = with_("subagent.request", model_id=preferred)
-        assert refused("subagent.request", plain, session=other).code == "model_not_allowed"
-        another = with_("subagent.request", model_id="gpt-5.2-codex", profile="review")
-        assert refused("subagent.request", another, session=other).code == "model_not_allowed"
-
-        def broken(path: Any = None) -> Any:
-            raise approval_policy.PolicyInvalid("policy is no JSON")
-
-        # a policy that does not load names no preferred model, whatever the device state says
-        monkeypatch.setattr(approval_policy, "load", broken)
-        assert refused("subagent.request", review, session=other).code == "model_not_allowed"
-    finally:
-        review2_decision.forget()
+def test_a_reviewer_model_outside_the_catalog_passes_on_to_the_hub() -> None:
+    """ADR-1882 decision 4 (amendment of 2026-12-21): the Review 2 request of a first-program session names the
+    preferred model of the accepted second program, which the packaged catalog does not list. Under the profile
+    `review` the runner checks only its syntax and leaves the decision to the hub (H4b); every other profile, a request
+    without one and a session without a recorded access keep the catalog's refusal."""
+    reviewer = with_("subagent.request", model_id="gpt-6.3-astra", profile="review")
+    found = checks.check(request("subagent.request", reviewer))
+    assert (found["model_id"], found["profile"]) == ("gpt-6.3-astra", "review")
+    assert checks.REVIEW_PROFILE == "review"
+    for profile in (None, "development", "read_only"):
+        params = with_("subagent.request", model_id="gpt-6.3-astra", profile=profile)
+        assert refused("subagent.request", params).code == "model_not_allowed", profile
+    unknown = replace(SESSION, model_access=None)
+    assert refused("subagent.request", reviewer, session=unknown).code == "model_not_allowed"
+    # the syntax of the model ID is still the runner's
+    bad = with_("subagent.request", model_id="-not a model", profile="review")
+    assert refused("subagent.request", bad).code == "params_invalid"
 
 
 def test_effective_parameters_normalise_branches_and_take_the_draft_default() -> None:

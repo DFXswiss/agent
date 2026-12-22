@@ -109,9 +109,9 @@ The subscription of the second program is held by the organization exactly like 
 5. **The same list and the rotation.**
    `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
 6. **The device's check of the request.**
-   A `subagent.request` of the rights profile `review` whose `model_id` is the preferred Review 2 model of a base, and which the newest device state names as the hub's decision for that base (`review2_decision.preferred_decided`), passes the runner's catalog check.
-   The hub decides it ([ADR-820](820-a-device-decides-nothing.md)) and refuses it with `combination_unavailable` when no access serves it.
-   Any other profile or model, a device without the hub's decision and a decision of the base's other model keep `model_not_allowed`; the first program's catalog gets no model of the second program.
+   The runner lets the reviewer request of decision 4 through as the amendment "the runner passes the reviewer request on to the hub" below says.
+   A `subagent.request` of the rights profile `review` whose model the packaged catalog does not list passes with its syntax checked only, and the hub decides it in check H4b ([ADR-820](820-a-device-decides-nothing.md)); the device reads no Review 2 model for it.
+   The first program's catalog gets no model of the second program.
 7. **What stays.**
    No credential is copied to a session; the device opens the sealed record and provisions its gateway as for the owner's own record.
    ADR-775 section 3 holds unchanged: a task that has read production logs gets no reviewer and no session of the family, whichever record exists.
@@ -142,3 +142,9 @@ The subscription of the second program is held by the organization exactly like 
 - While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
+
+## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
+
+The runner's check of `subagent.request` (step 7) admitted only models of its packaged catalog, the first program's, so the request of decision 4 failed on the device with `model_not_allowed`.
+The truth stays with the hub ([KONZEPT E-76](../KONZEPT.md#e-76), [ADR-820](820-a-device-decides-nothing.md)): a request with the profile `review` whose model that catalog does not list passes the runner with its syntax checked only; every other request keeps the catalog check.
+The hub decides it in check H4b: the reviewer of decision 4 as before, a pinned task's refusals unchanged, and for a task without a pin (or with `multi_agent` off) a model its catalog does not offer is `rejected` `model_not_allowed`.

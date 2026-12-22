@@ -653,7 +653,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
   agent_runner.operations.rules:PULL_REQUEST_LIMITS, agent_runner.operations.rules:SECRET_PATTERNS, agent_runner.subagents.target_checks:instruct_check, agent_runner.subagents.target_checks:stop_check
 - kind: policy-check, threshold, fallback
 - decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog
-  (except a `review` request for the preferred Review 2 model the hub's decision names in the device state, which the hub decides, ADR-1882 as amended on 2026-12-21, decision 6), the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  (except a `review` request for a model outside that catalog, which passes on to the hub's check H4b, ADR-1882 amendment of 2026-12-21 "the runner passes the reviewer request on to the hub"), the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
 - inputs: the plaintext parameters (the hub cannot read them), the workgroup settings stored on this device, the device's model catalog, local operation rows, constants of the installed code.
 - hub knows today: only `local_check` `passed`/`rejected` with the error code; the hub runs its own checks H1-H5 on metadata (`src/agent_hub/operations/register.py`, `src/agent_hub/operations/limits.py`).
 - two devices differ: two releases accept different parameters, sizes or secret patterns; a device with older workgroup settings allows a repository or branch another refuses.

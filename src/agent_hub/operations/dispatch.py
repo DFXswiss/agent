@@ -2,15 +2,17 @@
 of `agent_hub.operations.register`).
 
 A session starts a workflow only on the head branch of an open pull request of its own task, and only as the
-repository's default branch holds the workflow file. The hub never sees the parameters of an operation (they travel in
-the encrypted `operation.params` event) and does not read GitHub, so it decides on the facts the registering device read
-at GitHub and names in the registration (`dispatch_pull`, `contracts/api/device-operations.request.json`): the
-workgroup epoch, the link tags (`crypto.pr_link_tag` of the repository and the number under that epoch's key, as a
-device registers a link, `POST /v1/device/pr-links`) of every open pull request whose head is the branch `ref` of the
-repository itself, and the fact `workflow` - the file on the head is GitHub's same blob as on the default branch
-(`same`), another one (`changed`), or the default branch has none (`new`) - which `agent_runner.github.dispatch` reads
-and refuses nothing by. The hub matches the tags against its own links of the task (`hub.pr_link`), never against a
-record of a device, and decides (`decide`, in this order):
+repository's default branch held the workflow file as its own state (a workflow the branch itself changed or added is
+refused). The hub never sees the parameters of an operation (they travel in the encrypted `operation.params` event)
+and does not read GitHub, so it decides on the facts the registering device read at GitHub and names in the
+registration (`dispatch_pull`, `contracts/api/device-operations.request.json`): the workgroup epoch, the link tags
+(`crypto.pr_link_tag` of the repository and the number under that epoch's key, as a device registers a link,
+`POST /v1/device/pr-links`) of every open pull request whose head is the branch `ref` of the repository itself, and the
+fact `workflow` - whether the file on the head is one the default branch held as its own state (`same`), one the
+branch changed or a state the default branch never held (`changed`), or one the branch added (`new`) - which
+`agent_runner.github.dispatch` reads and refuses nothing by (ADR-1259 amendment of 2026-12-21). The hub matches the tags
+against its own links of the task (`hub.pr_link`), never against a record of a device, and decides (`decide`, in this
+order):
 
 - registered without `dispatch_pull` (a runner that left the facts out): the hub cannot tell which pull request the
   branch belongs to, so it refuses (fail closed) with `MISSING_CODE`;
