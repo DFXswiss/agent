@@ -650,13 +650,20 @@ def test_a_merge_larger_than_the_platform_computes_is_not_retried(
         large = await fails(env, "github.create_branch", params)
         assert (large.code, large.retryable) == ("mergeability_unknown", False)
         message = str(large.message)
-        assert "it is not retried" in message
-        assert "github.create_branch with from develop" in message
+        assert "The platform does not retry it" in message
+        assert "request it again later, or, when your pull request will target develop, create the branch" in message
+        assert "github.create_branch with from develop), which needs no merge check" in message
+        assert "when it will target another base, ask a person with human.question" in message
         assert "make the change smaller, or resolve the merge with develop locally and push it" in message
-        assert "will target another base than develop: ask a person with human.question" in message
+        assert "always passes" not in message
         assert len(message) <= 1024
         large = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
         assert (large.code, large.retryable) == ("mergeability_unknown", False)
+        message = str(large.message)
+        assert "request it again later, or start a new branch from the current head of develop" in message
+        assert "which needs no merge check" in message
+        assert "human.question" not in message
+        assert "always passes" not in message
         assert "refs/heads/w" not in refs(double)
         assert posted(double) == []
 
@@ -696,11 +703,13 @@ def test_a_conflict_the_platform_cannot_judge_like_git_is_unknown(store_dsn: str
         message = str(unknown.message)
         assert "a deletion against a change may be a rename" in message
         assert "github.create_branch with from develop" in message
-        assert message.index("human.question") < message.index("Files it cannot judge (1): a.py.")
+        assert message.index("which needs no merge check") < message.index("Files it cannot judge (1): a.py.")
         assert len(message) <= 1024
         params = {"repo": RENAMES, "branch": "w", "from": "edit-renamed"}
         unknown = await fails(env, "github.create_branch", params)
-        assert unknown.code == "mergeability_unknown"
+        assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
+        message = str(unknown.message)
+        assert message.index("ask a person with human.question") < message.index("Files it cannot judge (1): a.py.")
         assert "refs/heads/w" not in refs(double, RENAMES)
         assert posted(double) == []
 

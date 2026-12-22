@@ -52,7 +52,9 @@ GitHub's refusal of the `POST` would be, and a missing working branch makes the 
 branch; when none of them exists, the operation fails `not_found` (`NO_WORKING_BRANCH`). A
 merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only
 truncated - is `mergeability_unknown` as well, not retryable (a repetition would compute the same), with the way out
-that always passes: start from the current base.
+to request it again later, or to start from the current head of the base, which needs no merge check
+(`TOO_LARGE_STEP`; for a branch only when its pull request will target the working branch, else a person,
+`TOO_LARGE_BRANCH_STEP`).
 
 **Not covered** (ADR-2039 section 6): a pull request opened with `gh pr create`, on GitHub's web page or by a local
 agent outside the platform's operations, and a branch pushed by a local agent: none of them passes these executors.
@@ -117,11 +119,20 @@ UNANSWERED = "GitHub did not answer a read of the merge"
 UNANSWERED_STEP = "The platform tries again by itself; when it still fails, request the operation again later."
 TOO_LARGE = "the merge needs more file reads or a larger tree listing than the platform makes"
 TOO_LARGE_STEP = (
-    "Repeating it computes the same, so it is not retried: start a new branch from the current head of {base}"
-    " (github.create_branch with from {base}) and carry your change over, which always passes; or make the change"
-    " smaller, or resolve the merge with {base} locally and push it, so less of the two sides differs. A new branch"
-    " whose pull request will target another base than {base}: ask a person with human.question."
+    "The platform does not retry it, as a repetition now computes the same: request it again later, or start a new"
+    " branch from the current head of {base} (github.create_branch with from {base}), which needs no merge check, and"
+    " carry your change over; or make the change smaller, or resolve the merge with {base} locally and push it, so"
+    " less of the two sides differs."
 )
+"""The way out of a `mergeability_unknown` that is not retried, for `github.create_pull_request`."""
+TOO_LARGE_BRANCH_STEP = (
+    "The platform does not retry it, as a repetition now computes the same: request it again later, or, when your pull"
+    " request will target {base}, create the branch from its current head (github.create_branch with from {base}),"
+    " which needs no merge check, and carry your change over; when it will target another base, ask a person with"
+    " human.question. Or make the change smaller, or resolve the merge with {base} locally and push it."
+)
+"""The same for `github.create_branch`, which knows only the working branch, not the branch's target (ADR-2039
+section 3)."""
 UNJUDGED = frozenset({"modify_delete", "binary"})
 """The conflict kinds the platform's merge cannot judge like git (module docstring, "What counts"): `modify_delete` may
 be a rename git merges cleanly (`merge3` detects no renames), and `binary` is also a text over `merge3.TEXT_LIMIT` or
@@ -177,6 +188,8 @@ class Start:
     head_name: str
     head_repo: str
     head_label: str
+    for_branch: bool = False
+    """True for `github.create_branch`: its way out after `mergeability_unknown` depends on the branch's target."""
 
 
 def _paths(paths: list[str]) -> str:
@@ -215,15 +228,25 @@ def branch_refused(start: Start, branch: str, paths: list[str]) -> OperationFail
     return OperationFailed(CONFLICTS, message=message)
 
 
-def unknown(head: str, base: str, *, retryable: bool, retry_after: float | None = None) -> OperationFailed:
-    """`mergeability_unknown` of the head `head` against the base `base` (module docstring)."""
-    reason, step = (UNANSWERED, UNANSWERED_STEP) if retryable else (TOO_LARGE, TOO_LARGE_STEP)
-    message = UNKNOWN_TEXT.format(head=head, base=base, reason=reason, step=step.format(base=base))
+def _step(base: str, *, branch: bool) -> str:
+    """The way out of a `mergeability_unknown` that is not retried (`TOO_LARGE_STEP`, `TOO_LARGE_BRANCH_STEP`)."""
+    return (TOO_LARGE_BRANCH_STEP if branch else TOO_LARGE_STEP).format(base=base)
+
+
+def unknown(
+    head: str, base: str, *, retryable: bool, retry_after: float | None = None, branch: bool = False
+) -> OperationFailed:
+    """`mergeability_unknown` of the head `head` against the base `base` (module docstring); `branch` for
+    `github.create_branch`."""
+    reason, step = (UNANSWERED, UNANSWERED_STEP) if retryable else (TOO_LARGE, _step(base, branch=branch))
+    message = UNKNOWN_TEXT.format(head=head, base=base, reason=reason, step=step)
     return OperationFailed(UNKNOWN, retryable=retryable, retry_after=retry_after, message=message)
 
 
 def _unknown(start: Start, *, retryable: bool, retry_after: float | None = None) -> OperationFailed:
-    return unknown(start.head_name, start.base_ref, retryable=retryable, retry_after=retry_after)
+    return unknown(
+        start.head_name, start.base_ref, retryable=retryable, retry_after=retry_after, branch=start.for_branch
+    )
 
 
 @asynccontextmanager
@@ -325,7 +348,7 @@ def _judged(start: Start, conflicts: Mapping[str, str]) -> list[str]:
         message = UNJUDGED_TEXT.format(
             head=start.head_name,
             base=start.base_ref,
-            step=TOO_LARGE_STEP.format(base=start.base_ref),
+            step=_step(start.base_ref, branch=start.for_branch),
             count=len(paths),
             paths=_paths(paths),
         )

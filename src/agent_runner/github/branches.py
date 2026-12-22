@@ -69,7 +69,7 @@ async def _clean_start(ctx: OperationContext, client: GitHubClient, sha: str) ->
         working, head = await start_conflicts.working_branch(client, repo)
     if sha == head:
         return
-    start = start_conflicts.Start(repo, working, head, sha, source, repo, sha)
+    start = start_conflicts.Start(repo, working, head, sha, source, repo, sha, for_branch=True)
     paths = await start_conflicts.conflicting_paths(ctx, client, start)
     if paths:
         raise start_conflicts.branch_refused(start, branch, paths)

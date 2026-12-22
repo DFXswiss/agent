@@ -1397,5 +1397,6 @@ packages that add them.
   - Class: `third_party`
   - Why it is needed: whether the head merges into its base without conflicts could not be told - GitHub did not answer a read of the merge (retryable), or the merge needs more file reads or a larger tree listing than the platform makes,
     or every conflict is of a kind the merge cannot judge like git (`modify_delete`, which may be a rename, or `binary`, ADR-2039 section 2) - and an unknown answer counts neither as clean nor as a conflict (ADR-2039)
-  - Handling: the step the platform starts (E-05): nothing is created; the pipeline retries a retryable one within its bounds, then the agent asks again later or starts from the current base, which always passes
+  - Handling: the step the platform starts (E-05): nothing is created; the pipeline retries a retryable one within its bounds, then the agent asks again later,
+    or starts a new branch from the current head of the base, which needs no merge check - for a refused `github.create_branch` only when its pull request will target the working branch, else it asks a person (`human.question`, ADR-2039 section 3)
   - Started by: runner
