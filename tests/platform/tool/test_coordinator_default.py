@@ -10,8 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import attachments, coordinatordefault, tasks
-from agent_platform.errors import PlatformError
+from agent_platform import attachments, tasks
 
 from .conftest import Tool
 from .hubfake import HubFake, User
@@ -163,25 +162,24 @@ def test_a_switch_that_cannot_be_read_creates_the_task_without_the_default_and_s
     assert capsys.readouterr().err == ""
 
 
-def test_a_switch_read_without_an_answer_of_the_hub_names_the_tool_s_own_code(
-    tool: Tool, hub: HubFake, account: User, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+def test_a_switch_read_without_a_code_of_the_hub_names_the_tool_s_own_code(
+    tool: Tool, hub: HubFake, account: User, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Review 2 of #2041 at 759190b: a read of the switch that fails without an answer of the hub (the hub unreachable,
-    a transport failure: no `hub_error`) still creates the task with the modes given, and the warning and the line name
-    the tool's own error code."""
+    """Reviews of #2041 at 759190b and ce03e17: a read of the switch that fails without an error code of the hub - an
+    answer the tool cannot take as the hub's refusal, so no `hub_error` - still creates the task with the modes given,
+    and the warning and the line name the tool's own error code. The switch read is the tool's own (`enabled`, through
+    the signed `GET /v1/config`); only the hub double answers that one path with a failure."""
     wg = default_wg(hub, account)
-
-    def unreachable(account_: Any) -> bool:
-        raise PlatformError("hub_unreachable")
-
-    monkeypatch.setattr(coordinatordefault, "enabled", unreachable)
+    hub.override("r_config", lambda request, body: (500, {"error": "no_code_of_the_hub"}))
     capsys.readouterr()
-    code, created = tool.run("task", "create", "--wg", wg, "--text", "x")
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "x", "--mode", "test")
     assert code == 0, created
-    assert _created_modes(hub) is None
-    assert created["warning"] == {"code": "coordinator_default_unread", "read_error": "hub_unreachable"}
+    assert _created_modes(hub) == ["test"]
+    warning = created["warning"]
+    assert warning["code"] == "coordinator_default_unread"
+    assert warning["read_error"] == "hub_refused"  # the tool's own code: the hub named none it knows
     assert capsys.readouterr().err.splitlines() == [
-        "agent-platform: the hub's switch coordinator_default could not be read (hub_unreachable);"
+        "agent-platform: the hub's switch coordinator_default could not be read (hub_refused);"
         " the task is created without the default coordinator"
     ]
 

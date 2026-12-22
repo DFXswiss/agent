@@ -4,7 +4,7 @@ The owner's order of 2026-12-21, verbatim: "Turn the mode on for every task by d
 The decision is recorded in [ADR-1417](../../docs/platform/adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default", in [ADR-098](../../docs/platform/adr/098-working-modes.md) sections 2 and 3, and in the addendum of 2026-12-21 to [KONZEPT E-32](../../docs/platform/KONZEPT.md#e-32), which it amends for this one mode.
 
 Additive contract change (ADR-027 section 3) behind the feature switch `coordinator_default` (`src/agent_hub/features.json`, ADR-906 section 11).
-The switch ships off in every environment; it goes on only after the hand-back of ADR-1417 addendum "The chosen default", its own pull request, is merged.
+The switch goes on in an environment only after the hand-back of ADR-1417 addendum "The chosen default", its own pull request, is merged.
 While the switch is off the web client behaves exactly as before.
 The agent tool creates the same tasks as before, with one more request: `task create` reads the switch also while it is off, unless `--no-coordinator` is given.
 

@@ -6,7 +6,7 @@
 // to the defaults" with "Save" restores them.
 import type { Page, Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
-import { freshUser } from '../helpers/tasks.ts';
+import { freshUser, withoutDefaultMode } from '../helpers/tasks.ts';
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
 const isSave = (request: Request) =>
@@ -42,6 +42,7 @@ test('the form "New task" offers the three choices and sends the chosen handling
   await page.getByTestId('composer.handling.orchestrator').check();
   const created = page.waitForRequest(isCreate);
   await page.getByTestId('composer.prompt').fill('Coordinate the release notes');
+  await withoutDefaultMode(page);
   await page.getByTestId('composer.send').click();
   expect((await created).postDataJSON()).toMatchObject({ handling: 'orchestrator' });
   await expect(page).toHaveURL(TASK_PATH);

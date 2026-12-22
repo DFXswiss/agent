@@ -50,12 +50,29 @@ export async function openComposer(page: Page): Promise<void> {
 export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'terminal' = 'chat'): Promise<string> {
   await openComposer(page);
   await page.getByTestId('composer.prompt').fill(prompt);
+  await withoutDefaultMode(page);
   await page.getByTestId('composer.send').click();
   await expect(page).toHaveURL(TASK_PATH);
   const task = TASK_PATH.exec(page.url())![1]!;
   await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
   if (tab === 'chat') await openChat(page);
   return task;
+}
+
+/**
+ * Leaves the field "Working modes" of a task that starts an agent without the chosen default `coordinator` (ADR-1417,
+ * addendum "The chosen default"): the test hub has every feature on, `coordinator_default` too, and the field ticks
+ * `coordinator` only once the hub's catalogue has answered. The step waits for the field's `coordinator` (always in the
+ * catalogue) and unticks it, so every spec's task is an ordinary one whatever the timing; the default itself is tested
+ * in `web/tests/ui/modes.test.tsx`. Not for "To-do only", whose form shows no field and sends no mode.
+ */
+export async function withoutDefaultMode(page: Page): Promise<void> {
+  const check = page
+    .locator('[data-testid="composer.mode"][data-mode="coordinator"]')
+    .getByTestId('composer.mode.check');
+  await expect(check).toBeVisible();
+  await check.uncheck();
+  await expect(check).not.toBeChecked();
 }
 
 /** Opens the Chat tab of the task page (the third tab, after "Details" and "Claude Code"; ADR-105). */
