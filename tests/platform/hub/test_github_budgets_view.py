@@ -165,6 +165,25 @@ def test_background_no_longer_takes_a_third_of_the_hour_at_the_turn_of_a_window(
     assert found.following["background"] < DFX
 
 
+def test_the_minute_the_window_turns_in_counts_against_the_pace() -> None:
+    """A window turns at any second (as 15:57:20), and the hub counts per minute from the minute's start: what
+    background sent in the minute of the turn counts for the new window in full. Red before: that minute's bucket began
+    before the window and was left out, so background went unpaced for up to a minute after every turn."""
+    turn = TURN + 20  # the window ends an hour later, at hh:57:20 as on the day
+    burst = [view.Count(TURN, {"background": 1852})]  # the minute 15:57:00, the turn at 15:57:20 inside it
+    found = view.merge(
+        "i",
+        "core",
+        [word("a", DFX - 1852, reset=turn + 3600, at=turn + 30, limit=DFX)],
+        burst,
+        sessions=0,
+        now=turn + 30,
+    )
+    assert found is not None
+    assert found.floors["background"] == DFX  # 1 852 counted, more than a minute's paced share (33)
+    assert found.remaining < found.floors["background"]
+
+
 def test_a_quiet_quarter_hour_keeps_the_writes_reserve_of_the_hour() -> None:
     """The write reserve stays the writes' demand at the hour's rate (ADR-1051 section 3), also after a quiet quarter
     hour: reads that spent it would leave writes resuming at the hour's pace to meet GitHub's 0, which the replay of

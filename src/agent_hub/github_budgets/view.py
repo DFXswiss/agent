@@ -166,10 +166,10 @@ def floors(
     background_spent: int | None = None,
 ) -> dict[str, int]:
     """The floors of the read and the background lane (module docstring). `background_spent` is what background work
-    counted in this window so far: once it reached its paced share (`BACKGROUND_PACE_SHARE` of the limit times the
-    part of the window that has passed, at least a minute's), background waits (its floor is the limit) until the
-    window has passed further, so it never takes the budget at the turn of a window before the reads held to the
-    reset."""
+    counted in this window so far, the minute the window turned in counted in full: once it reached its paced share
+    (`BACKGROUND_PACE_SHARE` of the limit times the part of the window that has passed, at least a minute's),
+    background waits (its floor is the limit) until the window has passed further, so it never takes the budget at the
+    turn of a window before the reads held to the reset."""
     left = min(max(reset - now, 0.0) / HOUR_S, 1.0)
     margin = WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left
     read = math.ceil(limit * margin) + math.ceil(rates.get("write", 0.0) * left)
@@ -217,7 +217,8 @@ def merge(
     remaining = min(item.remaining for item in window)
     measured = rates(counts, now)
     start = reset - HOUR_S
-    spent = sum(item.counted.get("background", 0) for item in counts if start <= item.at <= now)
+    # every minute that overlaps the window counts in full: a window turns at any second, the minute it turns in too
+    spent = sum(item.counted.get("background", 0) for item in counts if start - BUCKET_S < item.at <= now)
     shown = [item for item in counts if 0 <= now - item.at < HELD_S]
     held = {lane: sum(item.held.get(lane, 0) for item in shown) for lane in LANES}
     longest = {lane: max((float(item.longest.get(lane, 0.0)) for item in shown), default=0.0) for lane in LANES}

@@ -323,6 +323,7 @@ Decision, two changes of `agent_hub.github_budgets.view`:
 
 - Background work spends at most `view.BACKGROUND_PACE_SHARE` (25 %) of the limit per window, paced over the window.
   Once what it counted in the window reached that share of the part of the window that has passed (at least a minute's), its floor is the limit until the window has passed further; its floor of 40 % and the reads' need stay as before.
+  The hub counts per minute from the minute's start and a window turns at any second, so the minute the window turns in counts for it in full.
 - The view goes by the window of the word GitHub gave last (`Word.seen`, from `hub.github_budget_word.seen_at`); words of another reset are older readings or another bucket and set no floor.
   A `Word` built without `seen` counts as given when the hub heard it (every report and `hub.github_budget_word.seen_at` carry it), and among equally new words the earliest reset wins as before.
 
@@ -331,7 +332,8 @@ A write reserve at the lower of the hour's and the last quarter hour's rate was 
 So the reads held at 2 400 to 3 300 remaining waited for the writes' real demand or for the fair share of section 3, not for a stale rate; the five-minute rows name no cause of a hold, and the listed rows alone give a read floor of 3 061 at 14:10, below the 3 299 left.
 A write type counts every request in the write lane (section 3), so a write type's reads also reserve; which requests make up the 250 to 680 writes per five minutes needs the per-endpoint breakdown of #1914, and fewer writes there lower the reserve (follow-up 2).
 The background floor changes here (paced), which the addendum before leaves unchanged.
-Tests: `tests/platform/hub/test_github_budgets_view.py` (the background and the window with the day's figures, red on the state before; a quiet quarter hour keeps the writes' reserve of the hour).
+Tests: `tests/platform/hub/test_github_budgets_view.py` (the background, the minute of the turn and the window with the day's figures, red on the state before; a quiet quarter hour keeps the writes' reserve of the hour).
+Tests: `tests/platform/hub/monitoring/test_github_budgets.py` (two devices with two windows through the store: the newest reading's window and its sessions, red on the state before and without `seen_at`).
 
 ## Rejected alternatives
 
