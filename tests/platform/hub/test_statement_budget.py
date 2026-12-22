@@ -489,6 +489,21 @@ def test_every_slow_statement_names_the_pressure_of_the_machine(
     assert statement_budget.Origin(None, (), "x").text() == "[hub none; test none; machine x]"
 
 
+def test_the_pressure_of_the_machine_is_n_a_for_what_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file without the asked line, a value that is no number, a line without `avg10` and a load average the system
+    cannot give each read as `n/a`; the other figures stay."""
+
+    def unreadable() -> tuple[float, float, float]:
+        raise OSError("no load average")
+
+    monkeypatch.setattr("os.getloadavg", unreadable)  # the module reads it from `os` at each call
+    (tmp_path / "cpu").write_text("full avg10=5.00 avg60=1.00 avg300=0.20 total=7\n", encoding="ascii")
+    (tmp_path / "io").write_text("some avg10=x avg60=1.00 total=9\nfull total=4\n", encoding="ascii")
+    assert statement_budget.pressure(tmp_path) == "cpu_some_avg10=n/a io_some_avg10=n/a io_full_avg10=n/a load1=n/a"
+
+
 def _record(message: str) -> logging.LogRecord:
     return logging.LogRecord(timing.LOGGER, logging.WARNING, __file__, 0, message, None, None)
 
