@@ -1626,7 +1626,7 @@ def test_the_counters_join_the_derived_sources_and_batch_the_lists(desk: Desk) -
     calls = [linked(first), linked({"number": number}), linked(first, "blocks"), linked({"number": number}, "blocks")]
     calls += [linked(alone), linked(first)]
     empty, todo, none = _leaf("situation", "empty"), _leaf("status", "=", value="todo"), _leaf("overview", "empty")
-    trees = [
+    trees: list[dict[str, Any]] = [
         {"or": [*calls, empty]},
         {"and": [*({**call, "op": "not_in"} for call in calls), _leaf("situation", "not_empty")]},
         {"not": {"and": [{"or": [*calls, empty]}, todo]}},
@@ -1650,8 +1650,8 @@ def test_the_counters_join_the_derived_sources_and_batch_the_lists(desk: Desk) -
             # the six calls of a group are one select of the batch: one part by ID, one by handle
             assert clauses[0].count("FROM unnest(%s::uuid[], %s::text[])") == (2 if tree is trees[3] else 1)
             # without a source the statement provides, the condition is `condition`'s, joins none
-            alone = query.joined_condition(parsed, reader, {})
-            assert (alone[0], alone[1], alone[2]) == (*query.condition(parsed, reader), [])
+            bare = query.joined_condition(parsed, reader, {})
+            assert (bare[0], bare[1], bare[2]) == (*query.condition(parsed, reader), [])
             found = counted(joined=(clauses, params, joins))
             assert found == counted(where=query.condition(parsed, reader)), tree
             apart = {"where": {key: [{"and": [child]} for child in children] for key, children in tree.items()}}
