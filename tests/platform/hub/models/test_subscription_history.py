@@ -328,8 +328,16 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     for fetched in (old, kept):
         _reading(meter, writer, record, fetched, window("seven_day", 5))
         _snapshot(keys, fetched, _subscription("seat-a", "usable", fetched_at=fetched))
-    assert [job.name for job in jobs.JOBS] == ["subscriptions.prune_history", "subscriptions.prepare_courses"]
-    assert [job.interval_seconds for job in jobs.JOBS] == [history.SAMPLE_SECONDS, history.SAMPLE_SECONDS]
+    assert [job.name for job in jobs.JOBS] == [
+        "subscriptions.prune_history",
+        "subscriptions.prepare_courses",
+        "subscriptions.warm_signatures",
+    ]
+    assert [job.interval_seconds for job in jobs.JOBS] == [
+        history.SAMPLE_SECONDS,
+        history.SAMPLE_SECONDS,
+        jobs.WARM_SECONDS,
+    ]
     assert jobs.prune_history(keys.hub) == 2
     assert [row[1] for row in _samples(meter, record)] == [parse_time(kept)]
     assert keys.rows("SELECT at FROM hub.operator_sample") == [(parse_time(kept),)]

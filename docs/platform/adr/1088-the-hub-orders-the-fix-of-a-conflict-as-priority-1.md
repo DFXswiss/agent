@@ -31,6 +31,7 @@ What exists and what this decision builds on:
 - The hub's central pull request state ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), task `01a273cf`, owner decision 2026-12-14): the hub receives GitHub's webhooks of every core repository of `docs/a38.md`, reconciles them by its own reads and keeps per pull request its current state in its database, in the clear.
 - The hub already starts a session of a task whose session ended (`contexts.watch._wake`, `_start`).
 - The hub already decides per link for auto-merge and lets the device carry it out (ADR-695 section 10): this decision follows that pattern, with the decision wholly at the hub.
+  Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries out an auto-merge any more; the hub's merge executor merges.
 - The platform instruction "fix merge conflicts" v1 is in `agent_platform/pulls.py` (`INSTRUCTION`) and `web/src/core/pulls/instruction.ts`; `pr fix-conflicts` and the web's "Fix conflicts" send it as a person's prompt.
 - The guest queue takes a prompt `first: true` (`agent_guest.delivery.Delivery.submit`).
 - The inventory item GB-47 (`runner-logic-inventory/github-b.md`) says who tells a conflict and when moves to the hub: "the hub orders 'hand this notice to this session now'".
@@ -269,7 +270,7 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 It also wakes the tasks of section 6a (the only place that wakes them: also those whose device reported `lost`) and reads the operation outcomes of section 8; a person is told in the transaction that blocks the order, so the job has no notification left to write.
 Each pull request and each order is a transaction of its own, after a short transaction that reads the candidates of the path, so the pass holds a pull request's lock only as long as one decision (section 14).
 Each of these transactions tries the pull request's lock and takes its rows `FOR UPDATE SKIP LOCKED` (the task's prompt lock and row are tried too), so it never waits for a lock.
-It holds its audit rows (`store.Decision.held`) and appends them last; the global audit lock is only tried (`store.try_audit_lock`), right before that append, or - for a wake - right before the new session is created and audited, after the placement's reads (`contexts.watch._start`'s `placed`).
+It holds its audit rows (`store.Decision.held`) and appends them last; the global audit lock is only tried (`audit.chain.try_audit_lock`, moved there from `store` by #2058), right before that append, or - for a wake - right before the new session is created and audited, after the placement's reads (`contexts.watch._start`'s `placed`).
 So the step holds the audit lock only from there to its commit, never during its reads, its decision or the placement; when another transaction holds it, the step's transaction is rolled back and the pass ends at once, and the next pass takes the same items again (the oldest first).
 It takes at most `SWEEP_LIMIT` (200) rows per path and pass, and each path orders its rows in SQL so that no row starves the others:
 

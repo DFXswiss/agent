@@ -22,8 +22,11 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> Where this chapter puts a VM on its session's device (§2 capacity, the mirror), it describes today's state, an open
-> gap of ADR-1774 section 5.
+> Where this chapter puts a VM on its session's device (§2 capacity, the mirror, §12.2a, §13.2), it describes today's
+> state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
+> The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
+> gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
+> binding, with the workspace transfer of ADR-2020 D-2020-13.
 
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
@@ -602,6 +605,12 @@ A job gets `PYTEST_XDIST_AUTO_NUM_WORKERS` = vCPU − 1 unless its session sets 
 state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
+
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): sections 6.1 to 6.4 and 6.6 describe the boundary as it runs on macOS today.
+These are the slot accounts, their sudo rule and wrapper, the remount of their volume by the runner, the packet filter per account and its root watcher every 2 seconds, and the runner's fail-closed check of that boundary through `sudo -n` every minute with the tear-down of every work VM when it fails (section 6.4).
+On macOS only the launcher of ADR-2020 runs, as one account without sudo (hard limit L6), and the boundary of the VMs without slot accounts is its open decision O-2020-2 (work package ML-07 of [runner-host-inventory.md](../runner-host-inventory.md)).
+Until then this section holds as written and is not extended.
+
 ### 6.1 Slot accounts
 - Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many standard work VMs as the device's admission could
   admit - the RAM above `MEMORY_RESERVE_MIB` times the bounded overcommit (`MEMORY_OVERCOMMIT`, ADR-364) - at most 250
@@ -1405,7 +1414,8 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   ended run_id= state= exit_code= output_bytes=`.
 
 ### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
+Today's state, an open deviation of E-78 (owner's sharpening of 2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) ends, never a rule:
+a run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
 It is never handed to another device:
 the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
 withdrawn).
@@ -1415,6 +1425,37 @@ A `test.run` an older runner of the device marked handed to another device (`han
 run and never waited for.
 The same holds for a CI check (16-ci-runners.md §18.1 step 5):
 it runs on the device whose controller holds its head archive.
+
+### 12.2b Hard lifetime of a test or CI VM (ADR-1849)
+- The hub names the policy in the device state (`run_vm_lifetime`, `agent_hub.sessions.run_lifetime`) while the
+  switch `run_vm_lifetime` is on (`src/agent_hub/features.json`): the bound (`limit_seconds`, 5400) and the windows
+  before its end for the output (`finalize_seconds`, 60) and for the deletion (`teardown_seconds`, 60); else null.
+  Absent (an older hub) or null: nothing of this section applies.
+  The runner applies it (`workvm/lifetime.py`) and has no value of its own; a value it cannot read refuses the run
+  (`workvm_unavailable`) or ends the check `error`, both before any VM is used (`runner.workvm decision_missing
+  field=run_vm_lifetime`).
+- It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
+  once per run or check before its VM is obtained.
+- The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
+  inserted with a slot, or a ready pool entry assigned): the wait in the queue before does not count; the start, the
+  transfer of the workspace or head archive, vault items and every setup step do.
+  The guest's clock, a retry, a joined duplicate, a lost contact, a cancellation or a slow log never move it.
+- Setup and job run as one task the host cancels at the deadline minus both windows (`Lifetime.work_until`), also while the
+  guest does not answer; the job's limit is the requested one (default 3600 s; a shorter one stays) or what is left
+  until then when that is shorter, given to the guest's helper too.
+  A run or check the bound ended is `timed_out` with the reason `lifetime`; one whose setup left no second does not
+  start its job.
+- The tail and the memory timeline take at most `finalize_seconds` and never past the deadline minus
+  `teardown_seconds`; what is not read by then
+  comes from the host's mirror of the output (§12.2) or is left out.
+  The complete output stays kept nowhere (§12.3).
+- The VM is deleted at once (no idle delay); the deletion is confirmed from its row.
+  A deletion that did not go through is not reported as done: the result's `lifetime.cleanup` is `pending`, the log
+  line `runner.alert run_vm_cleanup_pending` is written and the sweep of `deleting` rows repeats it.
+- The result of a `test.run` names `lifetime` (`limit_seconds`, `deadline_at`, `reached`, `cleanup`) while the bound
+  applies; the operation's answer is the only way a session reads it (no route of its own).
+- After a restart the runs still `running` end `error` (`restart`) and their VMs go as before (§12.2); while the
+  volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
 
 ### 12.3 Logs
 - The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.

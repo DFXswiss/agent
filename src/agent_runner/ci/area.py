@@ -7,7 +7,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
-| `capacity` | `cpus` | `fits`: a CI VM would start now (`can_start`) |
+| `capacity` | `cpus` | `fits`: a CI VM would start now; else `reason` (`ROOM_REASONS`, `start_refusal`) |
 | `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout_seconds), `head` | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
@@ -93,6 +93,14 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
      "nowhere"}`: the complete output goes with the VM - the hub stores no full log, ADR-080 addendum of 2026-12-12;
      the commit status never carries output) and the VM is deleted - in a `finally`, shielded from cancellation. The
      state is `passed` (exit code 0), `failed`, `timed_out`, `cancelled` or `error`.
+  5. **hard lifetime** (ADR-1849, `workvm.lifetime`): while the hub names `run_vm_lifetime`, it is read once per
+     check or build before its VM is obtained (a value the runner cannot read ends the check `error`,
+     `decision_missing`, before any VM is used), and the VM lives at most that long from its allocation (after the
+     queue): unpacking, the command and a build's image copy run as one task the host cancels at
+     `Lifetime.work_until`; the command's limit is its own `timeout_seconds` or what is left of the life when that is
+     shorter; a check the life ended is `timed_out` with the reason `lifetime` (never retried by the hub's schedule);
+     the summary and timeline take at most the hub's `finalize_seconds`; a deletion that is not confirmed is logged
+     `runner.alert run_vm_cleanup_pending` and repeated by the sweep. One command per VM as before.
 - **report** (ADR-691): one state of one check for the page of the head on agent.dfx.swiss - an event `ci.check` of
   the owner's workgroup, task and session with `ref` = `run` (the head as the controller follows it; `head` names its
   `repo`, `number` and `sha`), sealed and signed like every event of this device (`emit`). The controller names the
@@ -112,8 +120,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 **A device short of room**: a check runs on the device whose controller holds its head archive; it is never handed to
 another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, and the head archive is one).
-`capacity` answers `fits` only when the admission would start a CI VM now; the controller keeps the other checks
-queued until it does.
+`capacity` answers `fits` only when the admission would start a CI VM now, and otherwise what keeps it (`reason`: no
+ready image, no free slot, the admission's reason or the disk room); the controller keeps the other checks queued until
+it does and names that reason in their statuses. A controller before the reason reads only `fits`.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -136,7 +145,7 @@ from typing import Any, BinaryIO
 from psycopg.rows import dict_row
 
 from agent_runner import bulkio, vm_size
-from agent_runner.admission import CI
+from agent_runner.admission import CI, REASONS
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
@@ -151,7 +160,7 @@ from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import full_suite, jobmemory, jobs, records
+from agent_runner.workvm import full_suite, jobmemory, jobs, lifetime, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SYNC_TIMEOUT, WORKSPACE, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -209,6 +218,9 @@ REPORT_KIND = "ci.check"
 NOT_READY = "not_ready"
 """The answer to a final report of a check the area has not ended yet (summary and log reference not taken): ask
 again."""
+ROOM_REASONS = frozenset({*REASONS, "image", "slot"})
+"""What `capacity` names against a CI VM (`reason`): the admission's reasons and `workvm.manager.NO_IMAGE`,
+`NO_SLOT` (`WorkVms.start_refusal`)."""
 REPORT_STATES = frozenset({"held", "queued", "running", "superseded"}) | FINAL
 """The states of a `ci.check` event (`contracts/events/objects.json#/$defs/body_ci_check`)."""
 REPORT_FINAL = REPORT_STATES - {"held", "queued", "running"}
@@ -228,6 +240,7 @@ REPORT_REASONS = frozenset(
         "runner_restarted",
         "archive_missing",
         "checks_unavailable",
+        "lifetime",
     }
 )
 """The closed reasons of a `ci.check` event; any other code is reported as `other`."""
@@ -511,6 +524,8 @@ class Area:
     spool: Path | None = None
     """The controller's spool of head archives (`area.json`); None: no checks on this device."""
     clock: Callable[[], float] = time.monotonic
+    tick: Callable[[float], Awaitable[None]] = asyncio.sleep
+    """How the lifetime's bound waits between two looks at `clock` (`lifetime.bounded`, ADR-1849)."""
     poll_s: float = POLL_S
     lost_s: float = LOST_S
     keep_s: float = KEEP_S
@@ -611,8 +626,11 @@ class Area:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Whether a CI VM of the cores would start now (`fits`) and, when not, what keeps it (`reason`, one of
+        `ROOM_REASONS`: `WorkVms.start_refusal`). A controller before the reason reads `fits` alone."""
         cpus = cpus_in(body, class_of(self.workvms))
-        return {"fits": await self.workvms.can_start(cpus, kind=CI)}
+        reason = await self.workvms.start_refusal(cpus, kind=CI)
+        return {"fits": reason is None, "reason": reason}
 
     async def app(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         slug = body.get("slug")
@@ -845,6 +863,14 @@ class Area:
     async def _run(self, found: Check) -> None:
         begun = self.clock()
         try:
+            # read once per check: a later switch never moves its deadline; a value the runner cannot read ends the
+            # check `error` before any VM is used, never with a bound of the device's own (ADR-1849, rule E-76)
+            try:
+                policy = self.workvms.run_lifetime()
+            except lifetime.PolicyMissing:
+                raise OperationFailed(
+                    "workvm_unavailable", message=lifetime.MISSING, cause="decision_missing"
+                ) from None
             vm = await self.workvms.obtain(
                 bearer(found.owner, self.workvms.deps.now()),
                 scope=CI_SCOPE,
@@ -865,17 +891,30 @@ class Area:
             self._closed(found)
             self.log(f"runner.ci vm_refused check_id={found.check_id} code={code}")
             return
+        got = self.clock()
         found.started = format_time(self.workvms.deps.now())
-        found.workvm_id, found.ready_ms, found.state = vm.id, int((self.clock() - begun) * 1000), "running"
+        found.workvm_id, found.ready_ms, found.state = vm.id, int((got - begun) * 1000), "running"
+        life = lifetime.lifetime_for(policy, self.workvms.allocated_at(vm.id), now=got, wall=self.workvms.deps.now())
         self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
-        try:  # from here on the VM goes on every path
-            await self._execute(vm, found)
+
+        async def work() -> None:
+            await self._execute(vm, found, life)
             if found.image_max is not None and found.state == "passed":
                 await self._copy_image(vm, found)
-        finally:
-            await asyncio.shield(asyncio.ensure_future(self._finish(vm, found)))
 
-    async def _execute(self, vm: WorkVm, found: Check) -> None:  # noqa: PLR0912 - one branch per way a check ends
+        try:  # from here on the VM goes on every path
+            if life is None:
+                await work()
+            else:  # the host ends unpacking, job and image copy by `work_until`, whatever the guest does (ADR-1849)
+                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.tick)
+                if not done:
+                    self.log(f"runner.ci lifetime_reached check_id={found.check_id} workvm_id={vm.id}")
+                    if found.state not in FINAL or (found.image_max is not None and found.image is None):
+                        found.end("timed_out", reason=lifetime.REASON)
+        finally:
+            await asyncio.shield(asyncio.ensure_future(self._finish(vm, found, life)))
+
+    async def _execute(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
         shell = self.workvms.deps.shell_for(vm)
         try:
             unpacked = await shell(
@@ -890,10 +929,17 @@ class Area:
             found.end("error", reason="transfer_failed")
             return
         cwd = WORKSPACE if found.spec.cwd == "." else f"{WORKSPACE}/{found.spec.cwd}"
+        # the job's limit: the check's own, shorter when the VM's lifetime leaves less (ADR-1849)
+        requested = found.spec.timeout_seconds
+        timeout = requested if life is None else life.job_seconds(requested, self.clock())
+        if timeout < 1:  # unpacking used up the VM's life: the command does not start
+            found.end("timed_out", reason=lifetime.REASON)
+            return
+        by_life = timeout < requested
         job_id = jobs.new_job_id()
         try:
             started = await shell(
-                jobs.start_argv(job_id, cwd, found.spec.timeout_seconds),
+                jobs.start_argv(job_id, cwd, timeout),
                 stdin=jobs.start_input(
                     found.spec.command, [{"name": name, "value": value} for name, value in found.env], None
                 ),
@@ -906,7 +952,15 @@ class Area:
             found.end("error", reason="start_failed")
             return
         found.job_id, found.job_started_at = job_id, self.workvms.deps.now()
-        deadline = self.clock() + found.spec.timeout_seconds
+        deadline = self.clock() + timeout
+        try:
+            await self._follow(vm, found, shell, job_id, deadline)
+        finally:
+            if by_life and found.state == "timed_out" and found.reason is None:
+                found.reason = lifetime.REASON  # the lifetime, not the check's own limit, ended it
+
+    async def _follow(self, vm: WorkVm, found: Check, shell: jobs.Shell, job_id: str, deadline: float) -> None:
+        """Poll the check's job until it ends, is cancelled or `deadline` passes on the host clock."""
         heard = self.clock()
         while True:
             try:
@@ -1050,9 +1104,16 @@ class Area:
             if handle is not None:
                 handle.close()
 
-    async def _finish(self, vm: WorkVm, found: Check) -> None:
+    async def _collect(self, vm: WorkVm, found: Check, job_id: str, ended: datetime) -> None:
+        """The summary, log reference and failure tail of the check's job, then its memory timeline."""
+        answered = await self._keep(vm, found, job_id)
+        await self._remember(vm, found, job_id, ended, silent=not answered)
+
+    async def _finish(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
         """Take the summary and the memory timeline, delete the VM (runs on every path, module docstring step 4); a
-        build without its archive leaves no file behind."""
+        build without its archive leaves no file behind. With a lifetime (ADR-1849) the summary and the timeline take
+        at most until `Lifetime.finalize_until` (else the check keeps only the size of its output), and a deletion that
+        is not confirmed is logged `runner.alert run_vm_cleanup_pending` for the sweep."""
         if found.state not in FINAL:
             found.end("error", reason="vm_lost")  # the task was cancelled while the job ran
         if found.image_target is not None and found.image is None:
@@ -1062,11 +1123,21 @@ class Area:
                 await bulkio.run(found.image_target.unlink, missing_ok=True)
         ended = self.workvms.deps.now()  # the job's end, before the summary is read
         try:
-            if found.job_id is not None:
-                answered = await self._keep(vm, found, found.job_id)
-                await self._remember(vm, found, found.job_id, ended, silent=not answered)
+            if found.job_id is not None and life is None:
+                await self._collect(vm, found, found.job_id, ended)
+            elif found.job_id is not None and life is not None:
+                until = life.finalize_until(self.clock())
+                done, _ = await lifetime.bounded(
+                    self._collect(vm, found, found.job_id, ended), until, self.clock, self.tick
+                )
+                if not done:
+                    self.log(f"runner.ci finalize_cut check_id={found.check_id}")
+                    found.log = log_reference(found.output_bytes, NOWHERE)
         finally:
-            await self.workvms.delete(vm, reason="ci_ended")
+            deleted = await self.workvms.delete(vm, reason="ci_ended")
+            # with a lifetime only (ADR-1849): the deletion confirmed from the VM's row; the sweep repeats it
+            if life is not None and not (deleted or await self.workvms.gone(vm.id)):
+                self.log(f"runner.alert run_vm_cleanup_pending check_id={found.check_id} workvm_id={vm.id}")
             self._closed(found)
             self.log(
                 f"runner.ci check_ended check_id={found.check_id} workvm_id={vm.id} state={found.state}"

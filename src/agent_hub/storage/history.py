@@ -373,12 +373,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
         # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
-        # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row
+        # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged
+        # again loses its grant time with its grant (`granted_at`, #1855), which the history keeps as well
+        # (20261222143700_work_start_history_granted_at); it changes only together with `target`, so no more
+        # updates fire
         "work_start": (
             Kept(
                 (("session", "session_id"),),
                 ("seq",),
-                watched=("target", "closed_at"),
+                watched=("target", "closed_at", "granted_at"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -596,6 +599,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
+        # never deleted
+        "step_confirmation": (Kept(_user(), ("id",)),),
         # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
         # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
         # time alone keeps nothing (`release_approval` is append-only)
@@ -630,6 +636,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
+        # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
+        # changes nothing but its times keeps nothing
+        "core_pull_decision": (
+            Kept(ORG, ("repo_id", "number"), bumped=("assessed_at", "facts_built_at", "source_changed_at")),
+        ),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -813,6 +824,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the sums of runner_usage_hour per workgroup, UTC hour and kind, replaced only by their recomputation"
             " (monitoring.rollup.HOUR_KINDS_FILL)",
+        ),
+        "runner_usage_person_hour": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC hour and person, replaced only by their recomputation"
+            " (monitoring.rollup.PERSON_HOURS_FILL)",
         ),
         "runner_usage_person_day": (
             "3c",

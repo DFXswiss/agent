@@ -112,6 +112,10 @@
 - **paused sessions** (KOR-43, ADR-080 section 4): `pause` stops the session's VM (no RAM, no runtime); a request or
   call of the resumed session starts it again (`_resume`) through the queue, in its own slot.
 - **run VMs** (scope `run`, `obtain_run_vm`): one fresh VM per `test.run` of `agent_runner.workvm.testrun`.
+- **hard lifetime** (ADR-1849, `lifetime`): a VM of scope `run` or `ci` remembers when it was allocated on the host's
+  monotonic clock (`allocated_at`: its row inserted with a slot, or a pool entry assigned - after the queue), and
+  `run_lifetime` answers the policy the hub names (`Deps.run_lifetime`; `lifetime.PolicyMissing` for a malformed
+  value); its owner (`testrun`, `ci.area`) ends it by then and confirms its deletion (`gone`).
 - **browser VMs** (scope `browser`): the VM of a session's platform browser (`agent_runner.workvm.browser`).
 - **CI VMs** (scope `ci`, `agent_runner.ci.area`): one fresh VM per check of a pull request head, admitted as kind
   `ci` (`can_start` looks whether one would start now); its row names the pull request's task and the session that
@@ -161,7 +165,19 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio, sealfile, vm_size
-from agent_runner.admission import CI, DISK, MEMORY, TURN, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import (
+    CI,
+    DISK,
+    MEMORY,
+    TURN,
+    WORK,
+    Admission,
+    Demand,
+    Device,
+    Ticket,
+    Verdict,
+    known_reason,
+)
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -187,6 +203,7 @@ from agent_runner.workvm import (
     image,
     jobmemory,
     jobs,
+    lifetime,
     public_ci,
     records,
     resources,
@@ -203,6 +220,11 @@ SIZES: Mapping[int, tuple[int, int, int]] = vm_size.CATALOGUE
 """The sizes of a work VM in the class sold: cores -> `(cores, memory_mib, disk_gib)` (`agent_runner.vm_size`; a
 device sizes by its own class, `Settings.sizes`)."""
 READY_TIMEOUT = 60.0
+READY_POLL_S = (0.5, 1.0, 2.0)
+"""The waits between the readiness probes of a starting work VM (`WorkVms._wait_ready`), the last one repeated: each
+probe is a `limactl shell` through `sudo` with its processes and user lookups, so a VM that does not answer at once is
+asked at most every 2 s instead of every 0.5 s (2026-12-22, a production runner device whose directory service hung).
+`limactl start` waits for the guest's SSH itself, so the first probe usually answers and no wait is taken."""
 POOL_CPUS = 4
 """The cores of a work VM pool entry (spec 11 section 7); a request of other cores is cloned on demand."""
 LOGIN_CPUS = 4
@@ -216,6 +238,10 @@ sentence and the reason of `vm_size` (the guest refuses an out-of-range `cpus` i
 POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
+NO_IMAGE = "image"
+"""`start_refusal`: the device has no ready image and boundary for a new VM."""
+NO_SLOT = "slot"
+"""`start_refusal`: every slot of the device is taken."""
 QUEUE_POLL = 2.0
 GRANT_YIELD = "grant_yield"
 """The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
@@ -722,6 +748,11 @@ class Deps:
     reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
     ADR-1836 section 4); default: no."""
+    run_lifetime: Callable[[], lifetime.Policy | None] = field(default_factory=lambda: _no_run_lifetime)
+    """The hub's lifetime of a test or CI VM (`lifetime.of` of the desired state, ADR-1849); None: the hub names none
+    and nothing changes; `lifetime.PolicyMissing` for a value in another form (`WorkVms.run_lifetime`)."""
+    monotonic: Callable[[], float] = time.monotonic
+    """The host's monotonic clock of the allocation of a VM (`allocated_at`, ADR-1849)."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
@@ -748,6 +779,10 @@ def _no_warm_pool() -> bool | None:
 
 
 def _no_test_rule() -> tests_rule.Rule | None:
+    return None
+
+
+def _no_run_lifetime() -> lifetime.Policy | None:
     return None
 
 
@@ -1094,6 +1129,10 @@ class WorkVms:
         """Per running work VM: since when it has not answered (HOT-45; `heard`, `unheard`, `health_pass`)."""
         self.alerted: set[str] = set()
         """The VMs whose alarm is raised (once per silence)."""
+        self.allocated: dict[str, float] = {}
+        """Per VM of a test or CI scope (`lifetime.SCOPES`): when it was allocated, on the host's monotonic clock
+        (`Deps.monotonic`) - its row inserted with a slot, or a ready pool entry assigned - until it is deleted
+        (`allocated_at`, ADR-1849)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
         self.unavailable: set[str] = set()
@@ -1710,7 +1749,7 @@ class WorkVms:
         requested = self.deps.now()
 
         async def from_pool() -> WorkVm | None:
-            return await self._from_pool(
+            pooled = await self._from_pool(
                 session,
                 scope,
                 cpus,
@@ -1720,6 +1759,9 @@ class WorkVms:
                 triggered_by=triggered_by,
                 requested=requested,
             )
+            if pooled is not None:
+                self._allocate(pooled.id, scope)
+            return pooled
 
         # a request of a moving task goes through the queue, where a cut decision holds it (`_queued`)
         if (
@@ -1787,6 +1829,7 @@ class WorkVms:
                             row = build(slot)
                             waiter.workvm_id = row.id
                             inserted = await self._insert(row)
+                            self._allocate(inserted.id, scope)  # its life starts here, after the queue (ADR-1849)
                             # it boots: the next one sees its cores taken and its memory settling
                             await self.deps.admission.started(
                                 kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
@@ -2100,6 +2143,7 @@ class WorkVms:
                 self.deps.db, vm.id, state="deleted", deleted_at=self.deps.now(), delete_reason="session_ended"
             )
             self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
+            self.allocated.pop(vm.id, None)
         self.deps.log(f"runner.workvm withdrawn_after_look workvm_id={vm.id} state={vm.state}")
         self._wake()
 
@@ -2291,21 +2335,36 @@ class WorkVms:
         return not await self._still_usable(stopped[0].id)
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
-        """Whether a new VM of `cpus` cores would start now as `kind` (a ready image and boundary, a free slot, the
-        device's admission, the disk room) - a look, no reservation; the CI controller acquires a job only then."""
+        """Whether a new VM of `cpus` cores would start now as `kind` (`start_refusal` names nothing against it)."""
+        return await self.start_refusal(cpus, kind=kind) is None
+
+    async def start_refusal(self, cpus: int, *, kind: str = WORK) -> str | None:
+        """What keeps a new VM of `cpus` cores from starting now as `kind` - a look, no reservation; the CI controller
+        acquires a job only when nothing does (`ci.area`, `capacity`), and its queued checks name the answer: `image`
+        (no ready image and boundary), `slot` (every slot taken), the reason of the device's admission (`cpu`,
+        `memory`, `disk`, `macos`, `turn`; `admission.REASONS`, `memory` for a refusal that names none) or `disk` (the
+        disk room). None: it would start."""
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
         image = await self.available()
         if image is None:
-            return False
+            return NO_IMAGE
         disk_gib, pool_gib = await self._clone_disks(cpus, image)
         async with self.slot_lock:
             if await self._free_slot() is None:
-                return False
-            fits, _free = await self._fits(memory_mib, kind=kind)
-            return fits and await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
+                return NO_SLOT
+            verdict, _free = await self._judged(memory_mib, kind=kind)
+            if not verdict.admitted:
+                return known_reason(verdict.reason) or MEMORY
+            return None if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib) else DISK
 
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
-        """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (CPU; the RAM
+        """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (`_judged`), and
+        the free RAM. Call it under `slot_lock` (the admission's transaction)."""
+        verdict, room = await self._judged(memory_mib, own, kind=kind)
+        return verdict.admitted, room
+
+    async def _judged(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[Verdict, int]:
+        """The verdict of the device's one admission for a work, browser or test VM of `memory_mib` now (CPU; the RAM
         above `MEMORY_RESERVE_MIB` that every VM and every admitted workgroup VM in flight leave, less what waiting
         requests of other kinds that go first need - `own` is the request's place), and that free RAM. The disk room
         is `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
@@ -2317,7 +2376,7 @@ class WorkVms:
         verdict = await self.deps.admission.judge(
             Demand(kind, vm_footprint_mib(memory_mib), booting=booting), Device(free_mib=room), own
         )
-        return verdict.admitted, room
+        return verdict, room
 
     async def _free_slot(self) -> int | None:
         """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can), among the
@@ -2490,6 +2549,7 @@ class WorkVms:
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
             await self._remove(vm, reason="failed")
             self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
+            self.allocated.pop(vm.id, None)
             raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
         running = await records.update(self.deps.db, vm.id, state="running", last_used_at=self.deps.now())
         assert running is not None
@@ -2554,6 +2614,7 @@ class WorkVms:
             self.deps.log(f"runner.workvm pool_unhealthy workvm_id={vm.id} slot={vm.slot}")
             await self._remove(vm, reason="failed")
             self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
+            self.allocated.pop(vm.id, None)
             return None
         self.deps.log(
             f"runner.workvm created workvm_id={vm.id} slot={vm.slot} cpus={vm.cpus} scope={vm.scope} pooled=1"
@@ -2796,13 +2857,15 @@ class WorkVms:
     async def _wait_ready(self, vm: WorkVm) -> None:
         shell = self.deps.shell_for(vm)
         deadline = self.deps.now() + timedelta(seconds=READY_TIMEOUT)
+        probes = 0
         while True:
             result = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
                 return
             if self.deps.now() >= deadline:
                 raise WorkVmError("workvm_not_ready")
-            await self.deps.sleep(0.5)
+            await self.deps.sleep(READY_POLL_S[min(probes, len(READY_POLL_S) - 1)])
+            probes += 1
 
     async def image_check(self) -> str | None:
         """Compare the `ready` work image with the runner's own sources (`image.freshness`, HOT-60): an image built
@@ -3004,6 +3067,33 @@ class WorkVms:
         self.deps.log(f"runner.workvm deleted workvm_id={vm.id} reason={reason}")
         return True
 
+    # -- the hard lifetime of a test or CI VM (ADR-1849, `lifetime`) ---------------------------------------------------
+
+    def _allocate(self, workvm_id: str, scope: str) -> None:
+        """Remember when a VM of a test or CI scope was allocated (its life starts there, `allocated_at`)."""
+        if scope in lifetime.SCOPES:
+            self.allocated.setdefault(workvm_id, self.deps.monotonic())
+
+    def allocated_at(self, workvm_id: str) -> float | None:
+        """When the VM was allocated (`Deps.monotonic`); None when this process did not allocate it."""
+        return self.allocated.get(workvm_id)
+
+    def run_lifetime(self) -> lifetime.Policy | None:
+        """The hub's lifetime of a test or CI VM (`Deps.run_lifetime`): None while it names none; a value in another
+        form is logged and raised again as `lifetime.PolicyMissing`, so its run or check is refused visibly - never
+        a bound of the device's own (ADR-1849, rule E-76)."""
+        try:
+            return self.deps.run_lifetime()
+        except lifetime.PolicyMissing as missing:
+            self.deps.log(f"runner.workvm decision_missing field={lifetime.FIELD} cause={json.dumps(str(missing))}")
+            raise
+
+    async def gone(self, workvm_id: str) -> bool:
+        """Whether the VM's deletion is confirmed: its row is `deleted` (or gone). A row still `deleting` waits for
+        the sweep, which repeats the deletion (`sweep`)."""
+        current = await records.get(self.deps.db, workvm_id)
+        return current is None or current.state == "deleted"
+
     async def _still_usable(self, workvm_id: str) -> bool:
         """Whether the VM's row is still one its scope uses (not `deleting` or `deleted`)."""
         current = await records.get(self.deps.db, workvm_id)
@@ -3087,6 +3177,7 @@ class WorkVms:
         self.last_call.pop(vm.id, None)
         self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
+        self.allocated.pop(vm.id, None)
         if vm.scope in OWNED_SCOPES:  # no `workvm.state` follows that would drop the time of its request
             self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)

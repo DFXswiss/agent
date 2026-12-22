@@ -299,6 +299,14 @@
           "type": "boolean",
           "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "step_confirmation": {
+          "type": "boolean",
+          "description": "ADR-1750 gap G1: on, an active agent of an account with a passkey, a local agent and the hosted orchestrator alike, takes a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS and the trust entry of an organization) only with the person's single-use confirmation of exactly that request, given with a fresh passkey assertion, and the routes /v1/me/step-confirmations exist; off, those routes do not exist and the gate is as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "run_vm_lifetime": {
+          "type": "boolean",
+          "description": "ADR-1849 (contracts/changes/ADR-1849.md): a test or CI VM lives at most 90 minutes from its allocation - the device state names run_vm_lifetime (the bound of 5400 s and its windows) and the runner ends setup and job by then, bounds the collection of the output and deletes the VM at once; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "fleet_device_hardware": {
           "type": "boolean",
           "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -314,6 +322,10 @@
         "pulls_one_page": {
           "type": "boolean",
           "description": "ADR-1516 section 9 (contracts/changes/PULLS-ONE-PAGE.md): the web client shows every view of the open pull requests on the one page /o/:org/pulls, and GET /v1/workgroups/{wg}/pr-links takes the query person, which keeps only that responsible person's links in the rows, counts and stale_people; absent from a hub older than the feature, which a client reads as off"
+        },
+        "e93_agent_db_authority": {
+          "type": "boolean",
+          "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

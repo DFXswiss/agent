@@ -352,7 +352,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§4 b1](../KONZEPT.md#k-4-b1)
   - Requirement: Version 1 uses Claude Code as the agent software; amended by ADR-1027 (owner decision 12.12.2026): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are further allowed agent programs.
   - Decision / interpretation: Pinned version per golden, auto-update off, for every program.
-    Each further program needs its own sandbox proof (ADR-021, ADR-008: ATK as gate) and an attested golden whose device announces `agent.codex-app-server` / `agent.antigravity-cli`; a task keeps its combination (program, family, access kind) for its whole life, without fallback (`combination_unavailable`);
+    Each further program needs its own sandbox proof (ADR-021: ATK as gate per pinned version; the two layers of ADR-008) and an attested golden whose device announces `agent.codex-app-server` / `agent.antigravity-cli`; a task keeps its combination (program, family, access kind) for its whole life, without fallback (`combination_unavailable`);
     credentials only through the central model relay (ADR-538 §3, P3), except for `openai`, which takes the first program's dual path since the owner decision of 14.12.2026 (ADR-1027 amendment of that day).
     Behind the feature switch `multi_agent`.
     ADR-1027.
@@ -1849,14 +1849,18 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen).
     W1 is built (#1964): every event accepted and stored whole and in the clear in `hub.github_delivery_raw`, the readers fed after the commit by the job `webhooks.relay`.
     W2 to W4 and the body limit of section 4.6 are open.
-  - Status: offen
-  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-95
   - Ref: [E-95](../KONZEPT.md#e-95)
   - Rule (short): Every subscription, of a person or of an organization, is measured and renewed only by the central executor on the hub host; once one measures, no other device does, and among devices only central executors read an organization's key.
     No interim: no transfer back to a person and no runner device with an organization's key.
   - Status: offen
   - Where: [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) section 6 and [ADR-538](../adr/538-a-runner-is-only-hardware.md) (amendments of 2026-12-21); activation in [central-executor.md](../runbooks/central-executor.md) section 13; the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-96
+  - Ref: [E-96](../KONZEPT.md#e-96)
+  - Rule (short): On the macOS of a runner device runs at most one very small program, the launcher, which starts, stops and deletes Lima VMs for the hub and reports their states, the capacity and its health; nothing else of the platform runs there.
+    All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device; the worst case of any failure is one blocked VM, never a blockage of macOS.
+  - Status: offen
+  - Where: [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (rule, launcher, hard limits with their tests, decisions, open points); inventory and work packages ML-01 to ML-22 in [runner-host-inventory.md](../runner-host-inventory.md); the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

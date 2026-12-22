@@ -9,12 +9,9 @@ from typing import Any
 import pytest
 
 from agent_runner.loki import window
-from agent_runner.model.selection import load_catalog
 from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import DEFAULTS
-
-from .kit import session
 
 
 def _text(moment: datetime) -> str:
@@ -30,9 +27,7 @@ def _request(params: dict[str, Any]) -> checks.CheckRequest:
     return checks.CheckRequest(
         op_type="loki.query",
         params=params,
-        session=session(),
         settings=DEFAULTS,
-        catalog=load_catalog(None),
         connected=False,
         task_commits=frozenset(),
     )

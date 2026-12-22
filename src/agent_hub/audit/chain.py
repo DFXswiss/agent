@@ -395,6 +395,25 @@ def try_append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditR
     return _append(connection, [_prepared(row) for row in rows], wait=False)
 
 
+TRY_AUDIT_LOCK = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+"""The global audit lock without waiting (`try_audit_lock`): answers at once, also while another holds it."""
+
+
+class AuditHeld(Exception):
+    """Another transaction holds the global audit lock (`try_audit_lock`): the caller's step is rolled back and done
+    later (the jobs `autofix.sweep` and `capacity.rebalance`)."""
+
+
+def try_audit_lock(connection: psycopg.Connection[Any]) -> None:
+    """Take the global audit lock (`AUDIT_LOCK`) for the transaction without waiting, else raise `AuditHeld` (ADR-1191:
+    a job waits for no lock another transaction holds; every writer of the chain holds it until its commit). A
+    transaction that holds it already gets it again at once. Taken right before a step's first audit row or its reads
+    under the lock, so the step holds it only from there to its commit (section 3)."""
+    taken = connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone()
+    if not cast(tuple[bool], taken)[0]:
+        raise AuditHeld
+
+
 _LOCK_WAITING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)"
 _LOCK_TRYING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_try_advisory_xact_lock(%s)"
 

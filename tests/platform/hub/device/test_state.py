@@ -16,7 +16,7 @@ from agent_hub.device import state
 from agent_hub.device.access import device_view
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
-from agent_hub.sessions import review2, test_rule, work_cap
+from agent_hub.sessions import review2, run_lifetime, test_rule, work_cap
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
 
@@ -43,8 +43,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-1259:
         # `dispatch_pull` (4); ADR-695 addendum of 2026-12-14: it names the release branches and takes
         # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6); ADR-1145 as amended
-        # 2026-12-19: the model of a Review 2 in `review_once` (7)
-        "api": 7,
+        # 2026-12-19: the model of a Review 2 in `review_once` (7); ADR-1905: `merge_target` in a registration of
+        # `github.merge`, answered with the hub's own merge request (8)
+        "api": 8,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -121,7 +122,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 7,
+        "api": 8,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -181,6 +182,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
+        "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
         "review2_models": review2.models(),
         "hub_time": "2026-11-21T12:00:00.123Z",

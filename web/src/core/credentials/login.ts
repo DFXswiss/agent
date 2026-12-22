@@ -13,7 +13,10 @@
 //   (ADR-100 amendment of 2026-12-12: the hub stores no pictures; `image` null until it is there and verified); the
 //   owner's click into it goes out as the follow-up `{click: {x, y}}` (fractions of
 //   the picture, `sendClick`), and `{relay: true}` (`sendRelay`) gives the automation up for the link and the code.
-//   `authorize` may name why the automation gave up (`reason`).
+//   `authorize` may name why the automation gave up (`reason`). A login of an organization's subscription (ADR-1892,
+//   `PreparedRequest.org`) passes its organization to every follow-up (`prepareRequest` takes the root's), so an
+//   active admin's code, click and relay reach the device of the organization's key; the device takes the admin's
+//   own identity as the person of the check.
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
 //   (`expired`) or `request_failed` (`failed`).
@@ -179,17 +182,19 @@ export function programLoginProgress(view: RequestView): ProgramLoginProgress {
 export type CheckKind = 'anthropic_api_key' | 'claude_subscription' | 'mailbox';
 
 /** Seals and posts the check of the stored `kind` credential to `device`; for `mailbox` with `subscriptionId` the own
- * mailbox of that further subscription (KOR-73). */
+ * mailbox of that further subscription (KOR-73), with `org` of that organization's subscription (ADR-1892). */
 export async function startCheck(
   context: RequestsContext,
   device: string,
   kind: CheckKind,
   subscriptionId?: string,
+  org?: string,
 ): Promise<PreparedRequest> {
   const mailbox = subscriptionId === undefined ? {} : { subscription_id: subscriptionId };
+  const owner = org !== undefined && subscriptionId !== undefined ? { org } : {};
   const prepared =
     kind === 'mailbox'
-      ? await prepareRequest(context, { device, kind: 'mailbox.check', body: mailbox })
+      ? await prepareRequest(context, { device, kind: 'mailbox.check', body: mailbox, ...owner })
       : await prepareRequest(context, { device, kind: 'credential.check', body: { kind } });
   await submitRequest(context, prepared);
   return prepared;

@@ -63,6 +63,9 @@ added what the first reading missed (the `additions-*` files):
 - **Settings** ([additions-settings.md](runner-logic-inventory/additions-settings.md)): the eight runner settings no
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
+Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory leaves on the device runs inside a Lima VM, and on macOS only the launcher of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) runs.
+[runner-host-inventory.md](runner-host-inventory.md) lists what runs on macOS today and the packages ML-01 to ML-22 that move it.
+
 ## Verdicts
 
 - **moves**: the hub decides and sends the result (or, for content the hub must not read, the central executor of
@@ -76,12 +79,14 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 145 | 10 | 4 | 159 |
-| medium | 196 | 23 | 13 | 232 |
-| low | 92 | 23 | 86 | 201 |
-| total | 433 | 56 | 103 | 592 |
+| medium | 195 | 24 | 13 | 232 |
+| low | 92 | 23 | 87 | 202 |
+| total | 432 | 57 | 104 | 593 |
 
-592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
+593 items in 959 modules; 461 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
+They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
+They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -89,6 +94,7 @@ The items of the device read of pull-request states (GB-21, GB-22) are removed w
 Its module `src/agent_runner/github/pull_status.py` is gone and has no line in the module table.
 The item of the runner's copy of the hub's rule for the hosted orchestrator's requests (MI-21) is removed with its code: the hub alone decides which routes that agent calls (ADR-1528).
 Its module `src/agent_runner/orchestrator/scope.py` is gone and has no line in the module table.
+The item of the device's own merge of an auto-merge attempt (RG-04) is removed with its code by WP-29a: the hub hands every attempt to its merge executor or lets the link wait with a reason, and never orders a device to merge.
 
 ## The five highest risks
 
@@ -550,6 +556,7 @@ covers that.
   - Where: `src/agent_runner/github/review_rule.py` `requirement` (307), `facts` (326), `code` (249), `refusal` (338), `central_model` (267), `governed_model` (286), `review2_of` (151), `_counted` (174); `src/agent_runner/github/review2_decision.py` `take` (44), `model` (58); `src/agent_runner/github/approval-policy.json` (`bases.*.review2_model`, `review2_model_preferred`)
   - Decides: which A38 reviews a merge, an auto-merge attempt the hub ordered and the Ready rule need into a base, and which model Review 2 must name there - read from the policy shipped with the runner release and, since ADR-1882, from the device state's `review2_models`.
     A change of that rule needed a runner release (`MINIMUM = 7`, withdrawn on 2026-12-21: `agent_hub.device.runner_version`).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer reads it; only the merge obligation's review facts and the `review2_model` hint of `github.get_pull_request` still do, and they decide no merge or Ready ([additions-github-gates.md](runner-logic-inventory/additions-github-gates.md)).
   - Package: WP-29
 - ID: RG-03
   - Risk: high
@@ -557,6 +564,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer calls it; its last caller is the auto-merge attempt that WP-29a removes.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -667,7 +675,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; `_decide` is also called by the device auto-merge's `merge_checks` (`automerge.py` 691); the merge itself is the hub's merge request (`merge_answer`)
+  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; the device auto-merge's re-check that also called `_decide` is removed by WP-29a (RG-04); the merge itself is the hub's merge request (`merge_answer`)
   - Decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
   - Package: WP-29
 - ID: GA-48
@@ -1122,7 +1130,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, threshold, fallback
   - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py`
-  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+    A subagent's model against the device's model catalog left the device on 2026-12-22 (ADR-1882 amendment of that day): the hub's check H4b alone decides it, the device checks the model ID's form only.
   - Package: WP-08
 - ID: SE-52
   - Risk: high
@@ -1252,6 +1261,7 @@ covers that.
   - Kind: schedule, choose, admit, policy-check
   - Where: `src/agent_runner/vm/golden_switch.py` `judge` (188), `GoldenSwitch.run_pass` (249), `GoldenSwitch._switch` (337), `_pause` (425), `_release` (431), `_replace` (474); `src/agent_runner/vm/lifecycle.py` `replacement` (1143); `src/agent_runner/prompts/deliver.py` `Deliverer.pause`
   - Decides: which outdated VM moves when; that idle main sessions are paused for it (the hosted orchestrator's main session only when the hub marks it `orchestrator_kept` and its state is kept here, 2026-12-10), that resting subagents are ended, that a stopped VM is started for fresh checkpoints, and the order (requested VMs first, then by ID).
+    Since the ADR-093 addendum of 2026-12-22 also that a VM without paused sessions gets no successor and that the successor is left stopped.
   - Package: WP-02
 - ID: VM-33
   - Risk: high
@@ -1476,10 +1486,10 @@ covers that.
   - Package: -
 - ID: RG-04
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: policy-check
-  - Where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802), the Ready rule it calls (`ready_rule.check`, 1077)
-  - Decides: that an auto-merge attempt the hub already ordered is refused on the device by the device's own copy of the text, review and light-check rules, so the outcome of a hub decision depends on the runner release.
+  - Where: removed by WP-29a (2026-12-21); it was `src/agent_runner/github/automerge.py` `carry_out` (851) with its re-check before the merge (719-723) and the separation check over `review_rule.facts` (802), at b4a8ee6
+  - Decides: nothing any more: the hub orders no device to merge, and only its merge executor merges (ADR-1660); a runner records an attempt of an older hub `outdated` with no GitHub write.
   - Package: WP-29
 - ID: AD-01
   - Risk: medium
@@ -1770,6 +1780,7 @@ covers that.
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/github/merge.py` `serialised` (529), `lock_key` (509), `LOCK_WAIT_S` (497), `LOCK_POLL_S` (499), `BUSY` (500); the device's merge call (`merge`, `RETARGETED`) is retired by ADR-1905, and the hub's executor writes the merge
   - Decides: that on a base that declares migration series this device merges one pull request at a time per repository and base, under an in-process lock and an advisory lock of its own store; that a merge waits at most 120 s for the one before it and then fails `timeout`, retryable; and that a base that changed while the merge waited is refused `merge_outdated`.
+    Since ADR-1905 and WP-29a (RG-04) no device merges: `serialised` and `lock_key` have no production caller left and stay only for the parity copy `tests/platform/hub/automerge/rules/device_original.py`.
   - Package: WP-29
 - ID: EA-01
   - Risk: medium
@@ -3766,6 +3777,7 @@ covers that.
   - Kind: fallback, schedule, local-state
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._lost` (1503), `rebuild_pass` (1543), `_restart_failed` (1252)
   - Decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
+    Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
   - Package: WP-01
 - ID: VM-31
   - Risk: low
@@ -4275,6 +4287,17 @@ covers that.
     The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
     No runner device runs it.
   - Package: -
+- ID: MI-44
+  - Risk: low
+  - Verdict: stays
+  - Kind: bound
+  - Where: `src/agent_runner/rlimits.py` `bound`, `runner_process_need`, `runner_process_limit`, `bound_runner`, `bound_root`, `bound_ci`, `shell_limits`, `PROCESS_FACTOR`; used by `src/agent_runner/lifecycle.py` `run_daemon`, `src/agent_runner/install/root.py` `maintain`, `src/agent_runner/ci/controller.py` `main`, `src/agent_runner/workvm/firewall.py` `watch_script`
+  - Decides: the resource limits every daemon of the platform on a device sets for itself at its start with setrlimit(2), soft and hard alike (ADR-2020 L2 and L3, package ML-02).
+    The processes of the runner's account are twice its largest build-out, 1024 to 2048, on an own device up to 4096 with the owner's session; the CI controller's account gets 128.
+    The open files of each process are the runner's HOT-61 limit, 10240 for the other daemons, and no daemon writes a core file.
+    The limits are never set through launchd's plist keys, which also set the machine's `kern.max*`.
+    A physical necessity of ADR-820 section 3: only the device's kernel can refuse a process or a descriptor of a runaway on the device, so that a failure of the platform ends at its own account or process and never blocks macOS (owner decision of 2026-12-22); the values follow from the host and the code, nothing is chosen at run time.
+  - Package: -
 - ID: MQ-10
   - Risk: low
   - Verdict: stays
@@ -4580,6 +4603,16 @@ covers that.
   - Kind: bound
   - Where: `src/agent_runner/workvm/unquota.py` `COPY_TIMEOUT`
   - Decides: that `du` over the slot homes in `workvm unquota` (#1855), a command a person runs as root, ends after 12 hours; the source still serves, untouched.
+  - Package: -
+- ID: VM-58
+  - Risk: low
+  - Verdict: stays
+  - Kind: bound
+  - Where: `src/agent_runner/spawner.py` `RUNNING`, `RUNNING_LIMIT`, `RUNNING_WAIT_S`, `run`, `start`
+  - Decides: that at most 256 processes the runner started run at once on the device, and that a start beyond waits at most 10 s for a place and is then refused (`spawn_refused process_limit`, log line `runner.spawn refused`).
+    A bound of the device's own processes (ADR-820 section 3 items 1 and 2, like WV-48): on 2026-12-22 a production runner device's directory service stopped answering, every helper of the runner hung in a user lookup, and the samplers and passes kept starting new ones.
+    A blocking start on the thread of a running event loop waits for no place, because only that loop frees the places of its processes.
+    The callers read a refusal as a command that could not run; the hub decides nothing by it, and a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
   - Package: -
 
 ## Areas
@@ -5360,10 +5393,12 @@ covers that.
   - Items: GA-06
 - Module: `src/agent_runner/github/artefacts.py`
   - Items: GA-07
+- Module: `src/agent_runner/github/attribution.py`
+  - Items: none - pure derivation of the approval gate's attribution patterns from the vendor list of `vendor_names.py` at import, no I/O and no decision; the gate's use of them is the item of `approval_gate.py`
 - Module: `src/agent_runner/github/autofix.py`
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
-  - Items: RG-04
+  - Items: none - merges nothing since WP-29a (RG-04 removed); it reports the stored outcomes of attempts and carries out the hub's `dispatch` and `ready` orders, whose Ready rule is the item of `ready_rule.py`
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
 - Module: `src/agent_runner/github/budgets.py`
@@ -5387,7 +5422,7 @@ covers that.
 - Module: `src/agent_runner/github/device_flow.py`
   - Items: GA-25, GA-26, GA-27, GA-28
 - Module: `src/agent_runner/github/dispatch.py`
-  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, its workflow file against the default branch (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
+  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, whether its workflow file is one the default branch held (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
 - Module: `src/agent_runner/github/dispatch_facts.py`
   - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`, the fact `workflow`) and of the hub's answer (its tag, or the reason of its refusal and that reason's sentence), and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
 - Module: `src/agent_runner/github/events.py`
@@ -6124,6 +6159,8 @@ covers that.
   - Items: MI-33
 - Module: `src/agent_runner/reviews/store.py`
   - Items: MI-33
+- Module: `src/agent_runner/rlimits.py`
+  - Items: MI-44
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/rules/session_request.py`
@@ -6211,7 +6248,7 @@ covers that.
 - Module: `src/agent_runner/skills/settings.py`
   - Items: AD-03
 - Module: `src/agent_runner/spawner.py`
-  - Items: none - process start mechanics
+  - Items: VM-58
 - Module: `src/agent_runner/startguard/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/startguard/counts.py`
@@ -6498,6 +6535,8 @@ covers that.
   - Items: WV-47
 - Module: `src/agent_runner/workvm/journal.py`
   - Items: WV-40, WV-41
+- Module: `src/agent_runner/workvm/lifetime.py`
+  - Items: none - applies the hub's hard lifetime of a test or CI VM and its windows (`run_vm_lifetime` of the device state, ADR-1849) on the host's clock and has no value of its own; a value it cannot read refuses the run or check visibly (`decision_missing run_vm_lifetime`)
 - Module: `src/agent_runner/workvm/manager.py`
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`

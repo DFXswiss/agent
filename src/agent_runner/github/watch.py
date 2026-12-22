@@ -26,7 +26,30 @@ differently on the same tip was never told.
    the keeper's candidate: the keeper would merge into a branch of a pull request that belongs to another task). It
    is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
    task has none); a failed session of such a task is not started again for it.
-2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`: one of the
+2. **State from the hub** (ADR-1316 P3, `_hub_round`): an item that carries `pull` names the state the hub derived
+   from its reader of ADR-1137 for the link's pull request of a core repository (`agent_hub.contexts.watch`, "The state
+   from the hub's reader") - `merged`, `closed`, `checking`, `conflict` or `clean` -, which the round reports as it is:
+   this device decides no state of such a link and reads none of it at GitHub. It carries out only what the hub asks
+   for and still needs GitHub, with the task's identity (below): the conflicting files and the notice of a conflict
+   (steps 3 and 4, the keeper's merge, P9), on exactly the head and base tip the hub names (`head_sha`, `base_sha`, the
+   conflict's key and row; only their merge base is read, `_on_hub_tip`, never a tip of its own), and the title and
+   text (step 10, P7) while the hub says they are due (`text_due`), whose judgement it reports with the hub's mark
+   (`text_mark`). A skip of that identity, a low quota or no connection then ends only a conflict's round; every other
+   state is reported as the hub sent it. The hub names no fork: a conflict reads the pull request (`GET /pulls/{n}`,
+   one read the text's read serves when the hub asks for both) for its head repository before its notice and
+   `keeper.moved` are decided, exactly as a link read at GitHub (`_fork_of`: a person's fork, or the task's own after
+   its session moved device, is told `FORKED`); the fork stays the keeper's candidate's while the link is assigned,
+   and a link never read so takes the fork of the task's own fork pull request (`Memory.own_forks`), else none. A
+   `pull` that names another pull request than the link opens to, or is out of form, is ignored. A link the reader
+   may cover (`_covered`: a link of the core organization of a repository the assignment's `core_repos` lists) whose
+   item carries no `pull` - the round before its first report named it, or a reader that does not keep the repository
+   current - is `checking` with `pending` and read nowhere: there is no device fallback (ADR-1316 section 5); the hub
+   shows its reader's state. Every other link - another organization, a repository the reader does not read, which
+   the hub's coordination does not cover yet (D-2 of ADR-1316), or a link the hub marks `unbound` (its records do not
+   tie the named pull request to the link's task, so it does not cover it) - is read at GitHub as follows
+   (`_reads_github`).
+2a. **State read at GitHub** (a link the reader does not cover): per link, with the identity the task's
+   operations use (as the keeper, `keeper._client_data`: one of the
    task or of its owner, ADR-628), acting for the task owner while the owner still writes in the workgroup
    (`acting.writing_owner`, KONZEPT E-72, ADR-636: the person of the last turn plays no part; else `owner_gone`, or
    `no_owner` while the owner is not known, and no connection is used), scoped to the
@@ -58,7 +81,9 @@ differently on the same tip was never told.
    file contents than the keeper reads (`too_many_blobs`), a tree GitHub lists only truncated (`size_exceeded`), and
    a conflict GitHub reports in two rounds of the watch on the same base tip and head although the keeper's merge finds
    none (a rename on both sides, which that merge does not detect; one round of disagreement is GitHub's older base and
-   is reported `checking`; the keeper's round counts none, c92f3ca0) are told without their file list (`UNNAMED`).
+   is reported `checking`; the keeper's round counts none, c92f3ca0) are told without their file list (`UNNAMED`). A
+   conflict the hub names (step 2) needs no such confirmation: a merge on its tip and head that finds none tells it
+   `UNNAMED` in the first round.
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
@@ -97,7 +122,12 @@ differently on the same tip was never told.
    read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
    only `polled_at`, so the link goes behind the ones not reported for longer and never holds the head of every
    assignment. A conflict the hub reports as told already (`told_key`) is not told again here: the session that took
-   it handed its context on.
+   it handed its context on. An item of a link of the core organization (`core` of the assignment item) whose
+   repository the assignment lists (`core_repos`) names its pull request in the clear (`pull {repo, number}`,
+   `_pull_named`), as an involvement row does (ADR-1137 section 6), so the hub can join the link to its reader's row
+   once its own records tie that pull request to the link's task (step 2), with the hub's `text_mark` of a judgement
+   of the title and text the hub asked for (step 10); every other item names none, and so does every item to a hub
+   that lists none (an older hub refuses `pull`).
 6. **Relayed notices** (`notices` of the assignment): the notice the hub keeps for a link is handed over in that link's
    round, and only when the round read the same conflict (same key, neither told nor handed over yet) for the link's
    session; it carries the prompt ID of the conflict's row and the text the round built for that row (`Found.text`;
@@ -108,24 +138,22 @@ differently on the same tip was never told.
    reported as told in the link's own item once the session's agent took it (the hub keeps it until then).
 
 7. **Auto-merge** (ADR-695 section 10, `automerge`): an assignment item that carries `auto_merge` is a link the hub
-   made an auto-merge candidate, or one whose attempt's outcome the hub has not taken yet (for such a link that may not
-   carry it out - no candidate, or restarted by a person's setting - the hub orders nothing: `attempt` null with the
-   attempt's ID in `pending_attempt`, and `identity_id` null while the workgroup holds it; nothing is read or carried
-   out, the stored outcome is reported, and an attempt this device has no row for is recorded and reported `outdated`,
-   `automerge.unbegun`). Its report item carries
-   `auto_merge {facts, attempt}`: an attempt the assignment orders is carried out first (the facts read again right
-   before the merge call; merged only on the same head key and facts key, with the merge account the hub names, and an
-   attempt ID at most once), then the facts of the head as it is now are read with the merge account (null when they
-   cannot be read, or when the order misses a field or names no merge account), and the oldest outcome the hub has
-   not taken is added. An outcome is reported until the hub's answer names its item (`answered`) or the hub answers
-   that it no longer awaits it (step 8); an attempt the hub
-   orders in its answer is carried out right after the report, and its outcome goes with the next one. An item
+   made an auto-merge candidate, or one whose attempt's outcome the hub has not taken yet (for every such link whose
+   attempt the hub's merge executor does not hold - a candidate or not - the hub orders nothing: `attempt` null with
+   the attempt's ID in `pending_attempt`, and `identity_id` null while the workgroup holds it; nothing is read or
+   carried out, the stored outcome is reported, and an attempt this device has no row for is recorded and reported
+   `outdated`, `automerge.unbegun`). Its report item carries
+   `auto_merge {facts, attempt}` with `facts` null (the hub builds them, ADR-1316 P5) and the oldest outcome the hub
+   has not taken. The device never merges (RG-04, WP-29a: only the hub's merge executor merges): an attempt an older
+   hub still orders, in the assignment or in its answer, is recorded `outdated` like a pending one it has no row for,
+   with no GitHub write. An outcome is reported until the hub's answer names its item (`answered`) or the hub answers
+   that it no longer awaits it (step 8). An item
    without `auto_merge` is read and reported exactly as before. A link this device cannot open (step 1) whose item
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
    device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
-   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`); an attempt is
-   `automerge.ATTEMPT_KIND` in the read lane (`automerge` module docstring, "Consumer").
+   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`; `automerge` module
+   docstring, "Consumer").
    Three more orders of the answer (owner decision of 2026-12-14): `ready` marks a finished draft ready for review
    with the merge account (`automerge.ready`, only while the head is the ordered one and it is still a draft),
    `dispatch` starts the CI gate of a head without light checks with the merge account (`automerge.dispatch`, only
@@ -166,6 +194,8 @@ differently on the same tip was never told.
    key and the codes, never the base's tip; `Memory.text_told`; a restart of the daemon may tell it once more), also
    when the session could not take it in an earlier round; an ended session is not told, its next main
    session is. A local link (step 1a) is judged and told, never reported. A failure of this step ends only this step.
+   For a link with the hub's state the hub decides when the pull request is read for it (step 2, `text_due`); while it
+   asks for none, the notice of a broken text is handed again from the last judgement with no read (`_hub_retell`).
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -177,6 +207,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -242,6 +273,63 @@ SKIPPED = frozenset({"owner_gone", "no_owner", "identity", "repo_not_allowed", "
 
 
 @dataclass(frozen=True)
+class HubPull:
+    """The hub's state of a link's pull request (`pull` of the assignment item, step 2; ADR-1316 P3): derived by the hub
+    from its reader's row of ADR-1137 and reported as it is - this device decides none of it and reads none of it at
+    GitHub."""
+
+    state: str
+    """The link's state as the hub decided it: `clean`, `conflict`, `checking`, `merged` or `closed`."""
+    head: str
+    head_sha: str
+    base: str
+    base_sha: str | None
+    """The base tip GitHub computed a conflict for (None unless `state` is `conflict`): the conflict's key and row."""
+    text_due: bool
+    """The hub asks for the title and text to be judged again (step 10)."""
+    text_mark: str
+    """The hub's mark of its reader's state, named with a judgement made now (`Found.text_mark`)."""
+
+    def as_pull(self) -> dict[str, Any]:
+        """The fields of a GitHub answer the round reads of a pull request (`_deliver`, `keeper_skips`)."""
+        return {"head": {"ref": self.head, "sha": self.head_sha}, "base": {"ref": self.base}}
+
+
+HUB_STATES = frozenset({"clean", "conflict", "checking", "merged", "closed"})
+MARK_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _hub_pull(value: object, repo: str, number: int) -> HubPull | None:
+    """The hub's state of the opened link's pull request (`pull` of the item); None when there is none, it names another
+    pull request than the link opens to (the hub's join is then not trusted) or a field is out of form - a link the
+    hub's reader covers is then `checking` and read nowhere, like one whose item carries no `pull` (step 2)."""
+    if not isinstance(value, dict):
+        return None
+    try:
+        named, at = str(value["repo"]), int(value["number"])
+        state, head, base, base_sha = value["state"], value["head"], value["base"], value["base_sha"]
+        head_sha = ops.text(value["head_sha"], ops.SHA_RE)
+        due, mark = value["text_due"], ops.text(value["text_mark"], MARK_RE)
+    except (KeyError, TypeError, ValueError, GitHubError):
+        return None
+    tip = isinstance(base_sha, str) and ops.SHA_RE.fullmatch(base_sha) is not None
+    valid = (
+        named.lower() == repo.lower()
+        and at == number
+        and isinstance(state, str)
+        and state in HUB_STATES
+        and branch_valid(head)
+        and branch_valid(base)
+        and isinstance(due, bool)
+        # the tip of a conflict is its key and its row; no other state names one
+        and (tip if state == CONFLICT else base_sha is None)
+    )
+    if not valid:
+        return None
+    return HubPull(str(state), str(head), head_sha, str(base), base_sha, due, mark)
+
+
+@dataclass(frozen=True)
 class Link:
     """One assigned link, opened (step 1)."""
 
@@ -276,6 +364,14 @@ class Link:
     fixing: bool = False
     """The hub's open order "fix merge conflicts" is for this link's pull request (it is in the item's
     `auto_fix.fixing`, `_fixing`), so its conflict gets no notice of the watch, a relay or the keeper (step 9)."""
+    core: bool = False
+    """The link's workgroup belongs to the core organization (`core` of the item): the report names its pull request in
+    the clear when the hub lists the repository (`Memory.core_repos`, step 5)."""
+    hub: HubPull | None = None
+    """The hub's state of the link's pull request (step 2), None while it serves none."""
+    unbound: bool = False
+    """The hub's records do not tie the pull request a report named to the link's task (`unbound` of the item): the
+    hub's reader does not cover the link (step 2)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -311,6 +407,9 @@ class Found:
     text_codes: list[str] | None = None
     """The codes of the rules the pull request's title and text break (step 9, empty: they keep it), None when the
     round did not judge them."""
+    text_mark: str | None = None
+    """The hub's `text_mark` the round judged the title and text under because the hub asked for it (step 10), reported
+    with the item's `pull`; None otherwise."""
 
 
 @dataclass
@@ -350,6 +449,13 @@ class Memory:
     """Report key -> the (session, prompt ID, text, mark) of each notice of auto-merge the session did not take yet,
     in the order the hub told them (step 7, `_told`): handed again after the next report while the link is assigned,
     the oldest first, and never replaced by a newer one."""
+    core_repos: frozenset[str] | None = None
+    """The core repositories (`owner/name`, lower case) of the last assignment (`core_repos`), whose pull request a
+    report names in the clear (step 5); None from a hub that sends none (an older hub, which takes no `pull`)."""
+    text_own: dict[tuple[str, str, int], str] = field(default_factory=dict)
+    """Candidate key -> the pull request's own text key of the last judgement of a link with the hub's state (step 10):
+    the notice of a broken text is handed again from it while the hub asks for no new judgement - the hub decides when
+    the text is read (`HubPull.text_due`), this only re-hands what was judged."""
 
 
 def memory(context: Any) -> Memory:
@@ -438,6 +544,9 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         merge_keys=automerge.keys_of(workgroup_key) if merging else None,
         tell=item.get("tell") is True,
         fixing=(repo.lower(), number) in _fixing(item),
+        core=item.get("core") is True,
+        hub=_hub_pull(item.get("pull"), repo, number),
+        unbound=item.get("unbound") is True,
     )
 
 
@@ -541,6 +650,11 @@ async def assignment(deliverer: Any) -> tuple[list[Link], list[dict[str, Any]], 
         return None
     items = answer.get("items") if isinstance(answer, dict) else None
     notices = answer.get("notices") if isinstance(answer, dict) else None
+    core = answer.get("core_repos") if isinstance(answer, dict) else None
+    # an older hub sends no `core_repos` and refuses a report's `pull`: nothing is named to it then (step 5)
+    memory(env.context).core_repos = (
+        frozenset(name.lower() for name in core if isinstance(name, str)) if isinstance(core, list) else None
+    )
     links: list[Link] = []
     unopened: list[dict[str, Any]] = []
     for item in [item for item in (items if isinstance(items, list) else []) if isinstance(item, dict)]:
@@ -646,7 +760,12 @@ def _unconfirmed(context: Any) -> dict[tuple[str, str, int], tuple[str, str]]:
 
 
 async def _paths(
-    env: SessionEnv, client: GitHubClient, item: keeper.Candidate, read: keeper.Pull | None = None
+    env: SessionEnv,
+    client: GitHubClient,
+    item: keeper.Candidate,
+    read: keeper.Pull | None = None,
+    *,
+    hub: HubPull | None = None,
 ) -> list[str] | None:
     """The conflicting files of the keeper's merge of the current base tip into the pull request's head - also of a
     head in a fork, read in the repository (`keeper.read` with `forks`, c92f3ca0). `read`: the pull request the
@@ -661,10 +780,41 @@ async def _paths(
     tip and head in the watch's next round although the merge finds none (a conflict the keeper's merge does not see,
     such as
     a rename on both sides, which it has no detection of) - the conflict GitHub reports is told, `github.merge_base`
-    names the files."""
-    pull = read if read is not None else await keeper.read(client, item.repo, item.number, forks=True)
+    names the files. `hub`: the hub's state of the conflict (step 2) - the merge takes its head and base tip, the
+    conflict's key and row, and reads only their merge base (`_on_hub_tip`), never the pull request or a tip of its
+    own; the hub's conflict needs no confirmation by the merge, so a merge that finds none answers `[UNNAMED]` at once,
+    with no round of disagreement (GB-45)."""
+    if read is not None:
+        pull: keeper.Pull | None = read
+    elif hub is not None:
+        pull = await _on_hub_tip(client, item.repo, hub)
+    else:
+        pull = await keeper.read(client, item.repo, item.number, forks=True)
     if pull is None or pull.merge_base_sha == pull.base_sha:
         return None
+    conflicts = await _merged(env, client, item, pull)
+    if conflicts is None:
+        return [UNNAMED]
+    unconfirmed = _unconfirmed(env.context)
+    if conflicts:
+        unconfirmed.pop(item.key(), None)
+        return sorted(conflicts)
+    if hub is not None:
+        # the hub's conflict is the state (step 2): the merge only names files, it confirms nothing - one that finds
+        # none tells the conflict at once without its files, with no round of disagreement
+        return [UNNAMED]
+    # the keeper's round (`read`) neither records nor counts a disagreement: only the watch counts GitHub's reports
+    state = (pull.base_sha, pull.head_sha)
+    if read is None and unconfirmed.get(item.key()) == state:
+        return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
+    if read is None:
+        unconfirmed[item.key()] = state
+    return None
+
+
+async def _merged(env: SessionEnv, client: GitHubClient, item: keeper.Candidate, pull: keeper.Pull) -> set[str] | None:
+    """The conflicting files of the keeper's merge of `pull`'s base tip into its head (`_paths`), in a scratch of its
+    own; None when the merge cannot name them here (`too_many_blobs`, `size_exceeded`)."""
     # one scratch per session and pull request: links of one session to two repositories run at the same time
     name = f"watch-{item.session_id}-{hashlib.sha256(item.repo.lower().encode()).hexdigest()[:12]}-{item.number}"
     try:
@@ -679,22 +829,12 @@ async def _paths(
     except keeper.Skip as skip:
         if str(skip) != "too_many_blobs":
             raise
-        return [UNNAMED]
+        return None
     except OperationFailed as failed:
         if failed.code != "size_exceeded":
             raise
-        return [UNNAMED]
-    unconfirmed = _unconfirmed(env.context)
-    if found.conflicts:
-        unconfirmed.pop(item.key(), None)
-        return sorted(found.conflicts)
-    # the keeper's round (`read`) neither records nor counts a disagreement: only the watch counts GitHub's reports
-    state = (pull.base_sha, pull.head_sha)
-    if read is None and unconfirmed.get(item.key()) == state:
-        return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
-    if read is None:
-        unconfirmed[item.key()] = state
-    return None
+        return None
+    return set(found.conflicts)
 
 
 UNNAMED = keeper.UNNAMED
@@ -733,6 +873,7 @@ async def _conflict_row(
     *,
     keeper_tells: bool,
     clean_since: datetime | None = None,
+    hub: HubPull | None = None,
 ) -> tuple[str, str, list[str], datetime, datetime | None] | None:
     """Step 3: the keeper row of the conflict on this base tip, written or renewed when the conflict is new; None when
     there is nothing to tell yet: a merge of the keeper in progress, an untold row of this tip and head with another
@@ -740,7 +881,8 @@ async def _conflict_row(
     outcome the keeper will hand first, or a merge that finds no conflict. `keeper_tells`: the keeper's round hands
     this session its notices (an idle or suspended session of an assigned link); `clean_since`: when the pull request
     was last read `clean` (`_clean_since`) - a row made before that is a conflict the session fixed, so the one now is
-    new on a new head also with the row's files."""
+    new on a new head also with the row's files; `hub`: the hub's state of the conflict, whose head and base tip the
+    merge takes (`_paths`)."""
     row = await _row(env, item, base_sha)
     returned = row is not None and clean_since is not None and row[3] < clean_since
     if row is not None and row[0] == keeper.MERGING:
@@ -757,7 +899,7 @@ async def _conflict_row(
         # not tell (working, ended, or a pull request it only continues) would never get it: the conflict replaces it,
         # and `github.merge_base` then rebuilds what that notice was about.
         return None
-    paths = await _paths(env, client, item)
+    paths = await _paths(env, client, item, hub=hub)
     if paths is None:
         return None
     held = (
@@ -816,15 +958,23 @@ async def _notice(
     base_ref: str,
     base_sha: str,
     row: tuple[str, str, list[str], datetime, datetime | None],
+    hub: HubPull | None = None,
 ) -> tuple[str, list[str]]:
     """The text of the notice of the conflict row as the keeper hands it (`keeper.notice_of` with the migration note
     of `keeper.recall`, as the keeper's late hand-over of a row) and the earlier merges it names: the guest refuses one
     prompt ID with two texts (`id_conflict`), and the keeper or the watch may hand a row's notice again (`_lost`). A
     pull request from a fork, or a tree GitHub lists only truncated, gives the note none, as the keeper's
     (`keeper.recall`); any other failure of the note's reads ends the link's round, which tries again with the next
-    tick, as the keeper's round does - never a notice without a note the keeper would hand with one."""
+    tick, as the keeper's round does - never a notice without a note the keeper would hand with one. `hub`: the hub's
+    state of the conflict, whose head and merge base on its tip the note takes (`_on_hub_tip`) instead of a read of the
+    pull request and its tip."""
     conflict = keeper.Row(keeper.CONFLICT, None, row[2], row[3], False)
-    read = None if item.fork else await keeper.read(client, item.repo, item.number)
+    if item.fork:
+        read = None
+    elif hub is not None:
+        read = await _on_hub_tip(client, item.repo, hub)
+    else:
+        read = await keeper.read(client, item.repo, item.number)
     pull = keeper.Pull(branch, "", base_ref, base_sha, base_sha)
     migrations = ""
     if read is not None:
@@ -845,6 +995,7 @@ async def _sealed(
     base_ref: str,
     base_sha: str,
     row: tuple[str, str, list[str], datetime, datetime | None],
+    hub: HubPull | None = None,
 ) -> str:
     """The sealed notice of an ended session's conflict row (`_notice`, `_seal`), built and sealed once per conflict,
     row and person: while the hub starts no session for it (a person's stop, a task HOT-51 gave up on) every tick
@@ -853,7 +1004,9 @@ async def _sealed(
     kept = sealed.get(link.candidate_key)
     state = (conflict, actor, row[3])
     if kept is None or kept[0] != state:
-        text, _untold = await _notice(env, client, item, branch=branch, base_ref=base_ref, base_sha=base_sha, row=row)
+        text, _untold = await _notice(
+            env, client, item, branch=branch, base_ref=base_ref, base_sha=base_sha, row=row, hub=hub
+        )
         # the short form names no files and no notes: the device of the next session hands the row's full text
         short = keeper.notice_text(
             keeper.Row(keeper.CONFLICT, None, [UNNAMED], row[3], False),
@@ -1012,19 +1165,23 @@ async def _deliver(
     keeper_skips: bool = False,
     relaying: bool = False,
     clean_since: datetime | None = None,
+    hub: HubPull | None = None,
 ) -> None:
     """Steps 3 and 4 for a link GitHub reports as conflicting; `relay_actor` is the person sealed into a notice the hub
     relays for the link (step 6), to whom this round's notice is attributed when the session has no person of its own
     (`_acting`) - the round's notice of a conflict and the relayed one carry the same prompt ID, text and person, so
     whichever goes first is the one; `keeper_skips`: the keeper leaves this pull request alone (its head branch is
     protected in the workgroup), so the watch tells an idle or suspended session itself; `clean_since`: when the pull
-    request was last read `clean` (`_conflict_row`, `_knows`)."""
+    request was last read `clean` (`_conflict_row`, `_knows`); `hub`: the hub's state of a conflict (step 2), whose
+    base tip and head are the conflict's key and row - the keeper's merge and the notice are computed on exactly them
+    (`_on_hub_tip`), so the round reads no tip of its own."""
     env: SessionEnv = deliverer.env
     head, base_ref = pulls.ref_of(pull.get("head")), ops.obj(pull.get("base")).get("ref")
     if not branch_valid(base_ref):
         raise ops.invalid()  # as the keeper's `read`: a base ref GitHub should never answer
     base_ref = str(base_ref)
-    base_sha = await merge_base._tip(client, item.repo, base_ref)
+    tip = None if hub is None else hub.base_sha
+    base_sha = tip if tip is not None else await merge_base._tip(client, item.repo, base_ref)
     found.base_sha = base_sha
     found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
     acts = await _acting(env, session.id, relay_actor)
@@ -1034,7 +1191,7 @@ async def _deliver(
         None
         if link.fixing
         else await _conflict_row(
-            env, client, item, base_sha, head["sha"], keeper_tells=not tells, clean_since=clean_since
+            env, client, item, base_sha, head["sha"], keeper_tells=not tells, clean_since=clean_since, hub=hub
         )
     )
     if row is None:
@@ -1075,7 +1232,7 @@ async def _deliver(
     if relaying and session.state not in ENDED:
         # the text a relayed notice of this row is handed with (`relayed`): the row's own, one text per prompt ID
         found.text, found.untold = await _notice(
-            env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
+            env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row, hub=hub
         )
     if not tells:
         # an idle or suspended session of an assigned link with an acting person is told by the keeper's round that
@@ -1095,6 +1252,7 @@ async def _deliver(
                 base_ref=base_ref,
                 base_sha=base_sha,
                 row=row,
+                hub=hub,
             )
         return
     if session.state in HELD and await _knows(env, item, base_sha, head["sha"], paths, clean_since=clean_since):
@@ -1105,7 +1263,7 @@ async def _deliver(
         return
     if found.text is None:  # else built above for a relayed notice of this row: the same text, read once
         found.text, found.untold = await _notice(
-            env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
+            env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row, hub=hub
         )
     await _hand_row(deliverer, session, item, found, notice=notice, acts=acts)
 
@@ -1169,10 +1327,184 @@ def _ended(pull: dict[str, Any]) -> Found | None:
     return Found(CLOSED) if pull.get("state") != "open" else None
 
 
+async def _hub_round(
+    deliverer: Any, link: Link, hub: HubPull, relay_actor: str | None = None, *, relaying: bool = False
+) -> Found:
+    """Steps 2 to 4 for a link with the hub's state (ADR-1316 P3): the state is the hub's and is reported as it is.
+    GitHub is read only where the hub asks for it - the conflicting files and the notice of a conflict (steps 3 and 4,
+    the branch keeper's merge, P9) and the title and text while `HubPull.text_due` (step 10, P7) -, with the identity
+    the task's operations use (`_scope`). A skip of that identity (`keeper.Skip`) or a low quota ends the round only for
+    a conflict, which cannot be told without it; the state of any other link is reported all the same."""
+    env: SessionEnv = deliverer.env
+    found = Found(hub.state, reason=REASON_PENDING if hub.state == CHECKING else None)
+    if found.state in (MERGED, CLOSED):
+        return found
+    async with env.transaction() as conn:
+        session = await records.get(conn, link.session_id)
+    if session is None:
+        return Found(CHECKING, reason=REASON_UNOPENED)  # this device holds no record of the session
+    _hub_state(env, link, found)
+    if not hub.text_due:
+        await _hub_retell(deliverer, session, link, found)
+        if found.state != CONFLICT:
+            return found
+    return await _hub_read(deliverer, link, hub, found, relay_actor=relay_actor, relaying=relaying)
+
+
+def _fork_of(kept: Memory, link: Link, pull: dict[str, Any]) -> str:
+    """The fork a pull request GitHub answered comes from (`head.repo.full_name`; empty for a branch of the repository
+    itself, `(a deleted fork)` for a head repository GitHub names no more), under the keeper's name of the task's own
+    fork, so both build one text for the row's prompt ID; kept for the keeper's candidate of the link
+    (`Memory.forks`)."""
+    head_repo = ops.obj(pull.get("head")).get("repo")
+    name = ops.obj(head_repo).get("full_name") if head_repo is not None else None
+    fork = "" if isinstance(name, str) and name.lower() == link.repo.lower() else str(name or "(a deleted fork)")
+    if fork:
+        fork = kept.own_forks.get(link.candidate_key, fork)
+    kept.forks[link.candidate_key] = fork
+    return fork
+
+
+def _hub_state(env: SessionEnv, link: Link, found: Found) -> None:
+    """The round's memory of a link with the hub's state (`_hub_round`): the time it was read `clean` and the fork of
+    the keeper's candidate of it - the one a read of the pull request at GitHub named for it (`_fork_of`, kept while
+    the link is assigned), else the task's own fork as the keeper names it, else none. The reader names no fork: a
+    conflict takes it from the pull request itself before anything is decided on it (`_hub_conflict`)."""
+    kept = memory(env.context)
+    fork = kept.forks.get(link.candidate_key) or kept.own_forks.get(link.candidate_key, "")
+    kept.forks[link.candidate_key] = fork
+    found.fork = fork
+    if found.state == CLEAN:
+        kept.clean_at[link.candidate_key] = datetime.now(UTC)
+
+
+async def _hub_conflict(
+    env: SessionEnv, client: GitHubClient, link: Link, hub: HubPull, found: Found, *, pull: dict[str, Any] | None
+) -> keeper.Candidate | None:
+    """The keeper's candidate of a conflict the hub names, with its fork: the reader keeps none, so it is taken from
+    the pull request at GitHub (`GET /pulls/{n}`, `pull` when the round read it for the text already) exactly as a link
+    read at GitHub takes it (`_fork_of`) - a person's fork pull request, or the task's own after its session moved to
+    another device, is told `FORKED`, never as a branch of the repository. None when the task moved a fork's pull
+    request into the repository (`keeper.moved` on the hub's head): nothing to tell."""
+    if pull is None:
+        pull = await pulls.read_pull(client, link.repo, link.number, settled=False)  # `mergeable` is the hub's
+    fork = _fork_of(memory(env.context), link, pull)
+    found.fork = fork
+    item = keeper.Candidate(link.session_id, link.repo, link.number, fork, link.task_id)
+    if fork and await keeper.moved(env, item, hub.head_sha):
+        return None
+    return item
+
+
+async def _on_hub_tip(client: GitHubClient, repo: str, hub: HubPull) -> keeper.Pull | None:
+    """The pull request as the hub names its conflict (`HubPull`): its head and the base tip of the row's key, with
+    their merge base - the one read of it at GitHub (`compare`), so the keeper's merge (`_paths`) and the notice
+    (`_notice`) belong to exactly the tip and head the conflict's key and row bind; None without common history, as
+    `keeper.read`."""
+    assert hub.base_sha is not None  # `_hub_pull`: a conflict names its tip
+    try:
+        common = await merge_base._merge_base(client, repo, hub.base_sha, hub.head_sha)
+    except CheckFailed:
+        return None
+    return keeper.Pull(hub.head, hub.head_sha, hub.base, hub.base_sha, common)
+
+
+async def _hub_retell(deliverer: Any, session: LocalSession, link: Link, found: Found) -> None:
+    """While the hub asks for no new judgement of the title and text (step 10), the notice of a broken one this daemon
+    judged last is handed again - a session that could not take it in an earlier round gets it -, with no read and
+    nothing reported: the hub keeps the judgement it has."""
+    kept = memory(deliverer.env.context)
+    judged, own = kept.texts.get(link.candidate_key), kept.text_own.get(link.candidate_key)
+    if judged is not None and own is not None:
+        await _text_tell(deliverer, session, link, found, judged=judged, own=own, report=False)
+
+
+async def _hub_read(
+    deliverer: Any,
+    link: Link,
+    hub: HubPull,
+    found: Found,
+    *,
+    relay_actor: str | None,
+    relaying: bool,
+) -> Found:
+    """What `_hub_round` reads at GitHub with the task's identity, as the hub asks: the title and text while
+    `HubPull.text_due`, reported with the hub's mark (`Found.text_mark`), and, for a conflict, the fork of the pull
+    request (`_hub_conflict`) and its row, files and notice on the hub's head and base tip (`_deliver` with `hub`). A
+    skip of the identity, a low quota or no connection ends only a conflict's round (`checking` with the
+    reason); the state of any other link stays the hub's."""
+    env: SessionEnv = deliverer.env
+    kept = memory(env.context)
+    try:
+        scope = await _scope(env, link)
+    except keeper.Skip:
+        if found.state == CONFLICT:
+            raise  # a conflict is told only with the task's identity (`_one` reports the skip)
+        return found  # the title and text wait for a round that may read them; the state is the hub's
+    if scope is None:
+        return Found(CHECKING, reason=REASON_UNOPENED)
+    session, scoped, data, settings = scope
+    caller = quota.CALLER.set(("keeper", link.session_id))
+    try:
+        async with ops.identity_client(env.context, scoped, data) as client:
+            if client.low():  # steps a person waits for keep the account's quota (HOT-52)
+                return Found(CHECKING, reason=REASON_QUOTA) if found.state == CONFLICT else found
+            read: dict[str, Any] | None = None
+            if hub.text_due:
+                try:
+                    read = await pulls.read_pull(client, link.repo, link.number, settled=False)
+                    own = await _text_round(deliverer, client, session, link, pull=read, found=found)
+                    if own is not None:  # judged: the hub keeps the mark it asked under and asks again on a change
+                        kept.text_own[link.candidate_key] = own
+                        found.text_mark = hub.text_mark
+                except Exception as exc:  # the text only: the state of the link is reported all the same
+                    _line(env, f"text_failed session_id={link.session_id} error={type(exc).__name__}")
+            if found.state == CONFLICT:
+                conflicting = await _hub_conflict(env, client, link, hub, found, pull=read)
+                if conflicting is None:
+                    found.state = CHECKING  # the task moved it into the repository (`keeper.moved`): nothing to tell
+                    return found
+                await _deliver(
+                    deliverer,
+                    client=client,
+                    session=session,
+                    link=link,
+                    item=conflicting,
+                    pull=hub.as_pull(),
+                    found=found,
+                    relay_actor=relay_actor,
+                    # the keeper never acts on a pull request whose head branch is protected (`keeper._keep`)
+                    keeper_skips=protected(hub.head, settings.protected_branches),
+                    relaying=relaying,
+                    clean_since=_clean_since(kept, link),
+                    hub=hub,
+                )
+            return found
+    except ops.NotConnected:
+        return Found(CHECKING, reason=REASON_NOT_CONNECTED) if found.state == CONFLICT else found
+    finally:
+        quota.CALLER.reset(caller)
+
+
 async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None, *, relaying: bool = False) -> Found:
     """Steps 2 to 4 for one link; `checking` with its reason when nothing could be read this round. `relaying`: a
     notice the hub relays waits for the link (step 6), so a conflict's round builds its row's notice text for it
-    (`Found.text`)."""
+    (`Found.text`). A link with the hub's state (`Link.hub`) takes it from there (`_hub_round`), a link the hub's reader
+    covers without a state now is `checking` (`_covered`, no device fallback); only a link it does not cover is read at
+    GitHub here (`_reads_github`)."""
+    env: SessionEnv = deliverer.env
+    if link.hub is not None:
+        return await _hub_round(deliverer, link, link.hub, relay_actor, relaying=relaying)
+    if not _reads_github(link, memory(env.context).core_repos):
+        # the hub's reader covers the link but the hub serves no state of it now (the round before the first report
+        # named it, or a reader that is not `ok`): no device fallback (ADR-1316 section 5), the next round takes it
+        return Found(CHECKING, reason=REASON_PENDING)
+    return await _github_round(deliverer, link, relay_actor, relaying=relaying)
+
+
+async def _github_round(deliverer: Any, link: Link, relay_actor: str | None, *, relaying: bool) -> Found:
+    """Steps 2a to 4 for a link the hub's reader does not cover (`_link_round`): the pull request read at GitHub with
+    the identity the task's operations use."""
     env: SessionEnv = deliverer.env
     scope = await _scope(env, link)
     if scope is None:
@@ -1189,16 +1521,8 @@ async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None
             ended = _ended(pull)
             if ended is not None:
                 return ended
-            head_repo = ops.obj(pull.get("head")).get("repo")
-            name = ops.obj(head_repo).get("full_name") if head_repo is not None else None
-            fork = (
-                "" if isinstance(name, str) and name.lower() == link.repo.lower() else str(name or "(a deleted fork)")
-            )
             kept = memory(env.context)
-            if fork:
-                # the keeper's name of the task's own fork, so both build one text for the row's prompt ID
-                fork = kept.own_forks.get(link.candidate_key, fork)
-            kept.forks[link.candidate_key] = fork
+            fork = _fork_of(kept, link, pull)
             found = Found(_mergeable(pull), fork=fork)
             if found.state == CHECKING:
                 found.reason = REASON_PENDING  # GitHub has not computed whether it merges
@@ -1211,6 +1535,7 @@ async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None
                 found.state = CHECKING  # the task moved it into the repository (`keeper.moved`): nothing to tell
             if found.state == CLEAN:
                 kept.clean_at[link.candidate_key] = datetime.now(UTC)
+            kept.text_own.pop(link.candidate_key, None)  # judged from GitHub's answer, never re-handed from the hub's
             try:
                 await _text_round(deliverer, client, session, link, pull=pull, found=found)
             except Exception as exc:  # the text only: the merge state of the link is read and reported all the same
@@ -1294,16 +1619,17 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
 
 async def _text_round(
     deliverer: Any, client: GitHubClient, session: LocalSession, link: Link, *, pull: dict[str, Any], found: Found
-) -> None:
+) -> str | None:
     """Step 9 for an open pull request: judge its title and text under the binding rule of its repository
     (`pull_text`, as `github.merge` judges them) - again only when the text key changed (`Memory.texts`) -, report the
     codes (`Found.text_codes`; not judged when the rule or the changed files do not read) and hand a text that breaks
-    the rule to the link's live session once per text (`Memory.text_told`, `_hand`). A local link is never reported."""
+    the rule to the link's live session once per text (`Memory.text_told`, `_hand`). A local link is never reported.
+    The pull request's own text key once it was judged (`_text_tell`), None when it was not judged this round."""
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     base_ref = pull["base"].get("ref") if isinstance(pull.get("base"), dict) else None
     if not branch_valid(base_ref) or not isinstance(pull.get("title"), str) or "body" not in pull:
-        return  # no base branch to read the rule at, or a read without title and text (a batch answer without them)
+        return None  # no base branch to read the rule at, or a read without title and text (a batch answer without)
     try:
         # the base branch's current tip, as `_deliver` reads it (from the round's batch, no request of its own); the
         # pull request's `base.sha` stays where its head was last pushed and never shows a rule changed on the base.
@@ -1313,7 +1639,7 @@ async def _text_round(
         base_tip = await merge_base._tip(client, link.repo, str(base_ref))
         rule, digest = await _rule_of(kept, client, link.repo, str(base_ref), base_tip)
     except GitHubError:
-        return  # not judged this round: the hub keeps what it has
+        return None  # not judged this round: the hub keeps what it has
     key = _text_key(pull, digest)
     judged = kept.texts.get(link.candidate_key)
     now = datetime.now(UTC)
@@ -1321,18 +1647,40 @@ async def _text_round(
         try:
             facts = await pull_text.facts_of(client, link.repo, link.number, pull, rule=rule)
         except GitHubError:
-            return  # not judged this round: the hub keeps what it has, and the merge reads it itself
+            return None  # not judged this round: the hub keeps what it has, and the merge reads it itself
         # a repository that states no rule: nothing to judge or report (None), kept so it is not read again
         judged = (key, pull_text.judged(pull, facts) if pull_text.written(facts) else None, now)
         kept.texts[link.candidate_key] = judged
+    own = _text_key(pull, "")
+    await _text_tell(deliverer, session, link, found, judged=judged, own=own)
+    return own
+
+
+async def _text_tell(
+    deliverer: Any,
+    session: LocalSession,
+    link: Link,
+    found: Found,
+    *,
+    judged: tuple[str, list[text_rules.Broken] | None, datetime],
+    own: str,
+    report: bool = True,
+) -> None:
+    """The codes of a judgement of the title and text (`Found.text_codes`, only with `report`) and the notice of a text
+    that breaks the rule, handed to the link's live session once per text and verdict (step 9, `_text_round`; `own` the
+    pull request's own text key)."""
+    env: SessionEnv = deliverer.env
+    kept = memory(env.context)
     broken = judged[1]
     if broken is None:
         return
-    found.text_codes = sorted({item.code for item in broken}, key=text_rules.CODES.index)
+    codes = sorted({item.code for item in broken}, key=text_rules.CODES.index)
+    if report:
+        found.text_codes = codes
     # told once per text and verdict: the pull request's own key (head, base branch, title, text, author's kind - never
     # the base's tip or the rule's content) and the codes; a rule changed on the base that judges the same text
     # otherwise is told anew, a base that only moved is not
-    told = f"{_text_key(pull, '')}:{','.join(found.text_codes)}"
+    told = f"{own}:{','.join(codes)}"
     if not broken or kept.text_told.get(link.candidate_key) == told or session.state in ENDED:
         return
     text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=text_rules.message(broken)))
@@ -1346,8 +1694,9 @@ async def _text_round(
 # -- step 5 and 6: report and relayed notices ------------------------------------------------------------------------
 
 
-def _item(link: Link, found: Found, session_id: str) -> dict[str, Any]:
-    """The report item of a link (step 5); `reason` only for a link not read (`checking`) or a conflict not told."""
+def _item(link: Link, found: Found, session_id: str, core_repos: frozenset[str] | None = None) -> dict[str, Any]:
+    """The report item of a link (step 5); `reason` only for a link not read (`checking`) or a conflict not told;
+    `pull` for a link of a core repository (`_pull_named`)."""
     conflict = found.state == CONFLICT
     item = {
         "wg_id": link.wg_id,
@@ -1362,7 +1711,37 @@ def _item(link: Link, found: Found, session_id: str) -> dict[str, Any]:
         item["reason"] = found.reason
     if found.text_codes is not None:
         item["text"] = found.text_codes
+    named = _pull_named(link, core_repos)
+    if named is not None:
+        if found.text_mark is not None:
+            named["text_mark"] = found.text_mark  # judged under the hub's mark, as the hub asked (step 10)
+        item["pull"] = named
     return item
+
+
+def _covered(link: Link, core_repos: frozenset[str] | None) -> bool:
+    """The link is one the hub's reader may cover (step 2, ADR-1316 P3): a link of the core organization (`Link.core`)
+    of a repository the hub lists (`Memory.core_repos`, ADR-1137 section 6); its report names its pull request
+    (`_pull_named`). Every other link, and every link of a hub that lists none (an older one), is read at GitHub as
+    before."""
+    return link.core and core_repos is not None and link.repo.lower() in core_repos
+
+
+def _reads_github(link: Link, core_repos: frozenset[str] | None) -> bool:
+    """The round reads the link's state at GitHub (step 2a): the hub serves no state of it (`Link.hub`) and its reader
+    does not cover it - not `_covered`, or the hub said its records do not tie the named pull request to the link's
+    task (`Link.unbound`). A covered link without the hub's state is read nowhere (no device fallback)."""
+    return link.hub is None and (link.unbound or not _covered(link, core_repos))
+
+
+def _pull_named(link: Link, core_repos: frozenset[str] | None) -> dict[str, Any] | None:
+    """`pull` of a report item (step 5, ADR-1316 P3): the link's pull request in the clear, only for a link of a
+    repository the hub's reader may cover (`_covered`), so the hub can join the link to its reader's row once its own
+    records tie that pull request to the link's task; None for every other link - its tag stays all the hub knows of it
+    - and for a hub that lists none (an older one, which takes no `pull`)."""
+    if not _covered(link, core_repos):
+        return None
+    return {"repo": link.repo.lower(), "number": link.number}
 
 
 def _reason_of(skip: keeper.Skip) -> str:
@@ -1479,7 +1858,7 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
         _line(env, f"failed session_id={link.session_id} error={type(exc).__name__}")
     if link.local_only:
         return None
-    item = _item(link, found or Found(CHECKING, reason=reason), link.session_id)
+    item = _item(link, found or Found(CHECKING, reason=reason), link.session_id, memory(env.context).core_repos)
     if link.merging:
         item["auto_merge"] = await _auto_merge(env, link)
     return item
@@ -1496,8 +1875,9 @@ def _target(link: Link) -> automerge.Target:
 
 
 async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
-    """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt the assignment orders
-    carried out, the outcome the hub has not taken); attempt null when the device's own records fail. Its
+    """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt an older hub still orders
+    recorded `outdated`, never carried out, and the outcome the hub has not taken); attempt null when the device's own
+    records fail. Its
     requests are the type of work `automerge.KIND` (background work, counted as its own consumer; `automerge`
     module docstring, "Consumer")."""
     caller = quota.CALLER.set((automerge.KIND, link.session_id))
@@ -1524,9 +1904,10 @@ async def answered(
     """Step 7 after the report: an outcome the hub took is reported no more (`automerge.acknowledge`) - only an answer
     item that names the item, says `found` true and carries `auto_merge` took it (the hub answers `auto_merge` for
     every item it decided on; one it did not take, `found` false, keeps the outcome for the next report) - and an
-    attempt the hub orders in such an answer is carried out now (`automerge.carry_out`); its outcome goes with the next
-    report. A finished draft the answer orders marked ready (`ready`) is marked next (`automerge.ready`), then the start
-    of the light checks the answer orders (`dispatch`) is carried out (`automerge.dispatch`),
+    attempt an older hub orders in such an answer is never carried out: it is recorded `outdated` (`automerge.unbegun`,
+    RG-04: only the hub's merge executor merges), and that outcome goes with the next report. A finished draft the
+    answer orders marked ready (`ready`) is marked next (`automerge.ready`), then the start of the light checks the
+    answer orders (`dispatch`) is carried out (`automerge.dispatch`),
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
     repository has no such workflow (`automerge.NO_WORKFLOW`), of a start that failed otherwise
@@ -1550,12 +1931,14 @@ async def answered(
             _orders(found, merging[key], answer["auto_merge"])
     await automerge.acknowledge(env, taken)
     for link, attempt in found["attempt"]:
-        order = automerge.order_of(link.auto_merge)
-        if order is None or order.identity_id is None:  # no merge account: nothing is carried out
+        # only an older hub orders an attempt (RG-04, WP-29a): it is never carried out, only recorded `outdated` when
+        # the device has no row for it, with no GitHub write; its outcome goes with the next report. A link whose
+        # assignment holds no order in its form records nothing (ADR-820 section 4)
+        if automerge.order_of(link.auto_merge) is None:
             continue
         try:
-            await automerge.carry_out(env, _target(link), order, attempt)
-        except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
+            await automerge.unbegun(env, _target(link), attempt.id)
+        except Exception as exc:  # this attempt only
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
     readied = await _carried_orders(env, found["ready"], automerge.ready, found["tell"])
     # the hub's `readied` is handed only for a draft the device did mark ready now (a failed call is told by itself)
@@ -1730,7 +2113,15 @@ async def run_once(deliverer: Any) -> int:
     # what the rounds keep per pull request is kept only for this tick's links, so it never grows with the sessions
     # the daemon ever held
     current = {link.candidate_key for link in links}
-    for kept_map in (kept.forks, kept.clean_at, kept.sealed, kept.texts, kept.text_told, _unconfirmed(env.context)):
+    for kept_map in (
+        kept.forks,
+        kept.clean_at,
+        kept.sealed,
+        kept.texts,
+        kept.text_told,
+        kept.text_own,
+        _unconfirmed(env.context),
+    ):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
     kept.links = links
@@ -1745,7 +2136,9 @@ async def run_once(deliverer: Any) -> int:
 
     batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
     for link in links:
-        batch.want(link.repo, link.number)
+        # the hub decides the state of a covered link: the round reads none of it (step 2)
+        if _reads_github(link, kept.core_repos):
+            batch.want(link.repo, link.number)
     kept.rules_asked = set()
     with pullbatch.running(batch):
         items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]

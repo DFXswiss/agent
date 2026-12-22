@@ -12,7 +12,7 @@ since ADR-1051, 30 % since ADR-798, 20 % before): background work (the branch ke
 waits for keep the rest.
 
 **Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
-`keeper`, `outcomes`, `auto_merge` or `auto_merge_attempt`, else `other`), its endpoint (`endpoint_of`:
+`keeper`, `outcomes` or `auto_merge`, else `other`), its endpoint (`endpoint_of`:
 the path with names, numbers and SHAs replaced, a bounded set) and its outcome - `counted` (GitHub counted it),
 `not_modified` (a conditional request answered `304`, which GitHub does not count), `cached` (an object named by its
 SHA, answered from `ResponseCache` without a request), `fresh` (a fresh answer, below), `coalesced` (the answer of the
@@ -57,8 +57,9 @@ step and goes on by itself at that time - the scheduler admits it then or holds 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
 to the hub every few seconds (limit, remaining, reset, the counted requests, holds and sessions); the hub merges the
-reports of all daemons into one view per identity and resource - the lowest remaining and the earliest reset win, the
-sessions of all daemons count for the fair share - and answers it with the floors it decided for each lane. The
+reports of all daemons into one view per identity and resource - the window of the word GitHub gave last (among
+equally new words the earliest reset) and its lowest remaining win, the sessions of all daemons count for the fair
+share - and answers it with the floors it decided for each lane. The
 scheduler goes by the lower of GitHub's last word and that view (`Budget.current`). Without a view that holds - the
 hub out of reach, an organization's own device - the daemon goes by its own word and the floors above: nothing waits
 for the hub.
@@ -115,13 +116,15 @@ WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
 moved-target check, the reads of the pull requests' outcome, and the auto-merge facts of the conflict watch's rounds
-(`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane), not their
-attempts, which read under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`, a read). Not the CI controller's
+(`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane); a device carries
+out no auto-merge attempt any more (RG-04, WP-29a). Not the CI controller's
 polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor -
 the reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15 while GitHub had
 5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
+        "github.ci_dispatch",
+        "github.ci_ready",
         "github.comment",
         "github.commit",
         "github.create_branch",
@@ -138,11 +141,15 @@ WRITE_KINDS = frozenset(
     }
 )
 """Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the
-first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for."""
+first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for. With them
+the hub's orders a device carries out for a finished pull request (`automerge.READY_TYPE`, `automerge.DISPATCH_TYPE`,
+set as the caller by `automerge.ready` and `automerge.dispatch`): their reads of the head, the draft and the reviews
+are the pre-checks of the Ready mutation and of the start of the light checks (incident of 2026-12-22: in the read
+lane, a held read lost the hub's order of the head)."""
 LANES = ("write", "read", "background")
-UNFRESH_KINDS = frozenset({"github.merge", "auto_merge_attempt"})
+UNFRESH_KINDS = frozenset({"github.merge"})
 """Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now - those of
-`github.merge` and those of an auto-merge attempt under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`)."""
+`github.merge` (a device carries out no auto-merge attempt any more, RG-04)."""
 FRESH_REPO_S = 300.0
 FRESH_CHECKS_S = 60.0
 FRESH_LIVE_S = 600.0
@@ -180,6 +187,7 @@ WORDS = frozenset(
         "heads",
         "installations",
         "issues",
+        "labels",  # the label `ci` of `comments.add_label`, named in a refusal (`ops.refused_text`)
         "merge",
         "merge-upstream",
         "pulls",
@@ -314,9 +322,10 @@ def keeps(path: str, raw: bytes, *, app: bool = False) -> bool:
 @dataclass
 class Shared:
     """The hub's view of one budget across every daemon of its identity (module docstring, "Shared view"; ADR-1051
-    section 2): GitHub's `limit`, the lowest `remaining` and the earliest `reset` any daemon reported for the current
-    window, the `sessions` of all daemons that spent a request of their own in it, the remaining below which each lane
-    waits (`floors`, `read` and `background`; a write never waits) and the floors of the window that follows the reset
+    section 2): GitHub's `limit`, the lowest `remaining` and the `reset` of the window of the word GitHub gave last
+    (among equally new words the earliest) any daemon reported, the `sessions` of all daemons that spent a request of
+    their own in it, the remaining below which each lane waits (`floors`, `read` and `background`; a write never
+    waits) and the floors of the window that follows the reset
     (`following`: held operations go on at the reset, all at once, before the next view arrives), whether the hub
     raised the low alarm (`low`), and the wall-clock time until which the view holds (`until`: the hub's `valid_for`
     after the answer arrived). `spent` is what this daemon counted since the view arrived: it is taken from
@@ -504,7 +513,7 @@ class Note:
 NOTE: ContextVar[Note | None] = ContextVar("github_quota_note", default=None)
 CALLER: ContextVar[tuple[str, str | None]] = ContextVar("github_caller", default=("other", None))
 """The type of work and the session of the requests that follow (operation type, `keeper`, `outcomes`, `auto_merge`,
-`auto_merge_attempt`, `other`)."""
+`other`)."""
 
 
 def wrote() -> None:

@@ -9,14 +9,25 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.vnc import routes as vnc_routes
+from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
 from tests.platform.hub.github.support import Studio
-from tests.platform.hub.subscriptions.test_org_owned import KIND, _body, _first_key, _key_epoch, _online
+from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE
+from tests.platform.hub.subscriptions.test_org_owned import (
+    KIND,
+    LOGIN_FEATURES,
+    _body,
+    _first_key,
+    _key_epoch,
+    _online,
+)
 
 COUNT = 200
 JOBS = 20
@@ -260,7 +271,97 @@ def _device_routes(desk: Any, studio: Studio, ids: list[str], request_id: str) -
 
         worst = max(worst, slowest_once(push))
     found["POST /v1/device/outbox (a quota item of an organization)"] = worst
+    found.update(_screen_routes(desk, studio, request_id))
     return found
+
+
+def _screen_routes(desk: Any, studio: Studio, request_id: str) -> dict[str, float]:
+    """The calls ADR-1892 section 6a changes, with the device holding an admin's open login request for every further
+    subscription of the organization: the admin's view of the organization's login (`org_id`, one more read of the
+    request), the admission of the admin's `vnc.open` of it (`ORG_SCREEN_KINDS`) and the device end of its tunnel
+    (`store.serves`: the admin right and the organization's key holders), measured in the hub's process."""
+    admin, device = studio.scene.admin, studio.scene.device
+    found = {
+        "GET /v1/device-requests/{id} (an organization's login)": slowest(
+            lambda: status(admin.browser.get(f"/v1/device-requests/{request_id}"), 200)
+        )
+    }
+    screen = desk.request(admin, device, "vnc.open", body={"kind": "login", "id": request_id, "owner": studio.org})
+    sent = {"envelope": screen, "org_id": studio.org, "slot": request_id}
+    found["POST /v1/device-requests (vnc.open of an organization's login)"] = slowest_once(
+        lambda: status(admin.browser.post("/v1/device-requests", json=sent), 200)
+    )
+
+    def tunnel() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            row = vnc_routes.device_row(
+                connection, UUID(device.id), UUID(screen["header"]["id"]), studio.hub.clock(), root_public()
+            )
+            assert row.user_id == UUID(admin.id)
+
+    found["GET /v1/device/vnc/{request} (device end of an organization's screen)"] = slowest(tunnel)
+    return found
+
+
+HOLDERS = 300
+"""Devices of the organization beside the scene's two, all assigned to its workgroup, online and holding its key: the
+device volume of V43 (`docs/platform/hub-call-inventory.md`, `test_runner_version_timing.DEVICES`)."""
+OTHER_WRAPS = 200_000
+"""Credential-key wraps of other organizations and recipients (`hub.key_wrap`), which `ORG_KEY_HOLDER` must not read."""
+_HOLDER_WRAPS = """
+INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)
+SELECT k.scope, k.scope_id, k.epoch, d.device_id, k.wrap, k.wrapped_by, k.sig, k.created_at
+FROM hub.key_wrap k, hub.wg_device d
+WHERE k.scope = 'cred' AND k.scope_id = %(org)s AND k.recipient_id = %(device)s AND d.unassigned_seq IS NULL
+ON CONFLICT DO NOTHING
+"""
+_OTHER_WRAPS = """
+INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)
+SELECT 'cred', gen_random_uuid(), 1 + i %% 10, gen_random_uuid(), k.wrap, k.wrapped_by, k.sig, k.created_at
+FROM hub.key_wrap k, generate_series(1, %(count)s) i
+WHERE k.scope = 'cred' AND k.scope_id = %(org)s AND k.recipient_id = %(device)s AND k.epoch = 1
+"""
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_device_choice_of_an_admins_login_answers_within_100_ms(desk: Any, owner: Any) -> None:
+    """`GET /v1/me/devices?purpose=subscription_login&org=` of an admin admitted without consent and without own
+    workgroup access (its rows are the organization's key holders, `eligibility.org_key_holders`) with `HOLDERS` more
+    devices holding the key and `OTHER_WRAPS` wraps of other owners; beside it the same call of a member, whose rows
+    stay its own `CK` (the path before the change), and the admitted admin's plain list."""
+    studio = Studio(desk)
+    scene = studio.scene
+    admitted = studio.promote(scene.writer)
+    _first_key(studio, admitted)
+    values = {"device": scene.device.id, "org": studio.org, "now": studio.hub.clock()}
+    with owner.transaction():
+        owner.execute(_DEVICES, {**values, "count": HOLDERS})
+        owner.execute(_PRESENCE, values)
+        owner.execute(_HOLDER_WRAPS, values)
+        owner.execute(_OTHER_WRAPS, {**values, "count": OTHER_WRAPS})
+        owner.execute("UPDATE hub.device SET features = %s", (LOGIN_FEATURES,))
+    owner.execute("ANALYZE hub.device, hub.org_member, hub.wg_device, hub.device_presence, hub.key_wrap")
+    member = scene.reader
+    studio.execute(
+        "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    studio.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL", admitted.id)
+    query = {"purpose": "subscription_login", "org": studio.org}
+    listed = admitted.browser.get("/v1/me/devices", params=query).json()
+    assert len(listed["devices"]) == HOLDERS + 2
+    assert listed["preferred"] is not None
+    figures = {
+        "GET /v1/me/devices?purpose=subscription_login&org= (admitted admin, key holders)": slowest(
+            lambda: status(admitted.browser.get("/v1/me/devices", params=query), 200)
+        ),
+        "GET /v1/me/devices?purpose=subscription_login&org= (member, own CK)": slowest(
+            lambda: status(member.browser.get("/v1/me/devices", params=query), 200)
+        ),
+        "GET /v1/me/devices (admitted admin)": slowest(lambda: status(admitted.browser.get("/v1/me/devices"), 200)),
+    }
+    report(figures)
+    assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
 def slowest_once(call: Any) -> float:
