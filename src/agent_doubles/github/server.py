@@ -2113,7 +2113,9 @@ class _Handler(DoubleHandler):
                 "merged": pull.merged_at is not None,
                 "mergedAt": None if pull.merged_at is None else iso(pull.merged_at),
                 "closedAt": None if pull.closed is None else iso(pull.closed),
-                "changedFiles": len(changes),
+                # GitHub computes the diff of a new head asynchronously and answers 0 until then, which it shows as
+                # the merge state `UNKNOWN` (ADR-1417 addendum of 2026-12-22, `pulls.store.changed_files_of`)
+                "changedFiles": 0 if node.get("mergeable") == "UNKNOWN" else len(changes),
                 "mergedBy": None if merged_by is None else {"__typename": merged_by.type, "login": merged_by.login},
             }
         )

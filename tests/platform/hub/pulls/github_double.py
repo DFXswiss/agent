@@ -267,7 +267,8 @@ class GitHub:
                 "merged": pull.merged,
                 "mergedAt": pull.merged_at,
                 "closedAt": pull.closed_at,
-                "changedFiles": pull.changed_files,
+                # GitHub answers 0 while it has not computed the new head's diff (merge state `UNKNOWN`)
+                "changedFiles": 0 if pull.mergeable == "UNKNOWN" else pull.changed_files,
                 "mergedBy": actor(pull.merged_by),
             }
         )
