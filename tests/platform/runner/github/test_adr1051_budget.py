@@ -345,6 +345,13 @@ def test_a_limit_raised_within_a_window_is_paired_with_its_own_remaining_by_the_
     fresh.shared = dataclasses.replace(shared(200), limit=5000)
     assert fresh.current(now) == (7850, 3040, 3600.0)
     assert fresh.hold("read", "s", now) is None
+    # equally used (a 304 counts nothing): the higher limit is the word after the raise, both ways
+    tie = quota.Budget(limit=5000, remaining=200, reset=3600.0, window=3600.0)
+    tie.shared = dataclasses.replace(shared(3050), limit=7850)
+    assert tie.current(now) == (7850, 3050, 3600.0)
+    tied = quota.Budget(limit=7850, remaining=3050, reset=3600.0, window=3600.0)
+    tied.shared = dataclasses.replace(shared(200), limit=5000)
+    assert tied.current(now) == (7850, 3050, 3600.0)
     # while the limits agree, the lower remaining wins as before
     agree = local(4000)
     agree.shared = shared(3000)

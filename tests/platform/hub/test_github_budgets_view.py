@@ -100,6 +100,14 @@ def test_a_limit_that_changes_within_a_window_is_paired_with_its_own_remaining()
     found = view.merge("installation:189561978", "core", [before, after, lowered], [], sessions=0, now=NOW)
     assert found is not None
     assert (found.limit, found.remaining) == (5000, 140)
+    # equally used (a 304 counts nothing): the newer reading wins, also when it arrived first; without `seen` the
+    # hub's receipt, and then the higher limit
+    same = view.Word("b", NOW, DFX, 3050, 3600.0, seen=raised_at + 5)  # 4 800 used, as `before`
+    for words in ([before, same], [same, before]):
+        found = view.merge("installation:189561978", "core", words, [], sessions=0, now=NOW)
+        assert found is not None
+        assert (found.limit, found.remaining) == (DFX, 3050)
+    assert view.limit_and_remaining([word("a", 200, limit=5000), word("b", 3050, limit=DFX)]) == (DFX, 3050)
     # while the limit stays, the word with the most used is the one with the lowest remaining
     assert view.limit_and_remaining([word("a", 3000), word("b", 2500)]) == (LIMIT, 2500)
 

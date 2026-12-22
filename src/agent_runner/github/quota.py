@@ -402,8 +402,9 @@ class Budget:
         not ended, and the hub's view while it holds (its remaining less what this daemon counted since) - limit and
         remaining of the one of the two that shows the most used (`limit - remaining`, as the hub's
         `view.limit_and_remaining`: an App installation's limit can change within a window, and a word before the
-        change must not lend its remaining to the new limit), and the earlier reset. While the limits agree this is the
-        lower remaining. None while neither names a budget (the quota is full)."""
+        change must not lend its remaining to the new limit; of equally used ones the higher limit, since a 304 counts
+        nothing and the first word after a raise shows the used of the last one before it), and the earlier reset.
+        While the limits agree this is the lower remaining. None while neither names a budget (the quota is full)."""
         local: tuple[int, int, float | None] | None = None
         limit, remaining, reset = self.limit, self.remaining, self.reset
         if limit is not None and remaining is not None and limit > 0 and (reset is None or reset > now):
@@ -415,7 +416,8 @@ class Budget:
         if local is None:
             return (found.limit, remaining, found.reset)
         reset = found.reset if local[2] is None else min(local[2], found.reset)
-        if found.limit - remaining > local[0] - local[1]:
+        used, own = found.limit - remaining, local[0] - local[1]
+        if used > own or (used == own and found.limit > local[0]):  # equally used: the higher limit is the newer word
             return (found.limit, remaining, reset)
         return (local[0], local[1], reset)
 

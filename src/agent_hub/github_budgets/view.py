@@ -206,13 +206,18 @@ def window_of(words: Sequence[Word]) -> float:
 
 def limit_and_remaining(window: Sequence[Word]) -> tuple[int, int]:
     """GitHub's limit and remaining of one window's words, both of the word that shows the most used (`limit -
-    remaining`; of equally used ones the lowest remaining). What was used in a window only grows, also when the limit
+    remaining`; of equally used ones the newer reading, `Word.seen` or else the hub's receipt, and then the higher
+    limit: a 304 counts nothing, so the first answer after a raise shows the same used as the last word before it, and
+    that older word must not win). What was used in a window only grows, also when the limit
     changes: an App installation's limit grows with its repositories and users, GitHub keeps what was used and answers
     the new limit less it. So the word with the most used is the newest reading, and its limit and remaining belong to
     one answer of GitHub. Pairing the highest limit of one word with the lowest remaining of another took the remaining
     of the old limit for the new one (5 000 with 200 left next to 7 850 with 3 040 left: 7 850 with 200), and the floors
     held every read. While the limit stays, this is the lowest remaining."""
-    newest = max(window, key=lambda item: (item.limit - item.remaining, -item.remaining))
+    newest = max(
+        window,
+        key=lambda item: (item.limit - item.remaining, item.seen if item.seen is not None else item.at, item.limit),
+    )
     return newest.limit, newest.remaining
 
 

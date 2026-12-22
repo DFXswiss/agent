@@ -41,16 +41,31 @@ class Item:
     sessions: tuple[str, ...] = ()
 
 
+_WORD_MORE_USED = (
+    "(EXCLUDED.rate_limit - EXCLUDED.remaining > w.rate_limit - w.remaining"
+    " OR (EXCLUDED.rate_limit - EXCLUDED.remaining = w.rate_limit - w.remaining AND EXCLUDED.seen_at >= w.seen_at))"
+)
+"""The new word shows more used than the row, or as much and is not older (`view.limit_and_remaining`)."""
+_MINUTE_MORE_USED = (
+    "(EXCLUDED.rate_limit - EXCLUDED.remaining_min"
+    " > hub.github_budget_count.rate_limit - hub.github_budget_count.remaining_min"
+    " OR (EXCLUDED.rate_limit - EXCLUDED.remaining_min"
+    " = hub.github_budget_count.rate_limit - hub.github_budget_count.remaining_min"
+    " AND EXCLUDED.rate_limit >= hub.github_budget_count.rate_limit))"
+)
+"""The minute's new word shows more used than its row, or as much with no lower limit: the row keeps no time of the
+word, so of equally used words the higher limit wins (the first word after a raise shows the used of the last one
+before it)."""
 WORD_UPSERT = (
     "INSERT INTO hub.github_budget_word AS w"
     " (device_id, identity, resource, rate_limit, remaining, reset_at, seen_at, received_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (identity, resource, device_id) DO UPDATE SET"
     " rate_limit = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.rate_limit"
-    " WHEN EXCLUDED.reset_at = w.reset_at AND EXCLUDED.rate_limit - EXCLUDED.remaining >= w.rate_limit - w.remaining"
+    f" WHEN EXCLUDED.reset_at = w.reset_at AND {_WORD_MORE_USED}"
     " THEN EXCLUDED.rate_limit ELSE w.rate_limit END,"
     " remaining = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.remaining"
-    " WHEN EXCLUDED.reset_at = w.reset_at AND EXCLUDED.rate_limit - EXCLUDED.remaining >= w.rate_limit - w.remaining"
+    f" WHEN EXCLUDED.reset_at = w.reset_at AND {_WORD_MORE_USED}"
     " THEN EXCLUDED.remaining ELSE w.remaining END,"
     " seen_at = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.seen_at"
     " WHEN EXCLUDED.reset_at = w.reset_at THEN GREATEST(w.seen_at, EXCLUDED.seen_at) ELSE w.seen_at END,"
@@ -62,9 +77,10 @@ CI controller and its runner's daemon both report the App installation under the
 the row only as GitHub's own word moves: a word of a later window (a later `reset`) replaces it, within the same window
 the limit and remaining of the word with the most used stay together (`view.limit_and_remaining`: what was used only
 grows in a window, also when an App installation's limit changes, so an older word of the other reporter never
-replaces a newer one; while the limit stays this is the lower remaining, and the new limit is never paired with the
-old limit's remaining), and a word of an earlier window changes no figure. `received_at` always moves: the device is
-alive."""
+replaces a newer one; of equally used words the one GitHub gave later, since a 304 counts nothing and the first word
+after a raise shows the used of the last one before it; while the limit stays this is the lower remaining, and the new
+limit is never paired with the old limit's remaining), and a word of an earlier window changes no figure.
+`received_at` always moves: the device is alive."""
 
 
 def _time(seconds: float) -> datetime:
@@ -84,11 +100,9 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
             " longest_write, longest_read, longest_background)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (identity, resource, minute) DO UPDATE SET"
-            " rate_limit = CASE WHEN EXCLUDED.rate_limit - EXCLUDED.remaining_min"
-            " >= hub.github_budget_count.rate_limit - hub.github_budget_count.remaining_min"
+            f" rate_limit = CASE WHEN {_MINUTE_MORE_USED}"
             " THEN EXCLUDED.rate_limit ELSE hub.github_budget_count.rate_limit END,"
-            " remaining_min = CASE WHEN EXCLUDED.rate_limit - EXCLUDED.remaining_min"
-            " >= hub.github_budget_count.rate_limit - hub.github_budget_count.remaining_min"
+            f" remaining_min = CASE WHEN {_MINUTE_MORE_USED}"
             " THEN EXCLUDED.remaining_min ELSE hub.github_budget_count.remaining_min END,"
             " counted_write = hub.github_budget_count.counted_write + EXCLUDED.counted_write,"
             " counted_read = hub.github_budget_count.counted_read + EXCLUDED.counted_read,"

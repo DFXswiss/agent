@@ -162,6 +162,24 @@ def test_a_limit_raised_within_a_window_keeps_its_own_remaining_in_the_store_and
     assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(7850, 3040)]
 
 
+def test_an_equally_used_word_after_a_raise_wins_in_the_store_also_when_the_older_one_arrives_late(
+    watch: Watch,
+) -> None:
+    """A 304 counts nothing, so the first word after a raise shows the used of the last one before it (4 800). Review 1
+    of #2099: on a tie the store kept whichever arrived last and the view the lower limit, so the older word held every
+    read."""
+    device, now = watch.shared, int(watch.now().timestamp())
+    reset = now + 1800
+    after = {**item(watch, 3050), "limit": 7850, "reset": reset, "seen": now}
+    assert report(watch, device, after).status_code == 200
+    late = report(watch, device, {**item(watch, 200), "limit": 5000, "reset": reset, "seen": now - 9})
+    assert late.status_code == 200, late.text
+    [core] = late.json()["budgets"]
+    assert (core["limit"], core["remaining"]) == (7850, 3050)
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(7850, 3050)]
+    assert watch.desk.rows("SELECT rate_limit, remaining_min FROM hub.github_budget_count") == [(7850, 3050)]
+
+
 def test_an_organization_s_device_is_refused_and_a_report_is_checked(watch: Watch) -> None:
     org_device = watch.own
     watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, org_device.id)
