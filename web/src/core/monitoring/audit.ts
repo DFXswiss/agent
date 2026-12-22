@@ -22,6 +22,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'agent.pairing',
   'agent.register',
   'agent.revoke',
+  'agent.takeover',
   'agent_profile.delete',
   'agent_profile.set',
   'attachment.stored',
