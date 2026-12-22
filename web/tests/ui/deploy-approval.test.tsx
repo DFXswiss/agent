@@ -350,7 +350,7 @@ describe('the approval page', () => {
     made.page(id);
     await ready();
     fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
-    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
     made.t.clock.now = Date.UTC(2026, 11, 21);
     // read again: the request expired, "Send again" is no longer offered
     fireEvent.click(screen.getByTestId('deploy.reload'));
@@ -368,10 +368,35 @@ describe('the approval page', () => {
     made.page(id);
     await ready();
     fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
-    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
     made.t.clock.now = Date.UTC(2026, 11, 21);
     fireEvent.click(screen.getByTestId('deploy.resend'));
     await waitFor(() => expect(refusals()).toEqual(['expired']));
+    expect(screen.queryByTestId('deploy.resend')).toBeNull();
+    expect(made.t.client.of(made.signatures)).toHaveLength(1);
+  });
+
+  it('sends nothing on "Send again" once the mailbox holds the kept signature', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const store = made.t.client.routes.get(made.signatures)!;
+    const read = made.t.client.routes.get(made.entries)!;
+    made.t.client.on(made.signatures, (body, target) => {
+      // stored, but the answer is lost and the mailbox cannot be read right after
+      store(body, target);
+      made.t.client.on(made.entries, () => {
+        throw new HubError('unavailable', 503);
+      });
+      throw new Error('network');
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
+    made.t.client.on(made.entries, read);
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(notice()).toHaveAttribute('data-kind', 'signed');
     expect(screen.queryByTestId('deploy.resend')).toBeNull();
     expect(made.t.client.of(made.signatures)).toHaveLength(1);
   });
@@ -385,13 +410,15 @@ describe('the approval page', () => {
     made.page(id);
     await ready();
     fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
-    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
     made.t.client.on(made.entries, () => {
       throw new HubError('unavailable', 503);
     });
     fireEvent.click(screen.getByTestId('deploy.resend'));
+    // the click clears the notice; the failed read sets it again
     await waitFor(() => expect(notice()).toHaveAttribute('data-kind', 'unclear'));
-    expect(screen.getByTestId('deploy.resend')).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
+    expect(made.t.client.of(made.entries).length).toBeGreaterThan(0);
     expect(made.t.client.of(made.signatures)).toHaveLength(1);
   });
 
