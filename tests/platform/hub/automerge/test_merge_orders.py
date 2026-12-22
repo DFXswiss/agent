@@ -119,12 +119,11 @@ def test_a_covered_pull_request_in_no_class_is_merged_by_the_hub(checkpoints: Ch
     assert (body["set_by"], body["ended_by"], body["ended_at"]) == (checkpoints.scene.admin.id, None, None)
     assert shown(checkpoints)["merge_order"] == body["id"]
     [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS, **UNCLASSED)))
-    assert (found["state"], found["reason"]) == ("merging", None), found
-    assert found["attempt"]["facts_key"] == OTHER_FACTS
-    assert "change_class" not in found["attempt"]  # the merge comment names no class the hub never decided
+    # every condition holds: for the hub's executor only (WP-29a, RG-04), which these tests do not run
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
     # the audit of the decision names the order in place of the class
     rows = audit_rows(desk, store.AUDIT)
-    assert rows[-1][3]["event"] == "ordered"
+    assert (rows[-1][3]["event"], rows[-1][3]["reason"]) == ("waiting", "executor_unavailable")
     assert rows[-1][3]["merge_order"] == body["id"]
     assert "change_class" not in rows[-1][3]
     assert "class_reason" not in rows[-1][3]
@@ -181,7 +180,7 @@ def test_an_order_covers_only_its_person_repository_base_and_time(checkpoints: C
     assert "merge_order" not in shown(checkpoints)
     # a head in a class merges without an order, as before
     [classed] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
-    assert classed["state"] == "merging"
+    assert (classed["state"], classed["reason"]) == ("waiting", "executor_unavailable")
     assert desk.rows("SELECT count(*) FROM hub.auto_merge_order WHERE ended_at IS NULL") == [(4,)]
 
 

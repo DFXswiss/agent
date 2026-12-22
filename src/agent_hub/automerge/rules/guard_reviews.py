@@ -324,7 +324,8 @@ def review2_of(
 
 
 def poster(comment: Mapping[str, Any]) -> int | None:
-    """The GitHub user ID of a comment's poster (`automerge.poster`)."""
+    """The GitHub user ID of a comment's poster (the device's former `automerge.poster`, removed by WP-29a; its copy
+    is `tests/platform/hub/automerge/rules/device_original.py`)."""
     user = comment.get("user")
     ident = user.get("id") if isinstance(user, dict) else None
     return ident if type(ident) is int else None
@@ -337,8 +338,9 @@ def _body(comment: Mapping[str, Any] | None) -> str | None:
 
 
 def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -> frozenset[int] | None:
-    """The author and the posters of the counted review comments (`automerge.people_of`); None when one of them names
-    no user."""
+    """The author and the posters of the counted review comments (the device's former `automerge.people_of`, removed
+    by WP-29a; its copy is `tests/platform/hub/automerge/rules/device_original.py`); None when one of them names no
+    user."""
     if type(author_id) is not int:
         return None
     found = {author_id}

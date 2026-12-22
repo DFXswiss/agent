@@ -76,9 +76,9 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 145 | 10 | 4 | 159 |
-| medium | 196 | 23 | 13 | 232 |
+| medium | 195 | 24 | 13 | 232 |
 | low | 92 | 23 | 86 | 201 |
-| total | 433 | 56 | 103 | 592 |
+| total | 432 | 57 | 103 | 592 |
 
 592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
@@ -89,6 +89,7 @@ The items of the device read of pull-request states (GB-21, GB-22) are removed w
 Its module `src/agent_runner/github/pull_status.py` is gone and has no line in the module table.
 The item of the runner's copy of the hub's rule for the hosted orchestrator's requests (MI-21) is removed with its code: the hub alone decides which routes that agent calls (ADR-1528).
 Its module `src/agent_runner/orchestrator/scope.py` is gone and has no line in the module table.
+The item of the device's own merge of an auto-merge attempt (RG-04) is removed with its code by WP-29a: the hub hands every attempt to its merge executor or lets the link wait with a reason, and never orders a device to merge.
 
 ## The five highest risks
 
@@ -550,6 +551,7 @@ covers that.
   - Where: `src/agent_runner/github/review_rule.py` `requirement` (307), `facts` (326), `code` (249), `refusal` (338), `central_model` (267), `governed_model` (286), `review2_of` (151), `_counted` (174); `src/agent_runner/github/review2_decision.py` `take` (44), `model` (58); `src/agent_runner/github/approval-policy.json` (`bases.*.review2_model`, `review2_model_preferred`)
   - Decides: which A38 reviews a merge, an auto-merge attempt the hub ordered and the Ready rule need into a base, and which model Review 2 must name there - read from the policy shipped with the runner release and, since ADR-1882, from the device state's `review2_models`.
     A change of that rule needed a runner release (`MINIMUM = 7`, withdrawn on 2026-12-21: `agent_hub.device.runner_version`).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer reads it; only the merge obligation's review facts and the `review2_model` hint of `github.get_pull_request` still do, and they decide no merge or Ready ([additions-github-gates.md](runner-logic-inventory/additions-github-gates.md)).
   - Package: WP-29
 - ID: RG-03
   - Risk: high
@@ -557,6 +559,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer calls it; its last caller is the auto-merge attempt that WP-29a removes.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -667,7 +670,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; `_decide` is also called by the device auto-merge's `merge_checks` (`automerge.py` 691); the merge itself is the hub's merge request (`merge_answer`)
+  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; the device auto-merge's re-check that also called `_decide` is removed by WP-29a (RG-04); the merge itself is the hub's merge request (`merge_answer`)
   - Decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
   - Package: WP-29
 - ID: GA-48
@@ -1476,10 +1479,10 @@ covers that.
   - Package: -
 - ID: RG-04
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: policy-check
-  - Where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802), the Ready rule it calls (`ready_rule.check`, 1077)
-  - Decides: that an auto-merge attempt the hub already ordered is refused on the device by the device's own copy of the text, review and light-check rules, so the outcome of a hub decision depends on the runner release.
+  - Where: removed by WP-29a (2026-12-21); it was `src/agent_runner/github/automerge.py` `carry_out` (851) with its re-check before the merge (719-723) and the separation check over `review_rule.facts` (802), at b4a8ee6
+  - Decides: nothing any more: the hub orders no device to merge, and only its merge executor merges (ADR-1660); a runner records an attempt of an older hub `outdated` with no GitHub write.
   - Package: WP-29
 - ID: AD-01
   - Risk: medium
@@ -1770,6 +1773,7 @@ covers that.
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/github/merge.py` `serialised` (529), `lock_key` (509), `LOCK_WAIT_S` (497), `LOCK_POLL_S` (499), `BUSY` (500); the device's merge call (`merge`, `RETARGETED`) is retired by ADR-1905, and the hub's executor writes the merge
   - Decides: that on a base that declares migration series this device merges one pull request at a time per repository and base, under an in-process lock and an advisory lock of its own store; that a merge waits at most 120 s for the one before it and then fails `timeout`, retryable; and that a base that changed while the merge waited is refused `merge_outdated`.
+    Since ADR-1905 and WP-29a (RG-04) no device merges: `serialised` and `lock_key` have no production caller left and stay only for the parity copy `tests/platform/hub/automerge/rules/device_original.py`.
   - Package: WP-29
 - ID: EA-01
   - Risk: medium
@@ -5377,7 +5381,7 @@ covers that.
 - Module: `src/agent_runner/github/autofix.py`
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
-  - Items: RG-04
+  - Items: none - merges nothing since WP-29a (RG-04 removed); it reports the stored outcomes of attempts and carries out the hub's `dispatch` and `ready` orders, whose Ready rule is the item of `ready_rule.py`
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
 - Module: `src/agent_runner/github/budgets.py`
