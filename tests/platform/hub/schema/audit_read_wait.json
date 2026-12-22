@@ -21,7 +21,8 @@
   ],
   "primary_key": ["id"],
   "indexes": [
-    "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"
+    "(id) INCLUDE (at) WHERE (chained_seq IS NULL)",
+    "(action, target_id) WHERE (chained_seq IS NULL)"
   ],
   "plaintext_allowed": [
     "result"
@@ -40,7 +41,9 @@
     ],
     "indexes": [
       "ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,",
-      "which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)"
+      "which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)",
+      "ADR-2020 (ML-03), migration 20261222201831_audit_wait_open_target: the waiting rows of one launcher order",
+      "(`agent_hub.audit.readwait.record_targeted`)"
     ]
   }
 }

@@ -25,7 +25,7 @@ from agent_hub.backup.tables import EXCLUDED, EXCLUDED_SEEDED, RULES
 from agent_hub.boards import rank
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.pool import open_pool
-from tests.platform.hub.backup.support import Estate, lines, rows_of, table_rows
+from tests.platform.hub.backup.support import LAUNCHER_ORDER, Estate, lines, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ, start_hub
 from tests.platform.hub.orgs.support import new_id
 
@@ -101,7 +101,7 @@ def test_restore_of_every_org_reproduces_every_table(
     files = [estate.export(), estate.export(estate.other_org)]
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
-    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "row_history"}
+    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "launcher_order", "row_history"}
     for rule in RULES:
         if rule.table not in changed_on_export:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
@@ -167,6 +167,32 @@ def test_restore_of_every_org_reproduces_every_table(
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
         assert_excluded_restored(target, migrated_db, table)
+
+
+def test_a_queued_launcher_start_comes_back_without_its_boot_data(
+    estate: Estate, migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """ML-03 (migration 20261222201830_launcher_orders): the export carries a queued start of the minimal VM launcher
+    without its boot data (the single-use enrollment code of D-2020-9 never leaves the hub); the restored row is the
+    source's otherwise, still queued and valid under the table's checks."""
+    files = [estate.export(), estate.export(estate.other_org)]
+    [exported_order] = rows_of(files[0], "launcher_order")
+    assert exported_order["id"] == LAUNCHER_ORDER
+    assert exported_order["boot"] is None
+    restored(target, files)
+    order = (
+        "SELECT id::text, device_id, kind, spec, state, created_at, expires_at, ended_at, boot IS NULL"
+        " FROM hub.launcher_order"
+    )
+    with migrated_db.admin() as connection:
+        [source_order] = connection.execute(order).fetchall()
+    with target.admin() as connection:
+        [restored_order] = connection.execute(order).fetchall()
+    assert source_order[-1] is False
+    assert restored_order == (*source_order[:-1], True)
+    assert restored_order[0] == LAUNCHER_ORDER
+    assert restored_order[4] == "queued"
+    assert restored_order[7] is None
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:
