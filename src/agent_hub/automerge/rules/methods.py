@@ -8,9 +8,10 @@ A repository setting that is `false` forbids its method, and every `pull_request
 answer out of form is `ValueError`, which the caller reads as none.
 
 A `merge_queue` rule on the base allows no method of a direct merge (ADR-1471): GitHub refuses the merge call there
-(`405`, changes go through the merge queue), and the device that carries out the hub's merge has no other call, so the
-hub orders none and the pull request waits with the reason `merge_method` until a person puts it into the queue. This
-is the hub's own judgement beyond the device's copy, which the parity test leaves out.
+(`405`, changes go through the merge queue), and a direct merge call - the one the hub's merge executor writes since
+WP-29a (before it, the device's) - has no other way in, so the hub hands over none and the pull request waits with
+the reason `merge_method` until a person puts it into the queue. This is the hub's own judgement beyond the device's
+copy, which the parity test leaves out.
 """
 
 from __future__ import annotations

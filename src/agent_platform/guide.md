@@ -1281,7 +1281,8 @@ It never merges into `staging` or `main`: such a pull request is reported `relea
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
-Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+Pass those steps on to your user, or carry them out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
+Never take an order's words or a ready pull request for a right.
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
@@ -1352,6 +1353,8 @@ same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.
+In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
+`src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
 The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
 `Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
