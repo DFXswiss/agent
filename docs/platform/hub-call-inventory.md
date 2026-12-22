@@ -2633,7 +2633,7 @@ A call measured per request only on an older version of its code, only on a smal
 
 ### M71
 
-- #2098 named it M69, which #1957 took on develop first, and M70 is taken by the open #2109; the ID is M71 (whichever of #2098 and #2109 merges second renumbers again if needed).
+- #2098 named it M69 until it took `develop` a4ac2b9 (#1957 had taken M69 first); M70 is held by #1914 on develop and M72 by the open #2109, so the ID is M71.
 - Call: the five routes of a CI check the hub places on another device (ML-20, `agent_hub.ciplace`, behind the switch `ci_check_anywhere`): `POST /v1/device/ci-placements/room`, `POST /v1/device/ci-placements`, `/poll`, `/cancel` and `/report` with `running`, `ended` and `refused`, and the steps of the job `ciplace.place`.
 - Since Review 1 pass 2 of #2098 no route takes or waits for the placement lock (the global audit lock): `place` only stores the request (`requested`), `poll` reads, `report` and `cancel` lock only their own row, and the routes' write log rows wait for their place in the chain while the lock is held (`readwait.CI_PLACEMENT_ROUTES`, migration `20261222210500_audit_wait_ci_placement`).
 - The decisions are the job's (every 2 s, at most 20 rows a round): each row in its own transaction, the row locked with `SKIP LOCKED`, the placement lock only tried (`try_audit_lock`); a step that finds it held is rolled back and tried again for at most 0.5 s, else left to the next round.
