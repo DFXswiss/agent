@@ -930,7 +930,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["workgroups", "added", "removed"],
     },
-    "github.installation": {
+    "github.head_read_installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -938,7 +938,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["app_id", "installation_id", "account_id"],
     },
-    "github.head_read_installation": {
+    "github.installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -2916,6 +2916,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "unplaced",
                         "device_away",
                         "session_ended",
+                        "reader",
                         "unreported",
                         "untold",
                         "unread",
@@ -4429,16 +4430,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "job": [
                 {
                     "type": "string",
-                    "enum": [
-                        "review_1",
-                        "review_2",
-                        "fix_review",
-                        "fix_checks",
-                        "rerun",
-                        "conflict",
-                        "closing",
-                        "ask",
-                    ],
+                    "enum": ["review_1", "review_2", "fix_review", "fix_checks", "rerun", "conflict", "closing", "ask"],
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],

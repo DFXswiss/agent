@@ -12,19 +12,24 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.autofix.support import without_auto_fix
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
-from tests.platform.hub.contexts.test_pr_links import OTHER, sealed
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import post as device_link
-from tests.platform.hub.contexts.test_pr_watch import NOTICE, item, report, scene, state, watched
+from tests.platform.hub.contexts.test_pr_watch import NOTICE, item, links, report, scene, state, watched
+from tests.platform.hub.contexts.test_pr_watch_bound import later, online
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.tasks.support import audit_rows
 
 pytestmark = without_auto_fix
 
@@ -253,6 +258,88 @@ def test_a_state_the_reader_does_not_keep_current_is_not_assigned(
     # the device reports the link `checking` then and reads it nowhere (ADR-1316 section 5)
     (entry,) = watched(checkpoints)["items"]
     assert ("pull" in entry, "unbound" in entry) == (False, False)
+
+
+def test_a_covered_link_past_the_bound_names_the_readers_cause(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """D2 of Review 2: a covered link whose repository the reader does not keep current is served no state, so the
+    device reports it `checking` with `pending`; past the bound the hub names the cause itself - its reason `reader`,
+    before the device's `pending`, with the reader's state as `read` (GitHub's error, the hold and the quota, ADR-1316
+    section 4) - in the link list, the single read and the audit of the job; once the reader reads again the device's
+    reason shows, and a link the hub's records do not tie is never `reader`."""
+    online(checkpoints)
+    repo_id, _updated = bound(checkpoints, core_org)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    first = links(checkpoints)[0]["watch"]["checked_at"]
+    now = hub.clock()
+    desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s,"
+        " read_failure = 'rate_limited', read_failure_status = 403, read_failure_words = 'API rate limit exceeded',"
+        " read_failure_at = %s, read_failure_remaining = 0, read_failure_reset_at = %s WHERE id = %s",
+        now + timedelta(minutes=30),
+        now,
+        now + timedelta(minutes=30),
+        repo_id,
+    )
+    assert "pull" not in watched(checkpoints)["items"][0]
+    assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
+    online(checkpoints)
+    assert links(checkpoints)[0]["untold"] is None  # within the bound
+    later(checkpoints, hub_watch.BOUND_S)
+    reset = format_time(now + timedelta(minutes=30))
+    throttled = {
+        "since": first,
+        "basis": "read",
+        "reason": "reader",
+        "read": {
+            "source": "hub",
+            "code": "rate_limited",
+            "status": 403,
+            "message": "API rate limit exceeded",
+            "at": format_time(now),
+            "remaining": 0,
+            "reset_at": reset,
+        },
+    }
+    assert links(checkpoints)[0]["untold"] == throttled
+    path = f"/v1/workgroups/{desk.wg}/pr-links/1/{TAG}"
+    assert error(checkpoints.scene.reader.browser.get(path))[1]["untold"] == throttled
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    assert jobs.pr_watch_untold(context) == 1
+    untold_rows = [row[3] for row in audit_rows(desk, "pr.conflict") if row[3].get("event") == "untold"]
+    assert untold_rows == [{"epoch": 1, "event": "untold", "reason": "reader"}]
+    # the hub's App is refused, or it runs without one: the code alone
+    desk.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL, read_failure = NULL,"
+        " read_failure_status = NULL, read_failure_words = NULL, read_failure_at = NULL, read_failure_remaining = NULL,"
+        " read_failure_reset_at = NULL, read_error = 'not_installed' WHERE id = %s",
+        repo_id,
+    )
+    assert links(checkpoints)[0]["untold"]["read"] == {"source": "hub", "code": "not_installed"}
+    desk.execute(
+        "UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL, read_error = NULL WHERE id = %s",
+        repo_id,
+    )
+    assert links(checkpoints)[0]["untold"]["read"] == {"source": "hub", "code": "not_configured"}
+    # the newest read failed while the reader runs: its failure
+    desk.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, read_failure = 'timeout', read_failure_at = %s"
+        " WHERE id = %s",
+        now,
+        repo_id,
+    )
+    assert links(checkpoints)[0]["untold"]["read"] == {"source": "hub", "code": "timeout", "at": format_time(now)}
+    # the hub's facts of the session still come first
+    online(checkpoints, connected=False)
+    assert links(checkpoints)[0]["untold"] == {"since": first, "basis": "read", "reason": "device_away"}
+    online(checkpoints)
+    # the reader keeps the repository current again: the device's reason
+    desk.execute("UPDATE hub.core_repo SET read_failure = NULL, read_failure_at = NULL WHERE id = %s", repo_id)
+    assert links(checkpoints)[0]["untold"] == {"since": first, "basis": "read", "reason": "pending"}
+    # a kept pull request the hub's records do not tie to the watching task is not covered: never `reader`
+    desk.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s", repo_id)
+    assert links(checkpoints)[0]["untold"]["reason"] == "reader"
+    desk.execute("UPDATE hub.pr_link_watch SET number = %s", NUMBER + 1)
+    assert links(checkpoints)[0]["untold"] == {"since": first, "basis": "read", "reason": "pending"}
 
 
 def test_only_a_listed_core_repository_of_the_core_organization_is_kept(

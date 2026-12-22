@@ -117,7 +117,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   of the watching task was told of, or that no report read, for `BOUND_S`, is `untold` `{since, basis, reason}`
   (`untold`, shown with the link; `basis` says what `since` is) with the hub's own reason first - no sealed body, no
   main session, a session on no device or on a device that is not online, a session that ended while the conflict
-  waits - then the device's; the job
+  waits, the hub's reader that does not keep the repository of the link's covered pull request current (`reader`, with
+  its cause as `read`: GitHub's error, the reader's hold and the account's quota, ADR-1316 section 4) - then the
+  device's; the job
   `contexts.pr_watch_untold` audits it on the task once per reason (`untold_scan`, then each link in a transaction of
   its own, `untold_link`), also when no device reports at all.
 - **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`): the decision is the hub's own on its central pull request state
@@ -156,7 +158,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   the title and text while `text_due` (P7), whose judgement it reports with the mark (`Item.text_mark`). Every item
   carries `core`; a link of a listed repository whose item carries neither `pull` nor `unbound` (before its first
   report named it, or while the reader does not keep the repository current) is reported `checking` and read by no
-  device (ADR-1316 section 5: no device fallback; the reader's state shows why). A link of another organization, of a
+  device (ADR-1316 section 5: no device fallback); past the bound its `untold` names the reader's state as the hub's own
+  reason (`reader` with `read`, "Bound"), never the device's `pending`. A link of another organization, of a
   repository the reader does not read, which this coordination does not cover yet (D-2 of ADR-1316), or `unbound`, is
   read by the device as before. A runner before P3 works unchanged: it ignores `core`, `pull`, `unbound` and
   `core_repos` and names no pull request.
@@ -176,6 +179,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held, hold
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import reads
 from agent_hub.automerge import store as automerge
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -288,8 +292,20 @@ TextCode = Literal[
     "review_unmarked",
     "local_ci_report_invalid",
 ]
-HUB_REASONS = ("unsealed", "no_session", "unplaced", "device_away", "session_ended", "unreported", "untold", "unread")
-"""Why a link is `untold`, decided by the hub from its own rows before a device's reason (`_reason`)."""
+HUB_REASONS = (
+    "unsealed",
+    "no_session",
+    "unplaced",
+    "device_away",
+    "session_ended",
+    "reader",
+    "unreported",
+    "untold",
+    "unread",
+)
+"""Why a link is `untold`, decided by the hub from its own rows before a device's reason (`_reason`); `reader`: the
+hub's reader does not keep the repository of the link's covered pull request current (module docstring, "The state
+from the hub's reader"), named with its cause (`read`, `_reader`)."""
 _PENDING = automerge.OUTCOME_PENDING.format(link="l")
 _WATCHER = (
     " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
@@ -1581,28 +1597,47 @@ def nonconforming(connection: Connection, wg_id: UUID | str, epoch: int, tag: st
     return tuple(found[0] or ())
 
 
+_COVERED = (
+    " LEFT JOIN LATERAL (SELECT true AS tied FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id"
+    f" AND x.number = w.number AND x.task_id = {_TASK} LIMIT 1) x ON true"
+    " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND x.tied AND cr.unlisted_at IS NULL AND cr.coordinated"
+)
+"""The listed coordinated core repository of a link's kept pull request that the hub's records tie to the watching task
+(`_PULL_STATE` without its condition on the reader: one probe of `core_pull_task_pull` and the primary key of
+`hub.core_repo` per link that names a pull request, none for another link), so `_reader` sees whether the reader keeps
+it current."""
+READER_COLUMNS = (
+    "cr.id IS NOT NULL, cr.reader, cr.reader_reset_at, cr.read_error, cr.read_failure, cr.read_failure_status,"
+    " cr.read_failure_words, cr.read_failure_at, cr.read_failure_remaining, cr.read_failure_reset_at"
+)
+"""The columns of `_COVERED` an `_UNTOLD` row ends with (`_reader`): whether the link is covered, then the reader's
+state of the repository as `agent_hub.automerge.reads.Read` takes it."""
 _UNTOLD = (
     f"SELECT l.wg_id, l.epoch, l.tag, w.state, {_CONFLICT_AT}, w.checked_at, w.reason,"
     f" {_TOLD} IS NOT DISTINCT FROM w.conflict_key, l.created_at, l.sealed IS NOT NULL, n.id, n.state, n.device_id,"
     " EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = n.device_id AND p.disconnected_at IS NULL"
-    f" AND p.last_heartbeat_at > %(online)s), {_TASK}, t.org_id"
+    f" AND p.last_heartbeat_at > %(online)s), {_TASK}, t.org_id, {READER_COLUMNS}"
     f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
     f" LEFT JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
+    f"{_COVERED}"
     f" WHERE {{scope}} AND {_OPEN} AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
     " AND w.state IS DISTINCT FROM 'closed'"
 )
 """The facts `untold` decides by, per link of an open task (its own or an adopting one, `_WATCHER`) whose pull request
-has no outcome and was not reported `merged` or `closed`; `{scope}` narrows the links."""
+has no outcome and was not reported `merged` or `closed`, with the reader's state of the repository of its covered
+pull request (`_COVERED`, `READER_COLUMNS`); `{scope}` narrows the links."""
 
 
 def _reason(row: tuple[Any, ...]) -> str:
     """Why the link is untold (`HUB_REASONS`, else the device's of `DEVICE_REASONS`): the hub's own rows first - no
     sealed body (no device can open it), no main session of the watching task, that session on no device or on one
     that is not online, that session ended while its conflict waits (a person's stop, a failure a person must change,
-    HOT-51 gave up, or the restart for a notice was used: `_may_restart`) - then the reason of the device's last
-    report, else none reported at all, a conflict not told, or a state not read."""
+    HOT-51 gave up, or the restart for a notice was used: `_may_restart`), the hub's reader does not keep the repository
+    of the link's covered pull request current (`reader`, `_reader`: the device reports such a link `checking` with
+    `pending` and reads it nowhere, ADR-1316 section 5, so the device's reason would hide the cause) - then the reason
+    of the device's last report, else none reported at all, a conflict not told, or a state not read."""
     state, reason, session_state = row[3], row[6], row[11]
     facts = (
         ("unsealed", not row[9]),
@@ -1610,6 +1645,7 @@ def _reason(row: tuple[Any, ...]) -> str:
         ("unplaced", row[12] is None),
         ("device_away", not row[13]),
         ("session_ended", state == "conflict" and session_state in ENDING),
+        ("reader", _reader(row) is not None),
     )
     found = next((name for name, holds in facts if holds), None)
     if found is not None:
@@ -1632,7 +1668,25 @@ def _untold(row: tuple[Any, ...], now: datetime) -> dict[str, Any] | None:
     since = _since(row)
     if since > now - timedelta(seconds=BOUND_S):
         return None
-    return {"since": format_time(since), "basis": _basis(row), "reason": _reason(row)}
+    reason = _reason(row)
+    shown: dict[str, Any] = {"since": format_time(since), "basis": _basis(row), "reason": reason}
+    if reason == "reader":
+        shown["read"] = _reader(row)
+    return shown
+
+
+def _reader(row: tuple[Any, ...]) -> dict[str, Any] | None:
+    """Why the hub's reader does not keep the repository of the link's covered pull request current (`READER_COLUMNS`,
+    the last ten columns of an `_UNTOLD` row), as `auto_merge_read_detail`: the reader runs without its App or GitHub
+    does not let it read the repository (`code`), its guard holds every read (`reset_at`, with the newest failed read),
+    or its newest read failed (GitHub's `code`, `status`, `message`, `at`, the points `remaining` and `reset_at`) -
+    exactly when `_PULL_STATE` serves the link no state. None for a link the reader does not cover (no pull request
+    kept, one the hub's records do not tie to the watching task, a repository not listed or not coordinated) and while
+    it keeps the repository current."""
+    covered, reader, reset_at, read_error, *failure = row[-10:]
+    if not covered or (reader == "ok" and read_error is None and failure[0] is None):
+        return None
+    return reads.hold(reads.Read(True, True, reader, reset_at, None, read_error, *failure))
 
 
 UNTOLD_BASES = ("conflict", "read", "linked")

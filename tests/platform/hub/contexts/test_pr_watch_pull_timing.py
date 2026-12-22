@@ -13,12 +13,15 @@ of the seed (`JOIN`), so each assigned item carries `pull`. Marked `timing`: CI 
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.contexts import watch as hub_watch
 from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.automerge.reasons_timing import (
     BOUND_SECONDS,
@@ -34,6 +37,7 @@ from tests.platform.hub.automerge.reasons_timing import (
 from tests.platform.hub.automerge.test_decision import merge_item
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import TARGET
 from tests.platform.hub.quiet import quiet
 
@@ -116,3 +120,140 @@ def test_the_watch_with_the_readers_state_stays_below_100_ms(
     print("ms max/p99/median", route, len(found["items"]), [round(value, 1) for value in figures(durations)])
     over = [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
     assert not over, {route: over}
+
+
+FAILING = """
+UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %(reset)s,
+  read_failure = 'rate_limited', read_failure_status = 403, read_failure_words = 'API rate limit exceeded',
+  read_failure_at = %(at)s, read_failure_remaining = 0, read_failure_reset_at = %(reset)s
+  WHERE org_id = %(org)s AND full_name IS NOT NULL;
+UPDATE hub.pr_link_watch SET state = 'checking', reason = 'pending', checked_at = %(at)s, polled_at = %(at)s
+  WHERE wg_id = %(wg)s;
+ANALYZE hub.pr_link_watch, hub.core_repo
+"""
+"""D2 of Review 2: the reader throttles every repository of the seed, and every link of the workgroup was last read past
+the bound (reported `checking` with `pending` since), so each one is `untold` with the hub's reason `reader` and its
+`read` (`watch._reader`)."""
+UNTOLD_ROUTES = (
+    "GET /v1/workgroups/{wg}/pr-links",
+    "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200",
+    "GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}",
+    "POST /v1/device/pr-watch (one item that names its pull request)",
+)
+EXECUTIONS = 16
+"""Executions of the scan's statement per connection (`test_untold_scan_plan_timing.py`): the first five custom, from
+the sixth prepared on the server, then generic plans."""
+
+
+def _untold_seed(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, dict[str, Any]]:
+    """The volume of `test_the_watch_with_the_readers_state_stays_below_100_ms` with every link covered (`JOIN`), the
+    reader failing for every repository and every link past the bound (`FAILING`); the timer and the parameters."""
+    timer, _routes = prepare(checkpoints, owner, monkeypatch)
+    hub, scene = checkpoints.outbox.hub, checkpoints.scene
+    state = hub.app.state
+    monkeypatch.setattr(
+        state, "hub", replace(state.hub, config=replace(state.hub.config, core_repos_org=str(scene.org)))
+    )
+    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
+    for statement in JOIN.split(";"):
+        if statement.strip():
+            owner.execute(statement, values)
+    at = hub.clock()
+    failing = {**values, "at": at, "reset": at + timedelta(hours=1)}
+    for statement in FAILING.split(";"):
+        if statement.strip():
+            owner.execute(statement, failing)
+    hub.clock.advance(hub_watch.BOUND_S + 60)
+    return timer, values
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("route", UNTOLD_ROUTES)
+def test_the_untold_of_links_whose_reader_fails_stays_below_100_ms(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+) -> None:
+    """D2 of Review 2: the link reads and the report's frames read `untold` with the reader's state of each covered
+    link (`watch._COVERED`) in the statement they read `untold` with, no statement per link."""
+    timer, values = _untold_seed(checkpoints, owner, monkeypatch)
+    reader, device = checkpoints.scene.reader.browser, checkpoints.client()
+    links = f"/v1/workgroups/{values['wg']}/pr-links"
+    page = ok(reader.get(links, params={"state": "open", "limit": "200"}, extensions=NOT_CONTRACT))
+    shown = [row["untold"] for row in page["items"] if row.get("untold")]
+    assert shown
+    assert any(entry["reason"] == "reader" for entry in shown), shown[:3]
+    assert all("read" in entry for entry in shown if entry["reason"] == "reader")
+
+    def report() -> Any:
+        checkpoints.outbox.hub.clock.advance(1)
+        answer = ok(device.post(TARGET, json={"items": [pulled(NUMBER)]}, extensions=NOT_CONTRACT))
+        assert all(item["found"] for item in answer["items"]), answer
+
+    calls = {
+        UNTOLD_ROUTES[0]: lambda: ok(reader.get(links, extensions=NOT_CONTRACT)),
+        UNTOLD_ROUTES[1]: lambda: ok(
+            reader.get(links, params={"state": "open", "limit": "200"}, extensions=NOT_CONTRACT)
+        ),
+        UNTOLD_ROUTES[2]: lambda: ok(reader.get(f"{links}/1/{TAG}", extensions=NOT_CONTRACT)),
+        UNTOLD_ROUTES[3]: report,
+    }
+    quiet(migrated_db, *SEEDED, "hub.core_repo")
+    durations = measure(timer, calls[route])
+    print("ms max/p99/median", route, len(page["items"]), [round(value, 1) for value in figures(durations)])
+    over = [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+    assert not over, {route: over}
+
+
+@pytest.mark.timing
+def test_the_untold_statements_with_the_readers_state_stay_below_100_ms_in_a_generic_plan(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2 of Review 2: `_UNTOLD` with the reader's state, in the scope of a page of links (`watch.untold`) and of the
+    job's scan over every link (`watch.untold_scan`), each execution on one connection below 100 ms with the hub's
+    defaults and with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone)."""
+    _timer, values = _untold_seed(checkpoints, owner, monkeypatch)
+    now = checkpoints.outbox.hub.clock()
+    pairs = owner.execute(
+        "SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s ORDER BY created_at DESC LIMIT 200", (values["wg"],)
+    ).fetchall()
+    page = (
+        "l.wg_id = %(wg)s AND l.tag = ANY(%(tags)s::text[])"
+        " AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
+    )
+    statements = {
+        "page of 200 links (untold)": (
+            hub_watch._UNTOLD.format(scope=page),
+            {
+                "wg": values["wg"],
+                "epochs": [row[0] for row in pairs],
+                "tags": [row[1] for row in pairs],
+                "online": now,
+            },
+        ),
+        "every link (untold_scan)": (hub_watch._UNTOLD.format(scope="TRUE"), {"online": now}),
+    }
+    quiet(migrated_db, *SEEDED, "hub.core_repo")
+    over: dict[str, list[float]] = {}
+    for name, (sql, params) in statements.items():
+        for forced in (False, True):
+            with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+                if forced:
+                    connection.execute("SET plan_cache_mode = force_generic_plan")
+                took, rows = [], 0
+                for _ in range(EXECUTIONS):
+                    started = time.perf_counter()
+                    rows = len(connection.execute(sql, params, prepare=True).fetchall())
+                    took.append((time.perf_counter() - started) * 1000)
+                label = f"{name}, {'force_generic_plan' if forced else 'hub defaults'}"
+                print(f"\nms per execution, {label} ({rows} rows):", [round(v, 1) for v in took])
+                assert rows > 0
+                over[label] = [round(v, 1) for v in took if v >= BOUND_SECONDS * 1000]
+    assert not any(over.values()), over

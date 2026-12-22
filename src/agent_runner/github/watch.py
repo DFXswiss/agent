@@ -81,7 +81,9 @@ differently on the same tip was never told.
    file contents than the keeper reads (`too_many_blobs`), a tree GitHub lists only truncated (`size_exceeded`), and
    a conflict GitHub reports in two rounds of the watch on the same base tip and head although the keeper's merge finds
    none (a rename on both sides, which that merge does not detect; one round of disagreement is GitHub's older base and
-   is reported `checking`; the keeper's round counts none, c92f3ca0) are told without their file list (`UNNAMED`).
+   is reported `checking`; the keeper's round counts none, c92f3ca0) are told without their file list (`UNNAMED`). A
+   conflict the hub names (step 2) needs no such confirmation: a merge on its tip and head that finds none tells it
+   `UNNAMED` in the first round.
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
@@ -782,7 +784,8 @@ async def _paths(
     a rename on both sides, which it has no detection of) - the conflict GitHub reports is told, `github.merge_base`
     names the files. `hub`: the hub's state of the conflict (step 2) - the merge takes its head and base tip, the
     conflict's key and row, and reads only their merge base (`_on_hub_tip`), never the pull request or a tip of its
-    own."""
+    own; the hub's conflict needs no confirmation by the merge, so a merge that finds none answers `[UNNAMED]` at once,
+    with no round of disagreement (GB-45)."""
     if read is not None:
         pull: keeper.Pull | None = read
     elif hub is not None:
@@ -791,6 +794,29 @@ async def _paths(
         pull = await keeper.read(client, item.repo, item.number, forks=True)
     if pull is None or pull.merge_base_sha == pull.base_sha:
         return None
+    conflicts = await _merged(env, client, item, pull)
+    if conflicts is None:
+        return [UNNAMED]
+    unconfirmed = _unconfirmed(env.context)
+    if conflicts:
+        unconfirmed.pop(item.key(), None)
+        return sorted(conflicts)
+    if hub is not None:
+        # the hub's conflict is the state (step 2): the merge only names files, it confirms nothing - one that finds
+        # none tells the conflict at once without its files, with no round of disagreement
+        return [UNNAMED]
+    # the keeper's round (`read`) neither records nor counts a disagreement: only the watch counts GitHub's reports
+    state = (pull.base_sha, pull.head_sha)
+    if read is None and unconfirmed.get(item.key()) == state:
+        return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
+    if read is None:
+        unconfirmed[item.key()] = state
+    return None
+
+
+async def _merged(env: SessionEnv, client: GitHubClient, item: keeper.Candidate, pull: keeper.Pull) -> set[str] | None:
+    """The conflicting files of the keeper's merge of `pull`'s base tip into its head (`_paths`), in a scratch of its
+    own; None when the merge cannot name them here (`too_many_blobs`, `size_exceeded`)."""
     # one scratch per session and pull request: links of one session to two repositories run at the same time
     name = f"watch-{item.session_id}-{hashlib.sha256(item.repo.lower().encode()).hexdigest()[:12]}-{item.number}"
     try:
@@ -805,22 +831,12 @@ async def _paths(
     except keeper.Skip as skip:
         if str(skip) != "too_many_blobs":
             raise
-        return [UNNAMED]
+        return None
     except OperationFailed as failed:
         if failed.code != "size_exceeded":
             raise
-        return [UNNAMED]
-    unconfirmed = _unconfirmed(env.context)
-    if found.conflicts:
-        unconfirmed.pop(item.key(), None)
-        return sorted(found.conflicts)
-    # the keeper's round (`read`) neither records nor counts a disagreement: only the watch counts GitHub's reports
-    state = (pull.base_sha, pull.head_sha)
-    if read is None and unconfirmed.get(item.key()) == state:
-        return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
-    if read is None:
-        unconfirmed[item.key()] = state
-    return None
+        return None
+    return set(found.conflicts)
 
 
 UNNAMED = keeper.UNNAMED

@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import bulkio
 from agent_runner.crypto import prnotice
 from agent_runner.github import keeper, merge_base, ops, pulls, text_rules, watch
 from agent_runner.operations.extensions import CheckFailed
@@ -664,3 +665,54 @@ async def test_the_files_and_the_note_of_a_conflict_the_hub_names_read_no_pull_r
     assert text == (f"{HEAD} note", [])
     assert tips == [TIP, TIP]
     assert noted == [keeper.Pull("feature", HEAD, "main", TIP, TIP)]
+
+
+@synced
+async def test_a_conflict_the_hub_names_is_told_unnamed_at_once_when_the_merge_finds_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D1 of Review 2: the hub's conflict needs no confirmation by the keeper's merge (GB-45) - a merge that finds none
+    answers `UNNAMED` in the first round, records no round of disagreement (`_unconfirmed`) and reads no pull request;
+    a merge that names files answers them. Without the hub the first disagreement is still `None` (a link read at
+    GitHub, whose `mergeable` may belong to an older base)."""
+    hub = watch.HubPull("conflict", "feature", HEAD, "main", TIP, False, MARK)
+    conflicts: list[str] = []
+
+    async def on_tip(_client: Any, _repo: str, named: watch.HubPull) -> keeper.Pull:
+        return keeper.Pull(named.head, named.head_sha, named.base, str(named.base_sha), COMMON)
+
+    async def no_read(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("keeper.read")
+
+    async def tree_files(*_args: Any) -> dict[str, str]:
+        return {}
+
+    async def run(*_args: Any) -> str:
+        return "scratch"
+
+    async def compute(*_args: Any, **_kwargs: Any) -> Any:
+        return SimpleNamespace(conflicts=set(conflicts))
+
+    monkeypatch.setattr(watch, "_on_hub_tip", on_tip)
+    monkeypatch.setattr(keeper, "read", no_read)
+    monkeypatch.setattr(merge_base, "tree_files", tree_files)
+    monkeypatch.setattr(bulkio, "run", run)
+    monkeypatch.setattr(keeper, "compute", compute)
+    env: Any = Env()
+    client: Any = SimpleNamespace()
+    item = keeper.Candidate("s", "Octo-Org/Hello", 1, "", TASK)
+    assert await watch._paths(env, client, item, hub=hub) == [watch.UNNAMED]
+    assert await watch._paths(env, client, item, hub=hub) == [watch.UNNAMED]  # every round, never `None`
+    assert watch._unconfirmed(env.context) == {}
+    conflicts.extend(["src/b.py", "src/a.py"])
+    assert await watch._paths(env, client, item, hub=hub) == ["src/a.py", "src/b.py"]
+    # a link read at GitHub: the first disagreement tells nothing yet, the second one tells it
+    conflicts.clear()
+    read = keeper.Pull("feature", HEAD, "main", TIP, COMMON)
+
+    async def read_at_github(*_args: Any, **_kwargs: Any) -> keeper.Pull:
+        return read
+
+    monkeypatch.setattr(keeper, "read", read_at_github)
+    assert await watch._paths(env, client, item) is None
+    assert await watch._paths(env, client, item) == [watch.UNNAMED]
