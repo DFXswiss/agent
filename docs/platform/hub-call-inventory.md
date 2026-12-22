@@ -31,6 +31,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
+- Since #2114 (2026-12-22): `GET /v1/platform/github-hooks`, until then not measured, is the violation [V65](#v65), found by #2092 and repaired by #2114 on a work VM; the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -2023,6 +2024,19 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The call stays a violation until a run of CI measures it within the bound.
 - The record of M18: `range=24h`, 20 warm requests, median 7.5 ms, slowest 10.1 ms (before #1415: median 7.6 ms, slowest 9.5 ms); volume and source as M32 (since #1734 [V34](#v34)), measured by #1415; the worst case of the route is in [08-monitoring.md section 6.3a](spec/08-monitoring.md#63a-used-device-capacity-per-hour-feature-start_device_capacity-adr-1291).
 
+### V65
+
+- Call: `GET /v1/platform/github-hooks` (platform admins), the newest 101 hooks with each one's deliveries and newest delivery of the feed `hub.github_delivery` (`agent_hub.webhooks.store.LISTED_HOOKS`).
+- Volume: 450 hooks and 975,000 feed rows spread over them; GitHub sent up to 76,049 deliveries a day in the week of 2026-12-15, most of them events of the feed, so a feed of that size is some two weeks of production, and it is never deleted (E-66).
+- Cells over 100 ms, develop a01a2a9a (`count(d.seq)` and `max(d.received_at)` over every feed row of each hook at every request), two runs of 50 requests after 10 warm ones: slowest 153.9 and 127.8 ms, median 121.1 and 120.4 ms; the list's statement at most 150.8 and 124.4 ms; its plan 184 ms, a sequential scan of all 975,000 feed rows.
+  Found by #2092 (ADR-2032 S2) on develop 17d7b1eb at the same volume: 125.8 to 151.6 ms per request.
+- Cause: the list counted the feed per request, so it grew with the feed.
+- Repair: #2114 keeps each hook's deliveries and newest time of arrival in `hub.github_hook_delivered` (migration `20261222203238_github_hook_delivered`), moved by the feed's one write in the same statement (`store.RECORD`, an insert with a data-modifying `WITH`, one keyed upsert), and the list reads them by the hook's key.
+  The migration fills the table from the feed in steps of 100,000 `seq`, one statement each, while the hub is stopped for `agent-hub migrate`; at this volume every step 10.7 to 23.6 ms.
+- After, on #2114 (head 71ff8f3f), the same scene in `tests/platform/hub/monitoring/test_github_hooks_list_timing.py`: 50 requests after 10 warm ones, slowest 2.6 ms, median 1.7 ms; the list's plan 0.18 ms, a hash join of the 450 hooks with their 450 kept rows, no row of the feed read (the test asserts the plan).
+- The feed's write: 13.1 statements per relayed delivery before (develop 17d7b1eb, #2092's measurement) and after (the same test), the feed's insert replaced by `store.RECORD`; no statement of the relay at 10 ms.
+- Measured: 2026-12-22 by #2114 on a work VM with 1 core and PostgreSQL 16. The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+
 ### V61
 
 - Call: `POST /v1/device-requests` of a `program.login` that is stored (`tests/platform/hub/credentials/test_program_login_timing.py`, the volume of `login_timing.estate`: 500,000 device requests, 100,000 records and 500,000 change notices of other users).
@@ -3157,7 +3171,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
-| GET | `/v1/platform/github-hooks` | browser | plain | not measured |
+| GET | `/v1/platform/github-hooks` | browser | plain | violation [V65](#v65) |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks/{id}/retire` | browser | plain | not measured |
 | GET | `/v1/platform/invites` | browser | plain | not measured |
