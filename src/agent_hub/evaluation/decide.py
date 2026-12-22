@@ -17,8 +17,8 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    What the decision does not cover: the conditions of one merge request - its origin (a person's request, a merge
    order, the hub's own paths), the workgroup's own kept constraints (ADR-1316 D-7, `engine.HubAssessor.criteria`) and
    the grant, freeze and pin checks of the executor. So `merge` means "the pull request's own rules pass and no hub-wide
-   gate is closed", never "a request would be merged"; part 4 of ADR-1869 adds these before any consumer treats a
-   stored `merge` as mergeable;
+   gate is closed", never "a request would be merged"; no consumer may treat a stored `merge` as mergeable before
+   these are added (ADR-1869 sections 3 and 4);
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
@@ -28,8 +28,8 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
 
 Every statement is a point read or write by a key, or bounded by `LIMIT` on an index, and runs in a transaction of its
 own pull request (ADR-1191). The decision is a record: no consumer reads it yet, and the executor still assesses every
-request itself right before its write (ADR-1688) - later parts of ADR-1869 move the consumers onto it. Off, the job
-reads and writes nothing.
+request itself right before its write (ADR-1688); the consumers move onto the Agent DB with the work packages of
+ADR-2032 (ADR-1869 section 4). Off, the job reads and writes nothing.
 """
 
 from __future__ import annotations
