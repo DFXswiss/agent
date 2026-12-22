@@ -124,7 +124,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
   The executor neither orders nor picks them (E-76, ADR-820): it sends them in the order it counted them, cuts at the bound and carries the rest on its budget to the next report, so nothing is dropped; the hub ranks.
   The job `github_budgets.fold` writes them in one statement each per report (section 2b), and at that number its pass stays within 100 ms (a statement of 3,200 labels took 126 ms on a work VM); production reports about a dozen budgets with a few dozen labels each, so the bound is not reached there.
 - A hub that does not name it gets reports without them, because its contract refuses unknown fields; until then every collect drops them, so the first report that carries them names only its own interval.
-- The runner carries out something an older one does not, so `RUNNER_VERSION` rises to 8 with a reason of the kind `rule` (`agent_hub.device.runner_version.RAISES`, CONTRIBUTING.md); `MINIMUM` stays, because the hub needs nothing from it: an older runner simply sends no breakdown, and the order of a release is unchanged.
+- The runner carries out something an older one does not, so `RUNNER_VERSION` rises to 9 (8 is the ADR-1417 addendum's) with a reason of the kind `rule` (`agent_hub.device.runner_version.RAISES`, CONTRIBUTING.md); `MINIMUM` stays, because the hub needs nothing from it: an older runner simply sends no breakdown, and the order of a release is unchanged.
 - The CI controller sends its own the same way, all of the type `ci`.
 - The executors only count and report (E-76); the hub keeps, maps and shows (E-88).
 

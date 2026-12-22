@@ -357,6 +357,9 @@ The hub is operated as exactly one process
     `program_login` – `login.program`: the runner runs the second agent program's login `program.login`, its login command is there).
     `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
     every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
+    **(ADR-1892)** For `subscription_login`, `subscription_parallel` or `subscription_screen` with `org` of which the caller is an active admin, while the switch `org_subscriptions` is on, the rows of that organization are the devices that hold its credential key now (`eligibility.ORG_KEY_HOLDER`), with `can`, presence and the runner-version rule as for every row.
+    These are the devices a login or mailbox check of the organization's subscription goes to, also for an admin admitted without consent (ADR-060) or without own access to the device's workgroup.
+    Without `org`, for every other purpose and for a caller that is no active admin the rows stay those of the caller's own `CK`.
     For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
     a device of an organization that would be preferred keeps its place (ADR-538 §6, D-538-1).
     One rule for the web client and the agent tool (rule E-58); they keep only their check of the device's keys against the verified logs.
@@ -736,7 +739,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
     while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
     and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open links older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
-    that first page reads every open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree, while a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment
+    that first page reads every open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree, while a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment;
+    while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) of `state=open` and `state=obligation` keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
+    with `task` or without one of those two states `person` is `400 request_invalid`, like an unknown query;
+    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open links, counted from the same rows as `counts`;
+    while it is off `person` is no parameter of the route and is refused like any unknown query
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
@@ -5093,6 +5100,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
     Read audit `read.device.core_repos`
+- Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
+  - Right: device:wg
+  - Request → Response: `session` (the device's session whose operation reads) → `{kept:true,pull:{number,title,state,draft,head:{ref,sha},base:{ref,sha},mergeable,ci,as_of}}` or `{kept:false,reason}`.
+    One pull request of a core repository as the hub's reader keeps it (`agent_hub.pulls.device_pull`), for a session of the core organization placed on a device assigned to a workgroup of that organization (a session of another organization gets `not_core`, as `pulls.tasks.check_pull`).
+    `kept` only while the repository's reader is `ok`, the newer of the row's read and the repository's last complete reconciliation (`as_of`) is at most 120 s old, an open pull request has GitHub's merge state of its current head, and the session's task has no write running or finished after `as_of` less 5 s.
+    `reason` `not_core`, `session`, `reader`, `not_kept`, `stale`, `mergeable` or `written` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
+    A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
+    Read audit `read.device.core_pull`
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
 > runner device of the platform no longer holds the workgroup key, so it cannot tag, seal and register pull-request
@@ -5734,7 +5749,7 @@ Every outcome writes `operation` + transition + audit.
 Mac booking (ADR-1106, only while the switch `mac_booking` is on and the device announced `mac.booking`): a `mac.request` that passed names `mac_booking:{duration_minutes?}` in plaintext; an accepted one of a workgroup whose booked box is in another device's stock, or whose booking is `pending` on the `mac.request` that created it, is `rejected` with `workvm_unavailable` (asked again).
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
 H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
-It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (the file on their head against the default branch: `same`, `changed`, `new`; absent without a pull request).
+It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (whether the workflow file on the head is one the default branch held as its own state: `same`, `changed`, `new`; absent without a pull request).
 No `dispatch_pull` ⇒ `rejected` with `params_invalid` (fail closed); `workflow` `changed` or `new` ⇒ `rejected` with `rights_denied`; then the hub matches the tags against its own links of the task (`hub.pr_link`, under that epoch): none matches ⇒ `rejected` with `rights_denied`; a match without `workflow` `same` ⇒ `rejected` with `params_invalid`.
 A refusal with `rights_denied` answers its reason (`dispatch_pull:{refused}`: `workflow_changed`, `workflow_new`, `not_own`), also on a repetition; an accepted one answers the tag it matched (`dispatch_pull:{tag}`), also on a repetition, absent once no tag matches any more.
 The decision is one statement per registration, reused for the refusal and the answer (ADR-1191): per given tag one probe of the primary key of `hub.pr_link` with workgroup, epoch and tag in the index condition, so it does not grow with the links of the workgroup.
@@ -5961,6 +5976,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
     with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
     `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is read again after 1 s and 2 s, still `null` is passed on and means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
+    `hub_read_at?` (ADR-1417 addendum of 2026-12-21, contract change `HUB-PULL-STATE`): only in a brief answer the hub's state of a core pull request gave (`GET /v1/device/core-pulls/{owner}/{name}/{number}`, `kept` true), the time of that state, at most 120 s before the read.
+    Such an answer made no request to GitHub, and its `mergeable_state` is the hub's display word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
+    A guest without `HUB-PULL-STATE` gets the answer without `hub_read_at`.
 - Type: `github.create_branch`
   - Params: `{repo,branch,from}`
   - Formal checks (runner): allow-list (when set); branch syntax; not protected
@@ -6164,7 +6182,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     Pre-check: the open pull requests whose head is the branch `ref` of `repo` itself (`GET /pulls?head=<owner>:<ref>&state=open`), named to the hub as link tags (`dispatch_pull`, section 8.3); heads that differ `rights_denied`, a missing branch `not_found`;
     whether one of them is the task's is the hub's decision (H4c, rule E-76): `rights_denied` otherwise, also for a branch without a pull request;
     the workflow file exists on the pull request's head commit (`not_found`) and names the trigger `workflow_dispatch` outside a comment (`rights_denied`);
-    the file against the file of the same path on the repository's default branch (`refs/heads/<default>`), never the pull request's base, is the fact `dispatch_pull.workflow` (`same`, `changed`, `new`): the hub refuses `changed` and `new` (H4c, `rights_denied` with the reason `workflow_changed`/`workflow_new`: a person dispatches a changed or new workflow); the device refuses nothing by it
+    whether the file is one the repository's default branch held as its own state, never the pull request's base, is the fact `dispatch_pull.workflow` (ADR-1259 amendment of 2026-12-21), read from GitHub's comparisons of the default branch and the head in both directions:
+    the branch added it `new`; the branch changed it, or left the default branch at a commit the default branch never held (off its first-parent chain), `changed`; otherwise `same`; a comparison that cannot tell fails (`not_found`, `size_exceeded`, `invalid_response`);
+    the hub refuses `changed` and `new` (H4c, `rights_denied` with the reason `workflow_changed`/`workflow_new`: a person dispatches a changed or new workflow); the device refuses nothing by it
   - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check), inputs (sha256 of the body JSON of `inputs`, of `{}` when left out)
   - Window: 10 min
   - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: only with the hub's decision (the registration's answer names one of its tags, else `upstream_error`, `decision_missing`, nothing started);
@@ -6188,6 +6208,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{number,head_sha,reviews:[{id,author,state,commit_id,submitted_at,body}],verdicts:[{verdict_id,session_id,profile,outcome,head_sha,created_at}],truncated}`: GitHub's reviews (the newest 100) and the `review.verdict`s this device knows for the pull request within the session's reach (the newest 1000)
+    - The verdicts also hold every verdict of the session's task for the pull request from another device of its workgroup (`results.task_verdicts`, ADR-1417 addendum of 2026-12-21), each once, oldest first.
+    - `truncated` is also true when those verdicts could not all be read: the hub did not answer, or a verdict it registered did not open.
 - Type: `github.get_checks`
   - Params: `{repo,ref,github_identity?,wait_seconds?}` (`wait_seconds` 0-1800, ADR-798 addendum 1)
   - Formal checks (runner): allow-list (when set); `ref` syntax (KOR-51)
