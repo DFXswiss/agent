@@ -6,15 +6,29 @@ subscriptions released for it, each with a complete reading, of one owner and of
 the hub itself as section 2 measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over
 of the request to the last byte of its answer) and by the client, every single request.
 
-Three series per request: warm; right after a restart whose job `subscriptions.warm_signatures` has run (the hub's
-process caches emptied and the pool's connections replaced by new ones, `_restart`, then the job); and right after
-such a restart before the job has run, when the decision checks every signature in the request (`BEFORE_JOB`:
-reported, not bounded). Every statement stays within the budget (`statement_budget`).
+Three series per request (`STATES`): warm; right after a restart whose job `subscriptions.warm_signatures` has run
+(the hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, then the job); and
+right after such a restart before the job has run, when the decision checks every signature in the request
+(`BEFORE_JOB` requests). Every statement stays within the budget (`statement_budget`).
 
-The bound is not held at this volume on a one-core machine: single requests over 100 ms occur in every state, and the
-window before the job is over it throughout (the known violations V7 and V33 of `docs/platform/hub-call-inventory.md`,
-the owner's decision of 2026-12-21 on #1942, option D). This test fails until their repair, option C (the candidate
-lists prepared in the background, ADR-1191 section 4, a pull request of its own), lands.
+**The verdict.** A request of a call and state that `KNOWN_OVER` does not list fails the test when the hub or the
+client measures it at 100 ms or more (`BOUND`, 0.1 s): strict, every single request, no retry, no percentile. A listed
+call and state is a known violation: it is measured in every run like the others, its figures and its count over the
+bound are printed (`E-87 known violation ...`), and it decides no verdict. At this volume on a one-core machine single
+requests over 100 ms occurred in every state, and the window before the job was over the bound throughout, so the
+rows list both calls in all three states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`)
+as V33 of `docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the
+statement budget still judges it).
+
+These rows repair nothing: they record an open priority 1 defect, not solved, listed by the owner's
+decisions on #1942 (option D of 2026-12-21; of 2026-12-22: "the overruns the owner accepted with option D are listed
+as measured, recorded known violations and stay an open priority 1 defect with its own follow-up; never call them
+solved and raise no limit"). Its follow-up is #1963 (option C: the candidate lists prepared in the background,
+ADR-1191 section 4), which removes the rows. Each row names the inventory entry of its call and evidence of a run that
+showed the call over 100 ms in that state (`<date>, <head>, <k> of <n> <state> ...`), and that entry's text holds the
+evidence word for word: `tests/platform/test_access_candidates_known_over.py` (a light consistency test) fails on a
+row without it, and this test runs the same check on its rows as the process holds them (`known_rows_hold`). Removing
+a row is a person's change after a re-measurement; adding one needs its entry and evidence in the inventory first.
 
 This file needs the release statement of #1930: without it the statement alone takes 65-130 ms here after the seed's
 `VACUUM (ANALYZE)` (JIT compiling). The volume is an estimate (#1930 names "a few dozen" released subscriptions in
@@ -29,6 +43,7 @@ import secrets
 import sys
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -45,6 +60,7 @@ from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
 from agent_hub.sessions import review2
 from agent_hub.subscriptions import verdict
+from tests.platform import test_access_candidates_known_over as known_check
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
@@ -62,7 +78,57 @@ BOUND = 0.1
 CANDIDATES = 1_000
 TRIES = 20
 BEFORE_JOB = 3
-"""Requests per route right after a restart before the job has run (reported, not bounded: violations V7 and V33)."""
+"""Requests per route right after a restart before the job has run."""
+WARM, AFTER_JOB, BEFORE = known_check.STATES
+"""The states of the series (module docstring), as the rows of `KNOWN_OVER` and their evidence name them."""
+CALLS = {"POST /v1/tasks": "V7", "POST /v1/device/operations": "V33"}
+"""The calls this test measures (`METHOD route`, as the inventory's section "Routes" lists them) with the entry the
+inventory gives each (`docs/platform/hub-call-inventory.md`)."""
+
+
+@dataclass(frozen=True)
+class Known:
+    """A known violation of this test (module docstring, "The verdict"): an open priority 1 defect, not solved, whose
+    follow-up is #1963."""
+
+    entry: str
+    """Its entry in the inventory, the same as its call's in `CALLS`."""
+    evidence: str
+    """A run that showed the call over 100 ms in the row's state: `<date>, <head>, <k> of <n> <state> ...`, word for
+    word in the text of the entry."""
+
+
+KNOWN_OVER: dict[tuple[str, str], Known] = {
+    ("POST /v1/tasks", "warm"): Known(
+        "V7", "2026-12-22, c0ff54a, 120 of 120 warm (the hub's measure, three runs of both items; slowest 271.0 ms)"
+    ),
+    ("POST /v1/tasks", "after a restart and the job"): Known(
+        "V7",
+        "2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items;"
+        " slowest 379.5 ms)",
+    ),
+    ("POST /v1/tasks", "after a restart before the job"): Known(
+        "V7",
+        "2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items;"
+        " slowest 482.5 ms)",
+    ),
+    ("POST /v1/device/operations", "warm"): Known(
+        "V33", "2026-12-22, c0ff54a, 104 of 120 warm (the hub's measure, three runs of both items; slowest 197.7 ms)"
+    ),
+    ("POST /v1/device/operations", "after a restart and the job"): Known(
+        "V33",
+        "2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items;"
+        " slowest 184.5 ms)",
+    ),
+    ("POST /v1/device/operations", "after a restart before the job"): Known(
+        "V33",
+        "2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items;"
+        " slowest 308.6 ms)",
+    ),
+}
+"""The calls and states of this test measured over 100 ms at 1,000 candidates, by the owner's decisions on #1942 of
+2026-12-21 and 2026-12-22 (module docstring): an open priority 1 defect, not solved; its follow-up is #1963 (option C).
+Checked by `tests/platform/test_access_candidates_known_over.py`."""
 SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "hub.scope_epoch", "hub.org_member")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
@@ -237,10 +303,47 @@ def _timed(
     return found
 
 
+def known_rows_hold() -> None:
+    """The rows of `KNOWN_OVER` as this process holds them pass the light check's row check (`row_problems` of
+    `tests/platform/test_access_candidates_known_over.py`): a row added or changed at run time cannot decide what the
+    verdict leaves out."""
+    text = known_check.INVENTORY.read_text(encoding="utf-8")
+    problems = [
+        problem
+        for key, row in KNOWN_OVER.items()
+        for problem in known_check.row_problems(key, row.entry, row.evidence, CALLS, text)
+    ]
+    assert problems == [], f"rows of KNOWN_OVER that stand for no known violation: {problems}"
+
+
+def over(found: list[tuple[float, float]]) -> int:
+    """How many requests the hub or the client measured at `BOUND` or more."""
+    return sum(1 for item in found if max(item) >= BOUND)
+
+
+def verdict_of(figures: dict[tuple[str, str], list[tuple[float, float]]]) -> tuple[list[str], list[str]]:
+    """The report lines of the listed calls and states, and the unlisted ones with a request at the bound or more
+    (module docstring, "The verdict")."""
+    lines, broken = [], []
+    for (call, state), found in figures.items():
+        count, slowest = over(found), max(max(item) for item in found) * 1000
+        row = KNOWN_OVER.get((call, state))
+        if row is None:
+            if count:
+                broken.append(f"{call}, {state}: {count} of {len(found)} at 100 ms or more, slowest {slowest:.1f} ms")
+            continue
+        lines.append(
+            f"E-87 known violation {row.entry} (open priority 1 defect, not solved; follow-up #1963) {call}, {state}:"
+            f" {count} of {len(found)} at 100 ms or more in this run, slowest {slowest:.1f} ms"
+        )
+    return lines, broken
+
+
 @pytest.mark.usefixtures("estate")
 def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_candidates(
     keys: Keys, caplog: pytest.LogCaptureFixture
 ) -> None:
+    known_rows_hold()
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk, ops = _desk(keys), keys.bill.meter.ops
     desk.online(keys.device, ROOM)
@@ -266,22 +369,25 @@ def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_c
         jobs_ms.append((time.perf_counter() - begun) * 1000)
         _new_connections(keys)  # the job used the new connections: the request gets new ones again
 
-    routes = (("POST /v1/tasks", main_session), ("POST /v1/device/operations subagent.request", child_session))
-    figures: dict[str, list[tuple[float, float]]] = {}
+    routes = (("POST /v1/tasks", main_session), ("POST /v1/device/operations", child_session))
+    assert {name for name, _call in routes} == set(CALLS)
+    figures: dict[tuple[str, str], list[tuple[float, float]]] = {}
     for name, call in routes:
-        figures[f"{name}, warm"] = _timed(keys, call, lambda: None, TRIES, caplog)
-        figures[f"{name}, after a restart and the job"] = _timed(keys, call, restarted, TRIES, caplog)
-    reported = {
-        f"{name}, after a restart before the job": _timed(keys, call, lambda: _restart(keys), BEFORE_JOB, caplog)
-        for name, call in routes
-    }
+        figures[(name, WARM)] = _timed(keys, call, lambda: None, TRIES, caplog)
+        figures[(name, AFTER_JOB)] = _timed(keys, call, restarted, TRIES, caplog)
+    for name, call in routes:
+        figures[(name, BEFORE)] = _timed(keys, call, lambda: _restart(keys), BEFORE_JOB, caplog)
+    known, broken = verdict_of(figures)
     print(
         "".join(
-            f"\nE-87 {name}: hub {max(hub for hub, _client in found) * 1000:.1f} ms, client"
+            f"\nE-87 {name}{' (subagent.request)' if name == 'POST /v1/device/operations' else ''}, {state}: hub"
+            f" {max(hub for hub, _client in found) * 1000:.1f} ms, client"
             f" {max(client for _hub, client in found) * 1000:.1f} ms (slowest); hub ms"
             f" {[round(hub * 1000, 1) for hub, _client in found]}"
-            for name, found in {**figures, **reported}.items()
+            for (name, state), found in figures.items()
         )
         + f"\nE-87 job subscriptions.warm_signatures (outside any request): ms {[round(ms, 1) for ms in jobs_ms]}"
+        + "".join(f"\n{line}" for line in known)
     )
-    assert all(max(max(item) for item in found) < BOUND for found in figures.values()), figures
+    known_rows_hold()  # again right before the verdict: the rows that decide what it leaves out, as held now
+    assert broken == [], f"at 100 ms or more and not in KNOWN_OVER: {broken}"

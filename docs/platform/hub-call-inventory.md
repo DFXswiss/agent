@@ -22,6 +22,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
   The test also checks that its list equals `agent_hub.http.open_calls.OPEN_CALLS` (#1379), so the two copies cannot drift.
 - A pull request that repairs a violation, or measures a call, changes the call's state and entry here in the same pull request, with its figures and their source.
 - The volume test (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, marker `volume`) names each of its calls and each of its known violations (`KNOWN_OVER`) by an entry of this file; `tests/platform/test_volume_known_over.py` fails when one names an entry this file does not have.
+- The timing test of the access decision at 1,000 candidates (`tests/platform/hub/models/test_access_candidates_timing.py`, marker `timing`) lists its known violations per call and state in `KNOWN_OVER` as well (V7 and V33); `tests/platform/test_access_candidates_known_over.py` fails when a row names an entry this file does not have or evidence that entry does not hold word for word.
 
 ## Coverage
 
@@ -364,7 +365,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/tasks`.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
-- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs): single requests in every state, warm included (up to 142.2 ms), after a restart once the job has run up to 176.0 ms, before the job `subscriptions.warm_signatures` up to 244.9 ms; repair option C, a pull request of its own (owner decision of 2026-12-21 on #1942, below).
+- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs): single requests in every state, warm included (up to 142.2 ms), after a restart once the job has run up to 176.0 ms, before the job `subscriptions.warm_signatures` up to 244.9 ms; an open priority 1 defect, its repair option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
 - Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
@@ -394,9 +395,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Those runs: warm 62.2 to 96.8 ms, after a restart once the job has run 73.2 to 117.3 ms, before the job 127.4 to 167.4 ms (the range of the slowest per run; per-run figures not kept); at 10 candidates 24.2 to 44.7 ms.
 - On #1942's merge head 50efadb, with develop's `released_in` and the earlier restart, one run on a third one-core work VM: warm 95.5 / 98.0 ms, after a restart once the job has run 120.4 / 129.2 ms, before the job 222.3 / 204.3 ms; the job 117.6 to 189.7 ms per 1,000 records and the release statement 5.7 to 26.9 ms, the figures of [A11](#a11).
 - Review 1 of #1942 measured on 96b2866 with the earlier restart: warm 108.9 ms with ten owners, after a restart once the job has run 163.2 ms, before the job 136 to 175 ms.
-- Known violation at 1,000 candidates after #1942, none of it held: single requests over 100 ms in every state, warm included (up to 142.2 ms), and after a restart once the job has run (up to 176.0 ms); their cause is not found (no statement over 100 ms in the runs of 1e6a80c).
+- Known violation at 1,000 candidates after #1942, an open priority 1 defect, not solved: single requests over 100 ms in every state, warm included (up to 142.2 ms), and after a restart once the job has run (up to 176.0 ms); their cause is not found (no statement over 100 ms in the runs of 1e6a80c).
 - Known violation as well: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (up to 244.9 ms): the decision then checks the 1,000 signatures itself.
-- The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR.
+- The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR: #1963.
+- The owner decided on 2026-12-22 for #1942: "the overruns the owner accepted with option D are listed as measured, recorded known violations and stay an open priority 1 defect with its own follow-up; never call them solved and raise no limit."
+- So the timing test lists this call in its three states in `KNOWN_OVER` (`tests/platform/hub/models/test_access_candidates_timing.py`): measured and printed in every run, deciding no verdict of that test; every call and state it does not list still fails at 100 ms or more, and its bound stays 100 ms.
+- These rows are an open priority 1 defect, not solved; its follow-up is #1963 (option C), which removes them; `tests/platform/test_access_candidates_known_over.py` fails on a row whose evidence this entry does not hold word for word.
+- Evidence of the rows, three runs of that test on #1942's merge head c0ff54a (develop 919f25a merged) on one one-core work VM, the hub's measure, requests at 100 ms or more of both items together:
+  - 2026-12-22, c0ff54a, 120 of 120 warm (the hub's measure, three runs of both items; slowest 271.0 ms)
+  - 2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items; slowest 379.5 ms)
+  - 2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items; slowest 482.5 ms)
 - Ten owners cost about 1 ms more than one owner (each owner's key read once by `verdict.Writers`).
 - Volume test run 11 on 539a5dc: 2 of 370, 113.6 ms, 5.8 ms / 0 of 5, 70.6 ms, 3.0 ms.
 - Volume test run 12 on d4e66e7 (the branch point of #1452, 8 CPUs, 15.6 GiB): 0 of 370, 77.9 ms, 7.0 ms / 0 of 5, 42.7 ms, 4.8 ms.
@@ -1109,7 +1117,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `POST /v1/device/operations` (until #1734 M31).
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
 - Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs): single requests in every state, warm included (up to 150.4 ms), after a restart once the job has run up to 191.0 ms, before the job `subscriptions.warm_signatures` up to 239.3 ms (below).
-- Repair: none yet; for the access decision at 1,000 candidates option C, a pull request of its own (owner decision of 2026-12-21 on #1942, below).
+- Repair: none yet; for the access decision at 1,000 candidates, an open priority 1 defect, option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
 - Measured: by #1384, #1478, #1842 and #1942; until #1734 held as M31.
 - Until #1734 this entry was M31 (held); its record follows.
 - Call: `POST /v1/device/operations`, the registration of an operation (#1371: with `handover` it reads the operation's newest route and the executors that may take it, `agent_hub.central.store.route_operation`), at one million operations spread over 8,680 sessions in 620 tasks as in [V1](#v1).
@@ -1138,9 +1146,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Earlier after #1942 (head 1e6a80c, the earlier restart, five runs on another VM): warm 58.8 to 81.4 ms, after a restart once the job has run 68.5 to 101.4 ms, before the job 119.9 to 160.6 ms (the range of the slowest per run).
 - On the merge head 50efadb (the earlier restart, one run on a third VM): warm 79.5 / 85.1 ms, after a restart once the job has run 94.0 / 107.7 ms, before the job 194.8 / 239.3 ms.
 - Review 1 of #1942 measured on 96b2866 with the earlier restart: after a restart once the job has run 113.4 ms, before the job 136 to 175 ms.
-- Known violation at 1,000 candidates after #1942, none of it held: single requests over 100 ms in every state, warm included (up to 150.4 ms), and after a restart once the job has run (up to 191.0 ms); their cause is not found.
+- Known violation at 1,000 candidates after #1942, an open priority 1 defect, not solved: single requests over 100 ms in every state, warm included (up to 150.4 ms), and after a restart once the job has run (up to 191.0 ms); their cause is not found.
 - Known violation as well: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (up to 239.3 ms): the decision then checks the 1,000 signatures itself.
-- The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR.
+- The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR: #1963.
+- The owner's decision of 2026-12-22 for #1942 (quoted in [V7](#v7)) applies to this call alike: the timing test lists it in its three states in `KNOWN_OVER`, measured and printed in every run and deciding no verdict of that test; an open priority 1 defect, not solved, whose follow-up is #1963 (option C); the bound stays 100 ms.
+- Evidence of the rows, the three runs of [V7](#v7) on #1942's merge head c0ff54a, the hub's measure, requests at 100 ms or more of both items together:
+  - 2026-12-22, c0ff54a, 104 of 120 warm (the hub's measure, three runs of both items; slowest 197.7 ms)
+  - 2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items; slowest 184.5 ms)
+  - 2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items; slowest 308.6 ms)
 - Per round p50 / p95 / p99 / slowest in ms:
 
 | Case | Side | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 | Total |
@@ -2336,8 +2349,9 @@ A `COMMIT` over 100 ms in a request that decides a session's model access, found
 - Not the row: the row of 1,000 candidates holds 240 KB of JSON before and 41 to 45 KB after compression (about 49 KB of WAL per decision); 300 commits of such a row took at most 0.40 ms (0.12 ms for 10 candidates), at most 2.5 ms during a checkpoint with many dirty buffers, and no `COMMIT` of 1,600 further decisions took more than 2.0 ms.
 - [V7](#v7) records a `COMMIT` of 168.8 ms in run 10 of the volume test as well.
 - Repair: none; the cause (the work VM's disk, the server, a lock) is not known.
-- An open overrun, not held: measured in an earlier timing run of #1942 on a one-core work VM (its head not recorded), source `tests/platform/hub/models/test_access_candidates_timing.py`, not reproduced since.
-- The owner's decision of 2026-12-21 (option D on #1942) keeps it recorded here; option C, a pull request of its own, removes the decision's work from the request, and whether that removes this `COMMIT` is not known.
+- An open overrun, not solved: measured in an earlier timing run of #1942 on a one-core work VM (its head not recorded), source `tests/platform/hub/models/test_access_candidates_timing.py`, not reproduced since.
+- The owner's decision of 2026-12-21 (option D on #1942) keeps it recorded here; option C (#1963) removes the decision's work from the request, and whether that removes this `COMMIT` is not known.
+- By the owner's decision of 2026-12-22 for #1942 (quoted in [V7](#v7)) it is part of the open priority 1 defect of [V7](#v7) and [V33](#v33) at 1,000 candidates, not solved, whose follow-up is #1963; the timing test lists no statement, so its statement budget still fails on such a `COMMIT`.
 
 ## Candidates the owner must decide
 
