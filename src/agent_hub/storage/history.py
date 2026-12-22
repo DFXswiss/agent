@@ -304,6 +304,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
+                excluded=("record_digest",),
                 when="OLD.kind = 'personal_rules'",
                 suffix="history_rules",
                 timing="BEFORE",
@@ -311,7 +312,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct",),
+                excluded=("ct", "record_digest"),
                 when="OLD.kind <> 'personal_rules'",
                 timing="BEFORE",
             ),

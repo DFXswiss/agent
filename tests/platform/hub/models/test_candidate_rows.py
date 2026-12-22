@@ -18,7 +18,8 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.crypto.encoding import P, format_time
+from agent_hub.credentials import records as records_module
+from agent_hub.crypto.encoding import P, b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.kdf import hkdf
 from agent_hub.crypto.keys import Identity
@@ -31,6 +32,7 @@ from agent_hub.subscriptions import shared, store, summary, verdict
 from tests.platform.hub.models.candidate_support import key_of, owners, seed
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_summary_org import _platform as platform_log
+from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries
 
 ORG_ROWS = "SELECT credential_id, verdict, mac, key_id FROM hub.access_candidate WHERE org_id = %s AND platform = %s"
 RECEIVED = (
@@ -515,3 +517,110 @@ def test_judged_names_the_author_key_it_checked_under(keys: Keys) -> None:
         stranger = dataclasses.replace(identity, header_text="{}")
         assert verdict.judged(stranger, {1}, writers) == (verdict.UNVERIFIABLE, b"")
         assert verdict.verdict(connection, identity, {1}, platform=None) == verdict.VERIFIED
+
+
+# --- the digest column and the writes that rebuild ---
+
+
+def test_the_digest_column_is_the_database_s_hash_of_the_stored_bytes_whatever_a_writer_sends(keys: Keys) -> None:
+    [record] = seed(keys, owners(keys, 1), 1)
+    expected = (
+        "sha256(int8send(octet_length(header_text)::bigint) || convert_to(header_text, 'UTF8')"
+        " || int8send(octet_length(ct)::bigint) || ct || int8send(octet_length(sig)::bigint) || sig)"
+    )
+    query = f"SELECT record_digest = {expected} FROM hub.credential WHERE id = %s"
+    assert keys.rows(query, record) == [(True,)]
+    history = "SELECT count(*) FROM hub.row_history"
+    before = keys.rows(history)[0][0]
+    with keys.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.credential SET record_digest = '\\x00'::bytea WHERE id = %s", (record,))
+    # the trigger computed it again from the bytes, and a change of the digest alone keeps no history row (a bump)
+    assert keys.rows(query, record) == [(True,)]
+    assert keys.rows(history)[0][0] == before
+    with keys.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.credential SET version = version + 1, ct = ct || '\\x01'::bytea WHERE id = %s", (record,)
+        )
+    assert keys.rows(query, record) == [(True,)]
+    assert keys.rows(history)[0][0] == before + 1
+
+
+def test_a_record_of_the_largest_allowed_size_is_read_from_its_digest(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the largest ciphertext a record may have (`MAX_CT_CHARS` of base64url) the statement reads the stored digest,
+    so its cost does not grow with the records' size."""
+    largest = records_module.MAX_CT_CHARS * 3 // 4
+    holders = owners(keys, 1)
+    records = seed(keys, holders, 3, ct_bytes=largest)
+    assert keys.rows("SELECT min(octet_length(ct)) FROM hub.credential WHERE id = ANY(%s)", records)[0][0] >= largest
+    first = _read(keys)
+    assert first.verdicts == [verdict.VERIFIED] * 3
+    counted = Counted(monkeypatch)
+    assert _read(keys) == first
+    assert counted.reset() == (0, 0)
+
+
+def test_rebuild_owners_builds_the_lists_with_a_record_of_the_owners(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    holders = owners(keys, 2)
+    seed(keys, holders, 4)
+    _read(keys)
+    counted = Counted(monkeypatch)
+    with transaction(keys.hub.pool) as connection:
+        connection.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 2, now())",
+            (holders[1],),
+        )
+        assert candidate_rows.rebuild_owners(connection, [UUID(holders[1])], keys.hub.clock()) == 1
+        assert candidate_rows.rebuild_owners(connection, [UUID(uuid7())], keys.hub.clock()) == 0
+    assert counted.reset() == (2, 1)
+    _read(keys)
+    assert counted.reset() == (0, 0)
+
+
+def test_rebuild_org_log_builds_the_lists_an_appended_membership_entry_moves(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(keys, owners(keys, 2), 4)
+    _read(keys)
+    scene = keys.bill.scene
+    scene.world.join(scene.draft, scene.world.user())  # two entries appended to the organization's log
+    counted = Counted(monkeypatch)
+    with transaction(keys.hub.pool) as connection:
+        assert candidate_rows.rebuild_org_log(connection, UUID(keys.org), keys.hub.clock()) == 1
+    # the list's log head moved: the rule read again, and the verdicts of the owners who are members judged again
+    assert counted.reset() == (4, 1)
+    _read(keys)
+    assert counted.reset() == (0, 0)
+
+
+def test_a_platform_entry_rebuilds_only_the_lists_of_the_platform_mode(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    holders = owners(keys, 1)
+    seed(keys, holders, 2)
+    state = platform_log(keys, operators=(), granted=False)
+    assert state is not None
+    _read(keys)
+    _read(keys, platform=state)
+    plain = _rows(keys)
+    log = PlatformLog()
+    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
+    log.add("org_operator_subscriptions", org=keys.org, granted=False)
+    log.add("org_operator_subscriptions", org=keys.org, granted=True)
+    insert_platform_entries(keys.hub.pool, log.entries[2:], keys.hub.clock(), first=2)
+    counted = Counted(monkeypatch)
+    # the mode without the platform state does not depend on the platform log: its rows still hold
+    _read(keys)
+    assert counted.reset() == (0, 0)
+    assert _rows(keys) == plain
+    with transaction(keys.hub.pool) as connection:
+        current = platform_state(connection, keys.hub.config.platform_root_key)
+        assert current is not None
+        assert current.seq == 2
+        assert candidate_rows.rebuild_platform(connection, current, keys.hub.clock()) == 1
+    assert counted.reset() == (2, 1)
+    _read(keys, platform=current)
+    assert counted.reset() == (0, 0)

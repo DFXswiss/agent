@@ -61,13 +61,11 @@ LOG = logging.getLogger("agent_hub.models")
 JOB_SECONDS = 60.0
 """The period of the job `access.candidate_rows` (ADR-1963 section 2)."""
 
-DIGEST = (
-    "sha256(int8send(octet_length({c}.header_text)::bigint) || convert_to({c}.header_text, 'UTF8')"
-    " || int8send(octet_length({c}.ct)::bigint) || {c}.ct || int8send(octet_length({c}.sig)::bigint) || {c}.sig)"
-)
-"""The SHA-256 of a record's exact stored bytes - header, ciphertext and signature, each prefixed with its length - as
-the database computes it from the row it reads (ADR-1963 section 3). The same expression when a row is built and when
-it is checked; at 1,000 records of 2 KB it takes about 2 ms of the statement."""
+DIGEST = "{c}.record_digest"
+"""The SHA-256 of a record's exact stored bytes - header, ciphertext and signature, each prefixed with its length -
+kept in its row by the database itself (`hub.credential_digest()`, migration `20261222152713_credential_digest`): a
+trigger computes it from the bytes of every insert and update, whatever a writer sends for the column, so a writer
+without the table's ownership cannot set it (ADR-1963 section 3). Reading it costs the same at any record size."""
 NEEDS = (
     "EXISTS (SELECT 1 FROM hub.subscription_need n WHERE n.credential_id = {c}.id"
     " AND n.cause IN ('token_expired', 'token_refused') AND n.fetched_at >= {c}.updated_at)"
@@ -81,9 +79,9 @@ BASIS = (
     "SELECT g.id::text || ':' || g.log_head_seq || ':' || g.log_head_hash FROM hub.org_member m"
     " JOIN hub.org g ON g.id = m.org_id WHERE m.principal_id = o.owner_id AND m.removed_seq IS NULL ORDER BY g.id),"
     " ',') || '|' || array_to_string(ARRAY(SELECT e.epoch FROM hub.scope_epoch e WHERE e.scope = 'cred'"
-    " AND e.scope_id = o.owner_id ORDER BY e.epoch), ',') || '|' || coalesce("
+    " AND e.scope_id = o.owner_id ORDER BY e.epoch), ',') || '|' || coalesce(CASE WHEN %(platform)s THEN "
     + PLATFORM_TEXT
-    + ", ''), 'UTF8')), ARRAY(SELECT e.epoch FROM hub.scope_epoch e WHERE e.scope = 'cred'"
+    + " END, ''), 'UTF8')), ARRAY(SELECT e.epoch FROM hub.scope_epoch e WHERE e.scope = 'cred'"
     " AND e.scope_id = o.owner_id ORDER BY e.epoch)"
     " FROM ({owners}) o(owner_id) LEFT JOIN hub.user_identity i ON i.user_id = o.owner_id"
 )
@@ -94,13 +92,14 @@ texts hold: the author's key is derived from exactly these, every log is fixed b
 epochs decide step 4 of the verdict - and those epochs."""
 HEAD = (
     "SELECT (SELECT o.log_head_seq FROM hub.org o WHERE o.id = %(org)s),"
-    " (SELECT p.seq FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1),"
+    " CASE WHEN %(platform)s THEN (SELECT p.seq FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1) END,"
     " (SELECT count(*) FROM hub.subscription_use u WHERE u.orgs ? %(org_text)s OR u.pool),"
     " (SELECT max(u.set_at) FROM hub.subscription_use u WHERE u.orgs ? %(org_text)s OR u.pool),"
     " l.log_seq, l.platform_seq, l.uses, l.uses_set_at"
     " FROM (SELECT 1) one LEFT JOIN hub.access_candidate_list l ON l.org_id = %(org)s AND l.platform = %(platform)s"
 )
-"""The list's current versions (the organization's log head, the platform log's head, the number and newest `set_at`
+"""The list's current versions (the organization's log head, the platform log's head in the mode with the verified
+platform state - without it neither the rule nor a verdict depends on that log -, the number and newest `set_at`
 of the uses that name the organization or the pool) and the stored ones (`HEAD_COLUMNS`)."""
 HEAD_COLUMNS = 8
 ROWS = (
@@ -148,7 +147,7 @@ JUDGE = (
     " WHERE c.kind = %(kind)s"
 )
 """The records `_judge` judges, each with what its row binds and what the decision reads of it, in one read."""
-OWNERS_BASIS = BASIS.format(owners="SELECT unnest(%s::uuid[])")
+OWNERS_BASIS = BASIS.format(owners="SELECT unnest(%(owners)s::uuid[])")
 """The basis of some owners again, after their verdicts (`_judge`)."""
 UPSERT = (
     "INSERT INTO hub.access_candidate AS a (org_id, platform, credential_id, owner_id, named, pooled, record_version,"
@@ -346,7 +345,8 @@ def _judge(
     does not hold as the release's owner's subscription is `unverifiable` and gets no row. A row is written only when
     the basis of its owner did not move while its verdict was made (`OWNERS_BASIS` read again): a log entry appended
     meanwhile leaves it to the next read."""
-    rows = connection.execute(JUDGE, {"ids": [release.id for release in releases], "kind": SUBSCRIPTION}).fetchall()
+    asked = {"ids": [release.id for release in releases], "kind": SUBSCRIPTION, "platform": platform is not None}
+    rows = connection.execute(JUDGE, asked).fetchall()
     by_id = {row[0]: row for row in rows}
     width = len(IDENTITY_COLUMNS.split(","))
     found: dict[UUID, Judged] = {}
@@ -392,7 +392,7 @@ def _write(
         if head is None or (int(head[0]), str(head[1])) != (platform.seq, platform.head):
             return
     owners = sorted({identity.owner.id for _release, identity, *_rest in written})
-    again = {row[0]: bytes(row[1]) for row in connection.execute(OWNERS_BASIS, (owners,))}
+    again = {row[0]: bytes(row[1]) for row in connection.execute(OWNERS_BASIS, {"owners": owners, "platform": mode})}
     values = [
         (
             org,
@@ -418,22 +418,67 @@ def _write(
             cursor.executemany(UPSERT, values)
 
 
-def rebuild_record(connection: Connection, record: UUID, now: datetime) -> int:
-    """Build again, in the caller's transaction, the rows a write of `record` or of its use can change (`OF_RECORD`):
-    the organizations and modes with a row of it, and those with a list its use names or reaches through the pool. The
-    number of lists read; none before the hub bound its settings (`agent_hub.scheduler.settings.access`)."""
+OF_OWNERS = (
+    "SELECT DISTINCT a.org_id, a.platform FROM hub.access_candidate a WHERE a.owner_id = ANY(%(owners)s::uuid[])"
+    " ORDER BY 1, 2"
+)
+"""The lists with a row of a record of the owners: a new epoch of an owner's `CK` and a rotation of its records move
+their basis and versions."""
+OF_ORG_LOG = (
+    "SELECT l.org_id, l.platform FROM hub.access_candidate_list l WHERE l.org_id = %(org)s"
+    " UNION SELECT a.org_id, a.platform FROM hub.access_candidate a"
+    " JOIN hub.org_member m ON m.principal_id = a.owner_id AND m.org_id = %(org)s ORDER BY 1, 2"
+)
+"""The lists an entry of the organization's membership log moves: the organization's own (its log head is a version
+of its list), and every list with a row of a record whose owner is or was a member of it (the head is in the owner's
+basis)."""
+OF_PLATFORM = "SELECT l.org_id, l.platform FROM hub.access_candidate_list l WHERE l.platform ORDER BY 1, 2"
+"""The lists a platform log entry moves: those of the mode with the verified platform state; without it neither the
+rule nor a verdict depends on that log."""
+
+
+def _rebuild(
+    connection: Connection, query: str, params: dict[str, Any], now: datetime, platform: PlatformState | None = None
+) -> int:
+    """Build again, in the caller's transaction, the lists `query` names (ADR-1963 section 2): `read` for each, which
+    judges and writes only the rows that do not hold. The mode with the verified platform state reads `platform`, else
+    the state at the platform log's head, and only while there is one. The number of lists read; none before the hub
+    bound its settings (`agent_hub.scheduler.settings.access`): the job builds them then."""
     from agent_hub.scheduler import settings  # noqa: PLC0415 - the settings import the key module of this package
 
     bound = settings.access()
     if bound is None or bound.verdict_key is None:
         return 0
-    targets = connection.execute(OF_RECORD, {"record": record}).fetchall()
-    verified = platform_state(connection, bound.root_key) if any(mode for _org, mode in targets) else None
-    # the lists with the verified platform state only while there is one (an empty platform log has none)
-    done = [(org, mode) for org, mode in targets if verified is not None or not mode]
+    targets = connection.execute(query, params).fetchall()
+    if platform is None and any(mode for _org, mode in targets):
+        platform = platform_state(connection, bound.root_key)
+    done = [(org, mode) for org, mode in targets if platform is not None or not mode]
     for org, mode in done:
-        read(connection, org, verified if mode else None, now, bound.verdict_key)
+        read(connection, org, platform if mode else None, now, bound.verdict_key)
     return len(done)
+
+
+def rebuild_record(connection: Connection, record: UUID, now: datetime) -> int:
+    """The lists a write of `record` or of its use can change (`OF_RECORD`), built again in the writing transaction."""
+    return _rebuild(connection, OF_RECORD, {"record": record}, now)
+
+
+def rebuild_owners(connection: Connection, owners: list[UUID], now: datetime) -> int:
+    """The lists a new epoch of the owners' `CK` or a rotation of their records moves (`OF_OWNERS`), built again in the
+    writing transaction."""
+    return _rebuild(connection, OF_OWNERS, {"owners": owners}, now)
+
+
+def rebuild_org_log(connection: Connection, org: UUID, now: datetime) -> int:
+    """The lists an entry of the organization's membership log moves (`OF_ORG_LOG`), built again in the transaction of
+    the append, after its head is stored."""
+    return _rebuild(connection, OF_ORG_LOG, {"org": org}, now)
+
+
+def rebuild_platform(connection: Connection, state: PlatformState, now: datetime) -> int:
+    """The lists a platform log entry moves (`OF_PLATFORM`), built again in the transaction of the append with its new
+    verified state."""
+    return _rebuild(connection, OF_PLATFORM, {}, now, state)
 
 
 def rebuild(

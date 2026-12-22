@@ -1149,6 +1149,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("owner_kind", T),  # KOR-47, migration 0022
         ("created_at", TS),
         ("is_primary", BOOL),
+        # the digest of the stored bytes, kept by a trigger (ADR-1963, migration 20261222135549_credential_digest)
+        ("record_digest", B),
     ],
     # the model-access records sealed only to the central executor (ADR-1027, 20261212104023_central_credential)
     "central_credential": [
@@ -3724,6 +3726,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
+            # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
+            ("credential_digest",),
             ("device_presence_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
