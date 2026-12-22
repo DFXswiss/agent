@@ -21,6 +21,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import courses, history, jobs, prepared, summary
 from agent_platform import subsummary
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _reading
 from tests.platform.hub.models.test_subscription_summary import NAMED, VIEW, _operator, _record
 from tests.platform.hub.models.test_subscription_summary import _scene as fixed_scene
@@ -133,7 +134,7 @@ def _stale_file(keys: Keys, user: str, label: str, step: int) -> None:
     codes, general, fable = courses.encode(bytes([summary.FRESH]) * count, [50.0] * count, [50.0] * count)
     with keys.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
-            prepared.STORE, (courses.file_series(user, label), step, window.since, now, codes, general, fable)
+            prepared.STORE, (courses.file_series(user, label), step, window.since, now, codes, general, fable, "former")
         )
 
 
@@ -413,6 +414,86 @@ def test_token_files_advance_and_take_a_late_sample(keys: Keys) -> None:
         assert _without_time(answer[key]["history"]) == expected[fable]
 
 
+def _second_device(keys: Keys) -> tuple[Any, list[dict[str, Any]]]:
+    """The scene's org device as a second platform device of the organization whose snapshot lists seat-b, read 10 s
+    after the issuer's read (so the newest read of its step, which the file's course takes); the device and that
+    snapshot."""
+    device = keys.bill.platform(keys.device)
+    at = keys.rows(
+        "SELECT at FROM hub.operator_sample WHERE device_id = %s AND label = 'seat-b' ORDER BY at DESC LIMIT 1",
+        keys.issuer.id,
+    )[0][0]
+    fetched = format_time(at + timedelta(seconds=10))
+    later = format_time(at + timedelta(hours=3))
+    snapshot = [_subscription("seat-b", "usable", fetched_at=fetched, windows=[window("seven_day", 40, later)])]
+    assert keys.status("operator_quota", {"at": fetched, "subscriptions": snapshot}, device) == ("ok", None)
+    return device, snapshot
+
+
+def _lists(keys: Keys, device: Any, snapshot: list[dict[str, Any]]) -> None:
+    """The device's current snapshot becomes `snapshot` without any new sample (a device that drops or lists a file),
+    long after every sample was stored: the samples' `stored_at` an hour earlier, so the next pass reads none of them
+    as stored since the last pass (`LATE_SECONDS`) and only the scope can make it compute the steps of the samples
+    again."""
+    for table in ("subscription_sample", "operator_sample"):
+        keys.execute(f"UPDATE hub.{table} SET stored_at = stored_at - interval '1 hour'")
+    keys.execute("UPDATE hub.operator_quota SET snapshot = %s WHERE device_id = %s", Jsonb(snapshot), device.id)
+
+
+def _scopes(keys: Keys, user: str, label: str) -> set[Any]:
+    return {
+        row[0]
+        for row in keys.rows(
+            "SELECT scope FROM hub.subscription_course_series WHERE series = %s", courses.file_series(user, label)
+        )
+    }
+
+
+def _same_course(keys: Keys, user: str, query: dict[str, str]) -> None:
+    names = dict(item.split(":", 1) for item in query["names"].split(","))
+    expected = _computed(keys, user, query, names)
+    answer = _course(keys, query)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
+
+
+def test_a_token_file_is_computed_again_when_a_device_drops_it(keys: Keys) -> None:
+    """Two devices list seat-b at the first pass; then one drops it without any new sample. The next pass finds another
+    scope (`file_scope`) and fills seat-b's series of every step again, so its past steps no longer hold the dropped
+    device's read: the course equals the one computed from every sample now."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    device, _snapshot = _second_device(keys)
+    run_pass(keys.hub)
+    _same_course(keys, writer.id, query)
+    before = _scopes(keys, writer.id, "seat-b")
+    _lists(keys, device, [])
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert (again.filled, again.left) == (len(courses.STEPS), 0)  # seat-b of every step; Seat-A kept its scope
+    assert _scopes(keys, writer.id, "seat-b").isdisjoint(before)
+    _same_course(keys, writer.id, query)
+
+
+def test_a_token_file_is_computed_again_when_a_device_lists_it(keys: Keys) -> None:
+    """A device with an older read of seat-b lists no file at the first pass; then it lists seat-b again without any
+    new sample. The next pass fills seat-b's series of every step again with that device's read: the course equals the
+    one computed from every sample now."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    device, snapshot = _second_device(keys)
+    _lists(keys, device, [])
+    run_pass(keys.hub)
+    _same_course(keys, writer.id, query)
+    _lists(keys, device, snapshot)
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert (again.filled, again.left) == (len(courses.STEPS), 0)
+    _same_course(keys, writer.id, query)
+
+
 def test_discovery_and_the_prepared_series_are_read_page_by_page(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """With pages of one row, the first pass finds both records with samples over several pages of `SAMPLED`, and the
     next pass reads the prepared series over several pages of `KNOWN`; the course equals the computed one."""
@@ -481,8 +562,8 @@ def test_an_older_pass_never_replaces_a_newer_series(keys: Keys) -> None:
     older = courses.encode(bytes([summary.SAMPLED]) * count, [10.0] * count, [10.0] * count)
     key = courses.record_series(new_id())
     with keys.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(prepared.STORE, (key, 300, window.since, now, *newer))
-        connection.execute(prepared.STORE, (key, 300, window.since, now - timedelta(minutes=5), *older))
+        connection.execute(prepared.STORE, (key, 300, window.since, now, *newer, None))
+        connection.execute(prepared.STORE, (key, 300, window.since, now - timedelta(minutes=5), *older, None))
         stored = courses.read(connection, [key], history.Query(window.since, window.until, 300))[key]
     assert (stored.prepared_at, stored.codes[0], stored.general[0]) == (now, summary.FRESH, 70.0)
 

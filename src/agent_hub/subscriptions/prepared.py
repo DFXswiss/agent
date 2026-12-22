@@ -9,6 +9,12 @@ sample was stored since the last pass for an earlier step (`stored_at` of `hub.s
 missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however long the passes failed before): the
 steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
 
+**Scope of a token file.** A token file's series reads the samples of the devices of the operator's granted
+organizations that list the file now; which those are changes without any new sample (a device drops or adds the file,
+a device is added or removed, an organization is granted or no longer granted). Each file series keeps the fingerprint
+of that scope (`file_scope`, column `scope`); a pass that finds another one computes the series again over its whole
+window, as a first fill.
+
 **First fill.** A series without a preparation (a record whose first sample came, every record with samples at the
 first pass after the release, `SAMPLED`) is computed over the whole span of its step in pieces of at most
 `PIECE_SECONDS`, on the grid of the step, so every statement reads at most a week of samples of at most `BATCH`
@@ -24,6 +30,7 @@ of their own per piece, the computation after it, and each batch of series is wr
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from collections.abc import Iterator
@@ -82,10 +89,11 @@ PASSED = (
 )
 """The pass's row; `filled_at` moves only with a pass that prepared every series with samples."""
 KNOWN = (
-    "SELECT series, step, since, prepared_at FROM hub.subscription_course_series"
+    "SELECT series, step, since, prepared_at, scope FROM hub.subscription_course_series"
     " WHERE (series, step) > (%(series)s, %(step)s) ORDER BY series, step LIMIT %(page)s"
 )
-"""One page of the prepared series after a key, along the primary key (`_known`)."""
+"""One page of the prepared series after a key, along the primary key (`_known`), with the scope of a token file's
+series (`file_scope`)."""
 DIRTY_RECORDS = (
     "SELECT stored_at, credential_id, bucket FROM hub.subscription_sample"
     " WHERE (stored_at, credential_id, bucket) > (%(at)s, %(id)s, %(bucket)s)"
@@ -121,10 +129,11 @@ SERIES = (
     " WHERE step = %s AND series = ANY(%s)"
 )
 STORE = (
-    "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
+    "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable, scope)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
     " prepared_at = EXCLUDED.prepared_at, codes = EXCLUDED.codes, general = EXCLUDED.general,"
-    " fable = EXCLUDED.fable WHERE hub.subscription_course_series.prepared_at <= EXCLUDED.prepared_at"
+    " fable = EXCLUDED.fable, scope = EXCLUDED.scope"
+    " WHERE hub.subscription_course_series.prepared_at <= EXCLUDED.prepared_at"
 )
 """A series replaced by a newer preparation only (a pass that took longer never overwrites a later one)."""
 ZERO = UUID(int=0)
@@ -252,9 +261,10 @@ def _write(
     context: Any,
     window: history.Query,
     now: datetime,
-    computed: dict[str, tuple[datetime, _Parts]],
+    computed: dict[str, tuple[datetime, _Parts, str | None]],
 ) -> None:
-    """Store the series `computed` (`key -> (start, steps from start)`) of `window`, merged with what they held."""
+    """Store the series `computed` (`key -> (start, steps from start, scope)`) of `window`, merged with what they
+    held."""
     keys = sorted(computed)
     for first in range(0, len(keys), WRITE_BATCH):
         batch = keys[first : first + WRITE_BATCH]
@@ -262,17 +272,32 @@ def _write(
             old = dict(courses.decoded(row) for row in connection.execute(SERIES, (window.step, batch)).fetchall())
             values = []
             for key in batch:
-                start, parts = computed[key]
+                start, parts, scope = computed[key]
                 codes, general, fable = _merged(old.get(key), start, parts, window)
-                values.append((key, window.step, window.since, now, codes, general, fable))
+                values.append((key, window.step, window.since, now, codes, general, fable, scope))
             with connection.cursor() as cursor:
                 cursor.executemany(STORE, values)
 
 
-def _start(known: tuple[datetime, datetime] | None, dirty: datetime | None, window: history.Query) -> datetime:
-    """Where a series is computed again: the window's start without a preparation inside it, else the step that held
-    its last preparation or, earlier, the step of a sample stored since."""
-    if known is None or known[1] < window.since:
+Known = tuple[datetime, datetime, str | None]
+"""A prepared series: its start, its preparation and its scope (`file_scope`; None for a record's series)."""
+
+
+def file_scope(orgs: list[UUID], devices: dict[str, dict[str, tuple[str, ...]]], label: str) -> str:
+    """The scope of a token file's series as an operator is shown it: a fingerprint of the (organization, device) pairs
+    of the operator's granted organizations `orgs` whose devices list `label` now (`history.file_devices`), the only
+    samples `history.operator_label_rows` reads. A device that drops or adds the file, a device of the organization
+    added or removed, or an organization granted or no longer granted changes it without any new sample."""
+    pairs = sorted(
+        f"{org}/{device}" for org in {str(org) for org in orgs} for device in devices.get(org, {}).get(label, ())
+    )
+    return hashlib.sha256("\n".join(pairs).encode()).hexdigest()
+
+
+def _start(known: Known | None, dirty: datetime | None, window: history.Query, scope: str | None = None) -> datetime:
+    """Where a series is computed again: the window's start without a preparation inside it or with another scope
+    (`file_scope`), else the step that held its last preparation or, earlier, the step of a sample stored since."""
+    if known is None or known[1] < window.since or known[2] != scope:
         return window.since
     start = _step_start(known[1], window.step)
     if dirty is not None:
@@ -321,13 +346,13 @@ def _dirty(context: Any, since: datetime) -> tuple[dict[str, datetime], datetime
     return records, files
 
 
-def _known(connection: Any) -> dict[tuple[str, int], tuple[datetime, datetime]]:
-    """Every prepared series with its start and its preparation, page by page (`KNOWN`)."""
-    found: dict[tuple[str, int], tuple[datetime, datetime]] = {}
+def _known(connection: Any) -> dict[tuple[str, int], Known]:
+    """Every prepared series with its start, its preparation and its scope, page by page (`KNOWN`)."""
+    found: dict[tuple[str, int], Known] = {}
     after: tuple[str, int] = ("", 0)
     while True:
         page = connection.execute(KNOWN, {"series": after[0], "step": after[1], "page": PAGE}).fetchall()
-        found.update({(str(row[0]), int(row[1])): (row[2], row[3]) for row in page})
+        found.update({(str(row[0]), int(row[1])): (row[2], row[3], row[4]) for row in page})
         if len(page) < PAGE:
             return found
         after = (str(page[-1][0]), int(page[-1][1]))
@@ -339,10 +364,10 @@ class _Scope:
 
     began: float
     now: datetime
-    known: dict[tuple[str, int], tuple[datetime, datetime]]
+    known: dict[tuple[str, int], Known]
     done: Pass
-    devices: dict[str, dict[str, int]] = field(default_factory=dict)
-    """Per granted organization of an operator how many devices list each token file (`history.devices_per_file`)."""
+    devices: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
+    """Per granted organization of an operator the devices that list each token file (`history.file_devices`)."""
     reads: dict[tuple[str, tuple[str, ...], datetime, datetime], list[tuple[Any, ...]]] = field(default_factory=dict)
     """An organization's samples of a piece and a few token files, read once per pass for every operator shown them."""
 
@@ -367,8 +392,8 @@ def _advance_records(context: Any, scope: _Scope, records: dict[str, datetime | 
                 break
             batch = group[first : first + size]
             span = history.Query(start, window.until, window.step)
-            computed = {
-                courses.record_series(record): (start, parts)
+            computed: dict[str, tuple[datetime, _Parts, str | None]] = {
+                courses.record_series(record): (start, parts, None)
                 for record, parts in _record_steps(context, batch, span, at).items()
             }
             _write(context, window, scope.now, computed)
@@ -388,18 +413,22 @@ def _advance_files(
     window: history.Query,
 ) -> None:
     """An operator's token files of one step, by the start they share, at most `FILE_BATCH` files per statement (fewer
-    over a longer span, `batch_size`); a span longer than a piece runs under the pass's budget, as a record's."""
+    over a longer span, `batch_size`); a span longer than a piece runs under the pass's budget, as a record's. A file
+    whose scope changed since its preparation (`file_scope`) is computed again over the whole window."""
     by_start: dict[datetime, list[summary.Row]] = {}
+    scopes: dict[str, str] = {}
     for row in rows.rows:
-        known = scope.known.get((courses.file_series(user, row.key.removeprefix("operator:")), window.step))
-        by_start.setdefault(_start(known, dirty, window), []).append(row)
+        label = row.key.removeprefix("operator:")
+        scopes[label] = file_scope(rows.orgs, scope.devices, label)
+        known = scope.known.get((courses.file_series(user, label), window.step))
+        by_start.setdefault(_start(known, dirty, window, scopes[label]), []).append(row)
     for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
         group = by_start[start]
         seconds = (window.until - start).total_seconds()
         fill = start == window.since or seconds > PIECE_SECONDS
         devices = max(
             (
-                scope.devices.get(str(org), {}).get(row.key.removeprefix("operator:"), 1)
+                len(scope.devices.get(str(org), {}).get(row.key.removeprefix("operator:"), ())) or 1
                 for org in rows.orgs
                 for row in group
             ),
@@ -412,8 +441,8 @@ def _advance_files(
                 break
             batch = group[first : first + size]
             span = history.Query(start, window.until, window.step)
-            computed = {
-                courses.file_series(user, label): (start, parts)
+            computed: dict[str, tuple[datetime, _Parts, str | None]] = {
+                courses.file_series(user, label): (start, parts, scopes[label])
                 for label, parts in _file_steps(context, scope, rows, batch, span, longest=longest).items()
             }
             _write(context, window, scope.now, computed)
@@ -437,7 +466,7 @@ def prepare_courses(context: Any) -> Pass:
         operators = [UUID(user) for user in summary.operators(platform)]
         files = {user: summary.operator_file_rows(connection, user, platform, now) for user in operators}
         orgs = sorted({str(org) for rows in files.values() for org in rows.orgs})
-        devices = {org: history.devices_per_file(connection, UUID(org)) for org in orgs}
+        devices = {org: history.file_devices(connection, UUID(org)) for org in orgs}
     # what was stored since the last pass began, a little earlier for a transaction that committed late
     dirty, dirty_files = ({}, None) if last is None else _dirty(context, last - timedelta(seconds=LATE_SECONDS))
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)

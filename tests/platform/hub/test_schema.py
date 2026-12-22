@@ -2781,6 +2781,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("codes", B),
         ("general", B),
         ("fable", B),
+        ("scope", T),
     ],
     "subscription_course_pass": [
         ("id", INT),

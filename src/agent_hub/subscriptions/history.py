@@ -188,8 +188,11 @@ LABEL_SAMPLES = OPERATOR_SAMPLES.replace(
 )
 LABEL_BEFORE = OPERATOR_BEFORE.replace(" ORDER BY f.label,", " WHERE f.label = ANY(%(labels)s) ORDER BY f.label,")
 """`OPERATOR_SAMPLES` and `OPERATOR_BEFORE` of the token files `labels` only (`operator_label_rows`)."""
-DEVICES_PER_FILE = f"SELECT c.label, count(*) FROM ({CURRENT_FILES}) c GROUP BY c.label"
-"""Per token file of an organization how many of its devices list it now (`devices_per_file`)."""
+FILE_DEVICES = (
+    f"SELECT c.label, array_agg(DISTINCT c.device_id::text ORDER BY c.device_id::text) FROM ({CURRENT_FILES}) c"
+    " GROUP BY c.label"
+)
+"""Per token file of an organization the devices that list it now (`file_devices`)."""
 
 
 def record_reading(connection: Connection, owner: UUID, subscription: UUID | None) -> None:
@@ -353,10 +356,14 @@ def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[t
     return [row for statement in (SHARED_BEFORE, SHARED_SAMPLES) for row in connection.execute(statement, params)]
 
 
-def devices_per_file(connection: Connection, org: UUID) -> dict[str, int]:
-    """Per token file of the organization how many of its devices list it now: what one statement of a file reads
-    grows with it (the job that prepares the course sizes its pieces by it)."""
-    return {str(label): int(count) for label, count in connection.execute(DEVICES_PER_FILE, {"org": org}).fetchall()}
+def file_devices(connection: Connection, org: UUID) -> dict[str, tuple[str, ...]]:
+    """Per token file of the organization the devices that list it now, sorted: what one statement of a file reads
+    grows with their number (the job that prepares the course sizes its pieces by it), and they are the scope of the
+    file's series (`OPERATOR_SAMPLES` reads only them; the job computes a series again when they change)."""
+    return {
+        str(label): tuple(str(device) for device in devices)
+        for label, devices in connection.execute(FILE_DEVICES, {"org": org}).fetchall()
+    }
 
 
 def operator_label_rows(connection: Connection, org: UUID, labels: list[str], query: Query) -> list[tuple[Any, ...]]:

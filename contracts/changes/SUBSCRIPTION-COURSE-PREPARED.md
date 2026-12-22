@@ -10,9 +10,11 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
   A course that used no part (none of the caller's subscriptions has a sample) has the time of the job's last pass that prepared every subscription and token file with samples.
   Absent from older hubs, and absent while no part of the caller's course is prepared and the job has not yet prepared every subscription and token file with samples once (right after the release): the course is then still an object with its steps, and every value is null; it is never null for a request with a span.
 - The course equals the one the request computed before from every sample at the time of its preparation; `subscriptions.prune_history` may since have removed samples it was computed from.
+  A token file's part follows the devices that list the file now: when a device drops or adds the file, or an organization is granted or no longer granted, the next pass computes the file's part again over its whole window.
 - The course is the one the request computed before, also for a record named like a token file (`names`): the request folds the file's part into the record's where the record has no sample of its own.
 - A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`, one whose `since` is not on the step's grid (a multiple of the step since the epoch) is `400 request_invalid` with the pointer `/since`: the hub prepares no course for them.
-- A span whose `since` lies before the prepared window of its step is `400 request_invalid` with the pointer `/since` as well: the window is the longest range of the step (24 hours, 7, 30 and 90 days) and two steps before it, ending with the step that holds the hub's now; so a span longer than that range, or one that ended in the past beyond it, is refused (before, the hub computed it from the samples).
+- A span whose `since` lies before the prepared window of its step is `400 request_invalid` with the pointer `/since` as well.
+  The window is the longest range of the step (24 hours, 7, 30 and 90 days) and two steps before it, ending with the step that holds the hub's now; so a span longer than that range, or one that ended in the past beyond it, is refused (before, the hub computed it from the samples).
   The web and the agent tool ask only spans inside it: the web from the range and its lead step, the tool from the range, both ending with the step that holds their now (the second step covers a clock up to a step behind the hub's).
 
 ## Agent tool
@@ -22,3 +24,4 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
 ## Data
 
 - Hub migration `20261222130258_subscription_course`: `hub.subscription_course_series` (one row per record or token file and step, replaced by the next pass; derived from the samples, in no export), `hub.subscription_course_pass` (the job's position), and `stored_at` of `hub.subscription_sample` and `hub.operator_sample` (when a sample was stored; the existing rows read `-infinity`).
+  A token file's row keeps the fingerprint of the organizations and devices that list the file (`scope`).
