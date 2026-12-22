@@ -655,7 +655,8 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
   For an approval passkey the card "Production release" of the web client and `release keys` of the agent tool show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`).
   The platform never writes an allowed-signers list.
 - **Gate texts**
-  The proposal's text is the deploy gate's request text and the status text the gate's status text; the hub never parses either.
+  The proposal's text is the deploy gate's request text and the status text the gate's status text; the hub's mailbox code parses neither.
+  Only the release approval of ADR-1821 parses the proposal text of its one target, which the browser sends to it in the clear (`agent_hub.release.text`).
 
 ### 4.5 Device request and response **(new)**
 
@@ -2377,7 +2378,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Deploy approvals (ADR-849): per approval passkey its credential ID, the P-256 public key, its user, the sign counter, `created_at` and `retired_at` (`hub.approval_passkey`, no name);
   per deploy target its organization and workgroup, the device's Ed25519 key line, the device's and the reader's X25519 public keys, the people to ask, version, the record's epoch, who created, changed and retired it and when, and the time of its newest refusal (`hub.deploy_target`);
   its record stays sealed under the workgroup key (§4.4b);
-  per mailbox entry the target, `seq`, `id`, kind, the request ID, a signature's key fingerprint, a proposal's `not_after`, a status's `meta.deployed`, the person who stored a signature, the receive time and the sealed entry (`hub.deploy_entry`, §4.4c);
+  per mailbox entry the target, its organization and workgroup, `seq`, `id`, kind, the request ID, a signature's key fingerprint, a proposal's `not_after`, a status's `meta.deployed`, the person who stored a signature, the receive time and the sealed entry (`hub.deploy_entry`, §4.4c);
   the nonces of the device's requests for 600 seconds and the audit rows `deploy.target`, `deploy.entry` and `deploy.auth_refused`.
   These tables and audit rows hold no label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes.
   The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
