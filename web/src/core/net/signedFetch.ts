@@ -117,76 +117,40 @@ export function hostOf(origin: string): string {
   return new URL(origin).host;
 }
 
-/** The reads of one address of one session: the request in flight and the one follow-up its later callers share. */
-interface Flight {
-  current: Promise<unknown>;
-  next: Promise<unknown> | null;
-}
-
 /** A client that signs every request with the session key and verifies every answer. */
 export class SignedClient {
   readonly #options: ClientOptions;
   readonly #now: () => number;
   /**
-   * The plain reads in flight (`GET` without body, signal or headers) by session key and address (ADR-1191, the
-   * hidden tabs of 2026-12-19: up to 20 identical reads at once). A read asked while the same one is in flight never
-   * takes that answer – it was asked before the caller's reason to read – but waits for one follow-up read that starts
-   * when the flight ends and that every caller asking meanwhile shares: at most one request in flight and one waiting
-   * per address, and every caller gets an answer read after its call. Nothing is kept once a read ended (no answer
-   * across loads, rule E-58), and the session key in the key keeps sessions apart (a sign-out or another user).
+   * The plain reads (`GET` without body, signal or headers) whose request is not sent yet, by session key and address
+   * (ADR-1191, the hidden tabs of 2026-12-19: up to 20 identical reads at once, from components that read again on the
+   * same live frame). A caller that asks the same read before its request is sent - while it is being signed - shares
+   * it: the request leaves after every sharer's call, so each gets an answer read after its reason to read. A caller
+   * that asks once the request has left sends one of its own at once: requests run side by side and none waits for
+   * another one's answer (06-web.md section 12.2a). Nothing is kept once a request has left (no answer across loads,
+   * rule E-58), and the session key in the key keeps sessions apart (the request is signed by the session of its key).
    */
-  readonly #flights = new Map<string, Flight>();
+  readonly #unsent = new Map<string, Promise<unknown>>();
 
   constructor(options: ClientOptions) {
     this.#options = options;
     this.#now = options.now ?? Date.now;
   }
 
-  /** The answer of a plain read of `target`, shared as `#flights` says; each caller gets a copy of its own. */
+  /** The answer of a plain read of `target`, shared as `#unsent` says; each sharer gets a copy of its own. */
   #read(target: string): Promise<unknown> {
-    // the key only: the request itself checks the session (`checkSession`), so a notice is reported once per call
+    // the key only: the request itself checks the session (`checkSession`), so a notice is reported once per request
     const session = this.#options.session();
     if (session === null) return this.#exchange('GET', target, {});
     const key = `${session.keyId} ${target}`;
-    const flight = this.#flights.get(key);
-    if (flight === undefined) {
-      const started: Flight = { current: this.#once(key, target), next: null };
-      this.#flights.set(key, started);
-      return started.current;
-    }
-    if (flight.next === null) {
-      flight.next = flight.current.then(
-        () => this.#follow(key, target, flight),
-        () => this.#follow(key, target, flight),
-      );
-    }
-    return flight.next.then((body) => structuredClone(body));
-  }
-
-  /**
-   * The follow-up of `flight`: it becomes the flight in progress, and callers from now on wait for the one after. Its
-   * callers asked as the session of `key`: after a sign-out or another sign-in meanwhile it sends nothing and answers
-   * `unauthorized`, so no caller gets an answer read for another session.
-   */
-  #follow(key: string, target: string, flight: Flight): Promise<unknown> {
-    if (this.#options.session()?.keyId !== key.slice(0, key.indexOf(' '))) {
-      flight.next = null;
-      this.#flights.delete(key); // a waiting follow-up keeps its flight in the map (`#once`)
-      return Promise.reject(new HubError('unauthorized', 401));
-    }
-    const current = this.#once(key, target);
-    flight.current = current;
-    flight.next = null;
-    return current;
-  }
-
-  /** One request of the read; once it ended without a follow-up waiting, the address has no flight any more. */
-  #once(key: string, target: string): Promise<unknown> {
-    const done = () => {
-      const flight = this.#flights.get(key);
-      if (flight !== undefined && flight.current === request && flight.next === null) this.#flights.delete(key);
+    const unsent = this.#unsent.get(key);
+    if (unsent !== undefined) return unsent.then((body) => structuredClone(body));
+    const forget = () => {
+      if (this.#unsent.get(key) === request) this.#unsent.delete(key);
     };
-    const request: Promise<unknown> = this.#exchange('GET', target, {}).finally(done);
+    const request: Promise<unknown> = this.#exchange('GET', target, {}, forget);
+    this.#unsent.set(key, request);
+    request.then(forget, forget); // a request that failed before it was sent leaves no entry either
     return request;
   }
 
@@ -202,7 +166,7 @@ export class SignedClient {
     this.#options.onSession?.(notice);
   }
 
-  async #send(method: string, target: string, options: RequestOptions, accept: string) {
+  async #send(method: string, target: string, options: RequestOptions, accept: string, leaving?: () => void) {
     const session = this.checkSession();
     const body = options.body === undefined ? new Uint8Array(0) : utf8(JSON.stringify(options.body));
     const sent: SentRequest = {
@@ -235,6 +199,7 @@ export class SignedClient {
     }
     if (options.signal !== undefined) init.signal = options.signal;
     let response: Response;
+    leaving?.(); // signed: the request leaves now, and later callers of the same read send their own (`#unsent`)
     try {
       response = await this.#options.fetch(target, init);
     } catch (error) {
@@ -259,8 +224,8 @@ export class SignedClient {
     return method === 'GET' && plain ? this.#read(target) : this.#exchange(method, target, options);
   }
 
-  async #exchange(method: string, target: string, options: RequestOptions): Promise<unknown> {
-    const { response, sent } = await this.#send(method, target, options, 'application/json');
+  async #exchange(method: string, target: string, options: RequestOptions, leaving?: () => void): Promise<unknown> {
+    const { response, sent } = await this.#send(method, target, options, 'application/json', leaving);
     let raw: Uint8Array;
     try {
       raw = new Uint8Array(await response.arrayBuffer());

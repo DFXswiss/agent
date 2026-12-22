@@ -291,24 +291,23 @@ describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
     return { ...context, release, sent: () => count };
   }
 
-  it('sends one read in flight and one follow-up that every later caller shares', async () => {
+  it('shares a read among the callers that ask before it leaves, and sends a later one at once beside it', async () => {
     const { client, release, sent } = await gated();
-    const first = client.request('GET', '/v1/orgs/o/tasks/counts');
-    const later = Array.from({ length: 20 }, () => client.request('GET', '/v1/orgs/o/tasks/counts'));
-    await release();
-    expect(await first).toEqual({ number: 1 });
-    await release();
-    // every later caller gets the read that started after its call, never the one in flight before it
-    expect(await Promise.all(later)).toEqual(Array.from({ length: 20 }, () => ({ number: 2 })));
+    // one live frame: every component asks in the same moment, before the first request is signed and sent
+    const burst = Array.from({ length: 21 }, () => client.request('GET', '/v1/orgs/o/tasks/counts'));
+    while (sent() === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    // a caller after the request left sends its own at once: it waits for no other answer (06-web.md 12.2a)
+    const later = client.request('GET', '/v1/orgs/o/tasks/counts');
+    while (sent() < 2) await new Promise((resolve) => setTimeout(resolve, 0));
     expect(sent()).toBe(2);
+    await release();
+    await release();
+    const answers = await Promise.all(burst);
+    expect(answers).toEqual(Array.from({ length: 21 }, () => ({ number: 1 })));
+    expect(await later).toEqual({ number: 2 });
     // each caller has an answer of its own
-    const pending = [client.request('GET', '/v1/x'), client.request('GET', '/v1/x'), client.request('GET', '/v1/x')];
-    await release();
-    await release();
-    const [a, b, c] = await Promise.all(pending);
-    expect([a, b, c]).toEqual([{ number: 3 }, { number: 4 }, { number: 4 }]);
-    (b as { number: number }).number = 9;
-    expect(c).toEqual({ number: 4 });
+    (answers[1] as { number: number }).number = 9;
+    expect(answers[2]).toEqual({ number: 1 });
   });
 
   it('keeps addresses apart and never shares a write or a read with a signal, body or headers', async () => {
@@ -325,20 +324,16 @@ describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
     expect(sent()).toBe(5);
   });
 
-  it('reads again after a failure, and a follow-up after a failed flight still reads', async () => {
-    const answers: Answer[] = [
-      { status: 503, body: { error: 'unavailable' } },
-      { body: { ok: 1 } },
-      { body: { ok: 2 } },
-    ];
+  it('passes a failure to every sharer and reads again for the next caller', async () => {
+    const answers: Answer[] = [{ status: 503, body: { error: 'unavailable' } }, { body: { ok: 1 } }];
     let index = 0;
     const { client, hub } = await setup(() => answers[index++]!);
     const failed = client.request('GET', '/v1/x');
-    const follow = client.request('GET', '/v1/x');
+    const shared = client.request('GET', '/v1/x');
     expect((await failure(() => failed)).code).toBe('unavailable');
-    expect(await follow).toEqual({ ok: 1 });
-    expect(await client.request('GET', '/v1/x')).toEqual({ ok: 2 });
-    expect(hub.requests).toHaveLength(3);
+    expect((await failure(() => shared)).code).toBe('unavailable');
+    expect(await client.request('GET', '/v1/x')).toEqual({ ok: 1 });
+    expect(hub.requests).toHaveLength(2);
   });
 
   it('never shares a read across sessions (a sign-out and another sign-in)', async () => {
@@ -365,37 +360,12 @@ describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
     expect([...keys].sort()).toEqual([first.keyId, second.keyId].sort());
   });
 
-  it('never answers a caller of one session with a follow-up read for another', async () => {
-    const first = await makeSession();
-    const second = { ...(await makeSession()), keyId: 'session.fedcba9876543210fedcba9876543210' };
-    let current: typeof first | null = first;
-    let release: () => void = () => undefined;
-    const keys: string[] = [];
-    const client = new SignedClient({
-      fetch: async (_target, init) => {
-        keys.push((init?.headers as Record<string, string>)['agent-key']!);
-        await new Promise<void>((resolve) => (release = resolve));
-        return new Response('{}', { status: 503 });
-      },
-      host: HOST,
-      hubKey: HUB_KEY,
-      session: () => current,
-      now: () => T0,
-    });
-    const flight = client.request('GET', '/v1/me').catch((error: unknown) => error);
-    const shared = client.request('GET', '/v1/me').catch((error: unknown) => error);
-    // the first read reaches `fetch` only once it is signed (async crypto): wait for it, never for a fixed time
-    while (keys.length === 0) await new Promise((resolve) => setTimeout(resolve, 0));
-    current = second; // a sign-out and another sign-in while the first read is in flight
-    release();
-    await flight;
-    const answer = await shared;
-    expect(answer).toBeInstanceOf(HubError);
-    expect((answer as HubError).code).toBe('unauthorized');
-    expect(keys).toEqual([first.keyId]);
-    current = null;
-    const signedOut = await client.request('GET', '/v1/me').catch((error: unknown) => error);
-    expect((signedOut as HubError).code).toBe('unauthorized');
+  it('shares nothing after a sign-out: a signed-out read answers unauthorized at once', async () => {
+    const { client, signOut, hub } = await setup(() => ({ body: {} }));
+    signOut();
+    const reads = [client.request('GET', '/v1/me'), client.request('GET', '/v1/me')];
+    for (const read of reads) expect((await failure(() => read)).code).toBe('unauthorized');
+    expect(hub.requests).toHaveLength(0);
   });
 });
 
