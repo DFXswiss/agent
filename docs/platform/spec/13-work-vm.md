@@ -140,6 +140,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A lost runner leaves a bounded lease.
   A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `WORKVM_QUEUE_SECONDS`, then answers `timeout` (`retryable:true`).
   A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  The kind `run` exists only while the feature switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`; off, a start of the kind `run` is `request_invalid` and the runner runs its test run on the session's device as before).
   A test run (`test.run`, the kind `run`, ADR-1776) is never granted on its caller and needs no session release: the hub places its VM alone on the least loaded eligible device whose class holds the command's declaration, the session's own device judged by the same path, and answers `placed` with the attempt.
   While no device may take it, the run waits with the reason `ineligible` (bounded by `starts.BACKSTOP`) or `refused` (a device held back for 60 s after it refused or lost the run, not bounded by the backstop); the sentences above on the caller's own grant and the session release are about work and CI requests.
   Commands and workspace data stay on runners.
