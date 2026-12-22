@@ -1174,7 +1174,8 @@ The ranges are those of §6.3; the bars are the UTC hours the range's window tou
 
 **Measurement.**
 The figures are those of the runner capacity per person (§6.3): the core-seconds of the 5-minute rollups of the sessions and work VMs, each with the person and workgroup of `runner_usage_entity`, only of the workgroups the caller reads.
-The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind` and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
+The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind`,
+per workgroup, hour and person in `runner_usage_person_hour` (migration `20261222135242_runner_usage_person_hour`) and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
 It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
 The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
@@ -1196,7 +1197,7 @@ Nothing is estimated, and the runner sends nothing new.
 
 **The answer.**
 Per hour everybody's core-seconds, one line per kind (always all three), and the people: a bar has at most four parts, one colour each, so the answer names every person with use while there are at most four, else the three who used most and the hub's sum of the others (`people_rest`, per hour everybody's hour less the three shown), with the number of people (`people_count`).
-Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_hour` by its index on the person.
+Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_person_hour` (one row per hour and person, not per kind) by its index on the person.
 So a request reads a bounded number of rows per hour, whatever the number of people.
 
 **The bound of 100 ms.**

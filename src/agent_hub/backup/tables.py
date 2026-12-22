@@ -326,6 +326,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_check", ORG_ROWS),
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
+    TableRule("core_pull_decision", ORG_ROWS),  # E-93, ADR-1869 part 1: the stored decision of a pull request
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
@@ -370,8 +371,9 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
-    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed
-    TableRule("session_combination", SESSION_ROWS),
+    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
+    # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
+    TableRule("session_combination", SESSION_ROWS, append_only=True),
     # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
@@ -498,6 +500,7 @@ RULES: tuple[TableRule, ...] = (
     # 20261215132200_runner_usage_hour), and the CI VMs the org's sessions bore
     TableRule("runner_usage_hour", WG_ROWS),
     TableRule("runner_usage_hour_kind", WG_ROWS),
+    TableRule("runner_usage_person_hour", WG_ROWS),
     TableRule("runner_usage_person_day", WG_ROWS),
     TableRule("ci_vm", SESSION_ROWS),
     # the test VMs of the org's sessions by the purpose their runner named (ADR-1836)

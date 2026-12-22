@@ -299,22 +299,37 @@ class ClusterTools:
 
 PG_CTL_STOPPED = 3
 """The exit code of `pg_ctl status` for a cluster without a running server."""
+STATUS_TIMEOUT = 10.0
+"""The longest `pg_ctl status` may take (`cluster_running`); it answers within milliseconds."""
+
+
+class StatusTimeout(pg.PgError):
+    """`pg_ctl status` did not answer within `STATUS_TIMEOUT` (it was killed): no answer whether the cluster runs."""
 
 
 def cluster_running(data_dir: Path) -> bool:
     """`pg.cluster_running` with its `pg_ctl status` started through `agent_runner.spawner` (`posix_spawn`, never a
     `fork` of the daemon): the daemon's watch asks every few seconds (`store.tasks`). Same answers: False without a
     cluster, True for a running server, False for a stopped one, `pg.PgError` otherwise. The legacy module itself stays
-    unchanged (00-overview.md section 5)."""
+    unchanged (00-overview.md section 5).
+
+    The call ends after `STATUS_TIMEOUT` with `StatusTimeout`, a `pg.PgError` that says nothing about the cluster: on
+    2026-12-22 `pg_ctl` of a production runner device hung for minutes in a user lookup of a stalled directory service,
+    and without a time limit the watch hung with it. The watch reads it as no answer and restarts nothing
+    (`store.tasks`); at the daemon's start it is `store_unavailable` like every other failure of the probe."""
     if not pg.cluster_exists(data_dir):
         return False
-    status = spawner.run(
-        [pg._bin("pg_ctl"), "-D", str(data_dir / "data"), "status"],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=pg._pg_process_env(),
-    )
+    try:
+        status = spawner.run(
+            [pg._bin("pg_ctl"), "-D", str(data_dir / "data"), "status"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=pg._pg_process_env(),
+            timeout=STATUS_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise StatusTimeout("pg_ctl status timed out") from None
     if status.returncode == 0:
         return True
     if status.returncode == PG_CTL_STOPPED:

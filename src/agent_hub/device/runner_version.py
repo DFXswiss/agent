@@ -93,9 +93,20 @@ RAISES: dict[int, Raise] = {
         "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
     ),
     9: Raise(
+        "ADR-1892",
+        RULE,
+        "a runner of version 8 drops an organization admin's click, consents and screen of the organization's login",
+    ),
+    10: Raise(
         "ADR-1316",
         RULE,
-        "a runner of version 8 checks the moved target branch itself and drops the notices of the kind moved_target",
+        "a runner of version 9 ignores pull, unbound and core_repos of GET /v1/device/pr-watch and reads a core pull"
+        " request's state from GitHub",
+    ),
+    11: Raise(
+        "ADR-1316",
+        RULE,
+        "a runner of version 10 checks the moved target branch itself and drops the notices of the kind moved_target",
     ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are

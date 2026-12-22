@@ -625,6 +625,9 @@
 - why: the central executor reads the pull request and computes the conflict; the hub keeps the state.
 - adr538: P4
 - risk: medium
+- done: ADR-1316 P3 (2026-12-21, #1968) for a link the hub's reader covers (`watch._covered`, `_reads_github`, `_hub_round`):
+  the hub derives the state from its reader's row (`agent_hub.contexts.watch._derived`, served as `pull.state` only for a pull request `hub.core_pull_task` ties to the link's task) and decides when the title and text are judged again (`text_due`);
+  the device reports the state as it is, with no read and no confirmation by the keeper's merge; a link the reader does not cover (or `unbound`) still decides here.
 
 ### GB-46  Whether a conflict is new
 - where: `src/agent_runner/github/watch.py` `_conflict_row`, `_row`, `_clean_since`, `_knows`, `_held` (540-619, 759-811, 957-966)

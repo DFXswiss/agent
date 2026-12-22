@@ -123,6 +123,8 @@ the reads' whole demand of the hour above the write reserve - held them for 25 m
 5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
+        "github.ci_dispatch",
+        "github.ci_ready",
         "github.comment",
         "github.commit",
         "github.create_branch",
@@ -139,7 +141,11 @@ WRITE_KINDS = frozenset(
     }
 )
 """Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the
-first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for."""
+first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for. With them
+the hub's orders a device carries out for a finished pull request (`automerge.READY_TYPE`, `automerge.DISPATCH_TYPE`,
+set as the caller by `automerge.ready` and `automerge.dispatch`): their reads of the head, the draft and the reviews
+are the pre-checks of the Ready mutation and of the start of the light checks (incident of 2026-12-22: in the read
+lane, a held read lost the hub's order of the head)."""
 LANES = ("write", "read", "background")
 UNFRESH_KINDS = frozenset({"github.merge"})
 """Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now - those of
@@ -181,6 +187,7 @@ WORDS = frozenset(
         "heads",
         "installations",
         "issues",
+        "labels",  # the label `ci` of `comments.add_label`, named in a refusal (`ops.refused_text`)
         "merge",
         "merge-upstream",
         "pulls",

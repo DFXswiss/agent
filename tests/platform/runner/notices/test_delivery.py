@@ -341,7 +341,7 @@ MOVED = {**ITEM, "kind": "moved_target", "covers": [KEY]}
 def test_a_moved_target_answer_is_handed_as_a_branch_notice(hub: Hub, handed: list[Any]) -> None:
     """ADR-1316 P9b: a notice of the kind `moved_target` is handed unchanged with the cause of the branch keeper's
     notice and the hub's line after the platform's prefix, and reported `delivered` with its covers - what a runner of
-    version 8 drops."""
+    version 10 drops."""
     hub.listed += [{"notices": [MOVED]}]
     hub.posted += [{"state": "delivered"}]
     RESULTS[:] = [True]

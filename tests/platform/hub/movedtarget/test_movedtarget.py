@@ -3,7 +3,7 @@
 
 The guest of a main session reports a turn end whose final text matched the hub's rule (`session.target_moved`); the
 hub decides it from its own state - the session, its operations and the task's pull requests in the hub's pull request
-state - and answers through its notices, only to a runner of version 9 or later. Red on the old state: the hub knew
+state - and answers through its notices, only to a runner of version 11 or later. Red on the old state: the hub knew
 nothing of such a turn end, and the runner read the text and GitHub itself.
 """
 
@@ -254,8 +254,8 @@ def test_an_outcome_that_changes_nothing_writes_nothing(ops: Ops) -> None:
 
 
 def test_an_older_runner_is_listed_no_answer(ops: Ops) -> None:
-    """ADR-1932: an older runner still checks its own sessions; the hub's answer goes only to version 9 or later, and
-    the minimum runner version does not rise for it."""
+    """ADR-1932: an older runner still checks its own sessions; the hub's answer goes only to version 11 or later,
+    and the minimum runner version does not rise for it."""
     _runner(ops, moved_target.MOVED_TARGET_RUNNER - 1)
     _case(ops)
     assert _decide(ops, _now(ops)) == {"ordered": 1}

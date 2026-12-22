@@ -191,6 +191,9 @@
     "agent_runner.retention.tasks": {
       "INTERVAL_S": "MI-19"
     },
+    "agent_runner.rlimits": {
+      "PROCESS_FACTOR": "MI-44"
+    },
     "agent_runner.selfcheck.check": {
       "HOUR_S": "MI-42",
       "OWN_SHARE": "MI-42",
@@ -291,6 +294,9 @@
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",
       "quota_body": "MQ-54"
+    },
+    "agent_runner.spawner": {
+      "RUNNING_WAIT_S": "VM-58"
     },
     "agent_runner.workvm.shell": {
       "ALLOCATED_TIMEOUT": "WV-49"

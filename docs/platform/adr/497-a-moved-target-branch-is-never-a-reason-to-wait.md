@@ -265,4 +265,4 @@ A case past the bound carries the count on, without a delivery: the next case of
 Each case and its outcome are in the session's audit (`session.target_moved`, `session.moved_target`) instead of `runner.alert` `target_moved_idle` and the metric `agent_runner_device_target_moved_idle_total`, which are gone.
 Where a mode on for the task says through the hub's turn rules that no turn end is answered (`answer_turn_end` false, the coordinator mode, ADR-1417 addendum of 2026-12-21), the hub decides a case to answer `final` `unanswered`: it is counted and audited, and the mode's next job continues the session.
 Rule version 2 carries the runner's fix of 2026-12-21 (#1948): the deferred-work part of a cause is one group, so a sentence that only says checks have not run yet is no case.
-A runner before version 9 keeps its own check and is listed no such answer, so no session is answered twice.
+A runner before version 11 keeps its own check and is listed no such answer, so no session is answered twice.

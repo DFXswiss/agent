@@ -908,12 +908,18 @@ async def rule_of(client: GitHubClient, policy: approval_policy.Policy, repo: st
 
 async def apps(context: Any) -> list[app.App]:
     """The GitHub Apps of the organizations' company records this device holds (ADR-681); never a person's record."""
+    return [made for _record, made in await app_records(context)]
+
+
+async def app_records(context: Any) -> list[tuple[Any, app.App]]:
+    """`apps` with the record (`identities.Identity`) each App comes from, so a caller can judge who may act with it
+    (`labeller.company_app`, `identity.usable_in`)."""
     from agent_runner.credentials import identities  # noqa: PLC0415
     from agent_runner.orgs.db import session  # noqa: PLC0415
 
     async with session(context.pool) as conn:
         ids = await identities.cached_ids(conn)
-    found: list[app.App] = []
+    found: list[tuple[Any, app.App]] = []
     for identity_id in ids:
         meta = await identities.meta(context, identity_id)
         if meta is None or meta.owner_kind != identities.ORG:
@@ -925,7 +931,7 @@ async def apps(context: Any) -> list[app.App]:
             _line(context, f"record_unusable error={type(exc).__name__}")
             continue
         if made is not None:
-            found.append(made)
+            found.append((meta, made))
     return found
 
 

@@ -60,6 +60,7 @@ An organization's subscriptions are measured and renewed by a central executor o
 This narrows the exception of section 6 and D-538-1 for every subscription.
 The `CK` of persons sealed for the platform key stays on the runner devices until P5 and P6, which remain the steps that remove it; they are not built, and this is an open point of the owner's order, not an accepted interim (central-executor.md section 13.11).
 The same pull request #1846 builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor was certified in production, so the step made no call there; that hold ended on 2026-12-21 (amendment above, central-executor.md section 13).
+Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): after the strip a runner device keeps on macOS the launcher of ADR-2020 section 3 and nothing else; section 6 is read that way, and every function it leaves on the device runs inside a Lima VM.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
