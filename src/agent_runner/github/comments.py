@@ -78,12 +78,14 @@ async def label_back(
 
 async def _post(
     ctx: OperationContext, client: GitHubClient, repo: str, number: int, body: str, *, found: str
-) -> dict[str, Any]:
+) -> object:
+    """The comment's request alone; its answer is judged by the caller after the label's `try` (`ops.obj`), so a
+    posted comment whose answer does not fit never takes its label back."""
     # the verified model texts of an A38 review record pass the client's name rule for this one request (KONZEPT E-80)
     permitted = frozenset(a38_models.permitted_of(ctx.data)) if found == text_rules.REVIEW else frozenset()
     with vendor_names.permitting(permitted):
         answer = await client.request("POST", f"/repos/{repo}/issues/{number}/comments", body={"body": body})
-    return ops.obj(answer.data)
+    return answer.data
 
 
 async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
@@ -95,17 +97,18 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     wanted = checked is not None and await label_wanted(client, repo, number, checked, body)
     post_began = time.monotonic()
     if not wanted:
-        data = await _post(ctx, client, repo, number, body, found=found)
+        answered = await _post(ctx, client, repo, number, body, found=found)
     else:
         async with labeller.labeller(ctx, client, repo, STEP, always=True) as (writer, who):
             await add_label(writer, who, repo, number)
             ctx.context.log.write(f"runner.github a38_review operation_id={ctx.operation.id} label=ci by={who}\n")
             post_began = time.monotonic()
             try:
-                data = await _post(ctx, client, repo, number, body, found=found)
+                answered = await _post(ctx, client, repo, number, body, found=found)
             except GitHubError:
                 await label_back(ctx, writer, repo, number, who)
                 raise
+    data = ops.obj(answered)  # after the label's `try`: the comment is posted, its label stays
     result: dict[str, Any] = {
         "comment_id": ops.integer(data.get("id")),
         "url": ops.text(data.get("html_url"), ops.URL_RE),

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +24,7 @@ import psycopg
 import pytest
 
 from agent_cli.a38_review import CommentCheck
+from agent_runner.credentials import identities
 from agent_runner.crypto import context as crypto_context
 from agent_runner.github import (
     a38,
@@ -916,20 +917,58 @@ OTHER_APP = app.App(
 )
 
 
-def device_apps(monkeypatch: pytest.MonkeyPatch, found: list[app.App]) -> None:
-    """The company records of the device hold the Apps `found` (`approval_gate.apps`); `labeller.company_app` itself
-    chooses among them (`approval_gate.app_for`)."""
+TASK_ORG, OTHER_ORG = "01a20964-0000-7000-8000-00000000000a", "01a20964-0000-7000-8000-00000000000b"
+"""The organization of the operation's task (`ctx.session.org_id`) and another organization on the same device."""
+FOREIGN_APP = app.App(
+    app_id=5, slug="foreign-app", private_key="k", installations=((7, "octo-org"),), login="f", user_id=6
+)
+"""Another organization's App whose installation names the same GitHub owner as `COMPANY_APP`."""
+SESSION = SimpleNamespace(org_id=TASK_ORG, wg_id="01a20964-0000-7000-8000-0000000000c1")
 
-    async def apps(_context: Any) -> list[app.App]:
-        return list(found)
 
-    monkeypatch.setattr(approval_gate, "apps", apps)
+def record_of(made: app.App, org: str = TASK_ORG) -> Any:
+    return SimpleNamespace(id=f"record-{made.app_id}", owner=org, owner_kind=identities.ORG)
+
+
+def device_apps(
+    monkeypatch: pytest.MonkeyPatch, found: Sequence[app.App | tuple[app.App, str]], *, rules: bool = True
+) -> None:
+    """The company records of the device hold the Apps `found` (`approval_gate.app_records`; an App alone is the task's
+    own organization's, `(App, org)` another's); `labeller.company_app` chooses among them by the owner
+    (`approval_gate.app_for`) and by the identity rules (`identity.usable`, here with the task owner an active member,
+    every record enabled and opening, so only the organization decides)."""
+    records = [(record_of(*item), item[0]) if isinstance(item, tuple) else (record_of(item), item) for item in found]
+
+    async def app_records(_context: Any) -> list[tuple[Any, app.App]]:
+        return list(records)
+
+    async def loaded(_context: Any) -> object:
+        return object()
+
+    async def usable_in(context: Any, book: Any, record: Any, *, user: str, session: Any) -> str | None:
+        return identity.usable(
+            context, book, record.owner, record.owner_kind, user=user, org_id=session.org_id, enabled=True
+        )
+
+    async def opens(*_args: Any, **_kw: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(approval_gate, "app_records", app_records)
+    if not rules:  # no App names the owner: the identity rules are never asked
+        return
+    monkeypatch.setattr(identity, "person", lambda _operation: "01a2091c-0000-7000-8000-0000000000d1")
+    monkeypatch.setattr(identity, "loaded", loaded)
+    monkeypatch.setattr(identity, "private", lambda _book, _org: False)
+    monkeypatch.setattr(identity, "member", lambda _book, _org, _user: True)
+    monkeypatch.setattr(identity, "operator_org", lambda _context: None)
+    monkeypatch.setattr(identity, "usable_in", usable_in)
+    monkeypatch.setattr(identity, "opens", opens)
 
 
 @pytest.fixture(autouse=True)
 def no_company_app(monkeypatch: pytest.MonkeyPatch) -> None:
     """No company App on the device unless a test names one (`with_company_app`)."""
-    device_apps(monkeypatch, [OTHER_APP])
+    device_apps(monkeypatch, [OTHER_APP], rules=False)
 
 
 def with_company_app(monkeypatch: pytest.MonkeyPatch, hub: Hub, opened: list[app.Scope]) -> None:
@@ -1073,10 +1112,10 @@ def test_without_the_company_app_the_review_1_fails_visibly_and_posts_nothing(
     hub = Hub(role="pull")
     if apps is None:
 
-        async def unreadable(_context: Any) -> list[app.App]:
+        async def unreadable(_context: Any) -> list[tuple[Any, app.App]]:
             raise psycopg.OperationalError("down")
 
-        monkeypatch.setattr(approval_gate, "apps", unreadable)
+        monkeypatch.setattr(approval_gate, "app_records", unreadable)
     else:
         device_apps(monkeypatch, apps)
     review_ok(monkeypatch)
@@ -1091,6 +1130,55 @@ def test_without_the_company_app_the_review_1_fails_visibly_and_posts_nothing(
     assert hub.writes == []
     expected = ["runner.github labeller apps_unreadable error=OperationalError\n"] if apps is None else []
     assert log == expected
+
+
+def test_another_organizations_app_never_writes_the_label_of_a_review_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2050 at a1e7d3d: an App of another organization on the same device whose installation names the
+    repository's owner is no App of this task (`identity.usable`: the record's owner is not the task's organization);
+    the Review 1 fails visibly and nothing is written."""
+    hub = Hub(role="pull")
+    device_apps(monkeypatch, [(FOREIGN_APP, OTHER_ORG)])
+    review_ok(monkeypatch)
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx([]))
+    assert failed.value.message == (
+        "Label ci: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({labeller.NOT_THIS_ORGANIZATION}); nothing was changed in {REPO}."
+    )
+    assert hub.writes == []
+
+
+def test_the_task_s_own_app_is_chosen_beside_another_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    with_company_app(monkeypatch, hub, [])
+    device_apps(monkeypatch, [(FOREIGN_APP, OTHER_ORG), COMPANY_APP])  # the foreign one first: skipped
+    review_ok(monkeypatch)
+    post(hub, comment_ctx([]))
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+
+
+def test_a_posted_comment_whose_answer_is_no_object_keeps_its_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2050 at a1e7d3d: the comment is posted (201) but its answer is no object - the label stays (the
+    Review 1 exists), and the operation fails `upstream_error` (`ops.obj` after the label's `try`)."""
+    hub = Hub(role="pull")
+    with_company_app(monkeypatch, hub, [])
+    review_ok(monkeypatch)
+    original = hub.write
+
+    def write(path: str, body: Any) -> httpx.Response:
+        if path == COMMENT[1]:
+            return httpx.Response(201, json=["not", "an", "object"])
+        return original(path, body)
+
+    hub.write = write  # type: ignore[method-assign]
+    log: list[str] = []
+    with pytest.raises(GitHubError) as failed:
+        post(hub, comment_ctx(log))
+    assert failed.value.kind == "invalid_response"
+    assert ops.failure(failed.value).code == "upstream_error"  # the executor's mapping (`ops.executor`)
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+    assert hub.labels == ["ci"]
+    assert not any("label_back" in line for line in log)
 
 
 def test_an_app_client_writes_the_label_itself() -> None:
@@ -1206,6 +1294,7 @@ def comment_ctx(log: list[str]) -> Any:
         params={"repo": REPO, "number": 1105, "body": review_body(), "a38_review": True},
         data={},
         operation=SimpleNamespace(id="op"),
+        session=SESSION,
         context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
     )
 
@@ -1305,6 +1394,7 @@ def update(hub: Hub, params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
         params={"repo": REPO, "number": 1105, **params},
         data={labeller.MAY_LABEL: hub.role != "pull"},  # the pre-check's fact (`precheck.repo_access`)
         operation=SimpleNamespace(id="op"),
+        session=SESSION,
         context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
     )
 
@@ -1504,6 +1594,20 @@ def test_a_refused_ci_names_the_step_the_writer_and_the_status(monkeypatch: pyte
         "Label ci refused by dfx-agent: POST /repos/{r}/issues/*/labels answered HTTP 403 (forbidden): refused;"
         " already written: nothing; not written: +ci."
     )
+
+
+def test_another_organizations_app_never_writes_the_labels_of_an_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2050 at a1e7d3d: `github.update_pull_request` of an author with the role read never borrows another
+    organization's App (and its `actions` write for a new `ci`); it fails visibly and writes nothing."""
+    hub = Hub(role="pull", labels=("old",))
+    device_apps(monkeypatch, [(FOREIGN_APP, OTHER_ORG)])
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": ["bug", "ci"]})
+    assert failed.value.message == (
+        "Labels: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({labeller.NOT_THIS_ORGANIZATION}); nothing was changed in {REPO}."
+    )
+    assert hub.writes == []
 
 
 def test_ci_of_an_author_with_the_role_read_without_the_app_fails_visibly() -> None:

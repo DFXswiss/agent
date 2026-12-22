@@ -52,6 +52,8 @@ A refusal of the label fails the operation and posts nothing, since the order wo
 Amended 2026-12-22 (production incident: authors with the role read in the repository could not post a Review 1 at all, #1920, #1924, #1925, #1952, #2010):
 the label `ci` of a Review 1 and its removal are written by the company App `dfx-agent` (`labeller`), the comment by the author's account, in that order;
 no company App for the owner on the device fails visibly and posts nothing.
+The App is only one whose company record the operation may act with by the identity rules (`identity.usable_in`, `identity.opens`): the task's own organization's, enabled for the workgroup with the task owner an active member, or the operator's where those rules allow it, its author not revoked;
+another organization's App on the same device never writes, also when its installation names the owner (`not_this_organization`).
 Where the session's account may not label (no triage, push, maintain or admin, as the pre-check read it), `github.update_pull_request` has the App write exactly the requested label difference to the labels its first `GET` of the pull request already read (no further read), label by label:
 `POST .../labels {labels: [name]}` for each added label, `DELETE .../labels/{name}` for each removed one, never a replacement of the whole set.
 An added `ci` is written last, after every other write succeeded, so a refusal partway never leaves `ci` without the gate's dispatch; the earlier writes stay, and the refusal names them and the writes not done (`; already written: +bug; not written: -old, +ci.`).
