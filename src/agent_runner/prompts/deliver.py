@@ -58,8 +58,9 @@
     guest held when its session was suspended (a credit or model pause, a device restart) goes back to `registered`
     and is handed over again in whatever state the resumed session is - also `working` on the pause's own
     continuation (`typed` and `suspended`). A `typed` row of a `resuming` session is the one its resume has just
-    handed over and is not handed over again (a resume and a second hand-over would say it twice); once the session is
-    ready, a prompt the guest never took goes again by `TYPED_RETRY_S`;
+    handed over and is not handed over again at once (a resume and a second hand-over would say it twice); such a
+    session stays `resuming` until the guest accepts the prompt, so a row still `typed` after `TYPED_RETRY_S` is
+    resumed and handed over again with the same prompt ID, which the guest takes only once;
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
   * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
@@ -679,12 +680,17 @@ class Deliverer:
             elif (
                 state in RESUMABLE
                 and head.channel == "prompt"
-                and (head.state == "registered" or (head.state == "typed" and state == "suspended"))
+                and (
+                    head.state == "registered"
+                    or (head.state == "typed" and (state == "suspended" or head.age >= TYPED_RETRY_S))
+                )
             ):
-                # a `typed` row of a `resuming` session is the one this delivery (or the resume of a pause) has just
-                # handed over: the guest holds it until its agent is ready, and resuming and sending it again would say
-                # it twice (2026-12-22, release suites of staging 5067207e); once the session is ready a prompt the
-                # guest never took is sent again by the rule of `TYPED_RETRY_S` above
+                # a fresh `typed` row of a `resuming` session is the one this delivery (or the resume of a pause) has
+                # just handed over: the guest holds it until its agent is ready, and resuming and sending it again at
+                # once would say it twice (2026-12-22, release suites of staging 5067207e). A session resumed for a
+                # prompt stays `resuming` until the guest accepts it (it never becomes ready for the rule above), so
+                # a row still `typed` after `TYPED_RETRY_S` is taken as lost by the guest: resumed and handed over
+                # again with the same prompt ID, which the guest takes only once
                 if head.state == "typed":
                     # the guest held it for a working session and let it go with the suspension (a credit or model
                     # pause, a device restart): to be handed over again, whoever resumes the session and whatever
