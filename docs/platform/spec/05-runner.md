@@ -113,9 +113,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   process holds at least 90 % of its own limit, `kern.num_taskthreads` read once with `/usr/sbin/sysctl`, or when that
   limit is not known - another system, or unreadable on macOS, logged once as `runner.selfcheck thread_limit=unknown`;
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
-  `EAGAIN` of its `posix_spawn`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
+  `EAGAIN` of its `posix_spawn`, or the spawner's full process bound, `spawner.SpawnRefused` `process_limit`) counts
+  `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
   after three passing rounds in a row).
+  The process bound (`agent_runner.spawner.RUNNING`, inventory item VM-58) lets at most 256 helper processes of the runner run at once; a start beyond waits at most 10 s for a place (on the thread of a running event loop not at all) and is then refused with `spawn_refused process_limit` and the log line `runner.spawn refused reason=process_limit running=<n> limit=<n> program=<name>`.
+  For the self-check that refusal is `processes`, a limit outside the process: the alarm, never a restart.
   Every round first reads the memory the process costs now
   (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
   `memory` and the probes do not run (2026-12-04: a daemon of 5.8 GiB stalled its event loop
@@ -500,6 +503,7 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   A probe whose start the runner refuses (`spawner.SpawnRefused`) is no
   answer: that round restarts nothing and logs `runner.store probe_refused reason=...` once per reason until the probe
   answers again.
+  `pg_ctl status` ends after 10 s (`store.cluster.STATUS_TIMEOUT`, `StatusTimeout`); such a probe is no answer either and logs `runner.store probe_refused reason=timeout`, and at the daemon's start it is `store_unavailable`.
 - Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.

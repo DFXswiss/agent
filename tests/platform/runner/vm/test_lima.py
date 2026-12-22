@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_runner import spawner
 from agent_runner.errors import RunnerError
 from agent_runner.vm import lima
 from agent_runner.vm.lima import Lima, LimaError, LimaNotFound, LimaNotInstalled, LimaTimeout, LimaVersionError
@@ -63,6 +64,21 @@ class TestRunLimactl:
         with pytest.raises(LimaTimeout) as caught:
             Lima(lambda argv, timeout: result, prefix="").stop("x")
         assert caught.value.code == "lima_timeout"
+
+    def test_a_start_the_process_bound_refuses_is_a_failed_call(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The spawner's device-wide process bound (VM-58) refused the start: nothing ran, a failed call, never an
+        `OSError` into the caller."""
+        env = fake_binary(tmp_path, ": > ran\n")
+        monkeypatch.setattr(spawner, "RUNNING", spawner.Running(0))
+        monkeypatch.setattr(spawner, "RUNNING_WAIT_S", 0.0)
+        monkeypatch.setattr(spawner, "log", lambda _line: None)
+        result = lima.run_limactl(["list", "--json"], 5.0, env=env)
+        assert (result.returncode, result.stdout, result.stderr) == (1, "", "limactl: spawn_refused process_limit")
+        with pytest.raises(LimaError) as caught:
+            Lima(lambda argv, timeout: result, prefix="").list()
+        assert caught.value.code == "lima_failed"
 
     def test_default_environment_is_the_process_environment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

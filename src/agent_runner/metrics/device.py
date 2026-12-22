@@ -16,7 +16,6 @@ reported failed), the others are still used.
 from __future__ import annotations
 
 import asyncio
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,9 +29,17 @@ VM_STAT_ARGV = (VM_STAT,)
 NETSTAT_ARGV = (NETSTAT, "-ib")
 
 
+NO_HOME = "/var/empty/.lima"
+"""The Lima home of an environment without `LIMA_HOME` and `HOME`: a path that holds nothing (`lima_home`)."""
+
+
 def lima_home(env: Mapping[str, str]) -> str:
-    """`$LIMA_HOME` of the runner user, else `~/.lima` (Lima's default)."""
-    return env.get("LIMA_HOME") or str(Path(env.get("HOME") or os.path.expanduser("~")) / ".lima")
+    """`$LIMA_HOME` of the runner user, else `$HOME/.lima` (Lima's default). Without both - never the daemon, whose
+    LaunchDaemon sets `HOME` - it is `NO_HOME`, where nothing is measured, instead of `~` from the account database:
+    that lookup ran in the runner's own process without a time limit (2026-12-22, a directory service that answered no
+    lookup for 13 hours on a production runner device)."""
+    home = env.get("HOME")
+    return env.get("LIMA_HOME") or (str(Path(home) / ".lima") if home else NO_HOME)
 
 
 @dataclass(frozen=True)

@@ -1661,6 +1661,10 @@
    "MAX_SET_BYTES": "size",
    "MAX_SKILLS": "answer"
   },
+  "src/agent_runner/spawner.py": {
+   "RUNNING_LIMIT": "rate",
+   "STREAM_LIMIT_BYTES": "size"
+  },
   "src/agent_runner/startguard/reconcile.py": {
    "AGENT_START_MAX_S": "time"
   },
