@@ -1533,6 +1533,46 @@ def test_the_lists_of_a_group_are_one_membership_test(desk: Desk) -> None:
     assert " UNION ALL " not in single
 
 
+def test_the_clauses_without_a_derived_value_stay_outside_the_sub_select(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sub-select per task holds only clauses that read a derived value, at every level of the tree - in the top
+    group, under `not` and in a nested group: the plain children of a group are one group outside it, so its list
+    functions are one membership test (`UNION ALL`). The route selects and counts what the clauses say."""
+    first, second, third, fourth, alone = (_capture(desk) for _index in range(5))
+    for source, target in ((first, second), (third, fourth)):
+        body = {"link_id": new_id(), "to_task_id": target, "kind": "blocks"}
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{source}/links", json=body).status_code == 200
+    _set(desk, alone, status="completed")
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    one, three = (_leaf("task", "in", list={"fn": "linkedTasks", "args": [ref]}) for ref in (first, third))
+    empty, todo = _leaf("situation", "empty"), _leaf("status", "=", value="todo")
+    joined: list[Any] = []
+    real = query._with_sources
+
+    def recorded(node: Any, given: Reader) -> tuple[str, list[Any]]:
+        joined.append(node)
+        return real(node, given)
+
+    monkeypatch.setattr(query, "_with_sources", recorded)
+    shapes: list[tuple[Json, list[str], int]] = [
+        ({"or": [one, three, empty]}, [second, fourth, alone], 1),
+        ({"not": {"or": [one, empty]}}, [first, third, fourth], 0),
+        ({"and": [{"or": [one, empty]}, todo]}, [second], 0),
+        ({"and": [{"or": [one, three, empty]}, todo]}, [second, fourth], 1),
+        ({"not": {"and": [{"not": one}, {"not": three}, {"not": empty}]}}, [second, fourth, alone], 0),
+        ({"or": [{"and": [{"not": one}, _leaf("overview", "not_empty")]}, empty]}, [first, third, fourth, alone], 0),
+    ]
+    for where, selected, unions in shapes:
+        joined.clear()
+        (clause,), _params = query.condition(query.parse(json.dumps({"where": where})), reader)
+        assert joined, where
+        assert all(not query._reads_plain(node) for node in joined), where
+        assert clause.count(" UNION ALL ") == unions, clause
+        assert sorted(_ids(_list(desk, {"where": where}))) == sorted(selected), where
+        assert _counted(desk, {"where": where}) == len(selected), where
+
+
 def test_the_tasks_a_clause_names_are_two_arrays() -> None:
     """A hundred tasks named in a clause are one comparison with their IDs and one with their numbers."""
     reader = Reader(UUID(A_USER), NOW)
@@ -1625,10 +1665,15 @@ def test_the_time_of_a_statement_is_set_for_a_request_with_a_query_only(desk: De
         assert refused.value.code == "quota_exceeded"
         assert cast(dict[str, Any], refused.value.detail)["quota"]["scope"] == "query"
     with desk.hub.pool.connection() as connection:
+        with connection.transaction(), query.bounded(connection, asked=False):
+            jit = connection.execute("SHOW jit").fetchone()  # the server's setting, untouched without a query
         with connection.transaction(), query.bounded(connection, asked=True):
             assert connection.execute("SHOW statement_timeout").fetchone() != ("0",)
+            # and the statements of a tree run without JIT compilation (ADR-1191)
+            assert connection.execute("SHOW jit").fetchone() == ("off",)
         # local to the transaction: gone with it, before the pool resets anything of the session
         assert connection.execute("SHOW statement_timeout").fetchone() == ("0",)
+        assert connection.execute("SHOW jit").fetchone() == jit
     schema = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))
     assert '"query"' in json.dumps(schema)  # the scope is one of the contract's (`detail.quota.scope`)
 

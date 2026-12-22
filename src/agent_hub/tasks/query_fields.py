@@ -115,14 +115,23 @@ def _linked(reader: Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
     The sub-select names no task of the row, so the database runs it once per request. A handle names the task of
     that number in a workgroup the caller reads; a link joins two tasks of one organization
     (`agent_hub.tasks.links.create`), so a task of the list is linked to the task of that number in its own
-    organization - the number of a handle is one of the row's organization - also where the caller reads several."""
+    organization - the number of a handle is one of the row's organization - also where the caller reads several.
+
+    A handle is looked up through the organizations of the readable workgroups (`hub.wg`): the number is unique per
+    organization (`task_org_number`, `(org_id, number)`), so the task of a handle is one probe of that key, not a walk
+    through all of it (ADR-1191: forty-nine handles in one group read about 10,000 index pages that way, 0.2 to 2 ms
+    each)."""
     ref = args[0]
-    named, value = ("x.id = %s", ref.id) if ref.id is not None else ("x.number = %s", ref.number)
+    if ref.id is not None:
+        source, named, value = "hub.task x", "x.id = %s AND x.wg_id = ANY(%s)", ref.id
+    else:
+        source = "hub.wg w JOIN hub.task x USING (org_id)"
+        named, value = "x.number = %s AND w.id = ANY(%s) AND x.wg_id = w.id", ref.number
     kind = " AND l.kind = %s" if len(args) > 1 else ""
     sql = (
         "SELECT CASE WHEN l.from_task_id = x.id THEN l.to_task_id ELSE l.from_task_id END"
-        " FROM hub.task x JOIN hub.task_link l ON x.id IN (l.from_task_id, l.to_task_id)"
-        f" WHERE {named} AND x.wg_id = ANY(%s){kind}"
+        f" FROM {source} JOIN hub.task_link l ON x.id IN (l.from_task_id, l.to_task_id)"
+        f" WHERE {named}{kind}"
     )
     return sql, [value, reader.readable(), *args[1:]]
 

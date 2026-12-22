@@ -634,11 +634,20 @@ def bounded(connection: Connection, asked: bool) -> Iterator[None]:
     `detail.quota` of the scope `query` (limit and used in milliseconds) - never a failure, and the connection goes
     back to the pool as after any refusal: the setting is local to the transaction, which the refusal rolls back.
     The bound is the database's bound of one statement: each statement of the block has its own time, so a request
-    of several can take a multiple of it, and a statement that waits for a lock is stopped like one that works."""
+    of several can take a multiple of it, and a statement that waits for a lock is stopped like one that works.
+
+    The statements of the block run without JIT compilation (`jit` off, local to the transaction as well): a tree
+    with per-task sub-selects passes `jit_above_cost`, and compiling its expressions took longer than the statement
+    itself (ADR-1191: on the WM-10 scene of 40,001 tasks forty-nine `linkedTasks` beside `situation` took 200-550 ms
+    and inside a nested group 1.3-3.8 s, without JIT 46-60 ms), as `agent_hub.monitoring.capacity._no_jit` found for
+    its reads."""
     if not asked:
         yield
         return
-    connection.execute("SELECT pg_catalog.set_config('statement_timeout', %s, true)", (f"{STATEMENT_TIMEOUT_MS}ms",))
+    connection.execute(
+        "SELECT pg_catalog.set_config('statement_timeout', %s, true), pg_catalog.set_config('jit', 'off', true)",
+        (f"{STATEMENT_TIMEOUT_MS}ms",),
+    )
     try:
         yield
     except psycopg.errors.QueryCanceled:
@@ -855,36 +864,57 @@ def _leaves(node: Leaf | Group | Not) -> list[Leaf]:
 def condition(query: Query | None, reader: Reader) -> tuple[list[str], list[Any]]:
     """The conditions over `hub.task t` (with their parameters) of a query's `where` for the reader; none without.
 
-    A tree that reads a derived value (`QueryField.derived`) is evaluated inside one sub-select per task that joins
-    each derived source once: the clauses then compare columns, so fifty clauses over the situation of a task read
-    its attention record once, not fifty times."""
+    The clauses of a tree that read a derived value (`QueryField.derived`) are evaluated inside a sub-select per task
+    that joins each derived source once: the clauses then compare columns, so fifty clauses over the situation of a
+    task read its attention record once, not fifty times. The other clauses stay outside it (`_hoisted`)."""
     if query is None or query.where is None:
         return [], []
-    node = query.where
+    sql, params = _hoisted(query.where, reader)
+    return [sql], params
+
+
+def _hoisted(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
+    """The condition of `node` with every clause that reads no derived value outside the sub-select per task, at
+    every level of the tree: a list function among them (`linkedTasks`) is then one hashed sub-select of the
+    statement, not one inside the sub-select per task (ADR-1191: an `or` of `linkedTasks` and `situation` over
+    40,000 tasks took 265 ms that way, each alone 10-51 ms - also under `not` or in a nested group).
+
+    Per group the children that read no derived value are one group, written by `_sql`, so its list functions are
+    merged (`_merged_lists`) and its copies checked once; the children that read only derived values are one
+    sub-select that joins each source once; a child that reads both is split again the same way. `not` keeps its
+    child's split. Every part is two-valued (`_sql`), so the parts combine with the group's operator as its children
+    did."""
     if not _reads_derived(node):
-        sql, params = _sql(node, reader)
-        return [sql], params
-    if not isinstance(node, Group):
-        sql, params = _with_sources(node, reader)
-        return [sql], params
-    # the children of the top group that read no derived value stay outside the sub-select: a list function among
-    # them (`linkedTasks`) is then one hashed sub-select of the statement, not one inside the sub-select per task
-    # (ADR-1191: an `or` of `linkedTasks` and `situation` over 40,000 tasks took 265 ms that way, each alone 10-51 ms)
-    derived = [child for child in node.children if _reads_derived(child)]
-    inner = derived[0] if len(derived) == 1 else Group(node.op, tuple(derived))
+        return _sql(node, reader)
+    if isinstance(node, Leaf) or not _reads_plain(node):
+        return _with_sources(node, reader)
+    if isinstance(node, Not):
+        sql, params = _hoisted(node.child, reader)
+        return f"NOT {sql}", params
+    plain = [child for child in node.children if not _reads_derived(child)]
+    derived = [child for child in node.children if _reads_derived(child) and not _reads_plain(child)]
+    mixed = [child for child in node.children if _reads_derived(child) and _reads_plain(child)]
+    found = [
+        *([_sql(Group(node.op, tuple(plain)), reader)] if plain else []),
+        *([_with_sources(Group(node.op, tuple(derived)), reader)] if derived else []),
+        *(_hoisted(child, reader) for child in mixed),
+    ]
     parts: list[tuple[str, list[Any]]] = []
-    plain = [_sql(child, reader) for child in node.children if not _reads_derived(child)]
-    for part in [*plain, _with_sources(inner, reader)]:
+    for part in found:
         if part not in parts:
             parts.append(part)
     if len(parts) == 1:
-        return [parts[0][0]], parts[0][1]
+        return parts[0]
     joined = f" {node.op.upper()} ".join(sql for sql, _params in parts)
-    return [f"({joined})"], [value for _sql_text, params in parts for value in params]
+    return f"({joined})", [value for _sql_text, params in parts for value in params]
 
 
 def _reads_derived(node: Leaf | Group | Not) -> bool:
     return any(leaf.field.derived is not None for leaf in _leaves(node))
+
+
+def _reads_plain(node: Leaf | Group | Not) -> bool:
+    return any(leaf.field.derived is None for leaf in _leaves(node))
 
 
 def _with_sources(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
