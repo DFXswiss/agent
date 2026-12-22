@@ -334,8 +334,8 @@ def test_switches_of_an_environment() -> None:
             " org_subscriptions, pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
-            " urgency_quota_pause, vm_classes, warm_vm_pool, work_management, work_vm_one_core, work_vm_one_core_all,"
-            " workspace_usage",
+            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_one_core,"
+            " work_vm_one_core_all, workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
         (changed(("features", "fleet_device_hardware"), drop=True), "features misses keys: fleet_device_hardware"),
@@ -513,6 +513,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "e93_agent_db_authority",
                 "pulls_age_filter",
                 "coordinator_default",
+                "vm_launcher",
             }
         ),
     )
