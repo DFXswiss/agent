@@ -107,3 +107,21 @@ Check H4b refuses, for a task without a pin (or with `multi_agent` off), a model
 The refusal for a session without a recorded access has no counterpart: a session that registers operations runs on an access, and the child's access is the hub's order for the child's model ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5), never the parent's.
 The runner version does not rise ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the runner carries out nothing new, and the hub decides every registration the same way, whichever runner sent it.
 An older runner keeps its own check and refuses before the hub, which fails closed; a newer runner beside a hub before this amendment would accept an ordinary child of a task without a pin with a model outside the catalog, whose start then fails because no access serves the model: release the hub first or together with the runners.
+
+## Amendment of 2026-12-21: the platform brings such a head to a new Review 2 (decision 8)
+
+Decision 8 left the head of a finished task to the refusal at the merge, which only a session that asks for the merge sees.
+A task that had finished its reviews was idle or ended, so its pull request stood open and nobody learnt why.
+
+- The guard of open pull requests ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md), `agent_hub.openpulls.store.review2_due`) finds such a head itself, from the hub's stored rows only.
+- A head is due when the merge gate refuses its own Review 2 with `review2_model`: the hub now decides the base's preferred model, and the Review 2 record the gate counts does not block the merge and names another model, read by the reader.
+- The gate counts the newest valid Review 2 record of the pull request's author at the head (`hub.core_review`), as the guard selects the second run; an invalid record is skipped for an older valid one.
+- The gate checks the model of a clearing record before its defects, so a record with defects that does not block (`blocks_merge` false, stored as `hub.core_review.blocks_merge`) is due as well.
+- A head whose counted Review 2 names the decided model is never due, and one whose counted Review 2 blocks is the gate's `review2_defects`, fixed first.
+- Review 1 is not read: such a head needs a new Review 2 whatever Review 1 says.
+- Once per pull request and head, and at once, the guard tells the task's idle session with a notice, or starts a new main session of a closed or ended task, as for every unattended pull request.
+- The notice names the model and asks for a new Review 2 of exactly this head with it (`agent_hub.notices.pull.text`).
+- The order keeps that model (`hub.core_pull_order.review2_model`, hub migration `20261221221500_core_pull_order_review2`), which marks the once; the guard's hourly repeats name it too while the head stays so.
+- The guard's job runs every minute and decides from stored rows, so the first pass after a release that changes the decision finds every pull request already in that state, and so does every later pass; no operator step and no command is needed.
+- Its limits: a task in the working mode `coordinator` stays its hub's, a pull request that waits for a named person stays alone, and a record whose model (or, with defects, whose flag) the reader has not written yet is no ground.
+- Further limits, because the hub keeps no commits or changed files of a pull request: a Review 2 of an earlier head that the gate still counts over Markdown-only commits, and an `n_a` Review 2 of a Markdown-only pull request (decision 1, stored as `invalid`), are no ground; such a head is refused at the merge without this notice, and the guard's hourly notice still reaches its task.

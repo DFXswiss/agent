@@ -174,6 +174,9 @@ export interface WorkFields extends HubFields {
   readonly type_id?: string | null;
   readonly parent_id?: string | null;
   readonly color?: string | null;
+  /** The original and the remaining estimate in seconds, null for none (ADR-906 section 9; WM-16b, the page WM-17). */
+  readonly estimate_seconds?: number | null;
+  readonly remaining_seconds?: number | null;
 }
 
 /** A captured task ready to send; keep it to retry with the same IDs. */
