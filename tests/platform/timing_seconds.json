@@ -35,6 +35,7 @@
   "hub/credentials/test_program_login_store_timing.py": 121.6,
   "hub/credentials/test_program_login_timing.py": 34.8,
   "hub/deploy/test_deploy_timing.py": 20.0,
+  "hub/evaluation/test_decide_timing.py": 9.0,
   "hub/events/test_removed_timing.py": 30.6,
   "hub/github/test_head_read_installation_lock_timing.py": 1.5,
   "hub/github/test_head_read_installation_timing.py": 6.8,
