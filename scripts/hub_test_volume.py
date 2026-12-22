@@ -416,6 +416,10 @@ NEVER_SEEDED = {
     "chat:session.input": (
         "the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none"
     ),
+    "list:subscriptions.org-waiting": (
+        "the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting"
+        " ones of an organization is empty"
+    ),
 }
 """Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""
 

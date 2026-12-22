@@ -208,6 +208,11 @@ SIZES: Mapping[int, tuple[int, int, int]] = vm_size.CATALOGUE
 """The sizes of a work VM in the class sold: cores -> `(cores, memory_mib, disk_gib)` (`agent_runner.vm_size`; a
 device sizes by its own class, `Settings.sizes`)."""
 READY_TIMEOUT = 60.0
+READY_POLL_S = (0.5, 1.0, 2.0)
+"""The waits between the readiness probes of a starting work VM (`WorkVms._wait_ready`), the last one repeated: each
+probe is a `limactl shell` through `sudo` with its processes and user lookups, so a VM that does not answer at once is
+asked at most every 2 s instead of every 0.5 s (2026-12-22, a production runner device whose directory service hung).
+`limactl start` waits for the guest's SSH itself, so the first probe usually answers and no wait is taken."""
 POOL_CPUS = 4
 """The cores of a work VM pool entry (spec 11 section 7); a request of other cores is cloned on demand."""
 LOGIN_CPUS = 4
@@ -2832,13 +2837,15 @@ class WorkVms:
     async def _wait_ready(self, vm: WorkVm) -> None:
         shell = self.deps.shell_for(vm)
         deadline = self.deps.now() + timedelta(seconds=READY_TIMEOUT)
+        probes = 0
         while True:
             result = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
                 return
             if self.deps.now() >= deadline:
                 raise WorkVmError("workvm_not_ready")
-            await self.deps.sleep(0.5)
+            await self.deps.sleep(READY_POLL_S[min(probes, len(READY_POLL_S) - 1)])
+            probes += 1
 
     async def image_check(self) -> str | None:
         """Compare the `ready` work image with the runner's own sources (`image.freshness`, HOT-60): an image built

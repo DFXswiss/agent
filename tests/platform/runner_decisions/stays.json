@@ -304,6 +304,9 @@
     "agent_runner.runplace.target": {
       "REPORT_SECONDS": "WV-51"
     },
+    "agent_runner.spawner": {
+      "RUNNING_WAIT_S": "VM-58"
+    },
     "agent_runner.workvm.shell": {
       "ALLOCATED_TIMEOUT": "WV-49"
     },

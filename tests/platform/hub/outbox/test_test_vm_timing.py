@@ -23,6 +23,8 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 SAMPLES, CALLS = 1_000, 10
+WORKVMS = 250
+"""The work VMs of one item: at most 256 (WORKVM-CAP), so the item's 1,000 samples are 4 rounds of 250 work VMs."""
 OTHER_TEST_VMS = 200_000
 BOUND_SECONDS = 0.100
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
@@ -72,11 +74,11 @@ def test_a_metrics_push_with_purposes_holds_the_bound(seeded: Outbox, monkeypatc
         samples = [
             sample(
                 "workvm",
-                f"wvm-a{round_:03x}{index:04x}",
-                outbox.now(),
+                f"wvm-a{round_:03x}{index % WORKVMS:04x}",
+                outbox.now(-(index // WORKVMS)),
                 session_id=session,
                 cpus=4,
-                **({"purpose": PURPOSES[index % 3]} if named else {}),
+                **({"purpose": PURPOSES[index % WORKVMS % 3]} if named else {}),
             )
             for index in range(SAMPLES)
         ]

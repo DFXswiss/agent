@@ -73,6 +73,28 @@ def test_an_agent_never_takes_a_screen_over() -> None:
     run(main)
 
 
+def test_an_admin_takes_the_screen_of_the_organizations_login_and_an_admins_agent_does_not() -> None:
+    """ADR-1892: the login of an organization's subscription offers its screen under the organization; an active
+    admin's `vnc.open` acts for the organization (`user`) with the admin's own identity (`person`), so it finds that
+    offer and the screen starts (here a server that fails, which shows the offer was found); an admin's agent is
+    refused before any screen starts."""
+
+    async def main() -> None:
+        agent = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester="admin-agent", person=False)
+        screen = DoubleScreen(VncServer())
+        screens_for(agent.context).offer("login", LOGIN, "org", screen)
+        await vnc_open(agent)  # type: ignore[arg-type]
+        assert agent.responses == [({"step": "failed", "code": "forbidden"}, True)]
+        assert screen.starts == 0
+        admin = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester="admin", person=True)
+        screens_for(admin.context).offer("login", LOGIN, "org", DoubleScreen(VncServer(), fail=True))
+        await vnc_open(admin)  # type: ignore[arg-type]
+        assert admin.responses == [({"step": "failed", "code": "upstream_error"}, True)]
+        assert "runner.vnc start_failed reason=vnc_start_failed" in admin.log()
+
+    run(main)
+
+
 def test_no_screen_of_the_owner_is_no_screen_and_a_server_that_does_not_start_fails() -> None:
     async def main() -> None:
         flow = FakeFlow({"kind": "login", "id": LOGIN}, user="bob", requester="bob")
