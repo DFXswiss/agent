@@ -164,6 +164,19 @@ Home: `~/.local/share/agent-runner` (0700).
    exactly this environment finds `~/.lima`) and every runner
    setting that differs from its default – launchd has no other configuration source; no secret is among them) and
    runs `launchctl bootout`/`bootstrap system`.
+   The plist names no resource limit: launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of a
+   system-wide daemon also set the machine's `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and
+   `kern.maxprocperuid`.
+   The daemon sets its own limits at its start with setrlimit(2), which changes no machine-wide value
+   (`agent_runner.rlimits`, ADR-2020 L2 and L3; log line `runner.limits processes=<n> files=<n> core=0`); so do the
+   CI controller (`ci.limits ...`), the maintenance daemon and the watcher of the packet filter.
+   These limits come with the release itself, on every device it reaches; the watcher's script with the release's
+   `workvm install` on every device with work VMs; the way back is the previous release.
+   A plist written before ADR-2020 ML-02 still carries `SoftResourceLimits.NumberOfFiles` (HOT-61): run this command
+   once more on each such device to remove it, then compare `sysctl kern.maxfiles kern.maxfilesperproc kern.maxproc
+   kern.maxprocperuid` with a device of the same macOS without the key (or with the values after a reboot): a lowered
+   `kern.maxfiles` from the old key returns to the system's value only with a reboot.
+   `launchctl procinfo <pid of the daemon>` shows the limits the daemon runs with.
    The `PATH` given here is the daemon's `PATH`: it must contain Lima,
    the PostgreSQL binaries (and, on the legacy path, Claude Code, §1).
    The platform profile also installs the `login`

@@ -287,6 +287,7 @@ from typing import Any, Protocol
 
 from cryptography.hazmat.primitives import hashes, hmac
 
+from agent_runner import rlimits
 from agent_runner.ci import aggregate, light
 from agent_runner.ci.area import (
     ATTEMPTS_MAX,
@@ -3137,6 +3138,7 @@ def main(  # noqa: PLR0911 - one return per command
         line("agent-ci: the GitHub App is not set up; run `agent-ci --config <file> setup` first")
         return 2
 
+    rlimits.bound_ci(line)  # ADR-2020 L2 and L3: the service bounds its account's processes and its own files
     github = AppGitHub(config, config.key_file.read_bytes)
     controller = Controller(
         config,

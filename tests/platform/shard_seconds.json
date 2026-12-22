@@ -1747,6 +1747,7 @@
   "runner/test_model_credentials_never.py": 0.1,
   "runner/test_procmem.py": 0.1,
   "runner/test_registry.py": 0.3,
+  "runner/test_rlimits.py": 0.1,
   "runner/test_sealfile.py": 0.1,
   "runner/test_selfcheck.py": 2.0,
   "runner/test_service.py": 0.4,
