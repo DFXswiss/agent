@@ -1,0 +1,186 @@
+"""The mirror in comparison with the hub's pull reader (ADR-2032 section 3.7, plan section 8 package S3).
+
+The job `ghmirror.compare` walks `hub.core_pull` and `hub.core_review` in pages of `PAGE` rows by their primary key,
+from a position of its own per table (`hub.gh_projection`, the rows `compare_pull` and `compare_review`; a short page
+starts the walk again), and compares each row with the mirror. The reader's rows are what today's reconciliation and
+the reads after deliveries wrote: until the anchor of plan section 5.4 exists (package S7), they are the answer of
+GitHub the mirror is compared with. The result of each row is kept in `hub.gh_compare` (its cause, the fields that
+differ and since when); a row whose cause changes to a difference is counted once in `hub.gh_count` per UTC day,
+outcome `pull` or `review`, by its cause. Nothing reads the mirror's answer: it is measured, not used.
+
+A pull request (`hub.core_pull` against `hub.gh_pull`, by repository name and number):
+
+- `equal`: the state (open, closed or merged), draft, head commit, head and base branch, labels and author agree;
+- `repository_unknown`: the mirror holds no repository of that name, `not_projected`: none of the pull request -
+  no delivery of it has arrived since the hook (the import of S3c brings them);
+- a difference of those fields: `mirror_behind` when the mirror's fact is older than the reader's time of change (a
+  delivery missing or late), `core_behind` when it is newer (the reader has not read the change yet), `projection`
+  at the same time (a defect of either projection).
+
+An A38 review record (`hub.core_review` against `hub.gh_a38_review`, by comment ID): `equal` when the run, head, result,
+defects, model, the merge signal and the author agree; `not_projected` without a record, `ended` when the mirror saw the
+comment deleted or no longer holding a record, `projection` for any other difference.
+
+Each page is three statements, all by primary key or unique index: the page with the mirror's rows (`PULLS`,
+`REVIEWS`), the stored results of its rows (`STORED`), the changed results (`WRITE`), and the counts (`COUNT` of the
+projector) and the position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at most
+`PAGES` pages per table.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from agent_hub.db.pool import transaction
+from agent_hub.features import GITHUB_MIRROR
+from agent_hub.ghmirror import projector
+
+PASS_SECONDS = 30.0
+PAGE = 200
+PAGES = 5
+"""Pages per table and pass: 1 000 rows of each table every 30 seconds, so a walk of 50 000 pull requests takes 25
+minutes (plan section 9: 50 repositories and 50 000 pull requests)."""
+GHOST = "ghost"
+"""GitHub's name of a deleted account, kept by the reader for an author it cannot name (`agent_hub.pulls.graphql`)."""
+
+PULLS = (
+    "SELECT c.id, c.state, c.draft, c.head_sha, c.head, c.base, c.labels, c.author, c.updated_at, g.found, g.state,"
+    " g.merged, g.draft, g.head_sha, g.head_ref, g.base_ref, g.labels, g.author_login, g.as_of, m.id IS NOT NULL"
+    " FROM hub.core_pull c JOIN hub.core_repo r ON r.id = c.repo_id"
+    " LEFT JOIN LATERAL (SELECT m.id FROM hub.gh_repo m WHERE m.full_name = r.full_name"
+    "   ORDER BY m.as_of DESC LIMIT 1) m ON true"
+    " LEFT JOIN LATERAL (SELECT true AS found, p.state, p.merged, p.draft, p.head_sha, p.head_ref, p.base_ref,"
+    "   p.labels, p.author_login, p.as_of FROM hub.gh_pull p WHERE p.repository_id = m.id AND p.number = c.number) g"
+    "   ON true"
+    " WHERE c.id > %s ORDER BY c.id LIMIT %s"
+)
+REVIEWS = (
+    "SELECT v.id, v.run, v.head_sha, v.result, v.defects, v.model, v.blocks_merge, v.author, a.id, a.run, a.head_sha,"
+    " a.outcome, a.defects, a.model, a.blocks_merge, a.author_login, a.ended"
+    " FROM hub.core_review v LEFT JOIN hub.gh_a38_review a ON a.id = v.comment_id"
+    " WHERE v.id > %s ORDER BY v.id LIMIT %s"
+)
+STORED = "SELECT id, cause, fields FROM hub.gh_compare WHERE id = ANY(%s)"
+WRITE = (
+    "INSERT INTO hub.gh_compare (id, subject, cause, fields, since)"
+    " SELECT t.id, %s, t.cause, string_to_array(t.fields, ','), %s"
+    " FROM unnest(%s::uuid[], %s::text[], %s::text[]) AS t(id, cause, fields)"
+    " ON CONFLICT (id) DO UPDATE SET cause = EXCLUDED.cause, fields = EXCLUDED.fields, since = EXCLUDED.since"
+)
+POSITION = "SELECT after_id FROM hub.gh_projection WHERE name = %s"
+MOVE = "UPDATE hub.gh_projection SET after_id = %s, moved_at = %s WHERE name = %s"
+STATEMENTS = (PULLS, REVIEWS, STORED, WRITE, POSITION, MOVE)
+FIRST = UUID(int=0)
+"""The position before the first row: every UUID of a primary key is above it."""
+
+
+def _state(state: str, merged: bool) -> str:
+    return "merged" if merged else state
+
+
+def pull_cause(row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
+    """The cause and the differing fields of one row of `PULLS` (module docstring)."""
+    found = row[9]
+    if not found:
+        return ("not_projected" if row[19] else "repository_unknown"), ()
+    ours = {
+        "state": _state(row[10], row[11]),
+        "draft": row[12],
+        "head_sha": row[13],
+        "head": row[14],
+        "base": row[15],
+        "labels": sorted(row[16]),
+        "author": row[17] or GHOST,
+    }
+    theirs = {
+        "state": row[1],
+        "draft": row[2],
+        "head_sha": row[3],
+        "head": row[4],
+        "base": row[5],
+        "labels": sorted(row[6]),
+        "author": row[7],
+    }
+    differ = tuple(name for name in ours if ours[name] != theirs[name])
+    if not differ:
+        return "equal", ()
+    mirror_at, core_at = row[18], row[8]
+    if mirror_at < core_at:
+        return "mirror_behind", differ
+    if mirror_at > core_at:
+        return "core_behind", differ
+    return "projection", differ
+
+
+def review_cause(row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
+    """The cause and the differing fields of one row of `REVIEWS` (module docstring)."""
+    if row[8] is None:
+        return "not_projected", ()
+    names = ("run", "head_sha", "result", "defects", "model", "blocks_merge", "author")
+    differ = tuple(name for index, name in enumerate(names) if row[1 + index] != row[9 + index])
+    if row[16]:
+        return "ended", differ
+    return ("projection", differ) if differ else ("equal", ())
+
+
+def _page(
+    connection: Any, subject: str, rows: Sequence[Sequence[Any]], cause_of: Callable[..., Any], now: datetime
+) -> None:
+    """Keep the result of each row of a page and count each new difference (module docstring)."""
+    kept = connection.execute(STORED, ([row[0] for row in rows],)).fetchall()
+    stored = {UUID(str(row[0])): (str(row[1]), tuple(row[2])) for row in kept}
+    changed: list[tuple[UUID, str, str]] = []
+    new = Counter[str]()
+    for row in rows:
+        key = UUID(str(row[0]))
+        cause, fields = cause_of(row)
+        before = stored.get(key)
+        if before == (cause, fields):
+            continue
+        changed.append((key, cause, ",".join(fields)))
+        if cause != "equal" and (before is None or before[0] != cause):
+            new[cause] += 1
+    if changed:
+        connection.execute(
+            WRITE,
+            (subject, now, [item[0] for item in changed], [item[1] for item in changed], [item[2] for item in changed]),
+        )
+    for cause, number in sorted(new.items()):
+        projector.count(connection, subject, cause, now, number)
+
+
+def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE) -> int:
+    """Compare the next page of `subject` (`pull` or `review`) in the caller's transaction; the rows compared."""
+    name = f"compare_{subject}"
+    found = connection.execute(POSITION, (name,)).fetchone()[0]  # the row is seeded by the migration
+    after = FIRST if found is None else UUID(str(found))
+    statement, cause_of = (PULLS, pull_cause) if subject == "pull" else (REVIEWS, review_cause)
+    rows = connection.execute(statement, (after, page)).fetchall()
+    if rows:
+        _page(connection, subject, rows, cause_of, now)
+    connection.execute(MOVE, (rows[-1][0] if len(rows) == page else None, now, name))
+    return len(rows)
+
+
+def run(context: Any, clock: Callable[[], datetime] | None = None, pages: int = PAGES) -> int:
+    """One pass of every table (module docstring): the rows compared."""
+    now_of = clock or context.clock
+    compared = 0
+    for subject in ("pull", "review"):
+        for _ in range(pages):
+            with transaction(context.pool) as connection:
+                done = compare_page(connection, subject, now_of())
+            compared += done
+            if done < PAGE:
+                break
+    return compared
+
+
+def run_job(context: Any) -> None:
+    """The job `ghmirror.compare`: one pass while the switch `github_mirror` is on."""
+    if context.config.features.enabled(GITHUB_MIRROR):
+        run(context)

@@ -275,6 +275,13 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+GITHUB_MIRROR = "github_mirror"
+"""The mirror of GitHub's pull request facts, in comparison (ADR-2032 package S3, `agent_hub.ghmirror`): the job
+`ghmirror.project` projects the stored GitHub deliveries into the mirror's tables, the job `ghmirror.compare` compares
+them with the pull reader's tables and counts each difference by cause, and the textfile shows their figures. Nothing
+reads the mirror yet, and no route is behind it. Off, both jobs read and write nothing and the textfile names no line
+of the mirror; the rows written while it was on stay, and the projector goes on from its position when it is on
+again."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -321,6 +328,7 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    GITHUB_MIRROR,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -1617,6 +1617,131 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
     ],
     "github_delivery_relay": [("id", SI), ("seq", BI), ("relayed_at", TS)],
+    # the mirror of GitHub's pull request facts projected from the stored deliveries, its reasons, counts, positions
+    # and comparison (ADR-2032 S3a, migration 20261222201947_github_mirror)
+    "gh_repo": [
+        ("id", BI),
+        ("owner_id", BI),
+        ("owner_login", T),
+        ("full_name", T),
+        ("private", BOOL),
+        ("fork", BOOL),
+        ("archived", BOOL),
+        ("default_ref", T),
+        ("deleted", BOOL),
+        ("fact_digest", B),
+        ("seq", BI),
+        ("as_of", TS),
+        ("written_at", TS),
+        ("source", T),
+    ],
+    "gh_pull": [
+        ("id", BI),
+        ("repository_id", BI),
+        ("number", INT),
+        ("state", T),
+        ("merged", BOOL),
+        ("draft", BOOL),
+        ("author_id", BI),
+        ("author_login", T),
+        ("head_ref", T),
+        ("head_sha", T),
+        ("head_repository_id", BI),
+        ("base_ref", T),
+        ("base_sha", T),
+        ("label_ids", A),
+        ("labels", A),
+        ("created_at", TS),
+        ("closed_at", TS),
+        ("merged_at", TS),
+        ("merged_by", T),
+        ("merge_sha", T),
+        ("auto_merge", BOOL),
+        ("declared_class", T),
+        ("declared_switches", A),
+        ("text_seq", BI),
+        ("text_digest", B),
+        ("fact_digest", B),
+        ("seq", BI),
+        ("as_of", TS),
+        ("written_at", TS),
+        ("source", T),
+    ],
+    "gh_pull_event": [
+        ("id", U),
+        ("pull_id", BI),
+        ("repository_id", BI),
+        ("number", INT),
+        ("action", T),
+        ("at", TS),
+        ("actor_id", BI),
+        ("actor_login", T),
+        ("detail", T),
+        ("seq", BI),
+        ("written_at", TS),
+        ("source", T),
+    ],
+    "gh_label": [
+        ("id", BI),
+        ("repository_id", BI),
+        ("name", T),
+        ("color", T),
+        ("deleted", BOOL),
+        ("fact_digest", B),
+        ("seq", BI),
+        ("written_at", TS),
+        ("source", T),
+    ],
+    "gh_comment": [
+        ("id", BI),
+        ("repository_id", BI),
+        ("number", INT),
+        ("target", T),
+        ("author_id", BI),
+        ("author_login", T),
+        ("created_at", TS),
+        ("deleted", BOOL),
+        ("text_seq", BI),
+        ("text_digest", B),
+        ("fact_digest", B),
+        ("seq", BI),
+        ("as_of", TS),
+        ("written_at", TS),
+        ("source", T),
+    ],
+    "gh_a38_review": [
+        ("id", BI),
+        ("repository_id", BI),
+        ("number", INT),
+        ("run", SI),
+        ("head_sha", T),
+        ("outcome", T),
+        ("defects", INT),
+        ("model", T),
+        ("blocks_merge", BOOL),
+        ("author_login", T),
+        ("at", TS),
+        ("ended", BOOL),
+        ("seq", BI),
+        ("as_of", TS),
+        ("written_at", TS),
+        ("source", T),
+    ],
+    "gh_sync_reason": [
+        ("id", U),
+        ("kind", T),
+        ("object_id", BI),
+        ("repository_id", BI),
+        ("cause", T),
+        ("detail", T),
+        ("seq", BI),
+        ("opened_at", TS),
+        ("closed_at", TS),
+        ("closed_seq", BI),
+    ],
+    "gh_count": [("day", "date"), ("outcome", T), ("name", T), ("count", BI)],
+    "gh_projection": [("name", T), ("seq", BI), ("after_id", U), ("moved_at", TS)],
+    "gh_compare": [("id", U), ("subject", T), ("cause", T), ("fields", A), ("since", TS)],
     # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
     # 20261212160512_github_budgets)
     "github_budget_word": [
@@ -3416,6 +3541,8 @@ APPEND_ONLY = (
     # every accepted GitHub delivery, stored once and kept (E-66, ADR-1937 W1, migration
     # 20261221213000_github_delivery_raw)
     "github_delivery_raw",
+    # every action of a pull request the mirror projected (ADR-2032 S3a, migration 20261222201947_github_mirror)
+    "gh_pull_event",
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",
@@ -3486,6 +3613,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "host_release": ("user_id", "wg_id"),  # ADR-904 stage S4a
     "host_request": ("operation_id", "attempt"),  # ADR-904 stage S4a
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
+    "gh_count": ("day", "outcome", "name"),  # ADR-2032 S3a, migration 20261222201947_github_mirror
     # one row per budget and executor, per budget and minute, per budget and window, per App and executor, per owner and
     # executor; the reports upsert on these keys (ADR-1051, 20261212160512_github_budgets)
     "github_budget_word": ("identity", "resource", "device_id"),
@@ -3720,6 +3848,11 @@ def _names_pull_request(name: str) -> bool:
     if name.startswith("core_pull"):
         # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
         # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
+        return False
+    if name.startswith("gh_"):
+        # the mirror of GitHub's facts of every hooked owner, written from the deliveries the hub stores in the clear
+        # since the owner's decision of 2026-12-21 (E-94, ADR-1937 section 4.4; ADR-2032 S3a, migration
+        # 20261222201947_github_mirror); who may read them is open decision O-2, and no route reads them yet
         return False
     if name.startswith("pr_fix") or name == "pull_id":
         # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of

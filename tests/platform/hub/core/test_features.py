@@ -78,6 +78,7 @@ ALL = frozenset(
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "github_mirror",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -173,6 +174,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "github_mirror",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -247,6 +249,14 @@ def test_the_age_filter_feature_names_no_sealed_event_kind() -> None:
     assert features.PULLS_AGE_FILTER not in features.KIND_FEATURES.values()
 
 
+def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
+    """ADR-2032 package S3: the mirror of GitHub's pull request facts is a feature of its own; it names no sealed event
+    kind and no route."""
+    assert features.GITHUB_MIRROR == "github_mirror"
+    assert features.GITHUB_MIRROR in features.FEATURES
+    assert features.GITHUB_MIRROR not in features.KIND_FEATURES.values()
+
+
 def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
     """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
     assert features.HEAD_READ_INSTALLATION == "head_read_installation"
@@ -319,7 +329,7 @@ def test_switches_of_an_environment() -> None:
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
-            " fleet_device_hardware, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
+            " fleet_device_hardware, github_mirror, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"

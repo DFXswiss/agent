@@ -716,6 +716,10 @@ it, `cursor` a position, `additive` an update only adds, `kept` the hub never de
 amendment B)."""
 
 _DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
+_MIRROR = (
+    "rebuilt from the append-only github_delivery_raw in the order of seq: every overwritten fact is the delivery its"
+    " row named in seq (ADR-2032 S3a)"
+)
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
@@ -848,6 +852,30 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "wg_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "support_release": ("projection", "rebuilt from membership_entry (support/store.py)"),
         "support_person": ("projection", "rebuilt from platform_entry (support/projections.py)"),
+        # the mirror of ADR-2032 S3a (20261222201947_github_mirror): written only from the append-only
+        # github_delivery_raw, each row naming the delivery that wrote it (`seq`); a trigger of `hub.keep_row()` would
+        # select these rows of no organization as `hub`, which every organization's export carries
+        "gh_repo": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_pull": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_label": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_comment": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_a38_review": ("projection", f"{_MIRROR}, derived from the comment's text (ghmirror/store.py)"),
+        "gh_compare": (
+            "3c",
+            "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"
+            " ghmirror.compare; each new difference is counted in gh_count (ADR-2032 S3a, ghmirror/compare.py)",
+        ),
+        "gh_projection": (
+            "cursor",
+            "the projector's position in github_delivery_raw and the comparison's positions in core_pull and"
+            " core_review, moved by their jobs (ADR-2032 S3a, ghmirror/projector.py, ghmirror/compare.py)",
+        ),
+        "gh_count": ("additive", "an update only adds (ADR-2032 S3a, ghmirror/projector.py)"),
+        "gh_sync_reason": (
+            "kept",
+            "never deleted; closed_at and closed_seq are set once by a newer fact of the object (ADR-2032 S3a,"
+            " ghmirror/store.py)",
+        ),
         "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),

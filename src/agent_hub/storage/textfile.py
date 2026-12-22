@@ -45,6 +45,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_requests_total` | counter | `exit`, `caller`, `resource`, `endpoint`, `outcome`, `status` |
 | `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
 | `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
+| `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
 
 The last three are kept in the hub process (`agent_hub.github_calls`, `agent_hub.webhooks.sizes`, ADR-2032 package S0):
 cumulative since its start, no statement; the bytes per delivery are `agent_hub_github_delivery_bytes_total` over
@@ -104,6 +105,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.ghmirror import figures
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.github_budgets import view
 from agent_hub.http import timing
@@ -326,11 +328,12 @@ def render(
     timings: timing.Snapshot | None = None,
     holds: Holds | None = None,
     github_counts: Sequence[str] = (),
+    mirror: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
-    statements, the holds of the urgency rule and the in-process GitHub counters of ADR-2032 S0 (`github_counts`) at
-    Unix time `wall`."""
+    statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
+    figures of the mirror of ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -356,6 +359,7 @@ def render(
         *(timing.prom_lines(timings) if timings is not None else []),
         *github_counts,
         *_holds(holds),
+        *mirror,
     ]
     return "\n".join(lines) + "\n"
 
@@ -405,6 +409,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             timings=taken,
             holds=urgency_holds(connection),
             github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines()],
+            mirror=figures.lines(figures.measured(connection, now)),
         ),
     )
     timing.TIMINGS.written()
