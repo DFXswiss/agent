@@ -539,6 +539,35 @@ def test_every_job_kind_is_one_the_audit_takes() -> None:
     assert set(schema["enum"]) == set(machine.KINDS) == set(contract["properties"]["job"]["enum"])
 
 
+def test_a_review_comment_the_hub_could_not_post_goes_back_with_its_record() -> None:
+    """Review 2 of #1950: a recorded review comment that ended refused goes back to the session once as `write_back`,
+    carrying its write, so the job text rebuilds the record and the run never waits `REVIEW_WAIT` for it; an `unclear`
+    one is never given back."""
+    found = facts(base="develop")
+    review = delivered(step(found, State()))
+    assert review.order is not None
+    write = machine.Write(id=make_id(), kind=machine.REVIEW_COMMENT, head=HEAD, at=NOW, run=1, passes=1, model=_MODEL)
+    refused = replace(review, writes=(replace(write, claimed_at=NOW, outcome="refused:http_403"),))
+    back = step(found, refused, timedelta(minutes=1))
+    assert back.order is not None
+    assert (back.step, back.order.kind, back.order.reason, back.order.run, back.order.base) == (
+        "review_1",
+        machine.WRITE_BACK,
+        machine.REVIEW_COMMENT,
+        1,
+        "develop",
+    )
+    assert back.order.write is not None
+    assert State.of(back.json(NOW)) == back
+    prompt = texts.text(back.order, REPO, 7)
+    assert texts.WRITE_BACK_REVIEW.format(run=1, outcome="refused:http_403") in prompt
+    record = texts.review_record(back.order.write, REPO, 7, "develop")
+    assert record in prompt
+    assert a38_reviews.read_comment(record) == a38_reviews.Review(1, HEAD, "no_defect", 0)
+    unclear = replace(review, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    assert step(found, unclear, timedelta(minutes=1)).order == review.order
+
+
 def test_a_write_given_back_never_replaces_a_fix_job() -> None:
     """Review 2 of #1950: the label claimed without an outcome, Review 2 with defects gives `fix_review`; after
     `CLAIM_WAIT` the label ends `unclear:no_outcome`, but the fix job stays - no second `fix_review`, no second round -,

@@ -171,6 +171,7 @@ The session does not decide the next step; it ends its turn after each job.
     The hub records it when the hub-started review run (the parallel task T2) reports such a pass (`writes.record_review`), only for the task's current review job of exactly that head, for a subagent of the task with that model, and only on a pull request DFX Agent's App opened - the A38 guard counts only the author's review comments.
     A Review 2 is recorded only when it ran with the model the central policy names for the base ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)); the guard counts no other.
     A run with findings goes back to the session as before; a run that sets something aside, or a pull request of another author, keeps the session's posting of section 5.
+    A recorded review comment the hub could not post goes back to the session once as the job `write_back`, with the record rebuilt from the write's facts, so the run never waits for it; one whose answer did not come (`unclear`) is never given back, as for the closing comment.
   - **Merge base.**
     `merge_base` and the resolution of a conflict stay with the session, because they write code.
 - **Review runs.**

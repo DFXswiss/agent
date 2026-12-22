@@ -82,12 +82,12 @@ Review 2 and the closing comment of a finished head are no step of a job any mor
 hub's own writes of the head (`State.writes`, kinds `WRITE_KINDS`), once per head and kind, and the job says that the
 hub makes them (`Order.hub`); `agent_hub.coordinator.writes` carries them out as the hub's coordination executor. A
 review comment the hub posts for a review run is recorded by `writes.record_review` from the reviewer's facts (T2's
-seam). Without the writer the jobs are those of ADR-1417. A label or closing comment the hub could not write (an
-outcome other than `done` and `stale`) is given back to the session once, as the job `write_back` (`_given_back`) -
-except a closing comment whose outcome is `unclear`, which may be on GitHub already and is never posted twice. In a
-fixing, conflict, re-run or ask step (`HELD_STEPS`) the give-back waits until the step ends, because that step's job is
-never replaced; a fix's new head drops the write and records its own. A
-review comment it could not post is no result of the run, so the run's wait goes on as without one. A claimed write
+seam). Without the writer the jobs are those of ADR-1417. A label, closing comment or review comment the hub could not
+write (an outcome other than `done` and `stale`) is given back to the session once, as the job `write_back`
+(`_given_back`; a review comment's job carries its write, `Order.write`, whose record the job text rebuilds) - except a
+comment whose outcome is `unclear`, which may be on GitHub already and is never posted twice. In a fixing, conflict,
+re-run or ask step (`HELD_STEPS`) the give-back waits until the step ends, because that step's job is never replaced; a
+fix's new head drops the write and records its own. A claimed write
 whose outcome was never recorded is ended `unclear:no_outcome` after `CLAIM_WAIT` (`_settled`). A new head starts a
 new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.
 """
@@ -376,6 +376,8 @@ class Order:
     `review_2` job, the closing comment of a `closing` job."""
     outcome: str | None = None
     """The outcome of the hub's write a `write_back` job gives back (its kind is `reason`)."""
+    write: Write | None = None
+    """The review comment a `write_back` job gives back (its facts, from which the job text rebuilds the record)."""
     overdue: bool = False
     """The job stayed unconfirmed for `DELIVERY_BOUND` (module docstring, "An unconfirmed job"): set once, audited once
     `undelivered` by the hub (`store.step`), which tells the device again."""
@@ -388,6 +390,7 @@ class Order:
             **_overlap_json(self),
             **({"hub": True} if self.hub else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
+            **({"write": self.write.json()} if self.write is not None else {}),
             "overdue": self.overdue,
             "woken": None if self.woken is None else str(self.woken),
             "id": str(self.id),
@@ -425,6 +428,7 @@ class Order:
             base=value.get("base"),
             hub=value.get("hub") is True,  # nor before the hub's own writes
             outcome=value.get("outcome"),
+            write=None if value.get("write") is None else Write.of(value["write"]),
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -935,6 +939,9 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
         comments=found.comments,
         carried=found.carried,
         labels=labels,
+        run=found.run,
+        write=found if found.kind == REVIEW_COMMENT else None,
+        base=facts.base if found.kind == REVIEW_COMMENT else None,  # Review 2's record names the base's prompt
     )
     writes = tuple(replace(write, back=True) if write.id == found.id else write for write in state.writes)
     # the step's wait keeps its start: the delivery of the job the new one replaces (`_began`, Review 1 of #1950); a job
@@ -959,10 +966,11 @@ def _unsettled(write: Write, now: datetime) -> bool:
 
 
 def _back_wanted(write: Write) -> bool:
-    """The write goes back to the session (`_given_back`): a label or closing comment that ended without being written,
-    not given back yet. A closing comment whose outcome is `unclear` may have reached GitHub, so it is never given back:
-    the session would post it twice (Review 1 of #1950); an added label is the same however often it is added."""
-    if not write.failed or write.back or write.kind == REVIEW_COMMENT:
+    """The write goes back to the session (`_given_back`): a label, closing comment or review comment that ended without
+    being written, not given back yet (Review 2 of #1950: a refused review comment would otherwise hold the run for
+    `REVIEW_WAIT`). A comment whose outcome is `unclear` may have reached GitHub, so it is never given back: the session
+    would post it twice (Review 1 of #1950); an added label is the same however often it is added."""
+    if not write.failed or write.back:
         return False
     return write.kind == LABEL_CI or not str(write.outcome).startswith("unclear:")
 

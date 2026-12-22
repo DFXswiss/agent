@@ -419,7 +419,8 @@ def _one(pool: Any, task_id: UUID, now: datetime, writer: Any) -> str | None:
 
 def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. A write the executor cannot make is ended visibly
-    (`UNAVAILABLE`), so no task waits for a write nobody makes."""
+    (`UNAVAILABLE`) and given back to the session (`machine._given_back`), so no task waits for a write nobody
+    makes."""
     now = store.in_ms(now)
     with transaction(pool) as connection:
         rows = connection.execute(_OPEN, (store.MODE, Jsonb([{"claimed_at": None}]), _after[0], LIMIT)).fetchall()
