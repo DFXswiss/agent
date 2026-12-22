@@ -210,6 +210,7 @@ ALLOWED: dict[str, str] = {
     "workvm/resources.py::choose": "the size of a work VM for a resource declaration",
     "workvm/sshagent.py::Forwarding._decided": "the shortest validity of the hub's decisions on an SSH forwarding",
     "workvm/sync.py::merge_from_vm": "the directories and files a work VM sync writes, parents first",
+    "workvm/unquota.py::_scan": "the entries of each directory of the slot homes in name order, for a stable copy",
 }
 
 MEASURES_AFTER_LIMIT: dict[str, str] = {

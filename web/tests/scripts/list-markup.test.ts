@@ -265,6 +265,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the eight label colors (closed list); the labels themselves are a searchable Picker',
   },
+  'src/ui/screens/tasks/QueryBar.tsx': {
+    count: 1,
+    reason: "the options of the query field's completion, at most OPTIONS_MAX (20) of core/query/complete.ts",
+  },
   'src/ui/screens/tasks/TableView.tsx': {
     count: 13,
     reason:

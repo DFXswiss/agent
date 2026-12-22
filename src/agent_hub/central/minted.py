@@ -45,7 +45,7 @@ from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import store
 from agent_hub.credentials import records
-from agent_hub.credentials.eligibility import holds, is_eligible
+from agent_hub.credentials.eligibility import holds, writes_for
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
@@ -62,11 +62,12 @@ NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, "confirmed": False
 
 
 def _recipients(connection: Connection, device: UUID, owner: UUID, root_key: bytes) -> list[UUID]:
-    """The central executors that take the revocation and are eligible for the owner, without the sender."""
+    """The central executors that take the revocation and are eligible for the owner (a user's `CK`, or an
+    organization's key for the subscriptions it owns, ADR-1892: `writes_for`), without the sender."""
     return [
         found
         for found in store.serving(connection, root_key, store.REVOCATION)
-        if found != device and is_eligible(connection, found, owner)
+        if found != device and writes_for(connection, found, owner, root_key)
     ]
 
 

@@ -19,16 +19,20 @@ holds the task and the session) and decides:
 - **The successor:** a main session with the first transition `requested` and the reason `device_failed` - or
   `model_outdated` when the hub itself ended a queued start on a device without the task's chosen model
   (`agent_hub.models.choice.replace_outdated`, ADR-641 section 2 as amended: no device failed, and its first transition
-  and audit `session.requested` say so); both reasons are in `prompts.RETRY_REASONS`, so it takes over the prompts the
+  and audit `session.requested` say so) - or `runner_not_updated` when the hub moved a resting session off an online
+  device whose runner stayed below the minimum (`agent_hub.failover.outdated`); all three reasons are in
+  `prompts.RETRY_REASONS`, so it takes over the prompts the
   ended session did not deliver -, `failover_of` = the lost session (the successor of a `model_outdated` start that
   itself continued an earlier session takes over that start's marks instead, `carried`: it continues the earlier
   session, from the checkpoint pinned for it), `restore_object` = the newest complete checkpoint of the task now
   (pinned: a late upload of the lost device never changes what the successor restores,
-  `agent_hub.sessions.device_state`), `triggered_by` = the author of the first prompt it takes, else the lost
-  session's; placed by `decision`, created after every prompt it takes (one tick later, like the hub's other
-  attempts; a session that takes none, a start without a prompt, one tick after now). The marks are part of its row
-  from the start (`lifecycle.Continues`): the hub decides its model access when it places it, and that decision keeps
-  the successor in the provider family and on the model the lost session is bound to (ADR-791 section 2).
+  `agent_hub.sessions.device_state`; for `runner_not_updated` the move waits until the checkpoint of the session's last
+  turn is complete, `agent_hub.failover.outdated.CHECKPOINT_WAIT`, so the pin is that checkpoint), `triggered_by` = the
+  author of the first prompt it takes, else the lost session's; placed by `decision`, created after every prompt it
+  takes (one tick later, like the hub's other attempts; a session that takes none, a start without a prompt, one tick
+  after now). The marks are part of its row from the start (`lifecycle.Continues`): the hub decides its model access
+  when it places it, and that decision keeps the successor in the provider family and on the model the lost session is
+  bound to (ADR-791 section 2).
 """
 
 from __future__ import annotations
@@ -118,8 +122,10 @@ def successor(
     carried: Marks = (None, None),
 ) -> UUID | None:
     """Create the successor of the ended main session `lost`, which was in state `was` (module docstring); its ID,
-    None when none is due. `reason` is the reason of its first transition: `device_failed`, or `model_outdated` for
-    the successor of a start the hub ended for the task's model (`agent_hub.models.choice.replace_outdated`).
+    None when none is due. `reason` is the reason of its first transition: `device_failed`, `runner_not_updated` for
+    the successor of a resting session moved off an online device below the minimum runner version
+    (`agent_hub.failover.outdated`), or `model_outdated` for the successor of a start the hub ended for the task's
+    model (`agent_hub.models.choice.replace_outdated`).
     `carried`: the marks of `lost` when that start itself continued an earlier session and ran no agent (`marks`,
     `failover_of` set): the successor continues that earlier session from its pinned checkpoint instead of naming
     `lost`, like the hub's attempts of such a chain (`agent_hub.sessions.retry`, `agent_hub.sessions.recovery`)."""

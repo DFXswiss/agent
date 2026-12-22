@@ -2098,5 +2098,17 @@
       "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
       "action": "Eine Person merget das Release bei GitHub."
     }
+  },
+  "runner_not_updated": {
+    "en": {
+      "title": "Continued after a release on an updated device",
+      "body": "This session rested on a device whose runner stayed below the version the platform's release needs for longer than the platform waits for its update. The device did not fail. The platform ended the session there, and the task continues in a new session on an updated device, from the last saved checkpoint.",
+      "action": "No action needed. An operator updates the runner of the device."
+    },
+    "de": {
+      "title": "Nach einem Release auf einem aktualisierten Gerät fortgesetzt",
+      "body": "Diese Session ruhte auf einem Gerät, dessen Runner länger unter der Version blieb, die das Release der Plattform braucht, als die Plattform auf sein Update wartet. Das Gerät ist nicht ausgefallen. Die Plattform hat die Session dort beendet, und die Aufgabe geht in einer neuen Session auf einem aktualisierten Gerät weiter, ab dem letzten gesicherten Checkpoint.",
+      "action": "Keine Aktion nötig. Ein Operator aktualisiert den Runner des Geräts."
+    }
   }
 }

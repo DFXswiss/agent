@@ -10,12 +10,14 @@ ticket went round grant and refusal until the runner's deadline - holding the de
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.capacity import disk, room, starts
+from agent_hub.scheduler import diskroom
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, request
@@ -528,6 +530,98 @@ def test_targets_booked_full_are_weighed_up_to_the_bound(scene: Moves, monkeypat
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
     assert len(reads) == starts.WEIGHED
     assert scene.mark(session).requested_at is None
+
+
+LEGACY_BASE = {
+    **ROOM,
+    disk.CONTAINER_FREE: 70 * GIB,
+    disk.CONTAINER_GROWTH: 0,
+    disk.RECLAIM: 0,
+    disk.POOL: 0,
+    disk.BASE: 50 * GIB,
+    disk.MAX: 188 * GIB,
+}
+"""The release review of #1895: 70 GiB of measured container room, nothing growing, reclaimed, pooled or reserved,
+and a work image whose clone base is 50 GiB - larger than the 15 GiB of one core in the class table."""
+
+
+def _settled(scene: Moves, *sessions: str) -> None:
+    """Each session named a session VM long before the measurement: nothing of theirs is reserved."""
+    for session in sessions:
+        vm = scene.desk.vm(scene.short, "running")
+        scene.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = %s", scene.now() - timedelta(hours=1), vm)
+        scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
+
+
+def _measured(scene: Moves, figures: dict[str, int]) -> None:
+    """A heartbeat that measured `figures` now (`disk_measured_s`) and was received now."""
+    now = scene.now()
+    scene.desk.online(scene.short, {**figures, diskroom.MEASURED_AT: int(now.timestamp())})
+    scene.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", now, scene.short.id)
+
+
+def _reserved(scene: Moves) -> diskroom.Reserved:
+    with scene.desk.hub.pool.connection() as connection:
+        return diskroom.reservations(connection, [str(scene.short.id)], scene.now())[str(scene.short.id)]
+
+
+def test_a_grant_reserves_the_clone_base_its_vm_really_takes(scene: Moves) -> None:
+    """Release review of #1895: the hub admitted a 1-core start on the 50 GiB clone base but stored 15 GiB, so after
+    the grant 55 GiB looked free and a second 50 GiB clone was granted on the same figures. The grant now stores the
+    disk the clone takes (`disk.clone_mib`), also after its ticket closed, until a measurement holds it."""
+    first, second = (scene.task(state="working")[1] for _ in range(2))
+    scene.desk.offline(scene.room)
+    _settled(scene, first, second)
+    _measured(scene, LEGACY_BASE)
+    assert _reserved(scene) == diskroom.NONE
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
+    assert ticket(scene, first) == [(UUID(scene.short.id), None, 50 * GIB, False)]
+    assert _reserved(scene) == diskroom.Reserved(work_mib=50 * GIB)
+    # the renewal keeps the stored grant; the close keeps its grant time, so it still counts before a new measurement
+    scene.desk.hub.clock.advance(5)
+    assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
+    assert client.post(PATH, json=sized(first, 1, 1, action="close")).json() == {"state": "closed"}
+    assert ticket(scene, first) == [(None, None, 50 * GIB, True)]
+    assert _reserved(scene) == diskroom.Reserved(work_mib=50 * GIB)
+    # an equivalent local start on the same figures: 70 - 50 = 20 GiB < 50 GiB, it waits for the disk
+    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "waiting"}
+    assert ticket(scene, second) == [(None, "disk", 15 * GIB, False)]
+    # a fresh measurement holds the clone's 50 GiB as growth (and more free space came meanwhile): the grant is no
+    # longer reserved on top, so 120 - 50 = 70 GiB fit the next clone - counted twice, only 20 would be left
+    scene.desk.hub.clock.advance(int(diskroom.SKEW.total_seconds()) + 5)
+    _measured(scene, {**LEGACY_BASE, disk.CONTAINER_FREE: 120 * GIB, disk.CONTAINER_GROWTH: 50 * GIB})
+    assert _reserved(scene) == diskroom.NONE
+    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "grant"}
+    assert ticket(scene, second) == [(UUID(scene.short.id), None, 50 * GIB, False)]
+
+
+@pytest.mark.parametrize(("base", "stored"), [(None, 15), (10, 15), (15, 15), (20, 20)])
+def test_a_grant_stores_the_class_disk_unless_the_base_is_larger(scene: Moves, base: int | None, stored: int) -> None:
+    """Without a base, or with one no larger than the class row, the grant stores the class disk as before."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    _settled(scene, session)
+    figures = {key: value for key, value in LEGACY_BASE.items() if key != disk.BASE}
+    _measured(scene, figures if base is None else {**figures, disk.BASE: base * GIB})
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+    assert ticket(scene, session) == [(UUID(scene.short.id), None, stored * GIB, False)]
+    assert _reserved(scene) == diskroom.Reserved(work_mib=stored * GIB)
+
+
+def test_a_legacy_work_volume_is_charged_the_clone_base_too(scene: Moves) -> None:
+    """A work VM lands on the legacy work volume and in the container: both rooms lose the clone's 50 GiB."""
+    first, second = (scene.task(state="working")[1] for _ in range(2))
+    scene.desk.offline(scene.room)
+    _settled(scene, first, second)
+    _measured(scene, {**LEGACY_BASE, disk.CONTAINER_FREE: 200 * GIB, disk.WORK_FREE: 70 * GIB, disk.WORK_GROWTH: 0})
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
+    assert client.post(PATH, json=sized(first, 1, 1, action="close")).json() == {"state": "closed"}
+    # the container has 150 GiB left, the work volume 20: the work volume binds
+    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "waiting"}
+    assert ticket(scene, second)[0][1] == "disk"
 
 
 def test_monitoring_counts_each_live_wait_once(scene: Moves) -> None:

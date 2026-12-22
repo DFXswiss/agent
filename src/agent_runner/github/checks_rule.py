@@ -8,11 +8,11 @@ exactly the head for every merge and names what is missing; no switch turns it o
 **Which checks are light** (`light_of`): the repository's own trusted `.github/pr-guard.json` on the default branch's
 tip (`automerge.trusted_config`, the file auto-merge reads; no list of the device's own). Required are the workflows and
 checks its `lifecycle` requires of the pull request (`automerge.required_lifecycle`: `required_workflows`, the
-`conditional_workflows` the base or a label selects, and their `required_checks`): each needs a run on the head. The
-other workflows of `workflow_approval.workflows` (the light workflows, ADR-863 point 3) are judged when they ran on the
-head: such a workflow is started only for the paths it checks (`platform-static` of this repository), so a head
-without its run is no missing check, but a run that did not pass blocks. A repository whose file names none of them, or
-that has no such file, has no light checks here.
+`conditional_workflows` the base or a label selects, and their `required_checks`): each needs a run on the head, and a
+missing, skipped, cancelled or running one refuses. In this repository both light workflows, `platform-pr-check` and
+`platform-static`, are required (ADR-1921). The other workflows of `workflow_approval.workflows` (ADR-863 point 3) are
+judged when they ran on the head: a head without their run is no missing check, but a run that did not pass blocks. A
+repository whose file names none of them, or that has no such file, has no light checks here.
 
 **Exactly the head, the newest run** (`judge`): the workflow runs of the head commit (`GET /actions/runs?head_sha=`),
 whatever their event - a release pull request's light checks are the push runs of its head commit (ADR-957) - and the

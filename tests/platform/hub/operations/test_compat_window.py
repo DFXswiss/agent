@@ -35,6 +35,11 @@ REQUIRED = frozenset(name for name, field in RegistrationRequest.model_fields.it
 REFUSALS: dict[str, tuple[frozenset[str], Callable[[str], str | None]]] = {
     "label_ci": (labels.LABEL_TYPES, lambda op_type: labels.refusal(op_type, None)),
     "merge_release": (frozenset({releases.MERGE_TYPE}), lambda op_type: releases.refusal(op_type, None)),
+    # ADR-1905: with the release facts but without the target, which a runner before it does not send
+    "merge_target": (
+        frozenset({releases.MERGE_TYPE}),
+        lambda op_type: releases.refusal(op_type, releases.ReleaseFacts(base_release=False, head_release=False), None),
+    ),
 }
 """For every `OUTDATED` field: the types of the module that needs it and the module's refusal without it."""
 OUTDATED = sorted(name for name, fact in compat.FACTS.items() if fact.when_missing == compat.OUTDATED)
@@ -117,6 +122,8 @@ def _without(ops: Ops, session: str, name: str, op_type: str) -> dict[str, Any]:
         body = ops.request(session, op_type, review_once=None)
     elif name == "merge_release":
         body = ops.request(session, op_type, merge_release=None)
+    elif name == "merge_target":
+        body = ops.request(session, op_type, merge_target=None)
     else:
         body = ops.request(session, op_type)
     assert name not in body

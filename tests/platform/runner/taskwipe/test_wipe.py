@@ -243,6 +243,9 @@ NOT_PER_TASK = {
     " minutes after the hub ended its operation (`central.operations.KEEP_S`)",
     "central_kept_params": "a central executor's sealed items of a pre-check for a session on another device; gone 30"
     " minutes after they came (`central.operations.KEEP_S`)",
+    # the execution of ADR-538 P4 part 6: only a central executor writes it, for operations of other devices' sessions
+    "central_ended": "a central executor's record that it ended an operation of a session on another device; gone 30"
+    " minutes after it was written once the hub no longer lists the operation (`central.execution.Ended.prune`)",
     "telegram_notice": "the one-time notice per linked Telegram account of a person",
     "usage_pending": "usage owed to the hub: a precondition of the wipe (`usage`), never deleted before it is written",
     "vm_broken": "a workgroup VM set aside",

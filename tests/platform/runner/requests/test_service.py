@@ -873,3 +873,37 @@ def test_a_terminal_request_lives_twelve_hours_and_its_slot_is_the_window() -> N
         id=uuid7(), user="u", kind="terminal.attach", follows="", ts=0.0, body=body, user_kem=b"", owner="u"
     )
     assert request.slot == window
+
+
+def test_an_admins_request_for_its_organizations_subscription_acts_for_the_organization(store_dsn: str) -> None:
+    """ADR-1892: a `claude.login` or `mailbox.check` whose sealed body names an organization as `owner` acts for the
+    organization when its sender is an active admin of it and this device reads the organization's key; the handler
+    sees the body without the field. A member that is no admin is refused `forbidden`, an organization this device
+    keeps no log of gets no answer; another kind keeps its body as it is."""
+    seen: list[tuple[str, dict[str, Any]]] = []
+    org, other = pid("a/org"), pid("z/org")
+
+    async def handler(flow: Flow) -> None:
+        seen.append((flow.user, flow.body))
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler, "mailbox.check": handler, "github.connect": handler})
+        login = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": org}))
+        check = env.hub.add_request(seal_request("mailbox.check", {"subscription_id": org, "owner": org}))
+        member = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": org}, user="bob"))
+        unknown = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": other}))
+        plain = env.hub.add_request(seal_request("github.connect", {"owner": org}))
+        for request_id in (login, check, member, unknown, plain):
+            await service.process(request_id)
+        await settle(service)
+        assert seen == [
+            (org, {"mode": "automatic"}),
+            (org, {"subscription_id": org}),
+            (pid("alice"), {"owner": org}),
+        ]
+        assert [a["detail"]["code"] for a in await env.audits()][:1] == ["forbidden"]
+        # an organization without a log on this device: nothing answered for it (refused or held for a newer log)
+        assert env.hub.responses(unknown) == []
+
+    run(store_dsn, body)

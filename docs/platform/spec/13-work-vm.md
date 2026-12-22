@@ -1214,7 +1214,8 @@ business (addendum 1).
   `starting`/`running` one has host values and a runtime, a stopped one carries its sizes for the platform overview
   (`08-monitoring.md` §6.2) and keeps no ended session in an org's overview; the hub stores it with its
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
-  workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
+  workgroup, until 15 minutes after its last sample, or no more once that sample is the `deleted` one of section
+  12), in the series and the live `metrics` frames; the web shows it
   below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
   The memory inside a
   running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
@@ -1330,7 +1331,10 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - An ordinary VM larger than the cap takes no new job and is not resumed for one (`unavailable`, `limit_exceeded` of
   `workvm.request`); `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, and nothing deletes it.
 - While the device state carries `report_vm_purpose`, a work VM sample names its purpose (`work`, `test_run`, `ci`) and
-  an ended test or CI VM gets one sample of state `deleted`; the hub records test VMs in `hub.test_vm`.
+  every work VM whose deletion the runner confirmed (its row `deleted`, every scope but `login`, whose session is no
+  hub session; task 01a297b9) gets one sample of state `deleted`, so the overviews drop it at once instead of after
+  their 15 minutes; a VM whose deletion failed (`deleting`) or whose runner went silent gets none and stays until then.
+  The hub records test VMs in `hub.test_vm`.
 
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
 - The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch
@@ -1411,6 +1415,37 @@ A `test.run` an older runner of the device marked handed to another device (`han
 run and never waited for.
 The same holds for a CI check (16-ci-runners.md §18.1 step 5):
 it runs on the device whose controller holds its head archive.
+
+### 12.2b Hard lifetime of a test or CI VM (ADR-1849)
+- The hub names the policy in the device state (`run_vm_lifetime`, `agent_hub.sessions.run_lifetime`) while the
+  switch `run_vm_lifetime` is on (`src/agent_hub/features.json`): the bound (`limit_seconds`, 5400) and the windows
+  before its end for the output (`finalize_seconds`, 60) and for the deletion (`teardown_seconds`, 60); else null.
+  Absent (an older hub) or null: nothing of this section applies.
+  The runner applies it (`workvm/lifetime.py`) and has no value of its own; a value it cannot read refuses the run
+  (`workvm_unavailable`) or ends the check `error`, both before any VM is used (`runner.workvm decision_missing
+  field=run_vm_lifetime`).
+- It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
+  once per run or check before its VM is obtained.
+- The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
+  inserted with a slot, or a ready pool entry assigned): the wait in the queue before does not count; the start, the
+  transfer of the workspace or head archive, vault items and every setup step do.
+  The guest's clock, a retry, a joined duplicate, a lost contact, a cancellation or a slow log never move it.
+- Setup and job run as one task the host cancels at the deadline minus both windows (`Lifetime.work_until`), also while the
+  guest does not answer; the job's limit is the requested one (default 3600 s; a shorter one stays) or what is left
+  until then when that is shorter, given to the guest's helper too.
+  A run or check the bound ended is `timed_out` with the reason `lifetime`; one whose setup left no second does not
+  start its job.
+- The tail and the memory timeline take at most `finalize_seconds` and never past the deadline minus
+  `teardown_seconds`; what is not read by then
+  comes from the host's mirror of the output (§12.2) or is left out.
+  The complete output stays kept nowhere (§12.3).
+- The VM is deleted at once (no idle delay); the deletion is confirmed from its row.
+  A deletion that did not go through is not reported as done: the result's `lifetime.cleanup` is `pending`, the log
+  line `runner.alert run_vm_cleanup_pending` is written and the sweep of `deleting` rows repeats it.
+- The result of a `test.run` names `lifetime` (`limit_seconds`, `deadline_at`, `reached`, `cleanup`) while the bound
+  applies; the operation's answer is the only way a session reads it (no route of its own).
+- After a restart the runs still `running` end `error` (`restart`) and their VMs go as before (§12.2); while the
+  volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
 
 ### 12.3 Logs
 - The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.

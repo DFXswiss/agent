@@ -39,6 +39,8 @@ const MOBILE_SPECS = [
   'work-parts.spec.ts',
   // the task page in two columns (ADR-906 section 10, WM-08): one column on a phone
   'task-page.spec.ts',
+  // the query field and the saved filters of the task overview (ADR-906 sections 6 and 10, WM-11) on a phone too
+  'query.spec.ts',
   // watchers, time, mentions and preferences on the task page (ADR-906 section 9, WM-17) on a phone too
   'task-watchers-time.spec.ts',
 ].map((name) => `**/e2e/${name}`);

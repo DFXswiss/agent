@@ -27,9 +27,10 @@ the checks run on the head's code, and the merge gate requires each of them (ste
 - `kind`: `light` or `heavy` (default `heavy`, the safe choice; the CI start rule of ADR-889). Light is format, lint,
   types, build and unit tests without a service, database, browser or Docker build, normally under about five
   minutes; everything else is heavy. The controller starts a head's light checks by itself while its pull request is
-  not a draft or carries the label `ci`, once the head's Review 1 comment exists (ADR-902); it never starts a heavy
-  check by itself - only the manual command of a person
-  (`/agent-ci run <head sha> [<name> ...]`, `controller.COMMAND`). The merge gate requires every light check and the
+  not a draft or carries the label `ci`, once the head's Review 1 comment exists (ADR-902); it starts a heavy check
+  only on the manual command of a person (`/agent-ci run <head sha> [<name> ...]`, `controller.COMMAND`), except on
+  the head of a release pull request `staging` -> `main`, where it starts every heavy check by itself, once per head
+  (ADR-1929, `controller.RELEASE_HEAVY`). The merge gate requires every light check and the
   heavy checks that ran for the head.
 
 At most `MAX_CHECKS` checks. `parse` raises `DefinitionError(<pointer>)` for a document that does not fit; nothing runs

@@ -1566,6 +1566,24 @@ describe('task page', () => {
     expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent('Continued after a device failure');
   });
 
+  it('notes a session continued on an updated device after a release instead of a device failure', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'starting' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const ended = '0190f000-0000-7000-8000-0000000000c2';
+    putSession(
+      t.store,
+      sessionRow(t, { state: 'requested', failover_of: ended, runner_not_updated: true }) as never,
+      [],
+      0,
+    );
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'en');
+    const note = screen.getByTestId('task.runner-not-updated');
+    expect(note).toHaveAttribute('data-from', ended);
+    expect(note).toHaveTextContent('Continued after a release on an updated device');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+  });
+
   it('notes a cut turn repeated on the same device without a move (ADR-631 section 6 step 4)', async () => {
     const t = await taskWorld();
     const cutOne = '0190f000-0000-7000-8000-0000000000b1';

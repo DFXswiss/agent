@@ -42,9 +42,10 @@ def test_the_artifact_follows_the_device_check_of_the_record() -> None:
     [codex] = [item for item in golden.RUNTIMES if item.name == "codex-app-server"]
     pinned = golden.attestation(codex, source.versions)
     assert pinned is not None
+    run = {"commit": "6d9ffc6a2029f0e97123de919244bba8111f6a19", "date": "2026-12-21", "decision": "ADR-1911"}
     cases: list[tuple[dict[str, Any], list[str]]] = [
-        ({codex.attestation: {**pinned, "passed": True, "run": "r"}}, ["codex-app-server"]),
-        ({codex.attestation: {**pinned, "sha256": "0" * 64, "passed": True, "run": "r"}}, []),
+        ({codex.attestation: {**pinned, "passed": True, "run": run}}, ["codex-app-server"]),
+        ({codex.attestation: {**pinned, "sha256": "0" * 64, "passed": True, "run": run}}, []),
         ({codex.attestation: {**pinned, "passed": False, "run": None}}, []),
         ({}, []),
     ]
