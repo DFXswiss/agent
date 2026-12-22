@@ -1547,7 +1547,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Measured with `test_org_owned_timing.py::test_the_device_choice_of_an_admins_login_answers_within_100_ms`: 302 devices of the organization assigned, online and holding its key, 200,000 key wraps of other owners; 20 warm requests per figure, the slowest at the client (the harness's contract check included), on a work VM with 1 core and PostgreSQL 16.
   The admitted admin's call (302 rows): 11.9 and 10.3 ms on the head (base: no row, 4.3 ms); a member's call over its own `CK`: 7.5 and 7.7 ms (base 30.1 ms, its first call); the admitted admin's plain list: 2.6 and 2.8 ms (base 2.7 ms).
   0 of 120 head requests over 100 ms; the route stays this violation until a run of CI measures it within the bound.
-- #1979 (2026-12-22, ADR-1882 amendment of 2026-12-21) makes `program_login` a subscription purpose (`purposes.ORG_KEY_PURPOSES`): with `org` of an active admin its rows are the central executors among the organization's key holders (KONZEPT E-95), the same statement as above and the valid central executors (`central.executors`).
+- #1979 (2026-12-22, ADR-1882 amendment of 2026-12-21) makes `program_login` a subscription purpose (`purposes.ORG_KEY_PURPOSES`): with `org` of an active admin its rows are the central executors among the organization's key holders ([KONZEPT E-95](KONZEPT.md#e-95)), the same statement as above and the valid central executors (`central.executors`).
   Measured in [M69](#m69): 8.5 and 10.7 ms with 302 key holders, one of them the executor (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
 - #1992 (2026-12-22, task 01a29cae) adds `start_failures` to every device row of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`: one new statement per answer, the start failures of the listed devices (`agent_hub.scheduler.health.failures`, read through `session_start_failed`, `operation_workvm_start_failed` and the unique index `(session_id, seq)` of `hub.access_decision`).
   Measured at the hub with `test_fleet_timing.py` and `test_runner_version_timing.py` at their volumes, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b) and head alternating from two checkouts.
@@ -2180,7 +2180,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Base 250e7d1: 17.5 ms; #1496 at 567982f: 17.0 ms.
 - Since 7e3a246 the route's only added work is the lock of the owner's principal in `occasions.new_version`, 0.9 ms with a mark to end, a lock the write takes next anyway (`records.put_record`).
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
-- Since #1979 the route also stores an organization's record of the second program for a central executor that holds the organization's key (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`; KONZEPT E-95); measured in [M69](#m69): 6.1 and 15.1 ms.
+- Since #1979 the route also stores an organization's record of the second program for a central executor that holds the organization's key (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`; [KONZEPT E-95](KONZEPT.md#e-95)); measured in [M69](#m69): 6.1 and 15.1 ms.
 
 ### M55
 
@@ -2412,7 +2412,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M69
 
-- Calls: the hub calls to which #1979 (ADR-1882 amendment of 2026-12-21, the organization's subscription of the second program, served by central executors only under KONZEPT E-95) adds statements.
+- Calls: the hub calls to which #1979 (ADR-1882 amendment of 2026-12-21, the organization's subscription of the second program, served by central executors only under [KONZEPT E-95](KONZEPT.md#e-95)) adds statements.
   `GET /v1/orgs/{org}/subscriptions` (`records.org_program_records`, one statement) and `GET /v1/orgs/{org}/models` (`ORG_RECORD`, one probe).
   `GET /v1/device/credentials/{owner}/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` for the organization's record (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`).
   `GET /v1/me/devices?purpose=program_login&org=` of an admin (the central executors among the organization's key holders, [V43](#v43)).

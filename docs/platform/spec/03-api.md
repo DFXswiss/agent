@@ -369,7 +369,7 @@ The hub is operated as exactly one process
     every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
     `program_login` with `org` is the login of the organization's subscription of the second program (`agent-platform program login --org`, ADR-1882 amendment of 2026-12-21) and is a subscription purpose here.
     **(ADR-1892)** For `subscription_login`, `subscription_parallel`, `subscription_screen` or `program_login` with `org` of which the caller is an active admin, while the switch `org_subscriptions` is on,
-    the rows of that organization are the devices that hold its credential key now (`eligibility.ORG_KEY_HOLDER`) - for `program_login` only the valid central executors among them (KONZEPT E-95) -, with `can`, presence and the runner-version rule as for every row.
+    the rows of that organization are the devices that hold its credential key now (`eligibility.ORG_KEY_HOLDER`) - for `program_login` only the valid central executors among them ([KONZEPT E-95](../KONZEPT.md#e-95)) -, with `can`, presence and the runner-version rule as for every row.
     These are the devices a login or mailbox check of the organization's subscription goes to, also for an admin admitted without consent (ADR-060) or without own access to the device's workgroup.
     Without `org`, for every other purpose and for a caller that is no active admin the rows stay those of the caller's own `CK`.
     For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
@@ -2233,7 +2233,7 @@ names its own in `combination_detail` (below).
   session pinned to the subscription kind first takes the organization's `openai_subscription` record, held under the
   organization's credential key like its first-program subscriptions (ADR-1892): the order is `shared` with the
   record's ID, released only to a session whose model requests go through the relay of a central executor that holds
-  that key (ADR-1892 §6 as amended, KONZEPT E-95, `access.org_relayed`), never by the session's own device.
+  that key (ADR-1892 §6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95), `access.org_relayed`), never by the session's own device.
   Its fallback - and the access of the API key kind - is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and
   `claude_subscription` (§4.8, `PUT /v1/me/credentials/{kind}`), from which the order walks its own step (`own`).
@@ -3301,7 +3301,7 @@ carries a token.
 It is a request kind of its own so that the hub sees in the signed header which login it routes.
 While the switch `org_subscriptions` is on, an active admin's `program.login` may name an organization (ADR-1882 as
 amended on 2026-12-21, ADR-1892): `owner` in the sealed body and `org_id` in plaintext; it goes only to a valid central
-executor that holds the organization's credential key (KONZEPT E-95, `store.ORG_CENTRAL_KINDS`; `403
+executor that holds the organization's credential key ([KONZEPT E-95](../KONZEPT.md#e-95), `store.ORG_CENTRAL_KINDS`; `403
 device_not_assigned` for any other device), which stores the login as the organization's `openai_subscription` record
 under that key (`PUT /v1/device/credentials/{org}/openai_subscription` with the `request_id`).
 A `model.check {kind}` and a `model.login {kind}` (ADR-1027 §3) go to a valid central executor only (`403
@@ -4720,7 +4720,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The second program's kinds and their renewal belong to the feature `multi_agent`: while it is off the hub answers every device write of them `403 forbidden` and announces `subscriptions.api` 6.
     The device side of the renewal (the second program's subscription login renewed by the one renewing device) is `05-runner.md` §10.2b.
   - An organization as `owner` (ADR-1882 as amended on 2026-12-21): only the kind `openai_subscription`, the organization's one primary record of it (`records.ORG_PRIMARY_KINDS`), and only for a valid central executor that holds the organization's credential key (`holds` for the read, `writes_for` for the write;
-    KONZEPT E-95: no other device reads or writes it); any other kind of an organization, and any other device, is `404 not_found` for the read and `403 forbidden` for the write.
+    [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads or writes it); any other kind of an organization, and any other device, is `404 not_found` for the read and `403 forbidden` for the write.
     An active admin's `program.login` naming the organization authorizes the write while it is answered; the renewal without a request applies to the organization's record as to an owner's, from the central executor the hub elects to measure the organization.
 - Endpoint: `PUT /v1/device/telegram/{owner}` **(ADR-706)**
   - Right: device: only the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:

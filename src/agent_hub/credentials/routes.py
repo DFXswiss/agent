@@ -18,9 +18,11 @@ produces the credential kind (`agent_hub.requests.store.CREDENTIAL_KINDS`), exce
 
 The rules live in `agent_hub.credentials.records`. A device read clears the device's change notice of the owner and
 kind, also when the answer is `404` (the record was deleted; a kind of the second program while the switch
-`multi_agent` is off, below; also for an organization whose credential key the device holds: these endpoints address
-user records only, ADR-078, so an older runner that follows the notice of a company record gets `404` and the notice
-is cleared). After a committed change the eligible devices get the hint
+`multi_agent` is off, below; also for an organization whose credential key the device holds: of an organization these
+endpoints address only its primary record of the second program's subscription kind (`records.ORG_PRIMARY_KINDS`,
+ADR-1882 as amended on 2026-12-21), read and written only by a valid central executor that holds the organization's
+credential key (KONZEPT E-95), and never a company record, ADR-078, so an older runner that follows the notice of a
+company record gets `404` and the notice is cleared). After a committed change the eligible devices get the hint
 `credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps` frame/hint. Unknown kinds
 and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
 

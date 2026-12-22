@@ -64,8 +64,8 @@
   it announced `login.program`, as the web chooses it; without one `no_device`, with `device_outdated` when no device
   can): the device answers the address (opened in the user's browser) and, where the program shows one, the code to
   confirm there, and stores the `openai_subscription` record under `CK` itself; nothing goes back from the tool. With
-  `--org` (an admin of it, ADR-1882 as amended on 2026-12-21) the organization's subscription: a device that reads the
-  organization's credential key stores it under that key. Only on a hub with `multi_agent` on
+  `--org` (an admin of it, ADR-1882 as amended on 2026-12-21) the organization's subscription: a central executor that
+  reads the organization's credential key (KONZEPT E-95) stores it under that key. Only on a hub with `multi_agent` on
   (`features.multi_agent` of `GET /v1/config`), else `hub_refused` with `multi_agent_off` before anything is sent.
 """
 
@@ -634,7 +634,8 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
 
     `--org <org>` (an admin of it; ADR-1882 as amended on 2026-12-21, ADR-1892): the organization's subscription of the
     second program - the request names the organization (`owner` in the sealed body, `org_id` in plaintext) and goes to
-    a device that reads the organization's credential key (`org_serving_device`), which stores the login as the
+    a central executor that reads the organization's credential key (`org_serving_device`; KONZEPT E-95: the hub
+    lists no other device for it), which stores the login as the
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
     program's family then runs on it before its owner's own record."""
     if not multi_agent_on(account):

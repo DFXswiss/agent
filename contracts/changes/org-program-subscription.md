@@ -3,7 +3,7 @@
 ADR-1882 as amended on 2026-12-21 (owner decision: the subscription of the second program is held by the organization like its first-program subscriptions, ADR-1892).
 An organization holds one primary `openai_subscription` record under its credential key; every session of the organization pinned to the second program's family runs on it before its owner's own record.
 
-Under KONZEPT E-95 (ADR-1892 section 6 as amended on 2026-12-21) only central executors read the organization's key: the login, the renewal, the re-reading and the opening of the record are a central executor's, and a session gets it only in the relay form.
+Under [KONZEPT E-95](../../docs/platform/KONZEPT.md#e-95) (ADR-1892 section 6 as amended on 2026-12-21) only central executors read the organization's key: the login, the renewal, the re-reading and the opening of the record are a central executor's, and a session gets it only in the relay form.
 
 - `requests/program.login.request.json`: optional `owner`, the organization whose subscription an admin logs in (as `owner` of `claude.login`); the hub sends it only to a central executor that holds the organization's credential key, which stores the result as the organization's record under that key.
 - `api/org-subscriptions.response.json`: optional `program_records`, the organization's primary records of the second program's subscription kind (at most one, `{kind, record}`), which every admin's client lists and seals again with every rotation of the organization's key.
