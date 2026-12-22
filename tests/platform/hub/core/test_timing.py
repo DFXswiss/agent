@@ -1420,11 +1420,16 @@ def test_the_read_log_writer_has_its_owner(
     """The sweeper task and the final write of `stop` count under `task read_log`."""
     read_log = ReadLog(hub_pool, sweep=0.001)
     swept = threading.Event()
+    finals: list[bool] = []
 
-    def flush(*, all_windows: bool = True) -> int:
+    # the signature of `ReadLog.flush`: the final write of `stop` passes `final=True`; a stand-in without it made that
+    # write fail (logged, not raised), and the test passed only when two sweeps happened to run before the stop
+    def flush(*, all_windows: bool = True, final: bool = False) -> int:
         with hub_pool.connection() as connection:
             connection.execute("SELECT %s::text AS read_log", (str(all_windows),))
-        if not all_windows:
+        if final:
+            finals.append(True)
+        elif not all_windows:
             swept.set()
         return 0
 
@@ -1437,6 +1442,7 @@ def test_the_read_log_writer_has_its_owner(
         await read_log.stop()
 
     asyncio.run(run())
+    assert finals == [True]  # the final write of `stop` ran, once
     found = {item.owner: item.count for item in figures.snapshot().statements if item.shape.text.endswith("read_log")}
     assert set(found) == {"task read_log"}
     assert found["task read_log"] >= 2  # at least one sweep and the final write

@@ -3349,6 +3349,10 @@ APPEND_ONLY = (
     "core_pull_task",
     # every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)
     "core_pull_revert",
+    # a snapshot of the open pull requests and its counts per person, written once and kept (E-66, #1831, migration
+    # 20261219191842_core_pull_open_history)
+    "core_pull_open_snapshot",
+    "core_pull_open_person",
     # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
     "merge_obligation",
     "merge_obligation_step",
@@ -4527,13 +4531,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "task_due_day",
             "core_pull_intent",
             "core_pull_intent_run",
-            "core_pull_open_snapshot",
-            "core_pull_open_person",
             "session_combination",
         ):
-            # a snapshot of the open pull requests and its counts are written once and kept (E-66, #1831, migration
-            # 20261219191842_core_pull_open_history); the combination of a review child is written once and its
-            # trigger refuses a change (E-66, ADR-1882, migration 20261221084416_session_combination);
+            # the combination of a review child is written once and its trigger refuses a change (E-66, ADR-1882,
+            # migration 20261221084416_session_combination; the snapshots of the open pull requests are `APPEND_ONLY`);
             # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
             # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
