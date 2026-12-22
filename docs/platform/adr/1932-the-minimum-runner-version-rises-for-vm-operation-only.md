@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-21), the owner's rule of 2026-12-21 after a business rule raised the minimum runner version.
 Amends [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) section 1 and [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (the raise of the minimum to 7); builds on [ADR-538](538-a-runner-is-only-hardware.md) and [ADR-820](820-a-device-decides-nothing.md).
+Amended on 2026-12-22 by pull request #1986: the hub's decision itself holds section 2, so an accepted program no longer fails the test; the preferred model applies only while the program is accepted and every device the hub gives work takes the decision (`agent_hub.automerge.rules.policy.gates_take_decision`).
 
 - [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -32,7 +33,7 @@ Versions 2 to 5 were raised for rules before this decision; they are history tha
 ### 2. The raise to 7 is withdrawn
 
 `MINIMUM` is 6 again; `RUNNER_VERSION` stays 7, so runners of version 7 keep reading `review2_models`.
-This is safe today: the release's acceptance artifact (`src/agent_hub/agents/acceptance.json`) accepts no program, so the hub decides for every base the base's own `review2_model`, which a runner of version 6 takes from its own policy - both runner versions require the same model.
+This is safe: while `MINIMUM` is below 7 the hub decides for every base the base's own `review2_model`, also when the release's acceptance artifact (`src/agent_hub/agents/acceptance.json`) accepts the preferred model's program (`policy.gates_take_decision`, amendment of 2026-12-22), and a runner of version 6 takes that model from its own policy - both runner versions require the same model.
 While `MINIMUM` is below 7 the same test fails when the hub's decision of a base differs from that base's `review2_model`: the preferred model takes effect only once the gates that read it no longer run on a runner.
 
 ### 3. The gates leave the runner
@@ -43,4 +44,4 @@ Their move to the hub is a later change; removing the runner's own copy is then 
 ## Consequences
 
 - A hub release no longer holds back devices for a business rule; the release order of [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version) applies only to a release that raises `MINIMUM`.
-- Until the gates are central, the preferred Review 2 model of ADR-1882 cannot take effect: accepting its program fails the test above.
+- Until the gates are central, the preferred Review 2 model of ADR-1882 cannot take effect: the hub names the base's `review2_model` while `MINIMUM` is below 7, whether or not its program is accepted.

@@ -473,7 +473,8 @@
         "access_order_missing",
         "context_overflow",
         "model_outdated",
-        "combination_unavailable"
+        "combination_unavailable",
+        "runner_not_updated"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -728,6 +729,35 @@
         "state",
         "running",
         "expected"
+      ],
+      "additionalProperties": false
+    },
+    "device_start_failures": {
+      "type": "object",
+      "description": "Rule E-78 point 6, task 01a29cae: the starts that failed on the device in the hub's window (count: sessions whose start failed, also without a model access because of the device, and work VM starts; window_seconds the window) and whether the hub takes the device out of the placement of new sessions for them (failing: at least threshold failures; the hub then places a new session there only while every other eligible device fails as well). Judged by the hub; an older hub does not send it.",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "failing": {
+          "type": "boolean"
+        },
+        "threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "count",
+        "failing",
+        "threshold",
+        "window_seconds"
       ],
       "additionalProperties": false
     },

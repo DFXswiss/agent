@@ -15,7 +15,11 @@ decides; `start(...)` creates the attempt after the failure is stored:
   `session.control` `stop`) and it was not `stopping`. `model_access_unavailable` counts only when the owner holds a
   model credential (then the platform could not use it: a lost or unreadable model sign-in); without one the owner
   must connect one first and the existing attempt after the owner's credential write applies
-  (`agent_hub.sessions.model_retry`, ADR-079).
+  (`agent_hub.sessions.model_retry`, ADR-079). A start that got no model access because of its device
+  (`model_access_unavailable` or `combination_unavailable` whose access decision excluded a subscription for a reason
+  of the device, `agent_hub.scheduler.health.device_access`; task 01a29cae, 2026-12-22) counts whatever the owner
+  holds: the attempt goes to another device (`health.avoided`), so the task does not end `failed` because one device
+  cannot open the organization's subscriptions.
 - **What it takes** (like the successor after a device failure, `agent_hub.sessions.failover`): the failed session's
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
   accepted prompt again first - also when that turn was broken off before the failure (`cut_by_platform`: the runner
@@ -74,6 +78,7 @@ from agent_hub.contexts import store as contexts
 from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import NoPlacement
 from agent_hub.sessions import failover, prompts, rows
 from agent_hub.sessions.derive import RESTS, STOPPING, WORKING
@@ -176,7 +181,12 @@ def _model_credential(connection: Connection, owner: UUID) -> bool:
 def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
     """The failure is one the platform answers with its own attempt (module docstring, "When"; without the checks of
     the session's stop and of what it takes)."""
-    if task.state == "closed" or cause not in CAUSES or not _eligible(connection, session_id):
+    if task.state == "closed" or not _eligible(connection, session_id):
+        return False
+    if cause in health.ACCESS_CAUSES and health.device_access(connection, session_id):
+        # no access because of the device (task 01a29cae): the attempt goes to another device (`health.avoided`)
+        return True
+    if cause not in CAUSES:
         return False
     return cause != MODEL_ACCESS or _model_credential(connection, task.owner_id)
 

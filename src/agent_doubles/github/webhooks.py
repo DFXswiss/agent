@@ -1,12 +1,19 @@
-"""GitHub's webhook deliveries as the double sends them (ADR-798 A1): the headers, the signature and the payload of each
-event the platform subscribes to, built from the double's own objects, so a test of the hub's route and of the
-runner's feed sees what GitHub sends.
+"""GitHub's webhook deliveries as the double sends them (ADR-798 A1, ADR-1937 section 4.10): the headers, the signature
+and the payload of every event GitHub documents, built from the double's own objects, so a test of the hub's route and
+of the runner's feed sees what GitHub sends.
 
 GitHub signs the raw body with the hook's secret (`X-Hub-Signature-256: sha256=<HMAC SHA-256 hex>`), names the event in
 `X-GitHub-Event` and a unique ID in `X-GitHub-Delivery` (a redelivery from GitHub's page keeps that ID), and sends
-`Content-Type: application/json` when the hook's content type is JSON. The payloads carry only the fields GitHub sends
-that the platform reads, plus the repository and the sender every payload has (GitHub's documented shapes; every
-other field of GitHub's payload is left out).
+`Content-Type: application/json` when the hook's content type is JSON. The payloads of the events the platform routes
+(`check_run` to `ping` below) carry only the fields GitHub sends that the platform reads, plus the repository and the
+sender every payload has (GitHub's documented shapes; every other field of GitHub's payload is left out).
+
+**Every event** (`EVENTS`, `event_payload`, `every_event`): the 78 events of GitHub's page "Webhook events and
+payloads" (read on 2026-12-21), each with an action GitHub documents for it (None for an event without one), whether
+its payload names a repository, only an organization or only an account (the sender), and which kind of webhook can
+bring it (`HOOK_KINDS`, ADR-1937 section 3: an organization or repository webhook, the webhook of a GitHub App, both,
+or neither). `event_payload` builds the payload of any of them: the action, the event's own object (`{"id": 1}` under
+the event's name) and the repository, organization and sender parts of its scope.
 """
 
 from __future__ import annotations
@@ -247,3 +254,140 @@ def ping(owner: str, owner_id: int, hook_id: int = 1) -> dict[str, Any]:
         "organization": {"login": owner, "id": owner_id},
         "sender": {"login": "octocat", "id": 1, "type": "User"},
     }
+
+
+# --- every event GitHub documents ----------------------------------------------------------------------------------
+
+REPOSITORY, ORGANIZATION, ACCOUNT = "repository", "organization", "account"
+"""What a payload names: a repository (with its owner, the organization of an organization's repository and the
+sender), only an organization (and the sender), or only an account (the sender, an App's installation or a
+listing)."""
+ORG_HOOK, APP_HOOK = "organization", "app"
+"""The two kinds of webhook of ADR-1937 section 3: an organization's (or a repository's) webhook and a GitHub App's."""
+
+
+@dataclass(frozen=True)
+class Event:
+    """One event of GitHub's page: an action GitHub documents for it (None: the event has none), what its payload names
+    and the kinds of webhook that can bring it (empty: neither kind is offered to the platform)."""
+
+    action: str | None
+    scope: str
+    hooks: frozenset[str]
+
+
+_BOTH = frozenset({ORG_HOOK, APP_HOOK})
+_APP = frozenset({APP_HOOK})
+_ORG = frozenset({ORG_HOOK})
+_NONE: frozenset[str] = frozenset()
+
+EVENTS: dict[str, Event] = {
+    "branch_protection_configuration": Event("enabled", REPOSITORY, _BOTH),
+    "branch_protection_rule": Event("created", REPOSITORY, _BOTH),
+    "check_run": Event("completed", REPOSITORY, _BOTH),
+    "check_suite": Event("completed", REPOSITORY, _BOTH),
+    "code_scanning_alert": Event("created", REPOSITORY, _BOTH),
+    "code_scanning_analysis": Event(None, REPOSITORY, _BOTH),
+    "commit_comment": Event("created", REPOSITORY, _BOTH),
+    "create": Event(None, REPOSITORY, _BOTH),
+    "custom_property": Event("created", ORGANIZATION, _BOTH),
+    "custom_property_values": Event("updated", REPOSITORY, _BOTH),
+    "delete": Event(None, REPOSITORY, _BOTH),
+    "dependabot_alert": Event("created", REPOSITORY, _BOTH),
+    "deploy_key": Event("created", REPOSITORY, _BOTH),
+    "deployment": Event("created", REPOSITORY, _BOTH),
+    "deployment_protection_rule": Event("requested", REPOSITORY, _APP),
+    "deployment_review": Event("approved", REPOSITORY, _APP),
+    "deployment_status": Event("created", REPOSITORY, _BOTH),
+    "discussion": Event("created", REPOSITORY, _BOTH),
+    "discussion_comment": Event("created", REPOSITORY, _BOTH),
+    "fork": Event(None, REPOSITORY, _BOTH),
+    "github_app_authorization": Event("revoked", ACCOUNT, _APP),
+    "gollum": Event(None, REPOSITORY, _BOTH),
+    "installation": Event("created", ACCOUNT, _APP),
+    "installation_repositories": Event("added", ACCOUNT, _APP),
+    "installation_target": Event("renamed", ACCOUNT, _APP),
+    "issue_comment": Event("created", REPOSITORY, _BOTH),
+    "issue_dependencies": Event("blocked_by_added", REPOSITORY, _BOTH),
+    "issue_relates_to": Event("added", REPOSITORY, _BOTH),
+    "issues": Event("opened", REPOSITORY, _BOTH),
+    "label": Event("created", REPOSITORY, _BOTH),
+    "marketplace_purchase": Event("purchased", ACCOUNT, _NONE),
+    "member": Event("added", REPOSITORY, _BOTH),
+    "membership": Event("added", ORGANIZATION, _BOTH),
+    "merge_group": Event("checks_requested", REPOSITORY, _APP),
+    "meta": Event("deleted", REPOSITORY, _BOTH),
+    "milestone": Event("created", REPOSITORY, _BOTH),
+    "org_block": Event("blocked", ORGANIZATION, _BOTH),
+    "organization": Event("member_added", ORGANIZATION, _BOTH),
+    "package": Event("published", REPOSITORY, _ORG),
+    "page_build": Event(None, REPOSITORY, _BOTH),
+    "personal_access_token_request": Event("created", ORGANIZATION, _BOTH),
+    "ping": Event(None, ORGANIZATION, _BOTH),
+    "project": Event("created", ORGANIZATION, _BOTH),
+    "project_card": Event("created", ORGANIZATION, _BOTH),
+    "project_column": Event("created", ORGANIZATION, _BOTH),
+    "projects_v2": Event("created", ORGANIZATION, _ORG),
+    "projects_v2_item": Event("created", ORGANIZATION, _ORG),
+    "projects_v2_status_update": Event("created", ORGANIZATION, _ORG),
+    "public": Event(None, REPOSITORY, _BOTH),
+    "pull_request": Event("opened", REPOSITORY, _BOTH),
+    "pull_request_review": Event("submitted", REPOSITORY, _BOTH),
+    "pull_request_review_comment": Event("created", REPOSITORY, _BOTH),
+    "pull_request_review_thread": Event("resolved", REPOSITORY, _BOTH),
+    "push": Event(None, REPOSITORY, _BOTH),
+    "registry_package": Event("published", REPOSITORY, _BOTH),
+    "release": Event("published", REPOSITORY, _BOTH),
+    "repository": Event("created", REPOSITORY, _BOTH),
+    "repository_advisory": Event("published", REPOSITORY, _BOTH),
+    "repository_dispatch": Event("deploy", REPOSITORY, _APP),
+    "repository_import": Event(None, REPOSITORY, _ORG),
+    "repository_ruleset": Event("created", REPOSITORY, _BOTH),
+    "repository_vulnerability_alert": Event("create", REPOSITORY, _ORG),
+    "secret_scanning_alert": Event("created", REPOSITORY, _BOTH),
+    "secret_scanning_alert_location": Event("created", REPOSITORY, _BOTH),
+    "secret_scanning_custom_pattern": Event("created", ORGANIZATION, _BOTH),
+    "secret_scanning_scan": Event("completed", REPOSITORY, _BOTH),
+    "security_advisory": Event("published", ACCOUNT, _APP),
+    "security_and_analysis": Event(None, REPOSITORY, _BOTH),
+    "sponsorship": Event("created", ACCOUNT, _NONE),
+    "star": Event("created", REPOSITORY, _BOTH),
+    "status": Event(None, REPOSITORY, _BOTH),
+    "sub_issues": Event("sub_issue_added", REPOSITORY, _BOTH),
+    "team": Event("created", ORGANIZATION, _BOTH),
+    "team_add": Event(None, REPOSITORY, _BOTH),
+    "watch": Event("started", REPOSITORY, _BOTH),
+    "workflow_dispatch": Event(None, REPOSITORY, _APP),
+    "workflow_job": Event("queued", REPOSITORY, _BOTH),
+    "workflow_run": Event("completed", REPOSITORY, _BOTH),
+}
+"""Every event of GitHub's page "Webhook events and payloads" (2026-12-21): 78, of which an organization webhook can
+bring 66, an App's webhook 70, both 60, and two neither (`marketplace_purchase` belongs to a Marketplace listing and
+`sponsorship` to a sponsored account; ADR-1937 section 3). `repository_dispatch`'s action is the `event_type` its
+sender chose."""
+HOOK_KINDS: dict[str, frozenset[str]] = {name: event.hooks for name, event in EVENTS.items()}
+
+
+def event_payload(event: str, repo: Repo, action: str | None = None) -> dict[str, Any]:
+    """A payload of `event` (one of `EVENTS`, or any other name as a repository's event) for `repo`: its action (the
+    documented one unless `action` is given), the event's own object and the parts its scope names. An account's event
+    names the repository's owner as its sender, so the delivery speaks for that owner (`deliveries.owner_of`)."""
+    found = EVENTS.get(event, Event(action, REPOSITORY, _NONE))
+    payload: dict[str, Any] = {}
+    chosen = action if action is not None else found.action
+    if chosen is not None:
+        payload["action"] = chosen
+    payload[event] = {"id": 1}
+    if found.scope == REPOSITORY:
+        payload.update(repository(repo))
+    elif found.scope == ORGANIZATION:
+        payload["organization"] = {"login": repo.owner, "id": repo.owner_id}
+        payload["sender"] = {"login": "octocat", "id": 1, "type": "User"}
+    else:
+        payload["sender"] = {"login": repo.owner, "id": repo.owner_id, "type": repo.owner_type}
+    return payload
+
+
+def every_event(repo: Repo, secret: bytes) -> list[Delivery]:
+    """One delivery of every event of `EVENTS` for `repo`, signed with `secret`, in the order of GitHub's page."""
+    return [deliver(event, event_payload(event, repo), secret) for event in EVENTS]

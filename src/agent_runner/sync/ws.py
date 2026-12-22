@@ -207,6 +207,11 @@ by the relay's task): a capability report, announced only while the installation
 `RELAY_LISTEN` set (`agent_runner.relay.tasks.configured`) - so the hub never names `relay` or `secrets` for an
 executor that cannot serve them; like `CENTRAL_FEATURES`, the hub uses them only for a device a valid central
 certificate names."""
+CENTRAL_HOST = "host.central_executor"
+"""Announced by the central executor's Linux host (`Config.container_host`, ADR-538 sections 1 and 2): a VM on the hub
+host that provides no VM for sessions and is never a runner device. The hub leaves such a device out of the platform's
+device list and its totals (`agent_hub.platform.fleet`, the owner's words of 2026-12-21: "in der geräteliste hat eine
+vm nichts verloren"). A fact of the installation that the runner only reports (rule E-76)."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -275,7 +280,8 @@ def features(context: Any) -> tuple[str, ...]:
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
     checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
-    `RELAY_FEATURES` follow while the
+    `CENTRAL_HOST` follows on the central executor's Linux host (`Config.container_host`), which the hub lists in no
+    device list. `RELAY_FEATURES` follow while the
     installation can serve the relay
     (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
     functions only while a valid central certificate names it (ADR-538 section 1)."""
@@ -293,9 +299,12 @@ def features(context: Any) -> tuple[str, ...]:
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
     home = getattr(config, "home", None)
+    central_host = bool(getattr(config, "container_host", False))
+    if central_host:
+        found.append(CENTRAL_HOST)  # never a runner device: the hub lists it in no device list
     # the central executor's Linux host runs no CI VM, so it never announces CI checks or the device's part of an image
     # build, whatever lies in its home (ADR-538 sections 1 and 4c)
-    if home is not None and not getattr(config, "container_host", False) and _ci_area(home):
+    if home is not None and not central_host and _ci_area(home):
         found.append(CI_CHECKS)
         # ADR-538 section 4c point 3: the device carries out the central image builds the hub places on it (its CI
         # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root

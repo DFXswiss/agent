@@ -141,6 +141,9 @@
           },
           "runner_version": {
             "$ref": "../common.json#/$defs/device_runner_version"
+          },
+          "start_failures": {
+            "$ref": "../common.json#/$defs/device_start_failures"
           }
         },
         "required": [

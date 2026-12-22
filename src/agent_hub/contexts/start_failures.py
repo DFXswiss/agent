@@ -11,7 +11,8 @@ the workgroup, since the platform's next attempt (`agent_hub.sessions.recovery`)
 `refused(task, object, session)`: the device state does not offer `object` to the main session `session` when a start
 from it failed `FAILURES_MAX` times (never again), or when the task's previous start - the newest main session created
 before `session`, without one that ended before it ever worked with a reason meaning no agent ran - refused for lack
-of capacity, ended for the task's model (`model_outdated`) or moved off a failed device while it still started; it
+of capacity, ended for the task's model (`model_outdated`) or moved off a failed or not updated device while it
+still started; it
 never got to its restore (`agent_hub.sessions.derive.ran_no_agent_sql`, as `device_state.RESUME_FROM_SQL`) -
 failed from it (the next start goes without it; when that one fails as well, the checkpoint was not the cause, and the
 start after it may try it once more). Instead of `context` the session's entry then names `context_refused

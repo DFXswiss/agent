@@ -220,6 +220,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("vm_class", T),
         # migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)
         ("runner_version", INT),
+        # migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)
+        ("runner_below_since", TS),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -868,6 +870,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),
         ("text_codes", A),  # hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)
         ("text_at", TS),
+        # hub migration 20261221211158_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state
+        ("repo_id", U),
+        ("number", INT),
+        ("text_mark", T),  # the same migration: the reader's state the last judgement of the text was asked under
     ],
     "pr_link_notice": [
         ("wg_id", U),
@@ -1543,6 +1549,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
+    # every accepted delivery of every event completely and in the clear, and the relay's position (ADR-1937 W1,
+    # migration 20261221213000_github_delivery_raw)
+    "github_delivery_raw": [
+        ("seq", BI),
+        ("delivery_id", T),
+        ("hook_id", U),
+        ("event", T),
+        ("action", T),
+        ("owner", T),
+        ("repository", T),
+        ("headers", J),
+        ("body", B),
+        ("size", INT),
+        ("digest", B),
+        ("received_at", TS),
+    ],
+    "github_delivery_relay": [("id", SI), ("seq", BI), ("relayed_at", TS)],
     # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
     # 20261212160512_github_budgets)
     "github_budget_word": [
@@ -3302,6 +3325,9 @@ APPEND_ONLY = (
     # the pinned answer of a session's github.merge, once per operation (ADR-1905, migration
     # 20261221135740_merge_operation)
     "merge_operation",
+    # every accepted GitHub delivery, stored once and kept (E-66, ADR-1937 W1, migration
+    # 20261221213000_github_delivery_raw)
+    "github_delivery_raw",
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",
@@ -3484,6 +3510,9 @@ PLAINTEXT_ALLOWED = {
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
     ("github_hook", "secret"),
+    # every GitHub delivery the hub accepted, its body as GitHub sent it, in the clear for every repository by the
+    # owner's decision of 2026-12-21 (rule E-94, ADR-1937 section 4.4, migration 20261221213000_github_delivery_raw)
+    ("github_delivery_raw", "body"),
     # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration
     # 20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at
     # most) and the newest comment's ID, author and time - never a comment's text
@@ -3507,6 +3536,9 @@ PLAINTEXT_ALLOWED = {
     ("core_review", "result"),  # closed list no_defect/defects/invalid
     ("core_pull_change", "repo_id"),
     ("core_pull_task", "repo_id"),
+    # the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository
+    # (ADR-1316 P3, migration 20261221211158_pr_watch_pull; ADR-1137 section 8)
+    ("pr_link_watch", "repo_id"),
     # the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the
     # repository's row ID, the name of a branch of its release flow and the head the check saw - never a file
     ("core_pull_stage", "repo_id"),
@@ -4581,11 +4613,13 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify", "audit_read_wait"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "github_delivery_relay"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
             # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
             # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
+            # - and the relay's position in the stored GitHub deliveries is only moved forward, never deleted
+            # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

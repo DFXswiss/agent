@@ -110,6 +110,7 @@
   "untold.reason.unplaced": "die Session des Tasks ist auf keinem Gerät",
   "untold.reason.device_away": "das Gerät der Session des Tasks ist offline",
   "untold.reason.session_ended": "die Session des Tasks ist beendet und wird nicht von selbst neu gestartet",
+  "untold.reason.reader": "der Leser der Plattform kann dieses Repository nicht von GitHub lesen",
   "untold.reason.unreported": "noch kein Gerät hat zu diesem Pull Request berichtet",
   "untold.reason.untold": "noch keine Session wurde informiert",
   "untold.reason.unread": "kein Gerät konnte den Pull Request lesen",
