@@ -434,7 +434,8 @@ The provider's allow-list (`WRITES` in `dfx_app/provider.py`) names `pull.commen
 ## 7. Verdict per row
 
 The verdict of every row of the inventory table under ADR-2032 sections 3.3, 3.6 and 5, decided from what the answer is used for.
-The codes: `a` replaced completely, `b` replaced except for a reconciliation read, `c-event` read once after an event, `c-key` read once per immutable key, `c-content` content transfer, `c-token` token exchange, `write`, `legacy` and `none` (sends nothing at this commit).
+The codes: `a` replaced completely, `b` replaced except for a read on a stated interval or at a stated trigger, `c-event` read once after an event, `c-key` read once per immutable key, `c-content` content transfer, `c-token` token exchange, `write` and `none` (no code reaches this call site at this commit).
+A row of the legacy hub or of the command line tool has the verdict of its kind and is not planned, as its cell "Read that remains" says.
 `a (conditional)` is `a` once the comparison of package S4 confirmed the named assumption; until then the read stays.
 The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 
@@ -445,9 +446,9 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-03 | `b` | `installation`, `installation_repositories`, `installation_target`, `repository` | One reconciliation read per hour | S5 |
 | H-04 | `c-token` | No delivery; the identity proof of a token | Unchanged: the identity proof before a token, 12 an hour by the job | - |
 | H-05 | `c-token` | No delivery; the identity proof of a token | Unchanged: the identity proof before a token, 12 an hour by the job | - |
-| H-06 | `none` | Sends nothing while the switch `head_read_installation` is off | None | - |
+| H-06 | `c-token` | No delivery; the identity proof of a head read token | Unchanged: the identity proof before a token, 12 an hour by the job | - |
 | H-07 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
-| H-08 | `c-token` | No delivery; a token is issued | None once H-09 is read hourly | - |
+| H-08 | `c-token` | No delivery; a token is issued | One per hour, with H-09 | S5 |
 | H-09 | `b` | `installation`, `installation_repositories`, `repository` | One reconciliation read per hour | S5 |
 | H-10 | `b` | Every event the projector writes; `issues` for the open issue count | The anchor reconciliation (note 19): 60 s, then 900 s (O-1); the issue count is a field of it | S7 |
 | H-11 | `a + b + c-event` | `pull_request`, `issue_comment`, `check_run`, `check_suite`, `status` | Merge state per head and base; `reviewDecision` is a field of the anchor reconciliation (note 21) | S7 |
@@ -470,7 +471,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-28 | `a` | `repository` and the repository object of every payload | None | S8 |
 | H-29 | `a` | `workflow_run` | None | S8 |
 | H-30 | `a (conditional)` | `check_run` | Stays until the comparison of S4 shows the deliveries carry the runs of other Apps (V1) | S8 |
-| H-31 | `none` | The hub never passes `gated` | None | - |
+| H-31 | `none` | No code reaches it: the hub never passes `gated` | None; it would be `a + c-event` (pull and checks, the gate file of the base) | - |
 | H-32 | `a` | `issue_comment`; the A38 review record is parsed at projection | None after the import of note 21 | S8 |
 | H-33 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
 | H-34 | `a` | `pull_request` actions `converted_to_draft`, `ready_for_review`, `reopened`, `edited` | The import reads the timeline of every open pull request once (note 20) | S8 |
@@ -479,11 +480,11 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-37 | `c-key` | No delivery | Once per commit, kept | S6 |
 | H-38 | `c-key` | No delivery lists a comparison's files | Once per pair of commits, kept | S6 |
 | H-39 | `c-key` | No delivery carries a tree | Once per tree, kept | S6 |
-| H-40 | `b` | `member`, `team`, `membership`, `organization` | Kept until such an event, read again at most hourly | S8 |
+| H-40 | `b` | `member`, `team`, `membership`, `organization` | Read at the approver's delivery, then every 300 seconds and at a membership event | S8 |
 | H-41 | `c-key` | No delivery carries a commit's parents and files | Once per commit, kept | S6 |
 | H-42 | `c-key` | No delivery carries a blob | Once per blob, only the verdict kept | S6 |
 | H-43 | `a` | `pull_request_review` | None | S8 |
-| H-44 | `b` | `member`, `team`, `membership`, `organization` | Kept until such an event, read again at most hourly | S8 |
+| H-44 | `b` | `member`, `team`, `membership`, `organization` | Read at the approver's delivery, then every 300 seconds and at a membership event | S8 |
 | H-45 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
 | H-46 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
 | H-47 | `a` | `push` (the ref, `after` and its time) | None | S8 |
@@ -506,32 +507,32 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-64 | `write` | Its own `pull_request` closed delivery confirms it | The write | - |
 | H-65 | `write` | Its own `pull_request` `enqueued` delivery confirms it | The write | - |
 | H-66 | `write` | Its own `pull_request` `dequeued` delivery confirms it | The write | - |
-| H-71 | `none` | Not wired; it would be a write confirmed by `status` | None | - |
-| H-72 | `none` | Not wired; it would be `a` from `pull_request` | None | - |
-| H-73 | `none` | Not wired; it would be a write confirmed by `pull_request` | None | - |
-| H-74 | `none` | Not wired; it would be `a` from `workflow_run` | None | - |
-| H-75 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
-| H-76 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
-| H-77 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
-| H-78 | `none` | Not wired; it would be `a` from `pull_request` | None | - |
-| H-79 | `none` | Not wired; it would be `a` from `pull_request` | None | - |
-| H-80 | `none` | Not wired; it would be `a` from the `pull_request` actions kept as pull events | None | - |
-| H-81 | `none` | Not wired; it would be `a` from `workflow_run` | None | - |
-| H-82 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
-| H-83 | `legacy` | A person's sign-in on the legacy hub | Unchanged | - |
-| H-84 | `legacy` | A person's sign-in on the legacy hub | Unchanged | - |
-| H-85 | `legacy` | A person's call on the legacy hub | Unchanged | - |
-| H-86 | `legacy` | A person's call on the legacy hub | Unchanged | - |
-| H-87 | `legacy` | A person's write on the legacy hub | Unchanged | - |
-| H-88 | `legacy` | A person's call on the legacy hub | Unchanged | - |
-| H-89 | `legacy` | A person's call on the legacy hub | Unchanged | - |
-| H-90 | `legacy` | A person's write on the legacy hub | Unchanged | - |
-| H-91 | `legacy` | A person's call on the legacy hub | Unchanged | - |
-| H-92 | `legacy` | A person's write on the legacy hub | Unchanged | - |
-| H-93 | `legacy` | A person's command with the App's own key | Unchanged | - |
-| H-94 | `legacy` | A person's command without a credential | Unchanged | - |
-| H-95 | `legacy` | A person's command with the App's own key | Unchanged | - |
-| H-96 | `legacy` | A person's command without a credential | Unchanged | - |
+| H-71 | `none` | No code reaches it | None; it would be a write confirmed by `status` | - |
+| H-72 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
+| H-73 | `none` | No code reaches it | None; it would be a write confirmed by `pull_request` | - |
+| H-74 | `none` | No code reaches it | None; it would be `a` from `workflow_run` | - |
+| H-75 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
+| H-76 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
+| H-77 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
+| H-78 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
+| H-79 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
+| H-80 | `none` | No code reaches it | None; it would be `a` from the `pull_request` actions kept as pull events | - |
+| H-81 | `none` | No code reaches it | None; it would be `a` from `workflow_run` | - |
+| H-82 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
+| H-83 | `c-token` | No delivery; an OAuth token is issued | Unchanged; not planned: a person's call outside the platform's budgets | - |
+| H-84 | `c-token` | No delivery; the identity of a token | Unchanged; not planned: a person's call outside the platform's budgets | - |
+| H-85 | `a` | `pull_request` every action | The search; not planned: a person's call outside the platform's budgets | - |
+| H-86 | `a` | `issues` | The list; not planned: a person's call outside the platform's budgets | - |
+| H-87 | `write` | Its own `issues` `opened` delivery confirms it | The write; not planned: a person's call outside the platform's budgets | - |
+| H-88 | `a` | `repository` and the repository object of every payload | The read; not planned: a person's call outside the platform's budgets | - |
+| H-89 | `a` | `issues` | The read; not planned: a person's call outside the platform's budgets | - |
+| H-90 | `write` | Its own `issues` `assigned` delivery confirms it | The write; not planned: a person's call outside the platform's budgets | - |
+| H-91 | `a` | `issue_comment` | The read; not planned: a person's call outside the platform's budgets | - |
+| H-92 | `write` | Its own `issue_comment` `created` delivery confirms it | The write; not planned: a person's call outside the platform's budgets | - |
+| H-93 | `c-token` | No delivery; the identity proof of the App's key | Unchanged; not planned: a person's command | - |
+| H-94 | `c-key` | No delivery; the bot user's ID is fixed per App | The read; not planned: a person's command | - |
+| H-95 | `b` | `installation`, `installation_target` | The read; not planned: a person's command | - |
+| H-96 | `a` | `pull_request` `opened` (the author) | The read; not planned: a person's command | - |
 
 Notes to the verdicts:
 
@@ -554,9 +555,10 @@ Notes to the verdicts:
 
 - H-04, H-05: no event reports the App's own identity, and `_fresh` in `dfx_app/provider.py` verifies again before a token once the last check is older than `VERIFY_SECONDS` 600.
   So both are `c-token` and stay unchanged; the job `dfx_app.verify` sends each 12 times an hour, and `_fresh` adds one only when the job's check is stale.
-- H-08: the token exists only for H-09, so it is `c-token` and falls to one per hour with H-09.
+- H-06: the same identity proof as H-05, for the head read installation, so `c-token`; it is sent only while the switch `head_read_installation` is on.
+- H-08: the token exists only for H-09, so it is `c-token`, one per hour, with H-09.
 - H-11: one query reads four kinds of fact, so the verdict is combined; its comment and context pages are `a`.
-- H-12: the stage decision asks whether a commit is behind a branch, so `a + c-key` under the compare rule; the merge commit is `a`.
+- H-12: the stage decision asks whether a commit is behind a branch, so `a + c-key` under the rule for comparisons; the merge commit is `a`.
 - H-20: the fact is a check run the approval App created, trusted by its `app.id`; `a (conditional)` until V1 is confirmed (note 22).
 - H-21: the fact is a status with its creator; the `status` payload has a `sender` and no `creator`, so `a (conditional)` until F9 is confirmed (note 22).
 - H-22: the check runs of GitHub's merge commit arrive as `check_run` deliveries of that commit, so one verdict for both commits.
@@ -572,26 +574,33 @@ Notes to the verdicts:
 - H-52: the allowed merge methods are fields of the repository object of every payload.
   A change of them has no event of its own (`repository` `edited` names only `default_branch`, `description`, `homepage` and `topics`), so `b`.
 - H-62, H-63: the executor's looks are a re-read loop; the loop ends and the mirror's change wakes it, so `a`.
-- H-71 to H-82: `none` because nothing is wired; the cell names the verdict each would get once wired.
-- H-83, H-84: an OAuth exchange and its user lookup would be `c-token`, but they are a person's sign-in on the legacy hub, so `legacy`.
-- H-87, H-90, H-92: writes, but of the legacy hub, so `legacy`.
-- Package: a row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8.
+- H-31: `none` because no code reaches it; reached, its pull and check reads would be `a` and its gate file of the base branch `c-event`.
+- H-40, H-44: the permission is kept at most 300 seconds, today's rebuild interval `REBUILD_S`.
+- H-71 to H-82: `none` because no code constructs the writer; the cell names the verdict each would have once reached.
+- H-83, H-84: an OAuth exchange and its user lookup, so `c-token` under the rule for token exchanges.
+- H-85: the search reads open pulls by author and assignee, which are pull request facts, so `a`.
+- H-93: `GET /app` proves that the key belongs to the App before the record is stored, so `c-token` as H-04.
+- H-94: the bot user's ID is fixed per App and no delivery reports it, so `c-key`.
+- H-95: the installations of an App, so `b` under the rule for installations.
+- H-83 to H-96: a person's call or command; each has the verdict of its kind and is not planned, so its package is `-`.
+- Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
+  A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
+  Every other row is `-`.
 
 ### Counts
 
 | Verdict | Rows |
 |---|---|
-| `a` | 16 |
+| `a` | 22 |
 | `a (conditional)` | 4 |
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
-| `b` | 6 |
+| `b` | 7 |
 | `c-event` | 6 |
-| `c-key` | 19 |
+| `c-key` | 20 |
 | `c-content` | 0 |
-| `c-token` | 6 |
-| `write` | 3 |
-| `legacy` | 14 |
-| `none` | 14 |
+| `c-token` | 10 |
+| `write` | 6 |
+| `none` | 13 |
 | Total | 92 |
