@@ -758,6 +758,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " section 4.8)",
         ),
         "github_delivery_relay": ("latest", "one row: how far the relay handed the stored deliveries on (ADR-1937)"),
+        "hub_start": (
+            "record",
+            "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
+            " agent_hub.health.restarts), append-only",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

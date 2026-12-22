@@ -147,6 +147,112 @@ def test_a_launcher_failure_stays_sandbox_failed_even_after_an_oom_kill(
     assert failure(context) == "sandbox_failed"
 
 
+# -- how the agent ended (task 01a29fc0, 2026-12-22) --------------------------------------------------------------
+
+
+def failed_record(context: ControlContext) -> dict[str, Any]:
+    return [record for record in records(context) if record["state"] == "failed"][-1]
+
+
+def test_an_agent_ended_by_the_units_runtime_limit_says_so_in_its_failure(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """Four main sessions of 2026-12-22 failed `agent_exited` after 8 h with nothing to tell why: the failure now
+    carries the exit status, the run's length and systemd's own account of the unit's end."""
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    manager.create(request())
+    manager.start(SESSION)
+    fake_system.ends[UNIT] = {"runtime_limit": True, "main_exit": "killed 15/TERM", "unit_result": "timeout"}
+    clock[0] += 28800
+    Path(manager._running[SESSION].status_file).write_text("143\n")
+    wait_for(lambda: "failed" in states(context))
+    found = failed_record(context)
+    assert found["reason"] == "agent_exited"
+    assert found["details"] == {
+        "exit_status": 143,
+        "run_seconds": 28800,
+        "runtime_limit": True,
+        "main_exit": "killed 15/TERM",
+        "unit_result": "timeout",
+    }
+    assert fake_system.end_checked == [(UNIT, context.journal.clock.now())]  # systemd's entries since the run began
+
+
+def test_a_pane_that_vanished_without_a_status_is_recorded_as_such(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, tmux_runner: TmuxRunner
+) -> None:
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    manager.create(request())
+    manager.start(SESSION)
+    tmux_runner.codes.update({"list-sessions": 1, "has-session": 1})  # tmux knows the pane no more
+    clock[0] += 60  # after the pane's end: the next look finds it gone
+    wait_for(lambda: "failed" in states(context))
+    assert failed_record(context)["details"] == {"exit_status": -1, "run_seconds": 60}
+
+
+def test_a_stopped_agent_asks_systemd_nothing(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    manager.create(request())
+    manager.start(SESSION)
+    status_file = manager._running[SESSION].status_file
+    fake_system.ends[UNIT] = {"runtime_limit": True}
+    manager.stop(SESSION)
+    Path(status_file).write_text("143\n")  # the stopped run ends: the watcher sees it and reports nothing
+    wait_for(lambda: SESSION not in manager._running)
+    assert "failed" not in states(context)
+    assert fake_system.end_checked == []
+
+
+def test_linux_system_reads_only_systemds_lines_of_the_unit() -> None:
+    lines = "".join(
+        f"{line}\n"
+        for line in (
+            f"{UNIT}.service: Service reached runtime time limit. Stopping.",
+            f"{UNIT}.service: Main process exited, code=killed, status=15/TERM",
+            f"{UNIT}.service: Failed with result 'timeout'.",
+            f"{UNIT}0.service: Failed with result 'oom-kill'.",  # another unit
+            f"other {UNIT}.service: Failed with result 'signal'.",  # not at the start of the line
+            f"{UNIT}.service: Failed with result 'Timeout; rm -rf'.",  # not systemd's form
+            f"{UNIT}.service: Consumed 1h 2min CPU time.",
+        )
+    )
+    reader = Journalctl(lines)
+    assert sessions.LinuxSystem(run=reader).unit_end(UNIT, 1700000000.5) == {
+        "runtime_limit": True,
+        "main_exit": "killed 15/TERM",
+        "unit_result": "timeout",
+    }
+    assert reader.calls == [
+        [
+            "journalctl",
+            "_PID=1",
+            f"UNIT={UNIT}.service",
+            "--output",
+            "cat",
+            "--no-pager",
+            "--quiet",
+            "--since=@1700000000",
+        ]
+    ]
+    exited = f"{UNIT}.service: Main process exited, code=exited, status=1/FAILURE\n"
+    assert sessions.LinuxSystem(run=Journalctl(exited)).unit_end(UNIT) == {"main_exit": "exited 1/FAILURE"}
+    # a status systemd has no name for is written `n/a` (`unit_log_process_exit`), a real-time signal with `+`
+    unnamed = f"{UNIT}.service: Main process exited, code=exited, status=143/n/a\n"
+    assert sessions.LinuxSystem(run=Journalctl(unnamed)).unit_end(UNIT) == {"main_exit": "exited 143/n/a"}
+    realtime = f"{UNIT}.service: Main process exited, code=killed, status=37/RTMIN+3\n"
+    assert sessions.LinuxSystem(run=Journalctl(realtime)).unit_end(UNIT) == {"main_exit": "killed 37/RTMIN+3"}
+    for name in ("238/STATE_DIRECTORY", "227/NO_NEW_PRIVILEGES", "243/CONFIGURATION_DIRECTORY"):  # sandbox steps
+        step = f"{UNIT}.service: Main process exited, code=exited, status={name}\n"
+        assert sessions.LinuxSystem(run=Journalctl(step)).unit_end(UNIT) == {"main_exit": f"exited {name}"}
+    assert sessions.LinuxSystem(run=Journalctl(lines, code=1)).unit_end(UNIT) == {}
+    assert sessions.LinuxSystem(run=Journalctl(error=OSError("no journalctl"))).unit_end(UNIT) == {}
+    timeout = subprocess.TimeoutExpired(["journalctl"], 10)
+    assert sessions.LinuxSystem(run=Journalctl(error=timeout)).unit_end(UNIT) == {}
+
+
 class Journalctl:
     def __init__(self, stdout: str = "", code: int = 0, error: BaseException | None = None) -> None:
         self.stdout, self.code, self.error = stdout, code, error

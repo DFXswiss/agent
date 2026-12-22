@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["key", "text"],
+    ["outcome", "text"],
+    ["ran_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(org_id, key, outcome)",
+    "(org_id, key) WHERE (outcome <> 'claimed'::text)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the runs of the recorded GitHub writes (ADR-1661 step 5, migration 20261218193540_core_pull_intent_run)"
+    ],
+    "indexes": [
+      "ADR-1661 step 5, migrations 20261218193540_core_pull_intent_run and 20261218193541_core_pull_intent_recorded"
+    ]
+  }
+}
