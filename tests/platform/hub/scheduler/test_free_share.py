@@ -117,7 +117,7 @@ def test_the_hub_s_reservations_count_against_the_disk_share() -> None:
 @pytest.mark.parametrize(
     "figures",
     [
-        # a runner before the size (version 8): the disk figures without the container's size
+        # a runner before the size (version 10): the disk figures without the container's size
         disk(100, 20, size=None),
         # no disk figures at all (a runner before DISK-MEASURED, or a failed read)
         {DISK_SIZE: SIZE},

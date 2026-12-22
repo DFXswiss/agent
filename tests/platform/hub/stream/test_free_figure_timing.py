@@ -1,17 +1,20 @@
 """U-HUB-stream (timing, rule E-87, ADR-1191 sections 2 and 6): the calls the free figure of ADR-2020 D-2020-15 (package
 ML-21) adds or changes, each single one at a volume like production's, within 100 ms (`BOUNDED`).
 
-The estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`DEVICES` devices of one organization, all
+The estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`DEVICES` devices of one organization,
 assigned to its workgroup and online, 100,000 tasks, 500,000 ended and 20,000 resting main sessions), the ended ones
-with their end time an hour ago (`_ENDED`), and on top: every
+with their end time an hour ago (`_ENDED`), `CANDIDATES` of the devices moved out of the workgroup as
+certified platform devices (`_CANDIDATES`), and on top: every
 device reports its disk figures and container size, the history `hub.device_load` holds `HISTORY` measurements per
 device (15 s apart) with the newest copied to the device, `WAITING_STARTS` granted work starts and a session VM per
 device count as the hub's reservations. Measured (the slowest of `TRIES` calls each): the heartbeat of the scene's
 device with a load measurement (`presence.heartbeat`, which writes the changed capacity, the history row with the free
 figure and its copy in one transaction), its `record_load` alone and the read of the reservations it adds
-(`diskroom.reservations` of one device), and the device lists that serve the figure at the hub: `GET
-/v1/orgs/{org}/devices` and `GET /v1/workgroups/{wg}` (`agent_hub.workgroups.read`) and `GET /v1/platform/fleet`
-(`agent_hub.platform.fleet`).
+(`diskroom.reservations` of one device), and the five device lists that serve the figure at the hub: `GET
+/v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and `GET /v1/workgroups/{wg}/device-candidates`
+(`agent_hub.workgroups.read`), `GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
+`GET /v1/monitoring/overview`. Every one is held to the bound, the overview too, which stays over it until its
+violation V57 is repaired.
 
 With `E87_BASE=1` the same estate is measured on a hub from before the figure (the figures "before" of the pull
 request): the history then has no free columns, and `record_load` takes no disk figures."""

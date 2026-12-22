@@ -164,7 +164,7 @@ def test_the_hub_s_reservations_count_against_the_disk_share(scene: Scene, hub: 
 def test_a_device_without_the_size_or_the_disk_figures_has_no_figure(
     scene: Scene, hub: HubHarness, live: LiveHub
 ) -> None:
-    """A runner before the size (version 8) and one without disk figures: the CPU and memory shares are stored, the
+    """A runner before the size (version 10) and one without disk figures: the CPU and memory shares are stored, the
     disk share, the figure and its binding are NULL - no fallback - and the lists serve null for them."""
     device = scene.device.id
     client = live.device(device_key(hub.keys, scene.device, scene.org))
