@@ -1,8 +1,9 @@
 """The job of the launcher's order queue (ADR-2020 section 4, ML-03): `launcher.expire`, every
 `EXPIRE_INTERVAL_SECONDS`, ends the queued orders whose time to begin passed more than `orders.RESULT_GRACE_S` ago
 (`orders.expire`), in batches of `orders.SWEEP_LIMIT` per transaction, at most `ROUNDS` batches per pass, each batch
-locked with `SKIP LOCKED`, so it never waits for a request's row (ADR-1191 section 3). Nothing runs while the feature
-`vm_launcher` is off."""
+locked with `SKIP LOCKED`, so it never waits for a request's row (ADR-1191 section 3), and its audit rows never wait
+for the global audit lock either (`orders._record`: appended at once while the lock is free, else stored to wait for
+their place). Nothing runs while the feature `vm_launcher` is off."""
 
 from __future__ import annotations
 

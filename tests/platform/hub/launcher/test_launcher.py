@@ -99,6 +99,12 @@ def test_an_order_outside_the_contract_is_never_queued(bench: Bench, kind: str, 
     assert bench.rows("SELECT count(*) FROM hub.launcher_order") == [(0,)]
 
 
+def test_an_order_id_is_a_uuid7(bench: Bench) -> None:
+    with pytest.raises(ValueError, match="UUIDv7"):
+        bench.enqueue(order_id=str(uuid.uuid4()))
+    assert bench.rows("SELECT count(*) FROM hub.launcher_order") == [(0,)]
+
+
 def test_only_a_platform_device_gets_orders(bench: Bench, world: World) -> None:
     with pytest.raises(orders.NotPlatform):
         bench.enqueue(device=world.device("org"))

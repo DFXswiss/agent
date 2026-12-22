@@ -19,6 +19,10 @@
   a repeat, a different late one, or one after the expiry - changes nothing and answers the recorded state
   (`unchanged`). An order of another device, or none, is `404 not_found`. The update is one conditional statement
   (`state = 'queued'`), so two results racing end the order once and take no lock before it.
+- Every audit row of an order (`queued`, `done`, `failed`, `expired`) is written by `_record`, which never waits for the
+  global audit lock (ADR-1191): appended at once while the lock is free, else stored in `hub.audit_read_wait` in the
+  writer's transaction, and a step of an order whose earlier step still waits there waits behind it, so the steps of
+  one order reach the chain in their order (`agent_hub.audit.readwait.record_targeted`).
 - `expire` (the job `launcher.expire`): a queued order whose `expires_at` lies more than `RESULT_GRACE_S` back - the
   launcher began none of them, or its result is lost - ends `expired`, its boot data cleared, in batches of
   `SWEEP_LIMIT` rows locked with `SKIP LOCKED`, so the job never waits for a request's row.
@@ -40,8 +44,9 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ValidationError
 
 from agent_core.signing import HubSigner
-from agent_hub.audit.chain import AuditRow, append_audits
-from agent_hub.audit.recorder import unchanged
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AuditRow
+from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.errors import HubError
 
@@ -185,6 +190,15 @@ def _audit(
     )
 
 
+def _record(connection: Connection, rows: list[AuditRow]) -> None:
+    """The audit rows of one step, never waiting for the global audit lock (ADR-1191): appended at once while it is
+    free, else stored in the writer's transaction to wait for their place, in the order of their order
+    (`agent_hub.audit.readwait.record_targeted`); a request whose row waits declares its audit deferred, so the write
+    log adds no row of its own."""
+    if readwait.record_targeted(connection, rows):
+        deferred()
+
+
 def enqueue(
     connection: Connection,
     device: UUID,
@@ -196,6 +210,8 @@ def enqueue(
     ttl: timedelta = ORDER_TTL,
 ) -> Order:
     """Queue one order for `device` inside the caller's transaction (module docstring); the stored order."""
+    if order_id.version != 7:
+        raise ValueError("an order's ID is a UUIDv7 (contracts/launcher/objects.json order)")
     checked = checked_params(kind, params)
     boot = b64u_decode(checked.pop("boot")) if kind == "start" else None
     if not platform_device(connection, device):
@@ -213,7 +229,7 @@ def enqueue(
         raise QueueFull(str(device))
     connection.execute(_INSERT, (order_id, device, kind, Jsonb(checked), boot, now, now + ttl))
     order = _order(cast(tuple[Any, ...], connection.execute(_ONE, (order_id,)).fetchone()))
-    append_audits(connection, [_audit(order, QUEUED, now, ("hub", None), None)])
+    _record(connection, [_audit(order, QUEUED, now, ("hub", None), None)])
     return order
 
 
@@ -255,7 +271,7 @@ def record_result(
     ended = connection.execute(_END, (state, now, body.fault, body.tail, order_id, device)).fetchone()
     if ended is not None:
         row = (order_id, device, str(ended[0]))
-        append_audits(connection, [_audit(row, state, now, ("device", device), body.fault)])
+        _record(connection, [_audit(row, state, now, ("device", device), body.fault)])
         return {"state": state}
     found = connection.execute(_ONE, (order_id,)).fetchone()
     if found is None or _order(found).device_id != device:
@@ -270,5 +286,5 @@ def expire(connection: Connection, now: datetime) -> list[tuple[UUID, UUID, str]
     rows = connection.execute(_EXPIRE, {"now": now, "before": before, "limit": SWEEP_LIMIT}).fetchall()
     ended = [(cast(UUID, row[0]), cast(UUID, row[1]), str(row[2])) for row in rows]
     if ended:
-        append_audits(connection, [_audit(row, EXPIRED, now, ("hub", None), None) for row in ended])
+        _record(connection, [_audit(row, EXPIRED, now, ("hub", None), None) for row in ended])
     return ended

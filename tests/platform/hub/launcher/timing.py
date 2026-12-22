@@ -31,15 +31,19 @@ import gc
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
-from agent_hub.launcher import models, orders, reports
+from agent_hub.launcher import jobs, models, orders, reports
 from tests.platform.hub.autofix.test_autofix_timing import Timer, figures
 from tests.platform.hub.launcher.support import (
     EVIDENCE,
@@ -301,6 +305,121 @@ class Run:
             ),
         }
         return {name: statement_figures(connect, sql, values) for name, (sql, values) in statements.items()}
+
+
+LOCKED_CALLS = 30
+"""Calls of each route, and passes of the job, while another transaction holds the global audit lock."""
+
+
+class LockedRun:
+    """Every route and one pass of the job `launcher.expire` while another transaction holds the global audit lock
+    (`AUDIT_LOCK`, a writer of the chain before its commit; the pattern of
+    `tests/platform/hub/capacity/test_work_start_lock_wait_timing.py`): each call is sent in a thread of its own while
+    the lock is held, must end within 10 s (a call that waited for the lock never ends before the holder lets go) and is
+    timed at the hub by the run's timer; the job's pass is timed around its function. Afterwards no row may be lost:
+    every row that waited is appended by `readwait.chain_all` once the lock is free."""
+
+    def __init__(self, run: Run) -> None:
+        self.run = run
+
+    def held(self, call: Callable[[], Any]) -> Any:
+        """`call` while another transaction holds the audit lock; its answer."""
+        with self.run.hub.pool.connection() as writer, writer.transaction():
+            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                return worker.submit(call).result(timeout=10)
+
+    def timed(self, call: Callable[[], Any], reset: Callable[[], Any] = lambda: None) -> list[float]:
+        found = []
+        for _ in range(LOCKED_CALLS):
+            reset()
+            before = len(self.run.timer.seen)
+            self.held(call)
+            assert len(self.run.timer.seen) == before + 1
+            found.append(self.run.timer.seen[-1])
+        return found
+
+    def calls(self) -> dict[str, list[float]]:
+        """Every route and the job under the held lock, by name."""
+        run, ok = self.run, self.run.ok
+        state: dict[str, Any] = {}
+        measured: dict[str, list[float]] = {}
+
+        def settle() -> None:
+            """No queued order of the measured device is left from an earlier step."""
+            with run.hub.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE hub.launcher_order SET state = 'done', ended_at = %s, boot = NULL"
+                    " WHERE device_id = %s AND state = 'queued'",
+                    (run.hub.clock(), run.device),
+                )
+
+        settle()
+        for _ in range(orders.QUEUE_MAX):
+            run.enqueue()
+        measured["GET /v1/device/launcher/orders, 32 starts, audit lock held"] = self.timed(
+            lambda: ok(run.client.get(ORDERS))
+        )
+        settle()
+
+        def fresh() -> None:
+            run.hub.clock.advance(0.001)
+            state["order"] = run.enqueue()
+
+        measured["POST .../orders/{id}/result, first done, audit lock held"] = self.timed(
+            lambda: ok(run.client.post(result_path(state["order"]), json=done())), fresh
+        )
+        measured["POST .../orders/{id}/result, repeated done, audit lock held"] = self.timed(
+            lambda: ok(run.client.post(result_path(state["order"]), json=done()))
+        )
+
+        def unknown() -> None:
+            assert run.client.post(result_path(uuid7()), json=done()).status_code == 404
+
+        measured["POST .../orders/{id}/result, unknown order (404), audit lock held"] = self.timed(unknown)
+        measured["POST /v1/device/launcher/report, audit lock held"] = self.timed(
+            lambda: ok(run.client.post(REPORT, json=report()))
+        )
+
+        def overdue() -> None:
+            now = run.hub.clock()
+            with run.hub.pool.connection() as connection:
+                connection.execute(
+                    "INSERT INTO hub.launcher_order (id, device_id, kind, spec, state, created_at, expires_at)"
+                    " SELECT i, %s, 'stop', '{\"vm_id\": \"vm-0a1b2c3d\"}'::jsonb, 'queued', %s, %s"
+                    " FROM unnest(%s::uuid[]) i",
+                    (
+                        run.device,
+                        now - timedelta(hours=2),
+                        now - timedelta(hours=1),
+                        [uuid7() for _ in range(orders.SWEEP_LIMIT)],
+                    ),
+                )
+
+        context = SimpleNamespace(config=run.hub.config, pool=run.hub.pool, clock=run.hub.clock)
+        passes = []
+        for _ in range(LOCKED_CALLS):
+            overdue()
+
+            def one_pass() -> float:
+                started = time.perf_counter()
+                assert jobs.expire(context) == orders.SWEEP_LIMIT
+                return time.perf_counter() - started
+
+            passes.append(self.held(one_pass))
+        measured["job launcher.expire, one pass of 100 orders, audit lock held"] = passes
+        waiting = waiting_count(run.hub.pool)
+        assert waiting > 0, "no row waited: the lock was not held"
+        readwait.chain_all(run.hub.pool)
+        assert waiting_count(run.hub.pool) == 0
+        return measured
+
+
+def waiting_count(pool: Any) -> int:
+    """The rows of `hub.audit_read_wait` that wait for their place in the chain."""
+    with pool.connection() as connection:
+        found = connection.execute("SELECT count(*) FROM hub.audit_read_wait WHERE chained_seq IS NULL").fetchone()
+    return int(found[0]) if found is not None else 0
 
 
 def over(found: dict[str, list[float]]) -> dict[str, list[float]]:

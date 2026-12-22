@@ -10,7 +10,10 @@ The launcher signs every request with its device key like every device (section 
 active platform device may call them (`403 forbidden` for an organization's own device, open decision O-2020-4).
 Each request is one short transaction in a worker thread; the order read is one repeatable-read snapshot. No route
 waits for anything: the launcher polls (its report answers the count of open orders, so it fetches at once when
-there is work), never holds a request open, and opens no listener (L8).
+there is work), never holds a request open, and opens no listener (L8). No route waits for the global audit lock
+(ADR-1191): the read's first row, the rows `device.launcher_order` of a result (`orders._record`) and the write log's
+first rows of the two `POST` routes (`agent_hub.audit.readwait.LAUNCHER_ROUTES`) are appended at once while the lock is
+free, else stored in `hub.audit_read_wait` to wait for their place.
 
 While the feature is off no route exists (`agent_hub.http.routing`).
 """

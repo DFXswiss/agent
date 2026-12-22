@@ -4238,6 +4238,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,
         # which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)
         ("audit_read_wait", "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"),
+        # ADR-2020 (ML-03), migration 20261222201831_audit_wait_open_target: the waiting rows of one launcher order
+        # (`agent_hub.audit.readwait.record_targeted`)
+        ("audit_read_wait", "(action, target_id) WHERE (chained_seq IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
