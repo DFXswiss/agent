@@ -17,6 +17,7 @@ job's own statements. No percentile and no average decides."""
 from __future__ import annotations
 
 import statistics
+import threading
 import time
 from typing import Any
 
@@ -29,6 +30,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.monitoring.test_overview_workvm_timing import (
     KEPT_VMS,
+    ROUTE,
     RUNNING_VMS,
     SESSIONS,
     STOPPED_VMS,
@@ -37,6 +39,7 @@ from tests.platform.hub.monitoring.test_overview_workvm_timing import (
 )
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
@@ -91,3 +94,64 @@ def test_every_statement_of_the_metrics_frames_stays_within_100_ms(
     assert runs, "the job's statements were not attributed to it"
     slowest = max(max(found) for found in runs.values())
     assert slowest <= BOUND, "\n".join(lines)
+
+
+PAIRS = 30
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+def test_the_overview_stays_within_100_ms_while_the_frames_are_built(
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2155: `PAIRS` requests of `GET /v1/monitoring/overview`, each started together with one run of the job in a
+    worker thread, as the job runner starts it (the worst case of the schedule: a run every 15 s that overlaps a
+    request); every request within 100 ms at the hub (`HubTime`). Printed: the overview alone, every paired request,
+    and the job's runs."""
+    desk = Desk(org_device_scene(world))
+    _estate(desk, owner, SESSIONS)
+    quiet(migrated_db, *TABLES)
+    context = desk.hub.app.state.hub
+    browser = desk.scene.writer.browser
+    stack = desk.hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(desk.hub.app, "middleware_stack", hub_time)
+
+    def overview() -> float:
+        response = browser.get(ROUTE, params={"org": desk.org})
+        assert response.status_code == 200, response.text
+        return hub_time.seconds[-1]
+
+    overview()  # the cold request is the overview's own test
+    alone = [overview() for _ in range(PAIRS)]
+    paired: list[float] = []
+    jobs: list[float] = []
+
+    def run(started: threading.Event) -> None:
+        started.set()
+        begun = time.perf_counter()
+        with timing.attributed(JOB):
+            stream.publish_metrics(context)
+        jobs.append(time.perf_counter() - begun)
+
+    for _ in range(PAIRS):
+        started = threading.Event()
+        worker = threading.Thread(target=run, args=(started,), daemon=True)
+        worker.start()
+        started.wait()
+        paired.append(overview())
+        worker.join()
+    lines = [
+        f"overview alone: largest {max(alone) * 1000:.1f} ms, median {statistics.median(alone) * 1000:.1f} ms",
+        f"overview beside a run: largest {max(paired) * 1000:.1f} ms, median {statistics.median(paired) * 1000:.1f} ms,"
+        f" {sum(value > BOUND for value in paired)} of {PAIRS} over 100 ms;"
+        f" every request ms {[round(value * 1000, 1) for value in paired]}",
+        f"runs of the job: largest {max(jobs) * 1000:.1f} ms, median {statistics.median(jobs) * 1000:.1f} ms",
+    ]
+    print("\n".join(lines))
+    assert max(paired) <= BOUND, "\n".join(lines)

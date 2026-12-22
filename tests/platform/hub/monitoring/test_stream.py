@@ -83,6 +83,30 @@ def test_a_work_vm_goes_to_the_session_its_newest_sample_names(watch: Watch, pub
     assert sample["net_rx_rate"] == 20.0  # the newest sample, its rate since the one before it: 300 bytes in 15 s
 
 
+def test_a_run_publishes_in_slices_with_a_pause_after_each(
+    watch: Watch, published: MemoryPublisher, monkeypatch: Any
+) -> None:
+    """The job reads and publishes `SLICE` entities at a time and pauses `YIELD` times a slice's own time after each
+    slice but the last, so the requests of the process keep the core (#2155); the frames carry the same samples as one
+    read of every fresh entity."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    vms = [watch.vm(watch.own, watch.mine.default_wg) for _ in range(4)]
+    for vm in vms:
+        watch.sample("vm", vm, watch.own)
+    watch.sample("session", session, watch.own)
+    context = watch.hub.app.state.hub
+    with context.pool.connection() as connection:
+        whole = {entity_id for _, entity_id, _ in stream.fresh_samples(connection, watch.now())}
+    monkeypatch.setattr(stream, "SLICE", 2)
+    pauses: list[float] = []
+    count = publish_metrics(context, pauses.append)
+    assert len(pauses) == 2  # five entities: slices of 2, 2 and 1, a pause after the first two
+    assert all(pause >= 0 for pause in pauses)
+    items = metrics(published)
+    assert count == len(items) == 3  # one frame per slice and audience
+    assert entities(items, watch.mine.id, watch.mine.default_wg) == whole == {*vms, session}
+
+
 def test_a_vm_s_frame_carries_the_cpu_state_of_its_sample(watch: Watch, published: MemoryPublisher) -> None:
     """CPU-HEALTH: a live VM or work VM sample comes with the CPU state of that very sample, as the overview computes
     it, so the page never shows a new value beside an older badge; a device has none."""
