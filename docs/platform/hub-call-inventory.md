@@ -2266,7 +2266,7 @@ These are listed as the owner asked; they are no calls of their own.
 ## Statements
 
 Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.
-They are suspected, not measured: verified in the code of `develop` a1345c1, none with a figure.
+They are suspected, not measured: verified in the code of `develop` a1345c1, none with a figure - except [A1](#a1) and [A4](#a4), which #1851 measured and repaired with the partial index `audit_task_rare` (their entries name the figures); A10 reads hub.notification.
 The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier reviews use `audit_session_action` and `audit_task_action` since migration `20261214164819_routing_indexes` and are no longer listed.
 
 ### A1
