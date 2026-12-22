@@ -1,0 +1,35 @@
+{
+  "description": "Endpoints added by ML-03 (contracts/changes/ML-03.md; feature vm_launcher): the minimal VM launcher of a runner device fetches the hub's orders, posts the result of each and reports (ADR-2020 section 4, 03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/launcher/orders",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/orders/{id}/result",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/report",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

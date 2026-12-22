@@ -289,7 +289,7 @@ The held reads then all went at once at the reset, into the floors of the follow
 Decision: a request held below a floor of the hub waits at most until the hub's view that named the floor runs out (`quota.Budget.recheck`; the pipeline's own margin before it checks again keeps a short hold from a busy loop); then the scheduler admits it under the next view or holds it again.
 The floors are the hub's under the condition of `quota.Budget.floors`: a view that has not run out, and either its window has not ended or it names the floors of the following window.
 A floor of the daemon's own (no view of the hub, or a view whose window ended without following floors) still held to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window;
-superseded by the addendum of 2026-12-22 below (Review 2 of #1906): such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S`, since the next report may bring a view.
+superseded by the addendum of 2026-12-22 "a hold below the daemon's own floors is checked again too" below (Review 2 of #1906): such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S`, since the next report may bring a view.
 GitHub's own 0 (the rate gate) still holds to the reset.
 No floor, lane, rate or write rule changes: the hub decides the floors as before, and the daemon only stops holding a request past the decision that held it (E-76).
 The replay of section 4, run once with every floor hold to the reset and once with this addendum, gives for the read operations of the measured hour (reads that waited, mean, median of those that waited, longest):
@@ -305,7 +305,7 @@ none is removed while an hour needs more than the installation's limit: GitHub's
 Section 4's table and the Consequences keep the figures before this addendum; with it, the row of #1052's measured cut at twice today's load reads 948 s instead of 997 s.
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
-The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S` for a hold below the hub's floors (and, since the addendum of 2026-12-22 below, below the daemon's own floors at `quota.OWN_FLOOR_RECHECK_S`),
+The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S` for a hold below the hub's floors (and, since the addendum of 2026-12-22 "a hold below the daemon's own floors is checked again too", below the daemon's own floors at `quota.OWN_FLOOR_RECHECK_S`),
 while the rate gate's holds at GitHub's own 0 still last to the reset; neither shows any more how long an operation waited in all.
 
 ### Addendum of 2026-12-22: the hub's orders for a finished pull request are writes
@@ -353,6 +353,38 @@ The sessions a daemon reports to the hub (`budgets.collect`) are those that read
 No floor, lane, rate or reserve changes.
 The replay of section 4 gives the same figures before and after (for example #1052's cut at twice today's load: 444 of 1 710 reads waited, longest 948 s, 337 holds by the fair share): it spreads the operations of each type evenly over 55 sessions, so none of its sessions passes its share by its writes; a task whose session writes much more than it reads is not in it.
 Tests: `tests/platform/runner/github/test_adr1051_budget.py` (a session with more writes than its even part keeps its reads, red on the state before with a read held for 539 s); `test_adr1051_report.py` and `test_adr798_budget.py` now count the reads alone.
+
+### Addendum of 2026-12-22: limit and remaining of one word, and a report counted once
+
+Two defects of section 2, found while the held reads of 2026-12-22 were traced; neither was shown in that day's figures.
+
+- **Limit and remaining.**
+  Section 2 merged "the lowest remaining of that window and the highest limit", and a device's row (`store.WORD_UPSERT`) kept the new limit and the lower remaining of the window as well.
+  An App installation's limit grows with its repositories and users (5 000 and 50 for each repository: the DFX App's 7 850 is 57 repositories), so a repository added within a window changes the limit, while GitHub keeps what was used and answers the new limit less it.
+  The view then paired the new limit with the remaining of a word before the change (7 850 with 200 left instead of 3 040), and the read floor held every read.
+  Decision: of a window's words the limit and remaining of the one that shows the most used (`limit - remaining`) count together (`view.limit_and_remaining`), in the view, in a device's row and in the minute's row (`hub.github_budget_count`); what was used only grows in a window, so that word is the newest reading, and while the limit stays this is the lowest remaining as before.
+  Of equally used words the newer reading wins: a 304 counts nothing, so the first answer after a raise often shows the used of the last word before it (5 000 with 200 left, then 7 850 with 3 050 left); the view and a device's row go by when GitHub gave the word (`seen`), the minute's row and the daemon, which keep no such time, by the higher limit.
+  The daemon goes by the same rule between its own last word and the hub's view (`quota.Budget.current`, and the limit of its fair share): before, its own limit took the lower remaining of the two, so its word from before a raise (5 000 with 200 left) held its reads under a correct view (7 850 with 3 040 left) every 60 s until the reset, since a held read gets no answer that renews the word.
+  The fold of ADR-1914 (section 2b) keeps the same pair: the minute's merge of a budget named twice in one report (`store._minutes`) takes the word `MINUTE_UPSERT` keeps, and the device's merged word a kept report carries (`store._merged_word`, which `store._needed` compares) the word `WORD_UPSERT` keeps, never the report's limit with the device's remaining.
+  One edge stays: a limit lowered below what was already used makes GitHub answer 0 left, so `limit - remaining` understates that word's use and an older word may win; the difference is at most the lowered amount (50 for each repository removed), below every read floor, and the daemon's own newer word bounds it.
+- **A report counted once.**
+  The hub adds every report's counts to its minutes (`store.record`).
+  A report that went out but whose answer was lost or did not verify gave its counts back (`budgets.give_back`), and the next report carried them again, so the hub counted them twice - and the write reserve of section 3 grows with the counted writes.
+  The CI controller did so after its own time limit of 15 s (`ci.budgets.REPORT_TIMEOUT_S`) while its runner went on with the report up to its control deadline of 60 s and a resend.
+  Decision: a report gives its counts back only when the hub surely did not take it - no hub runtime, a verified refusal, a request that never went out (`HubTransportError.sent`),
+  the controller's `LinkUnreached` or a refusal of its runner that comes before any report reached the hub (`ci.budgets.NOT_SENT`: `unknown_op`, `request_invalid`, `hub_unavailable`);
+  one that went out without an answer that verifies, or may have, gives nothing back (`budgets.Unconfirmed`, the runner's line `report_unconfirmed`, the controller's refusal `hub_unconfirmed`,
+  the runner's `internal`, which its link answers for any exception of the handler, also one after the hub counted the report, the controller's time limit and a link that broke after the report went out).
+  A request the client sent again after a failure on a reused connection (`agent_runner.sync.http`) keeps `sent` of its first attempt when the repeat fails, since the first one went out.
+  That repeat itself is an accepted exception of the client's rule that every device endpoint treats a repeated body as a repeat: this route adds counts, so a repeat after the hub carried out the first attempt counts the report twice; the case is a connection the hub closed while the request was on it, and a report covers seconds of counts.
+  Such a report's counts may be lost when the hub did not take it after all: a count missing for one report of about 10 s lowers a rate of the hour a little, while a count added twice raised the write reserve; GitHub's own word (`remaining`) is unaffected either way.
+
+No floor, lane, share or runner version changes; a runner before this change still gives back what it may have sent, as before.
+Tests: `tests/platform/hub/test_github_budgets_view.py` and `tests/platform/hub/monitoring/test_github_budgets.py` (a limit raised and lowered within a window in the view, a raised one and an equally used one through the store and its minute),
+`tests/platform/hub/monitoring/test_github_capacity.py` (the minute of a raised or lowered limit, also within one report, and a kept report of the device's other reporter after a raise),
+`tests/platform/runner/github/test_adr1051_budget.py` (the daemon's word and the view, both ways, also equally used),
+`tests/platform/runner/github/test_adr1051_report.py` and `tests/platform/runner/ci/test_budgets.py` (a report without an answer is not counted twice), `tests/platform/runner/sync/test_http_keepalive.py` (`sent`, also of a repeat); each red on the state before.
+The cases where a report that never went out, or that the runner refused with `hub_unavailable` or `request_invalid` or never reached (`LinkUnreached`), still gives its counts back keep the give-back that was there before; their tests guard it and pass on the state before.
 
 ### Addendum of 2026-12-22: a hold below the daemon's own floors is checked again too
 

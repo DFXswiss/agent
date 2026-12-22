@@ -1,0 +1,6 @@
+{
+  "order_id": "01a29f60-2222-7aaa-8bbb-000000000002",
+  "kind": "start",
+  "event": "failed",
+  "fault": "limactl wrote this"
+}

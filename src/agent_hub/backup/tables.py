@@ -466,6 +466,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
+    # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
+    # 20261222201830_launcher_orders): never deleted; the boot data of a queued start carry a single-use enrollment code
+    # (D-2020-9) and never leave the hub
+    TableRule("launcher_order", DEVICE_ROWS, columns={"boot": "NULL::bytea"}),
+    TableRule("launcher_report", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
