@@ -152,9 +152,9 @@ async def _fast_forward(github: GitHubClient, repo: str, current: str, sha: str)
 
 
 def listed(compared: dict[str, Any]) -> dict[str, Any]:
-    """The commits of a compare's answer by SHA, each only with GitHub's verification and its parents - what `brought`
-    takes of a commit, so it reads none of them again (`GET /repos/{r}/commits/{sha}`); an entry of another form is
-    left out and read as before."""
+    """The commits of a compare's answer by SHA, each the whole entry as GitHub lists it, kept only when it has a full
+    SHA, a `commit.verification` object and a `parents` list - the two fields `brought` takes of a commit, so it reads
+    none of them again (`GET /repos/{r}/commits/{sha}`); an entry without them is left out and read as before."""
     found: dict[str, Any] = {}
     commits = compared.get("commits")
     for item in commits if isinstance(commits, list) else []:
