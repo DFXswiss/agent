@@ -2344,6 +2344,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (D4: ein eigenes Merge-Konto der Organisation).
 - **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
   entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
+  Stand 2026-12-21 (WP-29a, RG-04, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): der
+  Hub liest die Fakten selbst (ADR-1316 P5), und nur sein Merge-Executor merged
+  ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md)); kein Gerät führt einen Merge aus.
 
 <a id="e-61"></a>
 
@@ -4615,6 +4618,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)).
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und nur für den `test.run` vergleicht ein Test einen Lauf auf einem Gerät mit einem auf zwei Geräten (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, ohne echte VMs).
+    Nachtrag (Pull Request #1845, Lücke V5 teilweise): Die erste Platzierung eines Subagenten folgt der einen Reihenfolge aller Kandidaten, das Gerät des Elternteils ohne eigenen Vorzug; ohne geeignetes Gerät mit Platz wartet der Subagent ohne Gerät mit Grund oder wird abgelehnt, nie auf einem vollen oder ungeeigneten Gerät.
+    Offen bleiben ein später platzierter Subagent (nächster Versuch, wartender Subagent) auf dem Gerät des Elternteils (Protokoll des Runners), die geteilte Task-VM einer Testgruppe, der dedizierte Mac und ältere Runner ohne `capacity.move` (ADR-1774 Abschnitt 5, V5).
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.
