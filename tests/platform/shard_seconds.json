@@ -748,6 +748,7 @@
   "hub/monitoring/test_overview_workvm_timing.py": 0.0,
   "hub/monitoring/test_rollup.py": 9.3,
   "hub/monitoring/test_rollup_2h.py": 2.6,
+  "hub/monitoring/test_rollup_timing.py": 6.7,
   "hub/monitoring/test_runner_hours.py": 24.7,
   "hub/monitoring/test_runner_usage.py": 8.5,
   "hub/monitoring/test_series.py": 54.1,
