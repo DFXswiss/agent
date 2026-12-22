@@ -11,12 +11,17 @@ The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessio
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
 another owner (`hub.subscription_quota`). It is an estimate of production's: no production row was read.
 
-Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"): the base branch has none of
-these calls - the write and the read are new, and its `program_step` read no reading - so this file has no figure on
-the base (`AFTER_ONLY`); the base's figure of `access.program_step` and of the decision of a pinned session is the one
-`test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`. CI never sets the variable. Since the
-base has these calls, the second test measures the push of a user's reading on the base as well (`BEFORE`), beside
-the reading of an organization that holds the family's record, which only the head has (#1979)."""
+Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"), per test:
+
+- `test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume` found none of its calls on its
+  base - the write and the read were new, and that base's `program_step` read no reading - so it has no base figure
+  (`AFTER_ONLY`); the base's figure of `access.program_step` and of the decision of a pinned session is the one
+  `test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`.
+- `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms` (#1979) runs the forms of a
+  user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
+  holds the family's record exist only on the head and run only after.
+
+CI never sets the variable."""
 
 from __future__ import annotations
 
@@ -181,10 +186,13 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         if unavailable:
             del body["windows"]
             body["unavailable"] = True
-        meter.desk.online(device)
         assert meter.status("quota", body, device) == ("ok", None)
 
     writer = keys.bill.scene.writer.id
+    # the polling devices online before the timed calls, as in the first test: the writer's, and the organization's
+    meter.desk.online(meter.low)
+    if not BEFORE:
+        meter.desk.online(keys.device)
     figures = {
         "POST /v1/device/outbox (quota with family, a user, windows)": _slowest(lambda: push(writer, meter.low)),
         "POST /v1/device/outbox (quota with family, a user, unavailable)": _slowest(
