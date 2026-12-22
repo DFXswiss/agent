@@ -447,11 +447,13 @@ class Budget:
     def spend(self, kind: str, session: str | None, lane: str = "read") -> None:
         """One counted request of `lane` and `session` in the current window: counted for the next report and taken
         from the hub's view; background work done for a session (`keeper`, `outcomes`) is not the session's own and
-        is not counted for its fair share."""
+        is not counted for its fair share, and neither is a write: the fair share (`fair`) splits the limit without
+        the write reserve between the sessions' reads, and a write never waits, so a session that commits, pushes or
+        comments a lot does not lose its reads to its writes (incident of 2026-12-22)."""
         self.counted[lane] = self.counted.get(lane, 0) + 1
         if self.shared is not None:
             self.shared.spent += 1
-        if session is not None and kind not in BACKGROUND_KINDS:
+        if session is not None and kind not in BACKGROUND_KINDS and lane != "write":
             self.spent[session] = self.spent.get(session, 0) + 1
 
     def waited(self, lane: str, seconds: float) -> None:
