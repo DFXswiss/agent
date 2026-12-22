@@ -21,14 +21,13 @@ import argparse
 from typing import Any
 
 from agent_platform import pulls
-from agent_platform.account import Account
+from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 
-BATCH = 200
+BATCH = 50
 """The most links one request names (the hub's `linked.NAMES_MAX`)."""
 COUNTS = ("named", "unchanged", "kept", "no_link")
 
@@ -36,12 +35,12 @@ COUNTS = ("named", "unchanged", "kept", "no_link")
 def _counts(answer: object) -> dict[str, int]:
     """The hub's counts of one request; `response_invalid` for an answer of another form."""
     if not isinstance(answer, dict):
-        raise PlatformError("response_invalid")
+        raise unverified("response_invalid")
     found: dict[str, int] = {}
     for key in COUNTS:
         value = answer.get(key)
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            raise PlatformError("response_invalid")
+            raise unverified("response_invalid")
         found[key] = value
     return found
 

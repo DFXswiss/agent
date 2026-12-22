@@ -5,7 +5,7 @@
 - the settling statement of the job `pulls.linked` in its own transaction, begin to the end of its commit: a pass that
   settles `SETTLE_MAX` links, and the steady state with nothing to settle;
 - the statement of the due pull requests of the read (`linked.due`);
-- `POST /v1/workgroups/{wg}/pr-links/pulls` with 200 items;
+- `POST /v1/workgroups/{wg}/pr-links/pulls` with `linked.NAMES_MAX` (50) items, each a stored name and its audit row;
 - `GET /v1/device/core-repos` with 1000 repositories the installation reaches.
 
 Every call of a round must stay within the bound; a round slowed by other work is measured again, at most three
@@ -42,8 +42,8 @@ SEEDED = ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.pr_link_pull")
 
 def seed(checkpoints: Checkpoints) -> str:
     """`TASKS` tasks - copies of one real task row -, every second closed; `OPEN` open links and `ENDED` links with an
-    outcome over them; every link named (`REPOS` repositories outside the core list), the open ones of closed tasks
-    read `merged`, which the settling writes. The task a session opened."""
+    outcome over them; every link named (`REPOS` repositories outside the core list) and read open. The task a session
+    opened."""
     scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
     model = checkpoints.outbox.session()[0]
     desk.execute(
@@ -55,9 +55,7 @@ def seed(checkpoints: Checkpoints) -> str:
         model,
     )
     tasks = [str(row[0]) for row in desk.rows("SELECT id FROM hub.task WHERE wg_id = %s ORDER BY id", scene.wg)]
-    desk.execute(
-        "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = ANY(%s::uuid[])", tasks[1::2]
-    )
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = ANY(%s::uuid[])", tasks[1::2])
     now = hub.clock()
     desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at, outcome, outcome_at,"
@@ -79,7 +77,7 @@ def seed(checkpoints: Checkpoints) -> str:
     desk.execute(
         "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at, state, github_at,"
         f" read_at, tried_at) SELECT %s, 1, {TAG}, %s, 'example-org/repo-' || (i %% %s), i, 'device', %s,"
-        " 'merged', %s, %s, %s FROM generate_series(1, %s) i",
+        " 'open', %s, %s, %s FROM generate_series(1, %s) i",
         scene.wg,
         scene.org,
         REPOS,
@@ -131,6 +129,17 @@ def seeded(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
 @pytest.mark.timing
 def test_the_jobs_statements_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
     hub, desk, scene = checkpoints.outbox.hub, checkpoints.outbox.desk, checkpoints.scene
+    later = timedelta(seconds=linked.RECHECK_OPEN_S + 1)
+
+    def due() -> None:
+        with transaction(hub.pool) as connection:
+            assert len(linked.due(connection, str(scene.org), hub.clock() + later)) == linked.REPOS_PER_PASS
+
+    took = measured(due)
+    report("due pull requests", took)
+    assert took[-1] <= BUDGET_MS
+    # the open links' pull requests read merged: the settling writes them (the test's own SQL, untimed)
+    desk.execute("UPDATE hub.pr_link_pull SET state = 'merged' WHERE number <= %s", OPEN)
     settled: list[int] = []
 
     def settle() -> None:
@@ -152,17 +161,6 @@ def test_the_jobs_statements_within_100_ms(checkpoints: Checkpoints, seeded: str
     assert set(settled[-RUNS:]) == {0}
     report("settling, nothing to settle", took)
     assert took[-1] <= BUDGET_MS
-    unsettle()
-    desk.execute("UPDATE hub.pr_link_pull SET state = 'open'")
-    later = timedelta(seconds=linked.RECHECK_OPEN_S + 1)
-
-    def due() -> None:
-        with transaction(hub.pool) as connection:
-            assert len(linked.due(connection, str(scene.org), hub.clock() + later)) == linked.REPOS_PER_PASS
-
-    took = measured(due)
-    report("due pull requests", took)
-    assert took[-1] <= BUDGET_MS
 
 
 @pytest.mark.timing
@@ -171,7 +169,7 @@ def test_the_routes_within_100_ms(checkpoints: Checkpoints, seeded: str, monkeyp
     numbers = itertools.count(1)
     # links of the request's own form, made through the route of a person's link
     task = seeded
-    tags = [context.pr_link_tag(context.pr_link_key(WK), "o/r", number) for number in range(1, 201)]
+    tags = [context.pr_link_tag(context.pr_link_key(WK), "o/r", number) for number in range(1, linked.NAMES_MAX + 1)]
     for tag in tags:
         body = {"epoch": 1, "tag": tag, "sealed": "S" * 378 + "Q", "task_id": task}
         response = scene.writer.browser.post(f"/v1/workgroups/{scene.wg}/pr-links", json=body, extensions=NOT_CONTRACT)
@@ -179,14 +177,14 @@ def test_the_routes_within_100_ms(checkpoints: Checkpoints, seeded: str, monkeyp
     path = f"/v1/workgroups/{scene.wg}/pr-links/pulls"
 
     def name() -> None:
-        # each call names the 200 links anew (another number: a member's name replaces a member's)
+        # each call names the 50 links anew (another number: a member's name replaces a member's)
         number = next(numbers)
         items = [{"epoch": 1, "tag": tag, "repo": "o/r", "number": number} for tag in tags]
         response = scene.writer.browser.post(path, json={"items": items}, extensions=NOT_CONTRACT)
         assert response.status_code == 200, response.text
 
     took = measured(name)
-    report("POST pr-links/pulls (200 items)", took)
+    report("POST pr-links/pulls (50 items)", took)
     assert took[-1] <= BUDGET_MS
     reached = github_access.Scope(str(scene.org))
     reached.set_installed(frozenset(f"example-org/repo-{index}" for index in range(1000)))

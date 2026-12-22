@@ -285,6 +285,10 @@ In the clear, every column of section 4:
 Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
 Not stored at all: the texts of section 4.
 Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
+Amended on 2026-12-22 (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): of a linked pull request of any repository
+the hub also keeps, in the clear, its repository and number with the link's tag and its own read of whether it is
+open, merged or closed (`hub.pr_link_pull`); no row of `core_pull` and no task link of section 6 is written for it, and
+it is shown to nobody but as the state of the link.
 
 ### 9. What happens to ADR-1035's parts
 

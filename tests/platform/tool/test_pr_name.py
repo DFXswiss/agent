@@ -53,4 +53,4 @@ def test_pr_name_refuses_an_answer_of_another_form(tool: Tool, hub: HubFake, acc
     install(hub, {"named": -1, "unchanged": 0, "kept": 0, "no_link": 0})
     code, done = tool.run("pr", "name", "--wg", wg)
     assert code != 0
-    assert done["error"] == "response_invalid"
+    assert (done["error"], done["reason"]) == ("hub_refused", "response_invalid")

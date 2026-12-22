@@ -776,9 +776,12 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Audit `pr.assignee {epoch, assignee_id}` with the tag as target; an unknown or malformed link `404`
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links/pulls` **(PR-LINK-PULLS, ADR-1316 D-2)**
   - Right: wg:write
-  - Request → Response: `{items:[{epoch,tag,repo,number}]}` (1–200) → `{named,unchanged,kept,no_link}`: a member who opened the workgroup's links with the workgroup key (`agent-platform pr name`) names their pull requests in the clear (`hub.pr_link_pull`, source `member`, `agent_hub.pulls.linked.named_by_member`), so the hub settles a closed task's link by its own read once the pull request ended (ADR-608 §4 amendment of 2026-12-22).
-    A tag of no link of the workgroup is `no_link`; a device's other name of the tag stays (`kept`); a member's earlier name is replaced and read afresh; the same name again is `unchanged`. Nothing is deleted.
-    The request takes the audit lock before any naming row. Audit `pr.named {epoch}` per name stored, the tag as target
+  - Request → Response: `{items:[{epoch,tag,repo,number}]}` (1–50) → `{named,unchanged,kept,no_link}`: a member who opened the workgroup's links with the workgroup key (`agent-platform pr name`) names their pull requests in the clear (`hub.pr_link_pull`, source `member`, `linked.named_by_member`);
+    the hub then settles a closed task's link by its own read once the pull request ended (ADR-608 §4 amendment of 2026-12-22).
+    A tag of no link of the workgroup is `no_link`; a device's other name of the tag stays (`kept`); a member's earlier name is replaced and read afresh; the same name again is `unchanged`.
+    Nothing is deleted.
+    The request takes the audit lock before any naming row.
+    Audit `pr.named {epoch}` per name stored, the tag as target
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`

@@ -642,8 +642,12 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_link_pull` **(new, ADR-1316 D-2)**
   - Columns: (`wg_id`,`epoch`,`tag`) PK (no FK: a tag may be named before a link has it), `org_id`, `repo` text (`owner/name` in lower case), `number` int (> 0), `source` text (`device`, `member`), `named_by` uuid NULL (the session, or the user), `named_at`,
     `state` text NULL (`open`, `merged`, `closed`), `github_at` NULL (GitHub's `updated_at` of that state), `read_at` NULL (the hub's time of the read or delivery; the three all or none), `read_error` text NULL (`not_installed`, `not_found`, `forbidden`, `failed`), `tried_at` NULL;
-    index `pr_link_pull_number` (`repo`, `number`); writer grants SELECT, INSERT, UPDATE; history trigger `pr_link_pull_history` (the naming and the state)
-  - Notes: the pull request of a tag in the clear (hub migration `20261222193000_pr_link_pull`, contracts/changes/PR-LINK-PULLS.md, `agent_hub.pulls.linked`): named by a device's involvement row with `pull` (the first name stays) or by a member (`POST /v1/workgroups/{wg}/pr-links/pulls`, replaces only a member's), and the hub's own state of it from its installation's read or a `pull_request` delivery (the newer `updated_at` wins); a failed read keeps the state. The migration names the tags a device's involvement row named for a core repository before (`core_pull_task`). The hub deletes no row (E-66)
+    index `pr_link_pull_number` (`repo`, `number`); writer grants SELECT, INSERT, UPDATE; history trigger `pr_link_pull_history` (bump columns `read_at`, `tried_at`: a read that moves only them keeps nothing)
+  - Notes: the pull request of a tag in the clear (hub migration `20261222193000_pr_link_pull`, contracts/changes/PR-LINK-PULLS.md, `agent_hub.pulls.linked`):
+    named by a device's involvement row with `pull` (the first name stays) or by a member (`POST /v1/workgroups/{wg}/pr-links/pulls`, replaces only a member's);
+    the hub's own state of it comes from its installation's read or a `pull_request` delivery (the newer `updated_at` wins), and a failed read keeps the state.
+    The migration names the tags a device's involvement row named for a core repository before (`core_pull_task`).
+    The hub deletes no row (E-66)
 - Table: `pr_link_notice`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`)
   - Notes: the conflict notice that waits for a session of the task (ADR-608): sealed by the device under the workgroup key (`04-crypto.md` §4.11b, with the person its turn acts for), handed to the device of the task's next live main session and gone once a session took it, the conflict ended or a newer one replaced it

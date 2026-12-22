@@ -96,8 +96,9 @@ PULLS_PER_QUERY = 50
 """The most pull requests one query asks for."""
 SETTLE_MAX = 200
 """The most links one pass settles."""
-NAMES_MAX = 200
-"""The most links one request of a member names (`POST /v1/workgroups/{wg}/pr-links/pulls`)."""
+NAMES_MAX = 50
+"""The most links one request of a member names (`POST /v1/workgroups/{wg}/pr-links/pulls`): each stored name is
+one audit row, so a request stays well within 100 ms (ADR-1191)."""
 LOCK_KEY = 1316_0201
 """The session advisory lock of the job: one hub process at a time."""
 NUMBER_MAX = 2**31 - 1

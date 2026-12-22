@@ -47,7 +47,8 @@ name a task (`hub.core_pull.claimed`, kept by the database) always has one, so i
 others.
 
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other
-repository the link stays sealed as before (ADR-1137 section 8).
+repository the hub keeps, by ADR-1316 D-2, only the pull request of a tag (`hub.pr_link_pull`, `agent_hub.pulls.linked`)
+and writes no task link (ADR-1137 section 8).
 """
 
 from __future__ import annotations
