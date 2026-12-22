@@ -301,6 +301,26 @@ What this does not change: when the reads and writes of an hour need more than t
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
 The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
 
+### Addendum of 2026-12-22: the floors follow what the lanes really need, and the newest word's window sets them
+
+Observed on 2026-12-22 on the DFX App installation 189561978 (`core`, limit 7 850 per hour), read from `hub.github_budget_count` and `hub.github_budget_word` by the owner's orchestrator: in twenty minutes this budget alone held 3 521 reads and 880 background requests, the longest read for 1 159 s, and writes never; every account budget was 70 to 99 % free.
+Reads stood still at 2 400 to 3 300 of 7 850 remaining (14:10, 14:15, 15:25), and a window ended with 979 left two minutes before its reset (15:55) while 446 reads were held in those five minutes.
+Background work counted 1 852 and 2 679 requests within five minutes at the turn of a window (13:55, 14:55): its floor was 40 % of the limit, so 4 710 were open to it at once, before the reads held to the reset got theirs.
+Two windows of the same installation were reported at once (resets 16:19 and 16:57), and the earliest reset set the floors.
+Decision, three changes of `agent_hub.github_budgets.view`:
+
+- The write reserve follows the lower of the writes' rate of the hour and of the last `view.RECENT_S` (15 minutes): writes that calmed down no longer reserve what they needed an hour ago, and writes that go on keep the reserve of their recent pace, with the margin of section 3 for a new burst.
+- Background work spends at most `view.BACKGROUND_PACE_SHARE` (25 %) of the limit per window, paced over the window.
+  Once what it counted in the window reached that share of the part of the window that has passed (at least a minute's), its floor is the limit until the window has passed further; its floor of 40 % and the reads' need stay as before.
+- The view goes by the window of the word GitHub gave last (`Word.seen`, from `hub.github_budget_word.seen_at`); words of another reset are older readings or another bucket and set no floor.
+  Words without `seen` count as given when the hub heard them, and among equally new words the earliest reset wins as before.
+
+What the figures of that day could not show: the five-minute rows name no cause of a hold.
+So whether the reads at 2 400-3 300 remaining were held by the read floor or by the fair share of section 3 is not proven (`quota.Budget.hold` holds a busy session while the budget is behind its window: at 14:10, 42 % of the budget was left with 79 % of the window).
+The listed rows alone give a read floor of 3 061 at 14:10, below the 3 299 left.
+The writes' recent rate is a rate of the lane, not of its parts: an operation type that writes counts every request in the write lane (section 3), so a write type's reads also reserve; which requests make up the 250-680 writes per five minutes needs the per-endpoint breakdown of #1914.
+Tests: `tests/platform/hub/test_github_budgets_view.py` (three tests with the day's figures, red on the state before).
+
 ## Rejected alternatives
 
 - **Leases of requests per executor** (the hub hands each executor a number of requests per lane): a burst on one
