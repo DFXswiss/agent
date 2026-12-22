@@ -123,6 +123,7 @@ def test_the_model_switch_answers_the_newest_switch_of_its_task(migrated_db: Hub
         ).fetchone()
         switch = task_read.model_switch(connection, task)  # type: ignore[arg-type]
         assert task_read.model_switch(connection, str(uuid7())) is None  # type: ignore[arg-type]
-    assert switch is not None and newest is not None
+    assert switch is not None
+    assert newest is not None
     assert switch["to_model"] == "m2"
     assert switch["at"] == task_read.rows.as_json(newest[0])
