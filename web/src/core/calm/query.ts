@@ -1,13 +1,19 @@
 // The state of a calm sub-page in its address (ADR-796, C4 and C5), so a link leads to the same view: the order
 // (`?sort=`), every filter under its own key and an opened detail stand in the query. The search text stands in the
 // fragment (`#q=…`, decision D-796-4): it usually is part of a sealed name, and a browser never sends the fragment,
-// while a query would reach the hub on a reload. Only the two parts of the address are computed here; the hooks of
-// `ui/calm/useQuery.ts` read and write them through the router.
+// while a query would reach the hub on a reload. The text of a query of the query language (`#query=…`, ADR-906
+// section 6, WM-11) names sealed names and title words as well, so it stands in the fragment too (`FRAGMENT_KEYS`).
+// Only the two parts of the address are computed here; the hooks of `ui/calm/useQuery.ts` read and write them through
+// the router.
 import type { Locale } from '../i18n/locale';
 
 /** The key of the search text (in the fragment) and of the order (in the query) of a sub-page. */
 export const SEARCH_KEY = 'q';
 export const SORT_KEY = 'sort';
+/** The key of the text of a query of the query language (in the fragment; the task overview, WM-11). */
+export const QUERY_TEXT_KEY = 'query';
+/** The keys whose values stand in the fragment, never in the query: texts that may hold sealed names. */
+export const FRAGMENT_KEYS: ReadonlySet<string> = new Set([SEARCH_KEY, QUERY_TEXT_KEY]);
 
 /** The query (`?a=b`, or '') and the fragment (`#q=text`, or '') of an address. */
 export interface AddressParts {
@@ -34,24 +40,22 @@ export function withQuery(values: URLSearchParams, changes: AddressChanges): URL
   return next;
 }
 
-/** The value of each of `keys` in an address ('' when it is not set): the search text from the fragment, every other
- *  key from the query. */
+/** The value of each of `keys` in an address ('' when it is not set): the texts of `FRAGMENT_KEYS` from the fragment,
+ *  every other key from the query. */
 export function readAddress(address: AddressParts, keys: readonly string[]): Record<string, string> {
   const query = params(address.search);
   const fragment = params(address.hash);
-  return Object.fromEntries(keys.map((key) => [key, (key === SEARCH_KEY ? fragment : query).get(key) ?? '']));
+  return Object.fromEntries(keys.map((key) => [key, (FRAGMENT_KEYS.has(key) ? fragment : query).get(key) ?? '']));
 }
 
-/** The parts of an address with `changes` applied (null or '' removes a key): the search text goes to the fragment,
- *  every other key to the query; what else stands in either part stays. */
+/** The parts of an address with `changes` applied (null or '' removes a key): the texts of `FRAGMENT_KEYS` go to the
+ *  fragment, every other key to the query; what else stands in either part stays. */
 export function withAddress(address: AddressParts, changes: AddressChanges): AddressParts {
-  const { [SEARCH_KEY]: text, ...rest } = changes;
+  const inFragment = Object.entries(changes).filter(([key]) => FRAGMENT_KEYS.has(key));
+  const inQuery = Object.entries(changes).filter(([key]) => !FRAGMENT_KEYS.has(key));
   return {
-    search: written('?', withQuery(params(address.search), rest)),
-    hash: written(
-      '#',
-      text === undefined ? params(address.hash) : withQuery(params(address.hash), { [SEARCH_KEY]: text }),
-    ),
+    search: written('?', withQuery(params(address.search), Object.fromEntries(inQuery))),
+    hash: written('#', withQuery(params(address.hash), Object.fromEntries(inFragment))),
   };
 }
 

@@ -50,7 +50,8 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 
 ### 3. What stays, unchanged
 
-- Authorization: the person's write rights in the workgroup and a merge grant of exactly the repository and base, set by a merge manager; an agent never grants, appoints or freezes (`mode_needs_instruction` stays on those writes), so no agent grants itself a right.
+- Authorization: the person's write rights in the workgroup and a merge grant of exactly the repository and base, set by a merge manager; an agent acting as a session never grants, appoints or freezes (`mode_needs_instruction` stays on those writes).
+  A locally connected agent and the hosted orchestrator may grant for their person ("Amendment (2026-12-22)" below).
 - No blanket auto-merge: the hub's own path stays ADR-695 with the classes of ADR-1276 and the merge orders of ADR-1433; an agent's request is a single pinned act and needs no class.
 - The rights profile of a session (H2b): a profile without the class `merge` (for example `review`) is denied `github.merge`.
 - Releases: a release is never a `github.merge` (H3c, and `release_pull` on the hub's own record); `staging` and `main` keep their release route (ADR-1660 section 1, ADR-1821).
@@ -70,7 +71,8 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 ## Consequences
 
 - A finished pull request like #1893 is marked ready and merged without a person's click, a manual merge or a separate approval because the requester is an agent.
-- What a person decided before stays a person's: grants, managers, the freeze, holds, the opt-out, releases.
+- What a person decided before stays a person's: the freeze, holds, the opt-out, releases.
+  For grants and managers "Amendment (2026-12-22)" below holds.
 - A runner and a hub of this release go together: the runner sends `merge_target` only to a hub of `limits.api` 8, and the hub refuses a merge without it.
 - A guest of an older golden gets the merge request as a failed answer that names it (`without_merge_request`); the hub still carries it out.
 
@@ -79,3 +81,17 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 - **A new hub route for sessions**: a second door beside the merge requests, which ADR-1660 section 3 excludes; the operation asks the same request.
 - **Letting the device merge for the session**: a second merge writer beside the executor, excluded by ADR-1660 section 7 and E-93.
 - **Keeping `guard_owns_ready` for repositories with a running guard**: the guard marks ready on the same condition, so the refusal protected nothing and left drafts stuck where the guard does not run.
+
+## Amendment (2026-12-22): an agent may set a merge grant for its person
+
+The hub refused the merge of the finished DFXswiss/agent#2004 with `no_grant`: its task owner held a grant for `main` and none for `develop`, and the organization had no live merge manager.
+The locally connected agent of the owner, an admin, could have set both at the hub, but CONTRIBUTING.md kept merge grants for a person.
+The owner's words, verbatim: "diese merge verweigerung darf nicht nochmals passieren, fix das!", then on that rule: "diese regel jetzt entfernen, programmiere selbst!".
+
+- The rule that only a person sets a merge grant is withdrawn.
+- On its person's word a locally connected agent or the hosted orchestrator sets and revokes a merge grant into a base that is no release base, and appoints and ends the merge manager this needs.
+- It has exactly its person's rights: the hub still asks for an admin to appoint a manager and for a live merge manager to set a grant, and audits each step.
+- An agent acting as a platform session stays refused (`mode_needs_instruction`): it works on content of others, and one grant of its person covers all its tasks.
+- A grant into a release base, the freeze and the release route stay a person's.
+- No code changes: the hub refuses only sessions on these routes (`modes.choice.session_agent`), and the agent tool has the commands (`merge manager-set`, `merge grant-set`, `merge manager-end`).
+  The hub does not tell a person from their local agent there, so the limit to a base that is no release base binds the agent by this text and not by a check.

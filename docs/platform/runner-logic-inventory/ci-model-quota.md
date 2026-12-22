@@ -245,7 +245,7 @@
 - kind: policy-check, local-state
 - decides: the merge gate is on for a repository when this device's `ci/area.json` lists it (written by hand); the account whose statuses count is whatever the local controller named, kept in memory.
 - inputs: a file in the runner home, a socket call of the local controller.
-- hub knows today: nothing.
+- hub knows today: its own declaration `agent_hub.automerge.hubfacts.MERGE_GATE` (WP-29a: the repositories whose merges by the hub's merge executor need the gate, with the account whose statuses count; empty until a reviewed change names one); the device's `merge_gate` gates only its pre-check of `github.merge`.
 - two devices differ: a merge executed on a device without the entry is not gated at all; after a runner restart the gate refuses until the controller names the app again; a device without controller never has a login.
 - verdict: moves
 - why: a merge rule is a workgroup or repository setting of the hub, sent with the operation.
