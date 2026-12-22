@@ -240,9 +240,7 @@ describe('device list', () => {
       start_failures: { count: 2, failing: false, threshold: 3, window_seconds: 1800 },
     });
     mount(w, at, `/o/${w.org}/devices`);
-    await waitFor(() =>
-      expect(within(item(w.others.dev1.id)).getByTestId('devices.item.start-failing')).toBeVisible(),
-    );
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.start-failing')).toBeVisible());
     const failing = within(item(w.others.dev1.id)).getByTestId('devices.item.start-failing');
     expect(failing).toHaveTextContent(
       /^Starts failing17 failed starts in the last 30 minutes – gets no new sessions while another device can take them$/,

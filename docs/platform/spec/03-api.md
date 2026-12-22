@@ -1382,8 +1382,10 @@ also the owner's own API key - is no candidate while another candidate that is o
 minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
 fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
 decision (`eligibility.eligible_owners`) and its runner has not refused it since the device's current connection and
-since the record's current version - in an order (`runner_refused`: for a released record with that version as
-`identity`, for an own record stored after the record's `updated_at`; no time ends it) or when the runner fetched the
+since the record's current version - in an order for a reason of the device (`runner_refused` with the reason
+`missing`, `unreadable`, `record_invalid` or `sealed_use`, not one any device would give such as `token_expired` or
+`model_not_served`: for a released record with that version as `identity`, for an own record stored after the record's
+`updated_at`; no time ends it) or when the runner fetched the
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
 its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
 that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
@@ -1418,8 +1420,10 @@ VMs are not switched on, not ready or their volume is away, and to a resume whos
 away or its instance could not be confirmed gone, which keeps the VM stopped with its disk; the runner's own alert
 `agent-runner-vm-start-failed` fires on that one), and sessions that ended `failed` with `model_access_unavailable`
 or `combination_unavailable` before they ever worked whose newest access decision on that device named no access,
-held no eligible subscription and excluded one as `not_eligible` or `runner_refused` (a start without a model access
-because of the device, task 01a29cae); each session counts once, so a session that asks
+held no eligible subscription and excluded one as `runner_refused` by a refusal of the device's runner that held then,
+for a reason of the device - `missing`, `unreadable`, `record_invalid` or `sealed_use` (a start without a model access
+because of the device, task 01a29cae; `not_eligible` does not count, it also names a record the hub's verdict does not
+verify); each session counts once, so a session that asks
 again after failed work VM starts counts once - is no candidate while a device that passed the points before has fewer
 than three; when every such device has that many, all stay eligible.
 Nothing is stored for it:
@@ -1920,7 +1924,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`, `stalled`, `context_overflow` (ADR-064
   section 1a: the attempt starts a new conversation, `context_refused`), `model_access_unavailable` while the owner holds a model credential,
   and - whatever the owner holds - `model_access_unavailable` or `combination_unavailable` of a start without a model access because of its device
-  (its access decision on the device excluded a subscription as `not_eligible` or `runner_refused` and held none eligible,
+  (its access decision on the device excluded a subscription as `runner_refused` for a reason of the device and held none eligible,
   `agent_hub.scheduler.health.device_access`, task 01a29cae; the attempt avoids that device, §4.6.2)) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
   the task is closed or nothing is to be continued: first transition `requested` with
   `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, and while the attempt waits for

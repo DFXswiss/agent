@@ -47,8 +47,8 @@ ON CONFLICT DO NOTHING
 """
 _LIMITS = f"""
 WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
-INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)
-SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused',
+INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)
+SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused', 'unreadable',
   %(now)s - make_interval(secs => i * 120), %(now)s - make_interval(secs => i * 120) + interval '5 minutes', %(org)s,
   {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
 FROM d, generate_series(1, %(count)s) i

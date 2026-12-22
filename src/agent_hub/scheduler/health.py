@@ -24,12 +24,12 @@ The hub counts what failed to *start* on a device - not what a session or a job 
 - **starts without a model access because of the device** (`ACCESS_CAUSES`, task 01a29cae, the incident of
   2026-12-22): sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they
   ever worked, whose newest access decision on that device named no access, held no eligible subscription and excluded
-  at least one for a reason of the device (`DEVICE_REASONS`: the device does not hold the owner's key, `not_eligible`,
-  or its runner refused the record, `runner_refused`; `DEVICE_ACCESS`). On 2026-12-22 the hub placed every new session
-  for six hours on one device whose runner refused every subscription of the organization (`wrap_unauthorized`); each
-  failed at once with one of these reasons, none counted here, so the device stayed the emptiest candidate. A session
-  without an access for a reason of its own (no subscription released, all used up, a pin no access serves) does not
-  count: its decision excludes no candidate for the device.
+  at least one because the device's runner refused it for a reason of the device (`DEVICE_REFUSALS`: it does not hold
+  or cannot open the record; `DEVICE_ACCESS`). On 2026-12-22 the hub placed every new session for six hours on one
+  device whose runner refused every subscription of the organization (`wrap_unauthorized`); each failed at once, none
+  counted here, so the device stayed the emptiest candidate. A session without an access for a reason of its own (no
+  subscription released, all used up, a record the hub's verdict does not verify, a pin no access serves, a refusal
+  of the runner any device would make) does not count.
 
 `START_WINDOW_SECONDS` back from the hub's clock, each session at most once. Two consequences:
 
@@ -87,20 +87,39 @@ FAILING_THRESHOLD = 3
 ACCESS_CAUSES = ("model_access_unavailable", "combination_unavailable")
 """Session failure reasons of a start without a model access (`agent_hub.models.access`): a start failure of the
 device only when its access decision names a reason of the device (`DEVICE_ACCESS`, module docstring)."""
-DEVICE_REASONS = ("not_eligible", "runner_refused")
-"""The reasons of an excluded subscription that lie with the session's device (`agent_hub.models.access.NOT_ELIGIBLE`,
-`RUNNER_REFUSED`): it does not hold the owner's key, or its runner refused the record."""
+DEVICE_REFUSALS = ("missing", "unreadable", "record_invalid", "sealed_use")
+"""The reasons of the runner's own check (`agent_runner.model.orders`, kept as the `reason` of a `runner_refused`
+limit by `agent_hub.models.limits.refuse`) that lie with the device: it does not hold or cannot open the record
+(`missing`, `unreadable` - on 2026-12-22 a record the runner refused with `wrap_unauthorized` is no entry of its pool,
+`agent_runner.model.ordered._missing`), finds it invalid or holds no sealed use of it. Not here: `token_expired` (the
+record's token), `not_released` and `logs_read` (the release and the task), `model_not_served` (the model) and
+`order_invalid` (the hub's order) - each would fail on any device (Review 2 of #1992 at 65f84c2b). `not_eligible` of the
+access decision does not count either: it also names a record the hub's verdict does not verify
+(`agent_hub.models.access._shared`), and a device without the owner's key is no candidate of the placement while another
+holds it (`agent_hub.scheduler.reach.lacking`)."""
 DEVICE_ACCESS = (
-    "EXISTS (SELECT 1 FROM (SELECT o.device_id, o.kind, o.candidates FROM hub.access_decision o"
+    "EXISTS (SELECT 1 FROM (SELECT o.device_id, o.kind, o.candidates, o.decided_at FROM hub.access_decision o"
     " WHERE o.session_id = {session}.id ORDER BY o.seq DESC LIMIT 1) n"
     " WHERE n.device_id = {session}.device_id AND n.kind IS NULL"
     " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(n.candidates) c WHERE (c->>'eligible')::boolean)"
-    " AND EXISTS (SELECT 1 FROM jsonb_array_elements(n.candidates) c"
-    " WHERE c->>'reason' = ANY(%(device_reasons)s)))"
+    " AND EXISTS (SELECT 1 FROM jsonb_array_elements(n.candidates) c JOIN hub.access_limit l"
+    " ON l.access_key = CASE c->>'key' WHEN 'own' THEN 'own:' || {session}.owner_id::text ELSE c->>'key' END"
+    " AND l.kind = 'runner_refused' AND l.device_id = n.device_id AND l.reason = ANY(%(device_refusals)s)"
+    " AND l.at <= n.decided_at AND l.at >= n.decided_at - %(refused_for)s AND l.until > n.decided_at"
+    " AND (l.ended_at IS NULL OR l.ended_at > n.decided_at)"
+    " WHERE c->>'reason' = 'runner_refused'))"
 )
 """SQL over a session row `{session}`: the session's newest access decision was made on its device, named no access,
-held no eligible subscription and excluded one for a reason of the device (`DEVICE_REASONS`). Read by the unique index
-`(session_id, seq)` of `hub.access_decision`."""
+held no eligible subscription and excluded one because the device's runner refused it for a reason of the device
+(`DEVICE_REFUSALS`): a `runner_refused` limit of that access on that device, with such a reason, that held when the
+decision was made (the own subscription's candidate `own` is kept under `own:<owner>`,
+`agent_hub.models.limits.own_key`). Read by the unique index `(session_id, seq)` of `hub.access_decision` and
+`access_limit_key` between the decision and `REFUSED_FOR` before it - every refusal holds that long
+(`agent_hub.models.limits.refuse`), so the read stays within the refusals of that time, however long the key's history
+is."""
+REFUSED_FOR = timedelta(seconds=300)
+"""How long a refusal of the runner holds (`agent_hub.models.limits.RUNNER_REFUSED_TIME`, compared by a test: the
+models area imports the scheduler, so it is not imported here)."""
 
 FAILURES_SQL = (
     "SELECT device_id::text, count(*) FROM ("
@@ -131,7 +150,8 @@ def params(now: datetime) -> dict[str, Any]:
     return {
         "start_causes": list(START_CAUSES),
         "access_causes": list(ACCESS_CAUSES),
-        "device_reasons": list(DEVICE_REASONS),
+        "device_refusals": list(DEVICE_REFUSALS),
+        "refused_for": REFUSED_FOR,
         "start_since": now - timedelta(seconds=START_WINDOW_SECONDS),
     }
 
@@ -182,7 +202,8 @@ def avoided(connection: Connection, session_id: UUID | str) -> str | None:
             "session": session_id,
             "start_causes": list(START_CAUSES),
             "access_causes": list(ACCESS_CAUSES),
-            "device_reasons": list(DEVICE_REASONS),
+            "device_refusals": list(DEVICE_REFUSALS),
+            "refused_for": REFUSED_FOR,
         },
     ).fetchone()
     return None if row is None else str(row[0])
@@ -195,6 +216,6 @@ def device_access(connection: Connection, session_id: UUID | str) -> bool:
     row = connection.execute(
         "SELECT 1 FROM hub.session s WHERE s.id = %(session)s AND s.device_id IS NOT NULL AND "
         + DEVICE_ACCESS.format(session="s"),
-        {"session": session_id, "device_reasons": list(DEVICE_REASONS)},
+        {"session": session_id, "device_refusals": list(DEVICE_REFUSALS), "refused_for": REFUSED_FOR},
     ).fetchone()
     return row is not None

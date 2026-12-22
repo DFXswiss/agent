@@ -81,13 +81,27 @@ _FAILED_VALUES = {
     "vm_id": "NULL",
 }
 _DECISIONS = f"""
+WITH r AS (SELECT array_agg(id::text ORDER BY id) AS a FROM hub.credential WHERE owner_id = %(owner)s),
+  f AS (SELECT s.id, s.org_id, s.device_id, s.ended_at, row_number() OVER (ORDER BY s.id) AS n FROM hub.session s
+    WHERE s.state = 'failed' AND s.state_reason = 'model_access_unavailable')
 INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, reason, candidates, applied,
   decided_at)
-SELECT {V7}, s.id, 1, s.org_id, s.device_id, 'start', NULL, 'model_access_unavailable',
-  '[{{"key": "k", "source": "shared", "eligible": false, "reason": "not_eligible", "free": null, "measured_at": null,
-     "placements": 0, "rank": null}}]'::jsonb, true, s.ended_at
-FROM hub.session s WHERE s.state = 'failed' AND s.state_reason = 'model_access_unavailable'
+SELECT {V7}, f.id, 1, f.org_id, f.device_id, 'start', NULL, 'model_access_unavailable',
+  jsonb_build_array(jsonb_build_object('key', r.a[1 + f.n %% cardinality(r.a)], 'source', 'shared', 'eligible', false,
+    'reason', 'runner_refused', 'free', NULL, 'measured_at', NULL, 'placements', 0, 'rank', NULL)), true, f.ended_at
+FROM f, r
 """
+"""Each failed start's decision excluded one of the owner's records as refused by the device's runner."""
+_DECISION_LIMITS = f"""
+INSERT INTO hub.access_limit (id, access_key, kind, reason, identity, at, until, org_id, session_id, device_id,
+  created_at)
+SELECT {V7}, o.candidates->0->>'key', 'runner_refused', 'unreadable', '1', o.decided_at - interval '1 second',
+  o.decided_at + interval '299 seconds', o.org_id, o.session_id, o.device_id, o.decided_at
+FROM hub.access_decision o WHERE o.reason = 'model_access_unavailable' AND o.candidates->0->>'reason' = 'runner_refused'
+  AND o.decided_at >= %(since)s
+"""
+"""The refusal behind each of those decisions in the window (`limits.refuse`): `FAILED_NOW` more refused orders of the
+records, each beside the refusals of other devices within its time."""
 _RECORDS = f"""
 INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
   is_primary)
@@ -117,10 +131,11 @@ order of the record to a device, so far beyond what the incident produced."""
 _LIMITS = f"""
 WITH r AS (SELECT array_agg(id::text) AS a FROM hub.credential WHERE owner_id = %(owner)s),
   d AS (SELECT array_agg(id) AS a FROM hub.device)
-INSERT INTO hub.access_limit (id, access_key, kind, identity, at, until, org_id, session_id, device_id, created_at)
-SELECT {V7}, r.a[1 + i %% cardinality(r.a)], 'runner_refused', '1', %(now)s - make_interval(secs => i * 12),
-  %(now)s - make_interval(secs => i * 12) + interval '5 minutes', %(org)s, {V7}, d.a[1 + i %% cardinality(d.a)],
-  %(now)s
+INSERT INTO hub.access_limit (id, access_key, kind, reason, identity, at, until, org_id, session_id, device_id,
+  created_at)
+SELECT {V7}, r.a[1 + i %% cardinality(r.a)], 'runner_refused', 'unreadable', '1',
+  %(now)s - make_interval(secs => i * 12), %(now)s - make_interval(secs => i * 12) + interval '5 minutes', %(org)s,
+  {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
 FROM r, d, generate_series(1, %(count)s) i
 """
 _OWN_RECORDS = f"""
@@ -135,8 +150,8 @@ OWN_LIMITS = 5_000
 """Refused orders of the writer's own subscription and API key over a week, spread over the devices."""
 _OWN_LIMITS = f"""
 WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
-INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)
-SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused',
+INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)
+SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused', 'unreadable',
   %(now)s - make_interval(secs => i * 120), %(now)s - make_interval(secs => i * 120) + interval '5 minutes', %(org)s,
   {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
 FROM d, generate_series(1, %(count)s) i
@@ -167,8 +182,9 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         failed = _copied(owner, _FAILED, "session", _FAILED_VALUES)
         owner.execute(failed, {**values, "count": FAILED_NOW, "offset": 0, "spread": window - 60})
         owner.execute(failed, {**values, "count": FAILED_BEFORE, "offset": window + 60, "spread": 7 * 86400})
-        owner.execute(_DECISIONS)
         owner.execute(_RECORDS, {**values, "count": RECORDS})
+        owner.execute(_DECISIONS, values)
+        owner.execute(_DECISION_LIMITS, {"since": now - timedelta(seconds=window)})
         owner.execute(_LIMITS, {**values, "org": desk.org, "count": LIMITS})
         found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         assert found is not None
@@ -236,6 +252,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         mine = {
             "devices": devices,
             "since": now - timedelta(seconds=reach.REJECTED_SECONDS),
+            "refusals": list(health.DEVICE_REFUSALS),
             "owner": writer,
             "keys": [key for key, _owner, _kind in own],
             "kinds": [kind for _key, _owner, kind in own],
@@ -247,6 +264,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
             "devices": devices,
             "records": [record for record, _owner in records.released],
             "since": mine["since"],
+            "refusals": mine["refusals"],
         }
         figures["reach._ORDERED"] = _slowest(lambda: reach.refusals(connection, reach._ORDERED, released))
         figures["reach._REJECTED"] = _slowest(lambda: reach.refusals(connection, reach._REJECTED, released))

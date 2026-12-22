@@ -22,18 +22,20 @@ The placement now asks the same facts the access decision reads, per candidate d
   decision applies (`agent_hub.credentials.eligibility.eligible_owners`: a user's `CK` by the eligibility rule, an
   organization's credential key by a wrap of its current epoch) - and its runner has not refused it there. An own
   record (the owner's primary subscription or API key) counts as refused since the device's current connection and
-  since the record was stored: an order of it (`runner_refused` under the own key, no time ends it) or a fetch of it
+  since the record was stored: an order of it refused for a reason of the device (`runner_refused` under the own key
+  with a reason of `agent_hub.scheduler.health.DEVICE_REFUSALS`, no time ends it) or a fetch of it
   within `REJECTED_SECONDS` (`runner.inbound_rejected` with the target `<owner>:<kind>`; `_OWN_REFUSED`, Review 1 of
   #1992 at b07cbe5d). A released record counts as refused since the device's current connection
   (`hub.device_presence.connected_at`: an updated runner connects anew and is judged anew) and while its current
-  version is the one refused: the device's runner refused an order of it (`runner_refused` with that version as its
-  `identity`, `_ORDERED`) - with no time that ends it, since a device taken out gets no order again and a refusal that
-  expired would bring the next session back to it (Review 1 of #1992) -, or refused the record itself when it fetched
-  it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential`, `_REJECTED`; on 2026-12-22 the
-  device's runner refused every subscription of the organization with `wrap_unauthorized` thousands of times before
-  any order, without any order). A platform device that reports token files of the operator (`hub.operator_quota`)
-  counts as one that opens a subscription: the access decision may serve it from them, and from the operator's pool,
-  which this check does not judge.
+  version is the one refused: the device's runner refused an order of it for a reason of the device (`runner_refused`
+  with that version as its `identity` and a reason of `DEVICE_REFUSALS`, `_ORDERED`; an expired token or a model the
+  record does not serve fails on every device) - with no time that ends it, since a device taken out gets no order
+  again and a refusal that expired would bring the next session back to it (Review 1 of #1992) -, or refused the
+  record itself when it fetched it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential`,
+  `_REJECTED`; on 2026-12-22 the device's runner refused every subscription of the organization with
+  `wrap_unauthorized` thousands of times before any order, without any order). A platform device that reports token
+  files of the operator (`hub.operator_quota`) counts as one that opens a subscription: the access decision may serve
+  it from them, and from the operator's pool, which this check does not judge.
 
 A device that opens none is not taken while another candidate that the scheduler could choose (online, with the keys,
 at the minimum runner version, paid, running the task's model) opens one; when none does, every candidate stays as it
@@ -51,6 +53,8 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+
+from agent_hub.scheduler.health import DEVICE_REFUSALS
 
 Connection = psycopg.Connection[Any]
 
@@ -76,11 +80,15 @@ _ORDERED = (
     " JOIN hub.credential c ON c.id::text = l.access_key"
     " JOIN hub.device_presence p ON p.device_id = l.device_id"
     " WHERE l.kind = 'runner_refused' AND l.access_key = ANY(%(records)s) AND l.device_id = ANY(%(devices)s::uuid[])"
-    " AND l.identity = c.version::text AND l.at >= p.connected_at"
+    " AND l.reason = ANY(%(refusals)s) AND l.identity = c.version::text AND l.at >= c.updated_at"
+    " AND l.at >= p.connected_at"
 )
 """`(device, record)` for every released record whose current version the device's runner refused in an order since
-the device's current connection (`agent_hub.models.limits.refuse` keeps the refused version as `identity`); read
-through the index `access_limit_key`."""
+the device's current connection, for a reason of the device (`agent_hub.scheduler.health.DEVICE_REFUSALS`; a refusal
+any device would make - an expired token, a model the record does not serve - says nothing of the device, Review 2 of
+#1992 at 65f84c2b; `agent_hub.models.limits.refuse` keeps the refused version as `identity` and the runner's reason as
+`reason`); read through the index `access_limit_key` from the time the current version was stored (`updated_at`: an
+order of that version comes after it), so a record's older refusals are not read."""
 REJECTED_SECONDS = 900
 """How far back the refusal of a record a runner fetched counts (`_REJECTED`). The runner fetches a record it refuses
 again and again without any order - the incident's device logged 8,538 refusals of five records in about twelve hours,
@@ -103,7 +111,7 @@ _OWN_REFUSED = (
     "SELECT DISTINCT l.device_id::text, o.key FROM unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
     " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
     " JOIN hub.access_limit l ON l.access_key = o.key AND l.kind = 'runner_refused'"
-    " AND l.device_id = ANY(%(devices)s::uuid[]) AND l.at >= c.updated_at"
+    " AND l.device_id = ANY(%(devices)s::uuid[]) AND l.reason = ANY(%(refusals)s) AND l.at >= c.updated_at"
     " JOIN hub.device_presence p ON p.device_id = l.device_id AND l.at >= p.connected_at"
     " UNION SELECT p.device_id::text, o.key FROM hub.device_presence p"
     " CROSS JOIN unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
@@ -116,14 +124,14 @@ _OWN_REFUSED = (
 )
 """`(device, key)` for every own access of the session's owner (`key` its limit key, `kinds` its credential kind) whose
 current primary record the device's runner refused since the record was stored and since the device's current
-connection: an order of it (`runner_refused`, kept under the own key without a version, so compared with the record's
-`updated_at`; no time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of it within `REJECTED_SECONDS`
-(`runner.inbound_rejected` with the source `credential` and the target `<owner>:<kind>`, written by
-`agent_runner.credentials.cache.fetch`). Read through `access_limit_key`, and through `audit_actor_at` per device and
-key from the latest of `since`, its connection and the record's version: a `LATERAL` read with `LIMIT 1`, which stops
-at the first refusal and which the planner cannot turn into a join over every refusal (a join of the refusals with the
-devices took 36 ms at the volume of `test_placement_routes_timing.py`, an `EXISTS` 115 ms at the volume of
-`test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
+connection: an order of it (`runner_refused` for a reason of the device, as `_ORDERED`, kept under the own key without
+a version, so compared with the record's `updated_at`; no time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of
+it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential` and the target
+`<owner>:<kind>`, written by `agent_runner.credentials.cache.fetch`). Read through `access_limit_key`, and through
+`audit_actor_at` per device and key from the latest of `since`, its connection and the record's version: a `LATERAL`
+read with `LIMIT 1`, which stops at the first refusal and which the planner cannot turn into a join over every refusal
+(a join of the refusals with the devices took 36 ms at the volume of `test_placement_routes_timing.py`, an `EXISTS`
+115 ms at the volume of `test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
 _FILES = (
     "SELECT q.device_id::text FROM hub.operator_quota q"
     " WHERE q.device_id = ANY(%s::uuid[]) AND jsonb_array_length(q.snapshot) > 0"
@@ -220,13 +228,14 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     since = now - timedelta(seconds=REJECTED_SECONDS)
     refused: set[tuple[str, str]] = set()
     if records:
-        params = {"devices": wanted, "records": records, "since": since}
+        params = {"devices": wanted, "records": records, "since": since, "refusals": list(DEVICE_REFUSALS)}
         for statement in (_ORDERED, _REJECTED):
             refused |= refusals(connection, statement, params)
     if own:
         mine = {
             "devices": wanted,
             "since": since,
+            "refusals": list(DEVICE_REFUSALS),
             "owner": own[0][1],
             "keys": [key for key, _owner, _kind in own],
             "kinds": [kind for _key, _owner, kind in own],
