@@ -271,8 +271,10 @@ class HumanCheck:
         if not (isinstance(point, dict) and set(point) == {"x", "y"} and all(_fraction(point[k]) for k in point)):
             _line(self.flow, "verify_follow_up_invalid")
             return "ignored"
-        if request.user != request.owner:
-            _line(self.flow, "click_refused")  # a check for humans is never answered by an agent (ADR-100 section 4)
+        if not request.person:
+            # a check for humans is never answered by an agent (ADR-100 section 4); the owner, or for an
+            # organization's subscription any active admin with its own identity, answers it (ADR-1892)
+            _line(self.flow, "click_refused")
             return "ignored"
         await sandbox.click_at(float(point["x"]) * page.width, float(point["y"]) * page.height)
         await asyncio.sleep(self.opts.verify_settle)
@@ -435,8 +437,9 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
     mailbox, own = await _mailbox(flow, stored)
     email = wanted.get("email") or (stored.email if stored is not None else None) or own
     account = wanted.get("account")
-    if isinstance(account, dict) and account.get("consents") and flow.request.user != flow.user:
-        # consents are the account holder's, declared by the user, never by the user's agent (ADR-100 section 5)
+    if isinstance(account, dict) and account.get("consents") and not flow.request.person:
+        # consents are the account holder's, declared by the user - or an admin of the organization that owns the
+        # subscription (ADR-1892) -, never by an agent (ADR-100 section 5)
         _line(flow, "consents_ignored")
         account = {name: value for name, value in account.items() if name != "consents"}
     return Plan(mailbox, str(email), account if isinstance(account, dict) else None)

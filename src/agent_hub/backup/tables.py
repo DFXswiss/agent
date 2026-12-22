@@ -202,6 +202,9 @@ RULES: tuple[TableRule, ...] = (
     # is exported revoked and without its sealed identity (review L3, decisions KOR-24): an export file never opens an
     # access, and a restored hub has no working agent (the user pairs again).
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
+    # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
+    # within minutes, so a restored row admits nothing
+    TableRule("step_confirmation", USER_ROWS),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
     # those the replay window moved out (rule E-66)
@@ -323,6 +326,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_check", ORG_ROWS),
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
+    TableRule("core_pull_decision", ORG_ROWS),  # E-93, ADR-1869 part 1: the stored decision of a pull request
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
@@ -367,8 +371,9 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
-    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed
-    TableRule("session_combination", SESSION_ROWS),
+    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
+    # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
+    TableRule("session_combination", SESSION_ROWS, append_only=True),
     # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),

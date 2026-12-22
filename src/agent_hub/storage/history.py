@@ -599,6 +599,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
+        # never deleted
+        "step_confirmation": (Kept(_user(), ("id",)),),
         # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
         # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
         # time alone keeps nothing (`release_approval` is append-only)
@@ -633,6 +636,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
+        # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
+        # changes nothing but its times keeps nothing
+        "core_pull_decision": (
+            Kept(ORG, ("repo_id", "number"), bumped=("assessed_at", "facts_built_at", "source_changed_at")),
+        ),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only

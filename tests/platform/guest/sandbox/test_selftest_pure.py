@@ -362,7 +362,12 @@ def test_a_static_program_gets_the_real_loader_of_this_system(tmp_path: Path) ->
 
 @pytest.mark.parametrize(
     ("system", "reason"),
-    [("static", "no ELF loader"), ("missing-loader", "no ELF loader"), ("script", "is not an ELF file")],
+    [
+        ("static", "no ELF loader"),
+        ("missing-loader", "no ELF loader"),
+        ("missing", "no ELF loader"),
+        ("script", "is not an ELF file"),
+    ],
 )
 def test_without_a_real_system_loader_the_layer_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, reason: str
@@ -371,6 +376,8 @@ def test_without_a_real_system_loader_the_layer_fails_closed(
         found = elf(tmp_path / "id")
     elif system == "missing-loader":
         found = elf(tmp_path / "id", interpreter=str(tmp_path / "absent-ld.so"))
+    elif system == "missing":
+        found = tmp_path / "id"  # a system without `SYSTEM_BINARY`
     else:
         found = tmp_path / "id"
         found.write_text("#!/bin/sh\n")
@@ -404,6 +411,15 @@ def test_a_truncated_program_or_a_directory_is_refused(tmp_path: Path) -> None:
     for path, reason in ((short, "is not an ELF file"), (tmp_path, "is not a regular file")):
         with pytest.raises(OSError, match=reason):
             probe.check_elf_executable(str(path))
+
+
+def test_a_missing_program_is_enoent_as_execve_reports_it(tmp_path: Path) -> None:
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "absent-target")
+    for path in (tmp_path / "absent", dangling):
+        with pytest.raises(OSError, match="does not exist") as info:
+            probe.check_elf_executable(str(path))
+        assert info.value.errno == errno.ENOENT
 
 
 def test_the_layer_is_installed_for_a_static_program_after_its_loader_is_found(
