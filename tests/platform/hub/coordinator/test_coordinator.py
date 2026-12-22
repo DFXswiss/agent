@@ -364,6 +364,7 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
     assert _post(ops, job["id"], session).json() == {"state": "delivered"}  # a repeat changes nothing
     assert _jobs(ops) == []
     assert _state(ops, task).order.delivered_at is not None  # type: ignore[union-attr]
+    _turn(ops, session)  # the session works the job (a delivered job holds until its `working`, #2055)
     _reviewed_and_closed(ops, task, session, repo, now)
 
 
@@ -375,6 +376,7 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert review2 is not None
     assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
     _post(ops, str(review2.id), session)
+    _turn(ops, session)
     _review(ops, repo, 2, "no_defect", comment=502, at=now)
     # the raw rollup counts the cancellers' skipped runs as success: never a reason to close
     _set(ops, repo, ci="success", labels=["ci"])
@@ -648,6 +650,7 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     first = _state(ops, task).order
     assert first is not None
     _post(ops, str(first.id), session)
+    _turn(ops, session)  # the session took the job; a delivered job without its `working` holds (#2055)
     other = "d" * 40
     _set(ops, repo, head_sha=other)
     assert _sweep(ops, now + timedelta(minutes=1)) == 1
@@ -1134,32 +1137,72 @@ def test_a_closing_pull_request_s_delivered_job_holds_the_next(ops: Ops) -> None
     assert (renewed.order.kind, renewed.order.head) == ("review_1", "d" * 40)
 
 
-def test_the_newest_pull_request_closing_with_a_delivered_job_holds_the_next(ops: Ops) -> None:
-    """Review 1 of #2055 at 7dd5b13: the task's newest pull request that closes before the session's `working` for its
-    delivered job arrived keeps its state - its decision `closed`, which drops the job, waits - and holds the older
-    one's first job until the turn ran; then it is decided `closed` and the older one's job follows."""
+@pytest.mark.parametrize("case", ["closed", "merged", "new_head", "unread", "result", "invalid", "draft"])
+def test_a_decision_that_drops_or_replaces_a_delivered_job_waits(ops: Ops, case: str) -> None:
+    """Reviews 1 of #2055 at 7dd5b13 and 4d57f92, one rule for every way `machine.decide` drops or replaces a job: the
+    task's newest pull request holds a delivered job whose turn has not begun (no `working` after the delivery), and
+    its next decision would drop that job - `closed` (closed, merged), a new head, no pull request the hub keeps (the
+    start) - or replace it with a new job of its own - a Review 1 result, a fresh invalid record. That decision waits:
+    the state stays as it was, and the older pull request's first job waits too, until the turn ran; then it is taken.
+    A change that keeps the job (`draft`: the pull request leaves draft) is taken and the job still holds."""
     now = _now(ops)
     task, session = _on(ops)
-    _pull(ops, task)  # the older pull request NUMBER
-    newest_repo = _second_repo(ops)
-    _another(ops, task, newest_repo, NUMBER + 5, "e" * 40)  # the newest one
+    older_repo = _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    newest = _repo_of(ops, NUMBER + 5)
     _session(ops, session, "idle")
     _sweep(ops, now)
     [job] = _jobs(ops)
     assert _post(ops, job["id"], session).status_code == 200
     before = _state(ops, task)
-    _set(ops, _repo_of(ops, NUMBER + 5), state="closed")
+    assert before.order is not None
+    later = now + timedelta(seconds=30)
+    if case in {"closed", "merged"}:
+        _set(ops, newest, state=case)
+    elif case == "new_head":
+        _set(ops, newest, head_sha="d" * 40)
+    elif case == "unread":  # the hub keeps no pull request of the task any more: no facts, the start
+        ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id IN (%s, %s)", newest, older_repo)
+    elif case in {"result", "invalid"}:
+        _review_of(ops, newest, NUMBER + 5, "no_defect" if case == "result" else "invalid", at=later)
+    else:
+        _set(ops, newest, draft=False)
     _sweep(ops, now + timedelta(minutes=1))
-    assert _state(ops, task) == before  # not `closed` yet: its delivered job's turn may still run
+    held = _state(ops, task)
+    assert held.order is not None
+    assert held.order.id == before.order.id  # the job is kept: no decision dropped or replaced it
+    if case != "draft":
+        assert held == before  # the decision waits: the state stays as it was
     assert store.OTHERS not in _driver(ops, task)  # the older one's first job waits
     assert _jobs(ops) == []
     _turn(ops, session)
     _sweep(ops, now + timedelta(minutes=2))
-    assert _state(ops, task).step == "closed"
-    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
-    assert older.order is not None
-    [second] = _jobs(ops)
-    assert second["id"] == str(older.order.id)
+    taken = _state(ops, task)
+    if case == "draft":  # the job's turn ran: the older one's first job follows
+        older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+        assert older.order is not None
+        assert [item["id"] for item in _jobs(ops)] == [str(older.order.id)]
+    else:  # the decision that waited is taken now
+        assert taken != before
+        assert taken.order is None or taken.order.id != before.order.id
+
+
+def _review_of(ops: Ops, repo: str, number: int, result: str, *, at: datetime) -> None:
+    """A Review 1 comment of pull request `number` at its head `e` * 40 (as `_review` for `NUMBER`)."""
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, 977, 1, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        "e" * 40,
+        result,
+        defects,
+        at,
+        at,
+    )
 
 
 def test_a_resumed_session_holds_the_next_job_until_its_working(ops: Ops) -> None:
@@ -1733,6 +1776,7 @@ def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> 
     [job] = _jobs(ops)
     assert f'{{"repo": "{REPO}", "run_id": 77}} (attempt 1)' in job["text"]
     _post(ops, job["id"], session)
+    _turn(ops, session)
     assert _sweep(ops, now + timedelta(minutes=5)) == 0  # the re-run has not shown yet
     with ops.hub.pool.connection() as connection:
         off = store.facts(connection, UUID(task), features.Switches("prd"), now)

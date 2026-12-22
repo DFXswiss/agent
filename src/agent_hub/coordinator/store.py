@@ -548,7 +548,7 @@ def step(
             decisions.append(Decision(key, {"number": found.number}, was, decided))
     open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
-    # while its job's turn may still run it stays as it was and holds the task's next job (`_one_job`)
+    # while its delivered job's turn may still run it stays as it was and holds the task's next job (`_one_job`'s rule)
     running = partial(_running, connection, now=now)
     gone = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
     # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
@@ -585,14 +585,23 @@ def step(
     return Stepped(after.step, read[1] if read is not None and told else None)
 
 
-_ENTERED = "SELECT max(received_at) FROM hub.session_transition WHERE session_id = %s AND state = 'working'"
-"""When the hub received the session's newest `working` transition, read through the partial index
-`session_transition_working` `(session_id, received_at) WHERE state = 'working'` (`_running`)."""
+_ENTERED = (
+    "SELECT s.state, (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id"
+    " AND t.state = 'working') FROM hub.session s WHERE s.id = %s"
+)
+"""The session's state (its row, by its key) and when the hub received its newest `working` transition, read through
+the partial index `session_transition_working` `(session_id, received_at) WHERE state = 'working'` (`_running`)."""
 
 
 def _delivered(state: machine.State) -> bool:
     """The state's job was reported delivered (`step`: only such a job of a closed pull request holds)."""
     return state.order is not None and state.order.delivered_at is not None
+
+
+def _keeps(before: machine.State, after: machine.State) -> bool:
+    """The decision keeps the state's job: the same job (`Order.id`), its fields perhaps changed (a label the hub
+    writes, `overdue`); not a dropped job (`order` None) or a new one (`_one_job`)."""
+    return before.order is not None and after.order is not None and after.order.id == before.order.id
 
 
 def _running(connection: Connection, state: machine.State, *, now: datetime) -> bool:
@@ -603,8 +612,11 @@ def _running(connection: Connection, state: machine.State, *, now: datetime) -> 
     reach the hub later through the outbox: a session that still reads `idle` holds, and so does a `suspended` one the
     device resumed for the prompt, whose `resuming` and `idle` come before its `working` (Reviews 1 of #2055). The hold
     ends at the latest after `DELIVERY_BOUND`, also when no `working` comes (a report the hub wrote after the turn's
-    transitions, a prompt that started no turn, a session that ended). Times compare at the driver state's
+    transitions, a prompt that started no turn); a session that ended (`stopped`, `failed`: ADR-1517's
+    `openpulls.store.ENDED`) starts no turn any more, so its job holds nothing. Times compare at the driver state's
     milliseconds (`in_ms`)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
     order = state.order
     if order is None:
         return False
@@ -612,7 +624,10 @@ def _running(connection: Connection, state: machine.State, *, now: datetime) -> 
         return True
     if order.session_id is None or order.delivered_at <= now - DELIVERY_BOUND:
         return False
-    [began] = cast(tuple[Any], connection.execute(_ENTERED, (order.session_id,)).fetchone())  # `max`: always one row
+    # the session of a delivered job is a row of the hub, which deletes none (E-66)
+    session, began = cast(tuple[str, Any], connection.execute(_ENTERED, (order.session_id,)).fetchone())
+    if session in openpulls.ENDED:
+        return False
     return began is None or order.delivered_at >= in_ms(cast(datetime, began))
 
 
@@ -625,21 +640,23 @@ def _one_job(
     transition of its session received since), its own from before or a new one of this pass; a decision whose new job
     would be a second one is not taken, its pull request's state stays as it was (one seen for the first time stays
     unkept), and the next pass decides it again - once the hub received the session's `working` after the delivery,
-    and the turn has ended (`machine.decide` decides nothing while it runs). A decision without a new job is always
-    taken. A kept pull request that is no longer open (closed, or its link gone) and whose delivered job's turn may run
-    (`busy`; `step` keeps its state as it was meanwhile) holds as well (Review 1 of #2055 at 5bf1801): a closing job
-    delivered just before the merge is not cut short by the next job of another one; so does the task's newest one
-    that closes in the pass, whose decision `closed` waits the same way. So a second prompt never reaches
-    the session while the first job's turn runs, and no job waits behind another one long enough to count as
-    undelivered (`machine._unconfirmed`)."""
-    held = {item.key for item in decisions if running(item.before)} | busy
+    and the turn has ended (`machine.decide` decides nothing while it runs).
+    One rule keeps a delivered job whose turn may still run (`_delivered` and `running`): a decision that does not keep
+    that job (`_keeps`) is not taken, its state stays as it was and holds, whatever `machine.decide` did with the job -
+    dropped by `closed` (closed or merged), by a new head or by facts it cannot read (the start), or replaced by a new
+    job of its own pull request (a result, an invalid record, a red light check, a write given back, a wait that ran
+    out). A kept pull request that is no longer open (closed, merged, or its link gone) is under the same rule (`busy`,
+    decided by `step` before `_closed`). So a closing job delivered just before the merge is not cut short, a second
+    prompt never reaches the session while the first job's turn runs, and no job waits behind another one long enough
+    to count as undelivered (`machine._unconfirmed`)."""
+    started = [running(item.before) for item in decisions]  # one read per delivered job (`_ENTERED`)
+    held = {item.key for item, run in zip(decisions, started, strict=True) if run} | busy
     found: list[Decision] = []
-    for item in decisions:
-        if item.after.step == machine.CLOSED and _delivered(item.before) and running(item.before):
-            # it closes while its delivered job's turn may still run (`machine.decide` drops the job): as `busy`, its
-            # decision `closed` waits, its state stays as it was and holds (Review 1 of #2055 at 7dd5b13)
+    for item, run in zip(decisions, started, strict=True):
+        if run and _delivered(item.before) and not _keeps(item.before, item.after):
+            # the decision drops or replaces a delivered job whose turn may still run - whatever `machine.decide`
+            # decided (`_keeps`): it waits, the state stays as it was and holds (Reviews 1 of #2055 at 7dd5b13, 4d57f92)
             found.append(replace(item, after=item.before))
-            held.add(item.key)
             continue
         if _new(item.before.order, item.after.order) and held - {item.key}:
             if item.key is None or item.key in kept:
