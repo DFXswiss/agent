@@ -10,7 +10,7 @@ What fails here:
 - a runner version without its reason in `RAISES`, or a reason of an unknown kind;
 - a `MINIMUM` whose reason is not of the kind `VM` - a hub change that needs a runner change for anything but running,
   stopping, sizing or connecting Lima VMs;
-- while the minimum is below 7: a Review 2 decision of the hub that a runner of version 6, whose GitHub gates take the
+- while `policy.gates_take_decision` is false: a Review 2 model that a runner of version 6, whose GitHub gates take the
   base's `review2_model` themselves, would not take - the preferred model of a base can only take effect once those
   gates no longer run on a runner (the hub's own condition since #1986, `policy.gates_take_decision`);
 - a module of the runner or the guest (`agent_runner`, `agent_guest`) outside `ALLOWED` that decides which reviews,
@@ -25,9 +25,11 @@ What fails here:
 Not in this scan's scope: the approval gate's review judgement (`agent_runner.github.approval_gate`, which
 `agent_cli.a38_review` serves; inventory item EB-01) - a separate item of the runner-logic inventory with its own move.
 
-The pin of the Review 2 decision stays until WP-29a (#1938) and WP-29b (#1939) have removed the last gate from the
-runner: the pre-check of `github.merge` on a runner of this release judges no reviews any more (WP-29c), but the
-device's auto-merge attempt and the Ready rule still do (ADR-1932, amendment of 2026-12-21).
+The pin of the Review 2 decision holds while `policy.gates_take_decision` is false; it ends once WP-29a (#1938) and
+WP-29b (#1939) have removed the last gate from the runner and the hub gives no runner below `policy.GATE_WORK_MINIMUM`
+gate work (`tests/platform/hub/automerge/rules/test_review2_gates_central.py`). The pre-check of `github.merge` on a
+runner of this release judges no reviews any more (WP-29c) and the device makes no auto-merge attempt (WP-29a, #1938);
+only the Ready rule still does, until #1939 (WP-29b).
 """
 
 from __future__ import annotations
@@ -99,10 +101,11 @@ def test_the_review2_model_rule_is_recorded_as_a_rule() -> None:
 
 
 def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:
-    """While the hub accepts runners that ignore `review2_models`, the hub's decision of every base is the base's own
-    `review2_model`, which such a runner takes itself: the hub and every accepted runner require the same Review 2
-    model. A preferred model takes effect only once the GitHub gates no longer run on a runner."""
-    if runner_version.MINIMUM >= REVIEW2_DEVICE_VERSION:
+    """While the hub gives gate work to runners that ignore `review2_models`, the hub's decision of every base is the
+    base's own `review2_model`, which such a runner takes itself: the hub and every runner it gives gate work require
+    the same Review 2 model. A preferred model takes effect only once the GitHub gates no longer run on a runner and no
+    runner below `policy.GATE_WORK_MINIMUM` gets gate work (`policy.gates_take_decision`)."""
+    if policy.gates_take_decision():
         return
     shipped = policy.load()
     decided = review2.models()
