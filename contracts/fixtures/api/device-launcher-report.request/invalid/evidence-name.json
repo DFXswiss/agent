@@ -1,0 +1,96 @@
+{
+  "schema": "launcher-report/v1",
+  "version": "1.0.0",
+  "uptime_s": 3600,
+  "measured_at": "2026-12-22T20:00:00.000Z",
+  "instances": [
+    {
+      "vm_id": "vm-0a1b2c3d",
+      "state": "Running"
+    },
+    {
+      "vm_id": "vm-0a1b2c3e",
+      "state": "Stopped"
+    }
+  ],
+  "images": [
+    {
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "size_bytes": 4294967296
+    }
+  ],
+  "capacity": {
+    "cpu_cores": 10,
+    "memory_mib": 32768,
+    "cpu_use_pct": 42,
+    "memory_use_pct": 61,
+    "load_milli": 3250,
+    "disk_container_size_mib": 950000,
+    "disk_container_free_mib": 400000,
+    "disk_container_growth_mib": 120000,
+    "vm_disks": [
+      {
+        "vm_id": "vm-0a1b2c3d",
+        "allocated_mib": 8192
+      },
+      {
+        "vm_id": "vm-0a1b2c3e",
+        "allocated_mib": 4096
+      }
+    ]
+  },
+  "health": {
+    "rss_mib": 12,
+    "threads": 9,
+    "open_files": 14,
+    "processes": 3,
+    "spawns_running": 1,
+    "spawns_last_minute": 4,
+    "spawn_refusals": 0,
+    "deadlines": 0,
+    "watchdog_snapshots": 0
+  },
+  "running": [
+    "01a29f60-2222-7aaa-8bbb-000000000002"
+  ],
+  "evidence": {
+    "taken_at": "2026-12-22T19:59:30.000Z",
+    "trigger": "deadline",
+    "process_count": 412,
+    "omitted": 410,
+    "processes": [
+      {
+        "pid": 1,
+        "ppid": 0,
+        "uid": 0,
+        "euid": 0,
+        "started_at": "2026-12-22T08:00:00.000Z",
+        "command": "launchd"
+      },
+      {
+        "pid": 812,
+        "ppid": 1,
+        "uid": 501,
+        "euid": 501,
+        "started_at": "2026-12-22T19:00:00.000Z",
+        "command": "limactl"
+      }
+    ],
+    "per_user": [
+      {
+        "id": "root",
+        "count": 1
+      }
+    ],
+    "per_parent": [
+      {
+        "id": 1,
+        "count": 380
+      }
+    ],
+    "files_open": 5120,
+    "files_ceiling": 245760,
+    "procs_ceiling": 8000,
+    "procs_ceiling_per_uid": 5333
+  }
+}

@@ -44,10 +44,36 @@ FULL: dict[str, Any] = {
 """A value for every column of `read.SAMPLE_COLUMNS` (an integral float among them, `load1`)."""
 FULL_MEMORY = {**MEMORY, "mem_psi_full_avg10": 0.75, "mem_psi_full_avg60": 3.0}
 """A value for every column of `read.MEMORY_COLUMNS`, alarms set."""
+FULL_DISK: dict[str, Any] = {
+    "disk_host_probe": "ok",
+    "disk_guest_probe": "ok",
+    "disk_avail_bytes": 120 * 2**30,
+    "host_work_total_bytes": 100 * 2**30,
+    "host_work_used_bytes": 15 * 2**30,
+    "host_work_avail_bytes": 85 * 2**30,
+    "guest_root_total_bytes": 20 * 2**30,
+    "guest_root_used_bytes": 6 * 2**30,
+    "guest_root_avail_bytes": 14 * 2**30,
+    "guest_root_inodes_free": 1_200_000,
+    "guest_task_total_bytes": 40 * 2**30,
+    "guest_task_used_bytes": 2**30,
+    "guest_task_avail_bytes": 39 * 2**30,
+    "guest_task_inodes_free": 2_500_000,
+}
+"""A value for every column of `read.DISK_COLUMNS` (DISK-SERIES, #1865)."""
 
 VARIANTS: dict[str, dict[str, Any]] = {
     "every column": {},
     "no memory inside": {"memory": None},
+    "no disk reads": {"disk": None},
+    "a gap of the guest's disk": {
+        "disk": {
+            **FULL_DISK,
+            "disk_guest_probe": "failed",
+            "guest_root_used_bytes": None,
+            "guest_task_total_bytes": None,
+        }
+    },
     "no cpus": {"cpus": None},
     "nulls": {"cpu_busy_ratio": None, "load1": None, "net_rx_bytes": None, "mem_limit_bytes": None},
     "integral and zero": {"cpu_ratio": 3.0, "cpu_psi_some_avg10": 0.0, "mem_used_bytes": 0},
@@ -65,7 +91,12 @@ FALLBACKS: dict[str, dict[str, Any]] = {
 
 
 def _insert(watch: Watch, variant: dict[str, Any], *, age: float) -> None:
-    overrides = {**FULL, **{key: value for key, value in variant.items() if key not in ("memory", "cpus")}}
+    disk = variant.get("disk", FULL_DISK) or {}
+    overrides = {
+        **FULL,
+        **disk,
+        **{key: value for key, value in variant.items() if key not in ("memory", "cpus", "disk")},
+    }
     memory = variant.get("memory", FULL_MEMORY)
     cpus = variant.get("cpus", 4)
     watch.sample("vm", ENTITY, watch.own, age=age, cpus=cpus, memory=memory, **overrides)
@@ -84,16 +115,34 @@ def _newest(watch: Watch) -> tuple[Any, ...]:
 
 def _written(watch: Watch) -> str:
     """What the route wrote for `ENTITY`'s newest sample before the database wrote it: `json.dumps` of the sample the
-    hub's own read gives (`read.latest_samples`, every column, independent of the fleet's SQL)."""
+    hub's own read gives (`read.latest_samples`, independent of the fleet's SQL), without the disk reads, which the
+    fleet leaves out (#1865, `read.FLEET_COLUMNS`)."""
     with watch.hub.pool.connection() as connection:
         sample = read.latest_samples(connection, "vm", [ENTITY])[ENTITY]
-    return json.dumps(sample, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    kept = {key: value for key, value in sample.items() if key not in read.DISK_COLUMNS}
+    return json.dumps(kept, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def test_every_column_of_the_sample_has_a_value_here() -> None:
     """The guard against a new column: the samples below set every column `sample_json` can show, so a column added
-    to `read.LATEST_COLUMNS` fails here until it has a value and `fleet.fragment_sql` writes it."""
-    assert {*FULL, *FULL_MEMORY, "cpus"} == set(read.LATEST_COLUMNS)
+    to `read.FLEET_COLUMNS` fails here until it has a value and `fleet.fragment_sql` writes it; the disk reads are the
+    rest of `read.LATEST_COLUMNS`, which the fleet leaves out."""
+    assert {*FULL, *FULL_MEMORY, "cpus"} == set(read.FLEET_COLUMNS)
+    assert set(FULL_DISK) == set(read.DISK_COLUMNS)
+    assert (*read.FLEET_COLUMNS, *read.DISK_COLUMNS) == read.LATEST_COLUMNS
+
+
+def test_the_fleet_leaves_the_disk_reads_out(watch: Watch) -> None:
+    """#1865: `GET /v1/platform/fleet` (a violation of ADR-1191, V43) answers no disk read of DISK-SERIES, written by
+    the database or by the hub; the overview and the series serve them."""
+    _insert(watch, {}, age=4.5)
+    written = fleet.sample_of(_newest(watch))
+    assert isinstance(written, fleet.Latest)
+    assert not set(json.loads(written.text)) & set(read.DISK_COLUMNS)
+    _insert(watch, FALLBACKS["a ratio below 1e-4"], age=2)
+    left = fleet.sample_of(_newest(watch))
+    assert isinstance(left, dict)
+    assert not set(left) & set(read.DISK_COLUMNS)
 
 
 @pytest.mark.parametrize("name", sorted(VARIANTS))
@@ -115,9 +164,9 @@ def test_a_written_sample_carries_only_what_the_rules_read(watch: Watch) -> None
     _insert(watch, {"net_rx_bytes": 1}, age=20)
     _insert(watch, {}, age=4.5)
     columns = _newest(watch)
-    width = len(read.LATEST_COLUMNS)
+    width = len(read.FLEET_COLUMNS)
     assert columns[4 + width] is not None
-    sent = {name for name, value in zip(read.LATEST_COLUMNS, columns[1 : 1 + width], strict=True) if value is not None}
+    sent = {name for name, value in zip(read.FLEET_COLUMNS, columns[1 : 1 + width], strict=True) if value is not None}
     assert sent == fleet.RULE_COLUMNS
     assert columns[0] is not None
     assert columns[1 + width : 4 + width] == (None, None, None)
@@ -196,8 +245,8 @@ def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeyp
     watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", CI_WVM, session)
     computed: list[dict[str, Any]] = []
 
-    def counted(*args: Any) -> dict[str, Any]:
-        found = read.sample_json(*args)
+    def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        found = read.sample_json(*args, **kwargs)
         computed.append(found)
         return found
 

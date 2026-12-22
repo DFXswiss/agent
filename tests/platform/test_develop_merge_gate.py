@@ -33,6 +33,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.platform import dispatch_status
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_GATE = "platform-release-gate.yml"
@@ -226,7 +228,9 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     log = work / "log"
     log.write_text("", encoding="utf-8")
     for step in steps:
-        if "run" not in step:
+        # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
+        # (tests/platform/test_dispatch_status.py)
+        if "run" not in step or step["run"] == dispatch_status.STATUS_RUN:
             continue
         env = {"PATH": "/usr/bin:/bin", "LOG": str(log), **_env(step, event, ref)}
         script = STUBS + str(step["run"])

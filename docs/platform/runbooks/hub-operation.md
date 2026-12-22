@@ -369,10 +369,16 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
 - `hub.memory`: every 30 s, the job `health.memory_release` gives the memory glibc holds free in the arenas of the hub's threads back to the system (`agent_hub.health.memory`).
-  Example: `hub.memory resident_mib=202.1 released_mib=76.6 malloc_in_use_mib=51.6 malloc_free_mib=81.3 ms=3.8`.
+  Example: `hub.memory resident_mib=202.1 released_mib=76.6 malloc_in_use_mib=51.6 malloc_free_mib=81.3 ms=3.8 anon_mib=171.4 file_mib=30.7 threads=38 etag_answers=3163 etag_mib=32.0 read_windows=1840 read_ended=0`.
   `resident_mib` is measured after the pass; `malloc_free_mib` still counts the free chunks whose pages the pass gave back, so read the resident figure, not the free one.
   A `resident_mib` that grows with `malloc_in_use_mib` is live data the hub keeps; one that grows while `malloc_in_use_mib` stays flat is memory outside glibc's arenas (Python's own small-object arenas, a C library).
   A large `released_mib` on every pass names a burst of large answers whose memory would otherwise have stayed resident.
+  `anon_mib` and `file_mib` split the resident memory: a growth of `anon_mib` is data of the process (arenas, large allocations, stacks), a growth of `file_mib` mapped files.
+  `threads` that keeps rising names threads that never end; each holds its stack and, under load, a glibc arena of its own.
+  `etag_answers` and `etag_mib` are what the ETag caches of the GitHub clients keep: the holder that grew in production until the container's limit ended the hub every 30 minutes (2026-12-19 to 2026-12-22, pull request #2101); each client keeps at most 32 MiB of answers since and no answer that carries code (comparisons, pull request files, commits with their files, git blobs).
+  `etag_mib` is the sum of the four clients that keep answers (the pull reader, the glance and the central builds' two: their head reads and their branch reads); only the pull reader's holds large answers.
+  `read_windows` and `read_ended` count the read log's windows (about 2 KiB each; at most 50,000 open ones, the ended ones without a bound while their repeat rows cannot be written); a `read_ended` that stays above 0 or grows means the repeat rows cannot be written: look for `read log:` errors.
+  A `resident_mib` that grows while `etag_mib` stays flat names another holder: read the line's other figures before anything else.
 
 Reading them for a period in which the health check failed:
 
