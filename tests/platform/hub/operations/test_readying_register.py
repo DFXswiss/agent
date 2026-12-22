@@ -1018,20 +1018,22 @@ def test_a_ready_that_ended_without_the_write_is_settled(ops: Ops, facts: Any) -
         (("claimed", "failed"), readying.SETTLED),
     ],
 )
+@pytest.mark.parametrize("unsure", [False, True])
 def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_only_once_it_was_written(
-    ops: Ops, facts: Any, runs: tuple[str, ...], found: str
+    ops: Ops, facts: Any, runs: tuple[str, ...], found: str, unsure: bool
 ) -> None:
     """Review 1 of 5e62e4d: the job recorded the compensation from GitHub's answer (`prflow.ready._reverted`, the key
-    of `prflow.ready.compensation`). The fallback records nothing more and answers by the compensation's own run:
-    `OPEN` while it has no outcome (auto-merge keeps its mark), `REVERTED` only once it was written back to draft
-    (`done`: the task is told once), `SETTLED` when it ended without the write (`stale`, `refused:<code>`, `failed`:
-    nothing is told)."""
+    of `prflow.ready.compensation`) - for an answer that named the newer head, or (`unsure`, Review 1 of 3879e59) for
+    one without a head, under the Ready's own key. The fallback finds either key, records nothing more and answers by
+    the compensation's own run: `OPEN` while it has no outcome (auto-merge keeps its mark), `REVERTED` only once it was
+    written back to draft (`done`: the task is told once), `SETTLED` when it ended without the write (`stale`,
+    `refused:<code>`, `failed`: nothing is told)."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
     newer = "b" * 40
     org, readied = _readied(ops, repo, now, "claimed", "done")
-    key, detail = ready_job.compensation(REPO, 7, HEAD, str(readied))
+    key, detail = ready_job.compensation(REPO, 7, HEAD, str(readied), unclear=unsure)
     ops.desk.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",

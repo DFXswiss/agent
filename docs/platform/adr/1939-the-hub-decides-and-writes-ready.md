@@ -117,21 +117,26 @@ head at the Ready that wrote, else at one that may have written, else at one sti
 other (`readying.READIED_BEFORE`); a Ready only recorded, not claimed yet, keeps the look open for at most
 `store.LIVE_WINDOW`.
 
-A Ready whose outcome does not say whether it wrote counts as an answer without the head: `failed` (a timeout or a
-transport error after the POST), `refused:github_5xx` (a gateway status after the mutation) and a claim older than
-`readying.CLAIM_WINDOW` without an outcome (the hub stopped after the write).
+A Ready whose answer or outcome does not say whether it reached a newer head counts as an answer without the head:
+`done` answered without the head (a 2xx whose body names none), `failed` (a timeout or a transport error after the
+POST), `refused:github_5xx` (a gateway status after the mutation) and a claim older than `readying.CLAIM_WINDOW`
+without an outcome (the hub stopped after the write).
 GitHub may have carried such a Ready out, so it is never settled for its outcome alone; clear refusals (4xx,
 `graphql_error`) and `stale` are.
-The job records a compensation for its own `failed` or `refused:github_5xx` Ready in the outcome's transaction
-(`detail.unclear`, keyed per Ready), for every pull request whether or not a link of auto-merge watches it: it waits
-while the reader shows the readied head, is written back to draft only for a newer head the reader shows out of draft
-by the race, and is `stale` when the reader saw the readied head leave draft before the newer head (the Ready wrote
-there and the push came later) or someone else's Ready after it (`readying.SEEN_READY`, with the same `CLAIM_WINDOW`
-bound as the fallback).
+The job records a compensation for its own Ready answered without the head, `failed` or `refused:github_5xx`, in the
+outcome's transaction (`detail.unclear`, keyed per Ready; the fallback finds that key as well and records none of its
+own), for every pull request whether or not a link of auto-merge watches it: it waits while the reader shows the
+readied head, is written back to draft only for a newer head the reader shows out of draft by the race, and is
+`stale` when the reader saw the readied head leave draft before the newer head (the Ready wrote there and the push
+came later) or a change back to draft after it (`readying.seen_ready` without the fallback's `CLAIM_WINDOW` bound, so
+a lagging reader never ends it).
 The job owns its claims: it holds the advisory lock of a Ready's key for the whole write (`prflow.ready._held_write`,
-session-level on a connection idle outside every transaction), and each pass first reads the hub Readies of the window
-whose claim is older than `readying.CLAIM_WINDOW` and has no outcome (`prflow.ready.STUCK`, on the partial index
-`core_pull_intent_hub` as the pending page).
+session-level on a connection idle outside every transaction, with the server's TCP keepalives so a backend whose
+client is gone ends, and its lock with it, within `readying.CLAIM_WINDOW`; an error of the unlock is logged and never
+replaces the write's result), and each pass first reads the hub Readies recorded within `store.LIVE_WINDOW` plus
+`readying.CLAIM_WINDOW` (the pending page claims up to the end of `store.LIVE_WINDOW`) whose claim is older than
+`readying.CLAIM_WINDOW` and has no outcome (`prflow.ready.STUCK`, on the partial index `core_pull_intent_hub` as the
+pending page).
 For each whose lock it takes without waiting - no process is still writing - it closes the claim `failed` and records
 the same unclear compensation (`prflow.ready._unsettled`), so a hub stopped after the write is covered for every pull
 request as well; a claim whose lock is held is left alone.
@@ -231,8 +236,9 @@ There is no feature switch for the removal.
   job's next pass sets it back to draft (section 2), for every pull request the hub readied and also after a second
   push: GitHub's answer to the Ready names the head it marked, and a reader however far behind (within
   `store.LIVE_WINDOW`) only delays it.
-  Only an answer without that head falls back to the reader and to auto-merge's link; there a reader more than
-  `readying.CLAIM_WINDOW` behind the write leaves the newer head ready (section 2).
+  A Ready answered without that head, or whose outcome does not say whether it wrote, is compensated by the job as
+  well, from the reader, for every pull request, and no lag of the reader ends it; the fallback of auto-merge's link
+  only adds the task's tell (and its own `CLAIM_WINDOW` heuristic, section 2, for what it records itself).
 - A failed Ready is told through auto-merge's answer to the device that watches the link; a pull request no link of auto-merge watches is not told (its session reads the pull request).
 - ADR-1191 section 6 at a volume like production's (`tests/platform/hub/operations/test_readying_volume.py`, figures
   in the pull request): every new statement - the task's own pull request, the mark of its links, the newest

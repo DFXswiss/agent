@@ -354,7 +354,11 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             ),
             "REVERT_RECORDED": (
                 readying.REVERT_RECORDED,
-                (UUID(ops.desk.org), ready_job.compensation(REPO, 7, HEAD, READIED_KEY)[0]),
+                (
+                    UUID(ops.desk.org),
+                    ready_job.compensation(REPO, 7, HEAD, READIED_KEY)[0],
+                    ready_job.compensation(REPO, 7, HEAD, READIED_KEY, unclear=True)[0],
+                ),
             ),
             "DRAFT_SINCE": (
                 ready_job.DRAFT_SINCE,
@@ -364,7 +368,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "STUCK": (
                 ready_job.STUCK,
                 (
-                    ops.hub.clock() - pull_store.LIVE_WINDOW,
+                    ops.hub.clock() - pull_store.LIVE_WINDOW - readying.CLAIM_WINDOW,
                     ops.hub.clock() - readying.CLAIM_WINDOW,
                     ready_job.LIMIT,
                 ),

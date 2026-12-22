@@ -267,11 +267,13 @@ whether its outcome is unclear, and when it was recorded."""
 REVERT_RECORDED = (
     "SELECT count(DISTINCT i.id), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
-    " WHERE i.org_id = %s AND i.key = %s"
+    " WHERE i.org_id = %s AND i.key IN (%s, %s)"
 )
-"""The compensation of exactly that Ready (`core_pull_intent_key`, the run's key): whether it is recorded - by
-the job from GitHub's answer (`prflow.ready._reverted`) or by an earlier fallback -, whether it was written (`done`) and
-whether it has an outcome at all (Review 1 of 5e62e4d: the task is told only of a compensation that happened)."""
+"""The compensation of exactly that Ready (`core_pull_intent_key`, the run's key), under either of its keys - the one
+of a Ready that named the newer head and the one of a Ready whose answer or outcome did not
+(`prflow.ready.compensation`, Review 1 of 3879e59): whether it is recorded - by the job (`prflow.ready._reverted`) or
+by an earlier fallback -, whether it was written (`done`) and whether it has an outcome at all (Review 1 of 5e62e4d:
+the task is told only of a compensation that happened)."""
 SEEN_READY = (
     "WITH h AS (SELECT min(c.at) AS at FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s"
     " AND c.number = %(number)s AND c.kind = 'head' AND c.at >= %(start)s)"
@@ -351,8 +353,12 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         return SETTLED if ended else waiting
     if pull.view.head_sha != head_sha:
         return waiting
-    key, detail = ready_job.compensation(pull.full_name, number, head, str(found[5]), unclear=not done)
-    recorded = connection.execute(REVERT_RECORDED, (pull.org_id, key)).fetchone()
+    # the job records the compensation of a Ready that named the newer head under the readied head's key, and of one
+    # whose answer or outcome did not under the Ready's own; this look (no head in hand) finds either and records the
+    # latter, so one compensation per Ready (Review 1 of 3879e59)
+    named, _ = ready_job.compensation(pull.full_name, number, head, str(found[5]))
+    key, detail = ready_job.compensation(pull.full_name, number, head, str(found[5]), unclear=True)
+    recorded = connection.execute(REVERT_RECORDED, (pull.org_id, named, key)).fetchone()
     if recorded is not None and recorded[0]:
         if recorded[1]:
             return REVERTED  # written back to draft: told now
@@ -365,10 +371,15 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     return waiting  # recorded now: told once the job wrote it
 
 
-def seen_ready(connection: Connection, repo_id: UUID, number: int, start: datetime, ran: datetime) -> bool:
+def seen_ready(
+    connection: Connection, repo_id: UUID, number: int, start: datetime, ran: datetime, *, bounded: bool = True
+) -> bool:
     """Someone else's hand took the pull request out of draft (`SEEN_READY`) for a Ready claimed at `start` whose newest
-    run row is at `ran`."""
-    params = {"repo": repo_id, "number": number, "start": start, "until": ran + CLAIM_WINDOW}
+    run row is at `ran`. With `bounded` (the fallback) a change to false later than `CLAIM_WINDOW` after `ran` counts
+    as someone else's too; without it (the job's own compensation, Review 1 of 3879e59) only a change back to draft or
+    the readied head leaving draft before the newer head do, so a lagging reader never ends the job's compensation."""
+    until = ran + CLAIM_WINDOW if bounded else None
+    params = {"repo": repo_id, "number": number, "start": start, "until": until}
     seen = connection.execute(SEEN_READY, params).fetchone()
     return seen is not None and bool(seen[0])
 

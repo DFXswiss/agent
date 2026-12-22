@@ -200,7 +200,7 @@ def _seen(connection: Any, row: Sequence[Any], seen_ready: Callable[..., bool]) 
     times = connection.execute(RUN_TIMES, (row[0], _readied_head(row, "readied_key"))).fetchone()
     if times is None or times[0] is None:
         return False
-    return seen_ready(connection, row[1], int(row[2]), times[0], times[1])
+    return seen_ready(connection, row[1], int(row[2]), times[0], times[1], bounded=False)
 
 
 def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:
@@ -359,7 +359,9 @@ def _one(
                 connection.execute(live._RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, ended))
                 if outcome == "done" and write.kind == READY and answered is not None and answered != write.head_sha:
                     _reverted(connection, row, write, answered, ended)
-                elif write.kind == READY and unclear(outcome):
+                elif write.kind == READY and (unclear(outcome) or (outcome == "done" and answered is None)):
+                    # an outcome that does not say whether it wrote, or a Ready answered without its head (Review 1
+                    # of 3879e59): the same unclear compensation, for every pull request
                     _reverted(connection, row, write, write.head_sha, ended, unsure=True)
     except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
         LOG.exception("prflow.ready key=%s failed", row[5])
@@ -369,21 +371,40 @@ def _one(
 
 _HOLD = "SELECT pg_advisory_lock(%s, hashtext(%s))"
 _FREE = "SELECT pg_advisory_unlock(%s, hashtext(%s))"
+_KEEPALIVE = (
+    "SET tcp_keepalives_idle = 60",
+    "SET tcp_keepalives_interval = 10",
+    "SET tcp_keepalives_count = 6",
+)
+"""The server's keepalive on the held connection (Review 1 of 3879e59): a backend whose client is gone - the hub
+stopped, or the network between them broke - notices it within 60 + 6 x 10 = 120 seconds (`readying.CLAIM_WINDOW`)
+and ends, and its advisory lock with it, far within `store.LIVE_WINDOW`; a pass then closes the claim as stuck."""
+_PLAIN = ("RESET tcp_keepalives_idle", "RESET tcp_keepalives_interval", "RESET tcp_keepalives_count")
 
 
 def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: live.Write) -> tuple[str, str | None]:
     """Step 2 under the claim's advisory lock (`live.LOCK` of the key, session-level on a connection that stays idle
     outside every transaction while GitHub answers; no request waits for it): while a process is still writing, its
     lock is held, so a later pass never closes that claim as stuck (`_unsettled`). The lock ends with the write, or
-    with the connection when the process stops."""
+    with the connection's backend when the process stops or the connection breaks (`_KEEPALIVE` bounds that to
+    `readying.CLAIM_WINDOW`). An error of the unlock never replaces the write's result (Review 1 of 3879e59): it is
+    logged, the pool discards the broken connection, and the result is returned and recorded."""
+    key = str(row[5])
     with pool.connection() as held:
-        held.execute(_HOLD, (live.LOCK, str(row[5])))
+        for setting in _KEEPALIVE:
+            held.execute(setting)
+        held.execute(_HOLD, (live.LOCK, key))
         held.commit()
         try:
             return _written(writers, write)
         finally:
-            held.execute(_FREE, (live.LOCK, str(row[5])))
-            held.commit()
+            try:
+                held.execute(_FREE, (live.LOCK, key))
+                for setting in _PLAIN:
+                    held.execute(setting)
+                held.commit()
+            except Exception:  # the result of the write stays; the lock ends with the broken backend
+                LOG.exception("prflow.ready unlock key=%s failed", key)
 
 
 STUCK = (
@@ -397,8 +418,10 @@ STUCK = (
     " AND o.key = w.key AND o.outcome <> 'claimed' LIMIT 1) o ON true"
     " WHERE c.ran_at < %s AND o.ended IS NULL ORDER BY w.recorded_at, w.id LIMIT %s"
 )
-"""The hub Readies of the window (`store.LIVE_WINDOW`, the partial index `core_pull_intent_hub` as `_PENDING`, read
-first) whose claim is older than `readying.CLAIM_WINDOW` and has no outcome (one probe each of the run's keys,
+"""The hub Readies recorded within `store.LIVE_WINDOW` plus `readying.CLAIM_WINDOW` (the pending page claims up to
+the end of `store.LIVE_WINDOW`, and such a claim is stuck only `readying.CLAIM_WINDOW` later, Review 1 of 3879e59; the
+partial index `core_pull_intent_hub` as `_PENDING`, read first) whose claim is older than `readying.CLAIM_WINDOW` and
+has no outcome (one probe each of the run's keys,
 `core_pull_intent_run_key` and `core_pull_intent_run_outcome`): the hub stopped between the claim and the outcome,
 perhaps after the write (Review of 5be361f: the job owns its claims). It reads the window's hub Readies, as the pending
 page does, never the run table by itself."""
@@ -448,7 +471,9 @@ def run_pass(
     counted: dict[str, int] = {}
     handled = 0
     with transaction(pool) as connection:
-        stuck = connection.execute(STUCK, (start, now - readying.CLAIM_WINDOW, LIMIT)).fetchall()
+        stuck = connection.execute(
+            STUCK, (start - readying.CLAIM_WINDOW, now - readying.CLAIM_WINDOW, LIMIT)
+        ).fetchall()
     for row in stuck:
         try:
             name = _unsettled(pool, row, now)

@@ -381,7 +381,9 @@ def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
     another head than the intent's, the job records one `draft_hold` intent of the mode `hub` for exactly that head in
     the outcome's transaction, keyed by both heads (`ready.compensation`, the key of `readying.revert`), for any pull
     request - no auto-merge link is involved here. The outcome is stamped at the end of the write. The answer of the
-    intent's own head, or one without a head (the fallback's case), records nothing."""
+    intent's own head records nothing; an answer without a head (Review 1 of 3879e59) records the compensation of a
+    Ready that does not say whether it reached the newer head (`detail.unclear`, keyed for that Ready), which follows
+    the reader's rules of an unclear outcome."""
     repo = _seed(owner)
     key = _intent(owner, repo, "ready", clock(), mode="hub")
     orgs, _ = writers(Lifecycle(answered=answered))
@@ -393,6 +395,10 @@ def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
     reverts = owner.execute(
         "SELECT head_sha, mode, key, detail, recorded_at FROM hub.core_pull_intent WHERE kind = 'draft_hold'"
     ).fetchall()
+    if answered is None:
+        unsure, unsure_detail = ready.compensation(REPO, 7, HEAD, key, unclear=True)
+        assert reverts == [(HEAD, "hub", unsure, unsure_detail, ended)]
+        return
     if answered != NEXT:
         assert reverts == []
         return
@@ -433,10 +439,13 @@ def _head_change(owner: psycopg.Connection[Any], repo: UUID, old: str, new: str,
         (live.WriteRefused("github_502"), "ready_then_push"),
         (live.WriteRefused("github_403"), None),
         (live.WriteRefused("graphql_error"), None),
+        (None, "race"),  # answered 2xx without its head (Review 1 of 3879e59)
+        (None, "ready_then_push"),
+        (None, "race_read_late"),  # the reader records the race's own change 300 s after the write
     ],
 )
 def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_the_job(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException, later: str | None
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException | None, later: str | None
 ) -> None:
     """Review 1 of 72ab7f8 (ADR-1298): the job's own Ready ends `failed` or `refused:github_5xx`, after which GitHub may
     have carried it out without naming the head. The job records a compensation of that Ready (`detail.unclear`, for
@@ -446,9 +455,9 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_t
     `graphql_error`) records nothing."""
     repo = _seed(owner)
     key = _intent(owner, repo, "ready", clock(), mode="hub")
-    orgs, _ = writers(Lifecycle(error))
+    orgs, _ = writers(Lifecycle(error, answered=None))  # no head in the answer of a write that went through
     ended = clock() + timedelta(seconds=3)
-    outcome = "failed" if isinstance(error, RuntimeError) else f"refused:{error}"
+    outcome = "done" if error is None else "failed" if isinstance(error, RuntimeError) else f"refused:{error}"
     assert ready.run_pass(hub_pool, clock(), orgs, lambda: ended) == {outcome: 1}
     reverts = owner.execute(
         "SELECT head_sha, mode, key, detail, recorded_at FROM hub.core_pull_intent WHERE kind = 'draft_hold'"
@@ -465,15 +474,14 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_t
     if later == "ready_then_push":
         _change(owner, repo, "false", ended + timedelta(seconds=1))  # the Ready wrote at the readied head
     _head_change(owner, repo, HEAD, NEXT, ended + timedelta(seconds=2))
-    if later == "race":
-        _change(owner, repo, "false", ended + timedelta(seconds=3))  # the race's own
+    raced = later in ("race", "race_read_late")
+    if raced:  # the race's own, read at once or 300 s late (no lag ends the job's compensation)
+        _change(owner, repo, "false", ended + timedelta(seconds=3 if later == "race" else 300))
     owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
-    found = "done" if later == "race" else "stale"
+    found = "done" if raced else "stale"
     assert ready.run_pass(hub_pool, after, again) == {found: 1}
     assert _runs(owner)[expected] == found
-    assert [(write.kind, write.head_sha) for write in lifecycle.written] == (
-        [("draft_hold", NEXT)] if later == "race" else []
-    )
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == ([("draft_hold", NEXT)] if raced else [])
 
 
 @pytest.mark.parametrize("case", ["race", "ready_then_push", "lock_held"])
@@ -520,6 +528,49 @@ def test_a_claim_without_an_outcome_is_closed_and_compensated_by_the_job(
         [("draft_hold", NEXT)] if case == "race" else []
     )
     assert ready.run_pass(hub_pool, later, orgs) == {}  # closed once
+
+
+def test_a_claim_at_the_end_of_the_window_is_closed_as_well(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 1 of 3879e59: the pending page claims an intent up to `store.LIVE_WINDOW` after its record, and such a
+    claim is stuck only `readying.CLAIM_WINDOW` later. `ready.STUCK` reads the Readies of `store.LIVE_WINDOW` plus
+    `readying.CLAIM_WINDOW`, so a claim made 59 minutes after the record and left without an outcome is closed and
+    compensated (the race reached a newer head), not forgotten."""
+    repo = _seed(owner)
+    recorded = clock()
+    key = _intent(owner, repo, "ready", recorded, mode="hub")
+    claimed = recorded + timedelta(minutes=59)
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'claimed', %s)",
+        (uuid4(), ORG, key, claimed),
+    )
+    _head_change(owner, repo, HEAD, NEXT, claimed + timedelta(seconds=1))
+    _change(owner, repo, "false", claimed + timedelta(seconds=2))  # the race's own
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
+    Fixed.found = dataclasses.replace(CLEAN, review2="missing")
+    orgs, lifecycle = writers()
+    later = claimed + readying.CLAIM_WINDOW + timedelta(seconds=10)
+    assert later - recorded > store.LIVE_WINDOW  # the Ready's record is already outside the pending page's window
+    assert ready.run_pass(hub_pool, later, orgs) == {ready.UNSETTLED: 1, "done": 1}
+    assert _runs(owner)[key] == "failed"
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEXT)]
+
+
+def test_an_unlock_that_fails_never_loses_the_writes_result(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of 3879e59: the held connection breaks while GitHub answers, so its unlock raises. The error is logged
+    and never replaces the write's result: the Ready that reached a newer head is recorded `done` and its compensation
+    recorded; the lock ends with the broken backend."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    monkeypatch.setattr(ready, "_FREE", "SELECT no_such_function(%s, %s)")  # the unlock raises
+    orgs, _ = writers(Lifecycle(answered=NEXT))
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
+    expected, _ = ready.compensation(REPO, 7, HEAD, key)
+    assert _runs(owner) == {key: "done"}
+    assert owner.execute("SELECT count(*) FROM hub.core_pull_intent WHERE key = %s", (expected,)).fetchone() == (1,)
 
 
 def test_the_lifecycle_writer_answers_the_head_github_marked_ready() -> None:
