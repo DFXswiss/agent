@@ -13,8 +13,13 @@
 //   against the kind (`bodies.ts`), sealed with HPKE to the device and signed with the user identity. The prepared
 //   request is kept by the caller: a retry posts the identical envelope (the hub answers `replayed`).
 // - `submitRequest`: `POST /v1/device-requests {envelope}` (plus `slot` for a root request with a subject – the
-//   subscription a `claude.login` fills, KOR-73 – so roots of different slots run side by side). The browser sends no
-//   `org_id`: it connects no company account (ADR-681, the agent tool stores a GitHub App).
+//   subscription a `claude.login` fills, KOR-73 – so roots of different slots run side by side). The browser connects
+//   no company account (ADR-681, the agent tool stores a GitHub App); it names an organization (`org_id`) only for a
+//   request about that organization's subscription (ADR-1892, `org` of `prepareRequest`).
+// - ADR-1892: a request with `org` (`claude.login`, `mailbox.check`, `vnc.open` of an organization's subscription, by
+//   an active admin) goes to a device that reads the organization's key in its verified log (`orgDeviceKeys`), its
+//   sealed body names the organization (`owner`) and the hub gets `org_id`; a follow-up takes the organization of its
+//   root, so the code, the click into a check for humans and the relay of an admin's login reach the same device.
 // - `readRequest`: `GET /v1/device-requests/{id}` – state and responses. Every response must be signed by the device
 //   of the request, name this request (`in_reply_to`), this user, device and kind, carry the `seq` it is listed under,
 //   open with the user's X25519 key and hold a body that the contracts allow for the kind. A response that fails any
@@ -35,6 +40,7 @@ import { credReaders } from '../log/wraps';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { Store } from '../store/store';
+import { orgDeviceKeys } from '../credentials/orgkeys';
 import {
   checkLoginPicture,
   checkResponseBody,
@@ -195,6 +201,8 @@ export interface PreparedRequest {
   readonly envelope: Envelope;
   /** The subject of a root request, posted in plaintext (KOR-73, ADR-100 section 2). */
   readonly slot?: string;
+  /** The organization whose subscription the request is about (ADR-1892), posted as `org_id`. */
+  readonly org?: string;
 }
 
 export interface RequestInput {
@@ -205,7 +213,12 @@ export interface RequestInput {
   readonly follows?: PreparedRequest;
   /** `slot` of `POST /v1/device-requests` (a root only; KOR-73). */
   readonly slot?: string;
+  /** The organization whose subscription the root request is about (ADR-1892; a follow-up takes its root's). */
+  readonly org?: string;
 }
+
+/** The kinds a request may name an organization's subscription for (ADR-1892, `agent_hub.requests.store.ORG_KINDS`). */
+export const ORG_REQUEST_KINDS: readonly RequestKind[] = ['claude.login', 'mailbox.check', 'vnc.open'];
 
 /** Seals a request (module comment); `params_invalid` for a body the kind does not allow. */
 export async function prepareRequest(context: RequestsContext, input: RequestInput): Promise<PreparedRequest> {
@@ -217,8 +230,16 @@ export async function prepareRequest(context: RequestsContext, input: RequestInp
   )
     refuse('request_invalid');
   if (input.slot !== undefined && input.follows !== undefined) refuse('request_invalid');
-  if (!validRequestBody(input.kind, input.body, input.follows !== undefined)) refuse('params_invalid');
-  const device = deviceKeys(context.store, input.device) ?? refuse('device_not_assigned');
+  // a follow-up names the organization of its root, never another one (ADR-1892)
+  if (input.follows !== undefined && input.org !== undefined && input.org !== input.follows.org)
+    refuse('request_invalid');
+  const org = input.follows !== undefined ? input.follows.org : input.org;
+  if (org !== undefined && !ORG_REQUEST_KINDS.includes(input.kind)) refuse('request_invalid');
+  const body = org === undefined || !isRecord(input.body) ? input.body : { ...input.body, owner: org };
+  if (!validRequestBody(input.kind, body, input.follows !== undefined)) refuse('params_invalid');
+  const device =
+    (org === undefined ? deviceKeys(context.store, input.device) : orgDeviceKeys(context.store, org, input.device)) ??
+    refuse('device_not_assigned');
   const now = context.now();
   const header = {
     v: 1,
@@ -230,7 +251,7 @@ export async function prepareRequest(context: RequestsContext, input: RequestInp
     ts: formatTime(now),
     enc_alg: ENC_ALG,
   };
-  const envelope = await sealRequest(header, b64uDecode(device.kem), bodyJson(input.body), identity.sig.privateKey);
+  const envelope = await sealRequest(header, b64uDecode(device.kem), bodyJson(body), identity.sig.privateKey);
   return {
     id: header.id,
     kind: input.kind,
@@ -238,14 +259,17 @@ export async function prepareRequest(context: RequestsContext, input: RequestInp
     device,
     envelope,
     ...(input.slot !== undefined && { slot: input.slot }),
+    ...(org !== undefined && { org }),
   };
 }
 
-/** `POST /v1/device-requests` (with `slot` when the request names one); returns the request state. */
+/** `POST /v1/device-requests` (with `slot` when the request names one, `org_id` for an organization's subscription);
+ *  returns the request state. */
 export async function submitRequest(context: RequestsContext, prepared: PreparedRequest): Promise<string> {
   const body = {
     envelope: prepared.envelope,
     ...(prepared.slot !== undefined && { slot: prepared.slot }),
+    ...(prepared.org !== undefined && { org_id: prepared.org }),
   };
   const answer = await context.client.request('POST', '/v1/device-requests', { body });
   if (!isRecord(answer) || answer.request_id !== prepared.id || typeof answer.state !== 'string') {
