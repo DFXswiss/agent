@@ -602,6 +602,11 @@ A job gets `PYTEST_XDIST_AUTO_NUM_WORKERS` = vCPU − 1 unless its session sets 
 state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
+
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): sections 6.1 to 6.3 and 6.6 describe the boundary as it runs on macOS today - slot accounts, their sudo rule and wrapper, the remount of their volume by the runner, the packet filter per account and its root watcher every 2 seconds.
+On macOS only the launcher of ADR-2020 runs, as one account without sudo (hard limit L6), and the boundary of the VMs without slot accounts is its open decision O-2020-2 (work package ML-07 of [runner-host-inventory.md](../runner-host-inventory.md)).
+Until then this section holds as written and is not extended.
+
 ### 6.1 Slot accounts
 - Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many standard work VMs as the device's admission could
   admit - the RAM above `MEMORY_RESERVE_MIB` times the bounded overcommit (`MEMORY_OVERCOMMIT`, ADR-364) - at most 250
