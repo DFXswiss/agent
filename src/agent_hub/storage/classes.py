@@ -596,7 +596,7 @@ start (`rollup.STARTED`) minus `LATE_COMMIT_SECONDS` and the newest `received_at
 That start is read once the pass holds the cursor's lock, so it is later than the cursor the pass before it left,
 whatever order PostgreSQL handed the lock in, and that cursor is the pruning pass's start or later, which is later than
 `t.removed_at` (unless the database's clock stepped back). Only a counted
-sample (`rollup.ran`) received since that cursor less `LATE_COMMIT_SECONDS` touches a bucket (`rollup.ROLLUP`), so
+sample (`rollup.ran`) received since that cursor less `LATE_COMMIT_SECONDS` touches a bucket (`rollup.TOUCHED`), so
 both terms are later than the bound (#1279). A rollup a pass committed before the pruning pass's transaction began
 ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below the bound; one the pruning pass writes
 itself (or a pass that committed while the pruning pass waited for the cursor's lock) may end above it, but the

@@ -4,6 +4,7 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
 [ADR-382](382-comment-gate.md) (the review title names the review session); point 5 amended by
 [KONZEPT E-80](../KONZEPT.md#e-80) (2026-12-11: the review record names the model its review session ran with, the
 rule's one checked exception)
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper and its merge commit are gone (`keeper.merge_commit`, the round's skip `reason=vendor_names`); the check of a commit message holds for `github.commit` and the platform's other commits.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
