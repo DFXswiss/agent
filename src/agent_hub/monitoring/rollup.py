@@ -213,7 +213,6 @@ rollup became final reached no rollup and is kept."""
 LOCK = "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
 """The cursor's lock: one pass at a time across hub processes. It returns the cursor, which `ROLLUP` takes as its
 parameter `since` (the pass moves the cursor only after `ROLLUP`)."""
-"""The cursor's lock: one pass at a time across hub processes."""
 STARTED = "SELECT statement_timestamp()"
 """The start of a pass, read in a statement after `LOCK` returned: PostgreSQL does not hand the cursor row to waiting
 passes in the order their locking statements began, but a statement that begins once the lock is held begins after the
@@ -246,8 +245,9 @@ ROLLUP = (
 """ADR-1191 (#2074): the cursor comes as the parameter `since`, so the planner estimates the touched samples from
 `received_at`'s statistics - a subquery made it guess a third of the table (190,753 samples for some thousand, 55,815
 buckets for 800) - and each touched bucket reads its own five minutes of samples through the primary key (`LATERAL`;
-`OFFSET 0` keeps the planner from pulling it up into a plain join). At 400 work VMs over 568,000 raw samples the
-statement took 240-310 ms as one scan of every raw sample, the misestimate's JIT included, and takes 23-24 ms so.
+`OFFSET 0` keeps the planner from pulling it up into a plain join), run without JIT (`roll_up_buckets`). At 400 work
+VMs over 568,000 raw samples, with the 1,200 buckets a pass touches (the late-commit window included), the statement
+took 231-313 ms as a join of the touched buckets to every raw sample; measured figures since are in #2074.
 Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
 does not count changes no rollup. A rollup the pass builds after a sample of its bucket was pruned therefore took in a
 counted sample received after the cursor less `LATE_COMMIT_SECONDS`, and the pass's start (`STARTED`) is not before
@@ -903,6 +903,17 @@ def prune_samples(connection: Connection, before: datetime, batch: int) -> int:
     )
 
 
+def roll_up_buckets(connection: Connection, bounds: dict[str, Any]) -> int:
+    """`ROLLUP` with `bounds` inside the pass's transaction, without JIT compilation (as
+    `agent_hub.monitoring.capacity._no_jit` does for its reads): its plan's cost is above the server's JIT threshold,
+    and compiling took 30-40 ms of each run at 400 work VMs - more than the read itself (#2074). The setting is restored
+    at once, so the pass's other statements plan as before. The number of buckets written."""
+    connection.execute("SET LOCAL jit = off")
+    rolled = connection.execute(ROLLUP, bounds).rowcount
+    connection.execute("SET LOCAL jit TO DEFAULT")
+    return rolled
+
+
 def roll_up(connection: Connection, now: datetime) -> RollupPass:
     """One pass of the rollup and the retention (module docstring); `now` is the hub clock."""
     with connection.transaction():
@@ -916,7 +927,7 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         assert started is not None  # a SELECT without FROM returns one row
         complete = now - RAW_RETENTION
         bounds = {"late": LATE_COMMIT_SECONDS, "complete": complete, "started": started[0], "since": locked[0]}
-        rolled = connection.execute(ROLLUP, bounds).rowcount
+        rolled = roll_up_buckets(connection, bounds)
         coarse = connection.execute(
             COARSE_FILL,
             {"late": LATE_COMMIT_SECONDS, "kinds": list(COARSE_KINDS), "kept": now - ROLLUP_RETENTION},
