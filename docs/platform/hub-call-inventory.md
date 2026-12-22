@@ -2617,6 +2617,28 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured again on head e3ecad62 by the same test: 0 sub-tasks 1.4, 3.6, 5.6; 50: 1.4, 2.4, 2.9; 500: 1.7, 2.5, 3.6; 0 of 3,009 over 100 ms, 7 statements per request, the longest 1.8 ms.
 - #1957 named it M65, which #1948 took on develop first; the ID is M69.
 
+### M73
+
+- Calls (#2142, ML-18 second part, `agent_hub.workplace.store`):
+  - `POST /v1/device/work-start` of the kind `work` while the switch `work_vm_anywhere` is on: the admission that places a work VM on any eligible device, the poll of a placed and of a closed ticket, the close;
+  - the new `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel`;
+  - the section `work_placements` of `GET /v1/device/state`, and the stuck rule's `PLACE_ANEW_SQL`.
+- Volume of the plain measurement: 300 devices of one workgroup (each announcing `work.placed`), 20,000 tasks, 50,000 sessions, 1,000,300 tickets in `hub.work_start` and 200,300 rows in `hub.run_placement` (200,000 ended of both kinds, 300 live work placements).
+- Method: 2026-12-22, a plain script on a work VM with 1 core and PostgreSQL 16 on the task volume, the code of #2142 applied on the head of #1776 (9f9dc4d), every statement 20 times, the reports and the cancel committed, statements and `COMMIT` together.
+- Slowest and median in ms, the reads:
+  - the feature read 1.46, 0.09; the eligible targets over 300 devices (`ELIGIBLE_SQL`) 2.20, 0.63;
+  - the unlocked peek 0.49, 0.17; the ticket 0.25, 0.09; the live placement 0.17, 0.12; the closed ticket's answer 0.22, 0.09;
+  - `orders` 0.34, 0.20 (index `run_placement_target`); the stream check 0.11, 0.09.
+- Slowest and median in ms, the writes:
+  - the placement with its grant 7.41, 0.40; the close 0.66, 0.40; `PLACE_ANEW_SQL` 0.21, 0.12;
+  - the report's locked read 0.23, 0.16; `source_gone` 1.16, 0.38; `ACCEPTED` 0.99, 0.29;
+  - the whole report committed: `accepted` 1.70, 1.06; `started` 1.18, 0.80; `alive` 1.10, 0.81.
+- With another connection holding the global audit lock (`occupancy.lock`): the report `alive` committed 1.49, 0.65; the unlocked peek 0.52, 0.17; the cancel committed 3.29, 0.90.
+- None of these takes that lock, so none waits for it; 0 of 420 runs over 100 ms.
+- Not measured here: the whole requests at the hub with the admission's reads of #1776 (`load.candidates`, `starts._run_ranked`, `room.booked_many`).
+  - `tests/platform/hub/capacity/test_work_start_placed_timing.py` measures them each single call at the volume of `test_work_start_timing.py`, also with the audit lock held, for CI.
+  - The judged admission takes the placement lock as every judged work start does (`starts`, "Lock order"), so it waits for another writer of it as develop's does.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).

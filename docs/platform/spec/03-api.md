@@ -4974,6 +4974,17 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A `close` answers without that lock and without either row; the `poll` of a live grant, of a ticket before its retry time and of a ticket whose task's release was asked answers without that lock and takes the same rows `SKIP LOCKED` and the ticket (`starts._unjudged`, ADR-1191).
     While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`); see 13-work-vm.md §2 and §7.
+    **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
+    Its answer is `{state: placed, placement_id, device_id, placement_state, duplicate, reason, outcome}` in the form of the kind `run` (`duplicate` false, `outcome` null) or `waiting`; a closed ticket whose VM booted answers its placement, a `close` ends its placement that has not started, and its calls and files pass between the devices on their sockets (§6.2).
+    Every other caller, and every caller while the switch is off, keeps the answers above.
+- Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
+  - Right: device, `device` (the placement's target, else `404 not_found`)
+  - Request → Response: body `{placement_id, event, reason?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `ended`: it deleted the VM) → `{state}`: the placement's state after the report.
+    A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
+    Stored in `hub.run_placement` with the kind `work` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
+- Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
+  - Right: device, `device` (the placement's source, else `404 not_found`)
+  - Request → Response: body `{placement_id, reason}` (`released`, `stopped`, `session_ended`, `task_closed`, `restart`) → `{state}`: a live placement ends `cancelled` and its ticket closes; an ended one keeps its state.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;

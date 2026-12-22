@@ -17,12 +17,11 @@ from typing import Any
 
 import pytest
 
-from agent_hub.capacity import rebalance, starts
+from agent_hub.capacity import disk, rebalance, starts
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
-from agent_hub.runplace import store as runplace
+from agent_hub.workplace import store as work
 from tests.platform import feature_switches
-from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_run_placement import FULL, ROOMY, busy
+from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, child, sized
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
@@ -34,6 +33,12 @@ from tests.platform.hub.tasks.support import Desk
 REPORT = "/v1/device/work-placements/report"
 CANCEL = "/v1/device/work-placements/cancel"
 STATE = "/v1/device/state"
+GIB = 1024
+FULL = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: 60 * GIB}
+"""The session's device of #4234 (the scene of #1776): two work VMs of 50 GiB took its quota; no work VM fits now."""
+ROOMY = {**ROOM, disk.ROOM: 150 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
+runplace = work.store
+"""The placement record of #1776 (`agent_hub.runplace.store`): its lease and its hold."""
 
 
 @pytest.fixture
@@ -62,6 +67,19 @@ def announced(scene: Moves, *devices: Actor, vm_class: str = "M6") -> None:
         vm_class,
         [device.id for device in devices],
     )
+
+
+def busy(scene: Moves, device: Actor, count: int = 2) -> None:
+    """`count` working sessions of other tasks on `device` (as #1776's scene): the other device of the scene is away
+    while they start, so the scheduler places them there, then comes back with room."""
+    away = [d for d in (scene.short, scene.room) if d.id != device.id]
+    for other in away:
+        scene.desk.offline(other)
+    for _ in range(count):
+        _task, session = scene.desk.started()
+        scene.desk.walk(session, "vm_assigning", "prompt_delivering", "working", device=device)
+    for other in away:
+        scene.desk.online(other, ROOMY)
 
 
 def placements(scene: Moves, session: str) -> list[tuple[Any, ...]]:

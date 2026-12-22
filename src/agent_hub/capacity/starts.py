@@ -545,7 +545,7 @@ def _unjudged_locked(
     return {"state": "waiting"}
 
 
-def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended tickets have separate outcomes
+def dispatch(  # noqa: PLR0911, PLR0912, PLR0915 - terminal, leased, waiting, ended and placed tickets answer apart
     db: room.Connection,
     device: UUID,
     req: Request,
