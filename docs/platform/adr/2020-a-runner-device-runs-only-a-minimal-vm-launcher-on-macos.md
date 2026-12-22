@@ -306,6 +306,7 @@ The owner may reverse each of them.
 - Every text that binds a start to the device its session runs on is now marked as today's state, an open deviation, never a rule (D-2020-14).
   These are [05-runner.md](../spec/05-runner.md) section 3.7, [13-work-vm.md](../spec/13-work-vm.md) (the note at its head and section 12.2a), [03-api.md](../spec/03-api.md) (`test.run`) and [16-ci-runners.md](../spec/16-ci-runners.md) (a note at its head for sections 6.6, 17.3, 18.1 and 18.6).
   They are also ADR-059 (decision 11, addendum 4 point 9), ADR-471, ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21: a reviewer never starts on its parent's device), each by a line of its status.
+  The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device, are marked likewise (ML-17): [key-model.md](../key-model.md) (subagent), [03-api.md](../spec/03-api.md) (the closed parent device and the hub's terms of room), [05-runner.md](../spec/05-runner.md) section 13 and [device-certification.md](../runbooks/device-certification.md) ("What does not change").
   The code comments that say it are listed in the inventory for the package that changes their code.
 - `CONTRIBUTING.md` and `REVIEW.md`: the rule as their own point; in the point on E-78 the local database is no longer on macOS.
 - [ADR-059](059-work-vm-on-request.md): the slot accounts, the egress watcher and the slot homes on macOS are today's state that this decision removes (open decision O-2020-2 for the boundary).
