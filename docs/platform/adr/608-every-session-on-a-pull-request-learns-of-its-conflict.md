@@ -246,9 +246,9 @@ a link whose auto-merge outcome is pending (§1, ADR-695), which stays assigned 
 report renews only the link's place in the assignment order (`polled_at`) and stores no merge state, keeps no notice,
 starts no session and audits no `pr.conflict`, so a reopened task's next report detects such a conflict as new.
 Its
-conflict stays visible as the last stored `watch` of the link - until the hub stores its reader's state over it
-(below) - and in `pr list`/`pr show`, which read a stored state the hub no longer calls current (older than 15
-minutes) fresh through a device.
+conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
+the hub no longer calls current (older than 15 minutes) fresh through a device.
+It stays so until the hub stores its reader's state of the pull request over it (below).
 A person who writes into the task reopens it as always; its next session
 is told by the watch.
 A closed task's link without an outcome gets its reader's state from the hub (amendment of 2026-12-22,

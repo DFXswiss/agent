@@ -67,13 +67,13 @@ itself. It decides centrally **who** watches what and keeps the result:
   The hub itself writes the watch row of a closed task's link from its reader's state (`reader_ended`, the job
   `contexts.pr_watch_outcomes`; amendment of 2026-12-22: such a link stayed open for ever on the "Pull requests" page
   and in every figure); no device is asked and nothing is read at GitHub (KONZEPT E-88, E-93). It takes a link
-  without an outcome whose watch row names a pull request (`repo_id`, `number`, kept by a report while the task was
-  open) that `hub.core_pull_task` ties to the link's own task, in a repository that is listed, coordinated and read
-  without an error by a reader that is `ok` (the repository conditions of `_PULL_STATE`), and whose stored state is
-  not `merged` and differs from the reader's: it stores the reader's `merged` or `closed`, or `checking` when the
-  stored state is `closed` and the reader keeps the pull request open again (reopened), and clears the conflict
-  columns and the reason. A stored `merged` is final. Any other link of a closed task keeps its last state and stays
-  open: its state is not read, so it is never dropped as finished.
+  without an outcome whose watch row names a pull request (`repo_id`, `number`, kept from a device's report that named
+  it, "The state from the hub's reader") that `hub.core_pull_task` ties to the link's own task, in a repository that
+  is listed, coordinated and read without an error by a reader that is `ok` (the repository conditions of
+  `_PULL_STATE`), and whose stored state is not `merged` and differs from the reader's: it stores the reader's
+  `merged` or `closed`, or `checking` when the stored state is `closed` and the reader keeps the pull request open
+  again (reopened), and clears the conflict columns and the reason. A stored `merged` is final. Any other link of a
+  closed task keeps its last state and stays open: its state is not read, so it is never dropped as finished.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
@@ -1444,7 +1444,7 @@ _READER_ENDED = (
 watch row names a pull request (`repo_id`, `number`) the hub's own records tie to the link's own task
 (`hub.core_pull_task`) in a repository the reader keeps current (the repository conditions of `_PULL_STATE`; the hub's
 state, never a device's word), and whose kept state is not `merged` and differs from the reader's: ended (`merged`,
-`closed`), or open again after a stored `closed` (reopened; review 1 of #2047). It sets `state`, `checked_at` and
+`closed`), or open again after a stored `closed` (reopened). It sets `state`, `checked_at` and
 `polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass
 (`SKIP LOCKED`)."""
 Settled = list[tuple[UUID, str, int, str]]
