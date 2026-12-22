@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-21).
 Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) (2026-12-21): the raise of the hub's minimum runner version to 7 is withdrawn; while the minimum is below 7, the preferred model takes effect only once the GitHub gates that read it no longer run on a runner.
+Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no subagent's model; the hub's check H4b alone does.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions); builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-80](../KONZEPT.md#e-80)
@@ -83,3 +84,12 @@ What stood in the way:
 The runner's check of `subagent.request` (step 7) admitted only models of its packaged catalog, the first program's, so the request of decision 4 failed on the device with `model_not_allowed`.
 The truth stays with the hub ([KONZEPT E-76](../KONZEPT.md#e-76), [ADR-820](820-a-device-decides-nothing.md)): a request with the profile `review` whose model that catalog does not list passes the runner with its syntax checked only; every other request keeps the catalog check.
 The hub decides it in check H4b: the reviewer of decision 4 as before, a pinned task's refusals unchanged, and for a task without a pin (or with `multi_agent` off) a model its catalog does not offer is `rejected` `model_not_allowed`.
+
+## Amendment of 2026-12-22: the runner judges no subagent's model
+
+The runner's check of `subagent.request` (step 7) refused a model outside its packaged catalog for every profile but `review`, and any model of a session without a recorded access: a decision of the device that the hub already takes (rule E-76, [ADR-820](820-a-device-decides-nothing.md)).
+The step is removed with what only it read (`CheckRequest.session` and `CheckRequest.catalog`); the runner checks the form of a `model_id` only, under every profile.
+Check H4b refuses, for a task without a pin (or with `multi_agent` off), a model no access kind of the hub's catalog offers under every profile, `rejected` `model_not_allowed`, the code the runner gave before; a pinned task's refusals (`params_invalid`, `combination_unavailable`) and the reviewer of decision 4 are unchanged.
+The refusal for a session without a recorded access has no counterpart: a session that registers operations runs on an access, and the child's access is the hub's order for the child's model ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5), never the parent's.
+The runner version does not rise ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the runner carries out nothing new, and the hub decides every registration the same way, whichever runner sent it.
+An older runner keeps its own check and refuses before the hub, which fails closed; a newer runner beside a hub before this amendment would accept an ordinary child of a task without a pin with a model outside the catalog, whose start then fails because no access serves the model: release the hub first or together with the runners.

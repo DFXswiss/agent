@@ -1122,7 +1122,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, threshold, fallback
   - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py`
-  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+    A subagent's model against the device's model catalog left the device on 2026-12-22 (ADR-1882 amendment of that day): the hub's check H4b alone decides it, the device checks the model ID's form only.
   - Package: WP-08
 - ID: SE-52
   - Risk: high
