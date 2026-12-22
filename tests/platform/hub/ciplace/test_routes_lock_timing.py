@@ -192,6 +192,7 @@ def under_the_lock(  # noqa: PLR0915 - every path in turn, each sent into a hold
                 assert post("/report", {"id": item["id"], "state": "running"}, devices[item["target_id"]]) == {
                     "state": "running",
                     "cancel": None,
+                    "claimed": True,
                 }
             for item in placed:
                 body = {"id": item["id"], "state": "ended", "result_sealed": RESULT}

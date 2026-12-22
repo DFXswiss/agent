@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-report-post.response.json",
   "title": "POST /v1/device/ci-placements/report response",
-  "description": "The placement's state after the report, the controller's cancel the target reads (null for a device the check moved away from) and claimed: true while the check is running on the caller, the acknowledgement of the claim (the report running, sent before the target obtains the VM) without which the target starts nothing; a report that does not fit the state changes nothing; after refused the check is requested again until the job places it on the next device.",
+  "description": "The placement's state after the report, the controller's cancel the target reads (null for a device the check moved away from) and claimed: true while the check is running on the caller, the acknowledgement of the claim (the report running, sent before the target obtains the VM) without which the target starts nothing; a report that does not fit the state changes nothing; after refused the check is requested again until the job places it on the next device, unless the controller cancelled it: then it is ended with reason cancelled.",
   "type": "object",
   "properties": {
     "state": {

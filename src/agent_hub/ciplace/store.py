@@ -14,9 +14,12 @@ online, assigned to the workgroup itself (not only through the organization), me
 closed for the workgroup after a refusal, the organization's credit is not used up, announced `FEATURE`, whose class
 offers the check's cores, did not refuse this check's VM before (`refused`), and that have room for it. The room is the
 room the hub's other placements of single VMs judge by today (the central builds, `agent_hub.centralbuilds.store
-.device_for`): a free VM slot and 2 GiB of the device's VM memory budget per core, after the checks placed there that
-have not started yet. The free figure of ML-21 (#2059) is not on the base branch yet; once it is, ML-22 orders this
-placement by it like every other. The caller's own device is one candidate like every other: no device is preferred.
+.device_for`): a free VM slot and 2 GiB of the device's VM memory budget per core, after the checks placed there whose
+VM the device's capacity sample cannot show yet - every `placed` one, and every `running` one claimed after the sample
+(`SAMPLED_SQL`): the target claims a check before its VM exists (below, "The claim"), so the sample shows that VM only
+from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4, defect 1). The
+free figure of ML-21 (#2059) is merged, but this placement keeps the room rule above until ML-22 orders it by the free
+figure like every other. The caller's own device is one candidate like every other: no device is preferred.
 
 **Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score, then the turn of the round - the order of every automatic placement of the hub.
@@ -36,7 +39,9 @@ Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.cipla
 - a `requested` check is placed on the first eligible device (`placed`), or `gone` with `no_room` when none has room
   (with `refused` when devices refused it before);
 - the target refused the VM before it existed (`report` `refused`, ADR-1774 section 1.4, also after its claim): the row
-  is `requested` again with the target among `refused`, and the job places it on the next eligible device;
+  is `requested` again with the target among `refused`, and the job places it on the next eligible device - unless the
+  controller cancelled it meanwhile: then it ends `ended` with `cancelled` at once and its source is told, and a
+  `requested` row that carries a cancel is never placed, the job ends it so (Review 1 pass 4, defect 2);
 - the target of a `placed` check has been offline for `PLACED_LOST` (counted from its `disconnected_at`, or its last
   heartbeat when that is stale, never from the placement's age): the job places it anew the same way, else `gone` with
   `lost`; it was never claimed, so nothing ran there and nothing runs twice;
@@ -83,7 +88,7 @@ import psycopg
 from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 
 Connection = psycopg.Connection[Any]
@@ -115,6 +120,15 @@ REQUESTED = "requested"
 REFUSED, LOST, VM_LOST, NO_ROOM, CANCELLED = "refused", "lost", "vm_lost", "no_room", "cancelled"
 WITHDRAWN = "withdrawn"
 """The source's cancel of a request the job did not place in time (`cancel`): only a `requested` row ends so."""
+SAMPLED_SQL = (
+    f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
+    f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
+    " ELSE d.updated_at END)"
+)
+"""SQL over a device `d`: the time of the capacity sample its stored `capacity` holds (module docstring, "Eligible") -
+the device's own measurement time less `diskroom.SKEW` when it names one, else when the hub stored the capacity
+(`hub.device.updated_at`, moved by every changed capacity); the same bound by which the disk reservations end
+(`agent_hub.scheduler.diskroom`). A check claimed after it is not in the sample yet."""
 COLUMNS = (
     "id::text, source_id::text, session_id::text, wg_id::text, epoch, cpus, target_id::text, refused::text[], state,"
     " reason, cancel, result_sealed, created_at, placed_at, started_at"
@@ -227,9 +241,12 @@ def eligible(
     waiting = {
         str(device): (int(count), int(cores))
         for device, count, cores in db.execute(
-            "SELECT target_id::text, count(*), sum(cpus) FROM hub.ci_placement"
-            " WHERE target_id = ANY(%s::uuid[]) AND state = 'placed' GROUP BY target_id",
-            ([item.device_id for item in found],),
+            # the predicate of `ci_placement_target` named as it stands, so the planner uses that index
+            "SELECT p.target_id::text, count(*), sum(p.cpus) FROM hub.ci_placement p"
+            " JOIN hub.device d ON d.id = p.target_id"
+            " WHERE p.target_id = ANY(%(ids)s::uuid[]) AND p.state IN ('placed', 'running')"
+            f" AND (p.state = 'placed' OR p.started_at > {SAMPLED_SQL}) GROUP BY p.target_id",
+            {"ids": [item.device_id for item in found], "skew": diskroom.SKEW.total_seconds()},
         ).fetchall()
     }
 
@@ -369,7 +386,8 @@ def _lost(db: Connection, found: Placement, now: datetime, online_seconds: int) 
 def decide(db: Connection, ident: str, now: datetime, online_seconds: int) -> list[str]:
     """One step of the job (module docstring, "Lifecycle" and "Time") in the caller's transaction: the row `ident`
     locked without waiting (`FOR UPDATE SKIP LOCKED`: a row a request or another hub process holds is left to the next
-    round) and read again under that lock; a `requested` one placed or `gone`, a `placed` one whose target has been
+    round) and read again under that lock; a `requested` one that carries a cancel `ended` with `cancelled` (its source
+    told), any other `requested` one placed or `gone`, a `placed` one whose target has been
     offline for `PLACED_LOST` placed anew or `gone` `lost`, a `running` one whose target has been offline for
     `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`try_audit_lock`, `AuditHeld` while
     another transaction holds it: the caller rolls the step back). The devices to tell (`reconcile`)."""
@@ -381,6 +399,13 @@ def decide(db: Connection, ident: str, now: datetime, online_seconds: int) -> li
     if row is None:
         return []
     found = _placement(row)
+    if found.state == REQUESTED and found.cancel is not None:
+        # a cancelled request is never placed (Review 1 pass 4, defect 2): it ends at once, as `cancel` ends one
+        db.execute(
+            "UPDATE hub.ci_placement SET state = 'ended', reason = %s, ended_at = %s WHERE id = %s",
+            (CANCELLED, now, ident),
+        )
+        return [found.source]
     refused, reason = found.refused, REFUSED if found.refused else NO_ROOM
     if found.state != REQUESTED:
         lost = _lost(db, found, now, online_seconds)
@@ -483,7 +508,8 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
     """The target's report of a check placed on it: `running` (the claim, module docstring "Lifecycle": made before
     the target obtains the VM), `ended` with the sealed result, or `refused` (its VM was refused before it existed,
     also after the claim: the row is `requested` again with the caller among `refused`, and the job places it on the
-    next device, module docstring). A report that does not fit the placement's state - a late or repeated one, or one of
+    next device, module docstring; a `refused` check the controller cancelled ends `ended` with `cancelled` instead
+    and its source is told). A report that does not fit the placement's state - a late or repeated one, or one of
     a device the check moved away from - changes nothing; the answer is the state, the cancel the target reads and
     `claimed` (the row is `running` on the caller: the target may obtain the VM and start the command, else it starts
     nothing), and the devices to tell. Locks only its own row. `404 not_found` for a check never placed on the
@@ -504,6 +530,15 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
             db.execute(
                 "UPDATE hub.ci_placement SET state = 'ended', result_sealed = %s, ended_at = %s WHERE id = %s",
                 (body["result_sealed"], now, ident),
+            )
+            told.append(found.source)
+        elif state == REFUSED and found.cancel is not None:
+            # cancelled after the claim and its VM refused: nothing ran and nothing is to run, so it ends as a cancel of
+            # a check that has not started does (`cancel`), and its source is told (Review 1 pass 4, defect 2)
+            db.execute(
+                "UPDATE hub.ci_placement SET state = 'ended', reason = %s, started_at = NULL, ended_at = %s"
+                " WHERE id = %s",
+                (CANCELLED, now, ident),
             )
             told.append(found.source)
         elif state == REFUSED:

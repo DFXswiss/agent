@@ -18,7 +18,8 @@ Everything below exists only while the feature `ci_check_anywhere` is on.
 - `POST /v1/device/ci-placements/report`: `{id, state, result_sealed?}` -> `{state, cancel, claimed}`; `running` is
   the target's claim, sent before it obtains the VM, and `claimed` true (the check is `running` on the caller) is the
   acknowledgement without which the target starts nothing; after `refused` (also after the claim) the check is
-  `requested` again until the job places it on the next device.
+  `requested` again until the job places it on the next device; a check the controller cancelled ends `ended` with
+  `cancelled` instead, and the job never places a request that carries a cancel.
 
 All with the right `device`; `403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement
 that is not the caller's. No route takes or waits for the global audit lock; their write log rows wait for their place

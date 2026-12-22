@@ -14,6 +14,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.ciplace import jobs, store
@@ -492,6 +493,95 @@ def test_a_cancel_ends_a_requested_or_placed_check_and_reaches_a_running_one(sce
         "cancel": "closed",
         "claimed": True,
     }
+
+
+def test_a_check_cancelled_after_its_claim_and_then_refused_ends_cancelled(scene: Moves) -> None:
+    """Review 1 pass 4, defect 2: the target claimed the check, the controller cancelled it, and then the target's VM
+    was refused before it existed. Nothing ran and nothing is to run: the check ends `ended` with `cancelled` and is
+    never requested or placed again."""
+    third = scene.device(ROOM)  # room elsewhere, so a requested check would be placed anew
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    client = scene.fleet.client(scene.short)
+    answer = placed(scene, session)
+    target = scene.room if answer["target_id"] == scene.room.id else third
+    other = third if target is scene.room else scene.room
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is True
+    assert client.post(BASE + "/cancel", json={"id": answer["id"], "reason": "superseded"}).json()["state"] == "running"
+    assert report(scene, target, answer["id"], "refused").json() == {
+        "state": "ended",
+        "cancel": "superseded",
+        "claimed": False,
+    }
+    assert decided(scene) == 0
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"], found["target_id"]) == ("ended", "cancelled", target.id)
+    assert orders(scene, target) == []
+    assert orders(scene, other) == []
+    # a late copy of the refusal or of the claim changes nothing
+    assert report(scene, target, answer["id"], "refused").json()["state"] == "ended"
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is False
+    assert poll(scene, answer["id"])["state"] == "ended"
+
+
+def test_the_job_never_places_a_request_that_carries_a_cancel(scene: Moves) -> None:
+    """Review 1 pass 4, defect 2, in the job: a `requested` row that carries the controller's cancel (as a cancelled and
+    then refused check of an older hub left it) is ended `ended` with `cancelled` at once, never placed."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    scene.desk.execute("UPDATE hub.ci_placement SET cancel = 'closed' WHERE id = %s", answer["id"])
+    assert decided(scene) == 1
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"], found["target_id"]) == ("ended", "cancelled", None)
+    assert orders(scene, scene.room) == []
+    assert decided(scene) == 0
+
+
+def test_a_claimed_check_keeps_its_room_until_the_capacity_sample_shows_its_vm(scene: Moves) -> None:
+    """Review 1 pass 4, defect 1: the target claims a check (`running`) before its VM exists, so the capacity sample
+    the hub holds still shows the slot free. Until a sample taken after the claim comes, the claimed check keeps its
+    room: no second check is placed into the same slot, and the room route says no."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    one_slot = {**ROOM, "vm_slots_free": 1}
+    scene.desk.online(scene.room, one_slot)
+    client = scene.fleet.client(scene.short)
+
+    def room() -> bool:
+        response = client.post(BASE + "/room", json={"session_id": session, "cpus": 2})
+        assert response.status_code == 200, response.text
+        return bool(response.json()["room"])
+
+    def sampled(at: Any, capacity: dict[str, int]) -> None:
+        scene.desk.execute(
+            "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s",
+            Jsonb(capacity),
+            at,
+            scene.room.id,
+        )
+
+    clock = scene.desk.hub.clock
+    sampled(scene.now() - timedelta(seconds=10), one_slot)
+    assert room() is True
+    answer = placed(scene, session, 1)
+    assert answer["target_id"] == scene.room.id
+    assert room() is False  # placed: its slot is taken
+    clock.advance(5)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, one_slot)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
+    assert report(scene, scene.room, answer["id"], "running").json()["claimed"] is True
+    assert room() is False  # claimed, no VM yet, the sample older than the claim: it keeps its room
+    second = placed(scene, session, 2)
+    assert (second["state"], second["reason"]) == ("gone", "no_room")
+    # the device's next report after the claim shows the check's VM: the sample decides alone
+    clock.advance(5)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, one_slot)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
+    sampled(scene.now(), {**one_slot, "vm_slots_free": 0})
+    assert room() is False
+    sampled(scene.now(), {**one_slot, "vm_slots_free": 1})  # another slot came free beside the check's VM
+    assert room() is True
 
 
 def test_a_withdrawal_ends_only_a_request_the_job_has_not_placed(scene: Moves) -> None:
