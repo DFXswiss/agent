@@ -12,9 +12,10 @@ The hub holds seconds (units are presentation): a log is who worked (`user_id`),
   trigger `work_log_kept` refuses every other change for every writer.
 - **The time spent** on a task is the sum of its live logs - those not voided -: a voided or replaced log counts
   nowhere, the log that replaced it counts once. The task row (`agent_hub.sessions.rows`, `time {original, remaining,
-  spent}`) and the query field `time_spent` read the stored column `task.spent_seconds`, which the trigger
-  `work_log_spent` keeps equal to that sum (migration `20261222131500_task_spent_seconds`); only `spent()` and
-  `time_of` here sum the logs of one task when they are read.
+  spent}`), the query field `time_spent` and the sums `time_children` and `time_total` (`_sums`, `total_sums`) read the
+  stored column `task.spent_seconds`, which the triggers `work_log_spent` and `work_log_spent_void` keep equal to that
+  sum (migration `20261222131500_task_spent_seconds`); only `spent()` and `time_of` here sum the logs of one task when
+  they are read.
 - **The remaining estimate** follows a log by `adjust`: `auto` (the default) lowers it by the logged seconds, not below
   zero - from the remaining estimate, or from the original one while the task has no remaining estimate, and not at all
   while it has neither; for an edit by the difference between the new and the replaced log, so an edit that shortens a
@@ -424,10 +425,8 @@ def _sums(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, dict[str,
     children that hold one (null when none does), the time spent over their live logs (0 without any)."""
     found: dict[UUID, dict[str, Any]] = {task: {"original": None, "remaining": None, "spent": 0} for task in tasks}
     for parent, original, remaining, used in connection.execute(
-        "SELECT c.parent_id, sum(c.estimate_seconds), sum(c.remaining_seconds), COALESCE(sum(w.spent), 0)"
+        "SELECT c.parent_id, sum(c.estimate_seconds), sum(c.remaining_seconds), COALESCE(sum(c.spent_seconds), 0)"
         " FROM hub.task c JOIN hub.task p ON p.id = c.parent_id AND p.wg_id = c.wg_id"
-        " LEFT JOIN LATERAL (SELECT sum(l.seconds) AS spent FROM hub.work_log l"
-        " WHERE l.task_id = c.id AND l.voided_at IS NULL) w ON TRUE"
         " WHERE c.parent_id = ANY(%s::uuid[]) GROUP BY c.parent_id",
         (list(tasks),),
     ).fetchall():
@@ -454,8 +453,8 @@ def total_sums(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> Map
     own = {
         row[0]: row[1:]
         for row in connection.execute(
-            "SELECT t.id, t.estimate_seconds, t.remaining_seconds, COALESCE((SELECT sum(l.seconds) FROM hub.work_log l"
-            " WHERE l.task_id = t.id AND l.voided_at IS NULL), 0) FROM hub.task t WHERE t.id = ANY(%s::uuid[])",
+            "SELECT t.id, t.estimate_seconds, t.remaining_seconds, t.spent_seconds FROM hub.task t"
+            " WHERE t.id = ANY(%s::uuid[])",
             (list(tasks),),
         ).fetchall()
     }

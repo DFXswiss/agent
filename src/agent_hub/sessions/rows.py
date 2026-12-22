@@ -253,9 +253,9 @@ change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while 
 `parent_id`, `color`, `epic_id` - derived from the parents when the row is read, stored nowhere - and
 `key {topic_id, number}`, null without a key; likewise only while the feature is on), and its time (ADR-906 section 9;
 `time {original, remaining, spent}`: the two estimates in seconds, null without one, and the time spent - the sum of
-the task's live work logs, `agent_hub.worklogs.store`, read from `task.spent_seconds`, which the trigger
-`work_log_spent` keeps equal to it, the same column the query field `time_spent` compares; likewise only while the
-feature is on), and its start and due
+the task's live work logs, `agent_hub.worklogs.store`, read from `task.spent_seconds`, which the triggers
+`work_log_spent` and `work_log_spent_void` keep equal to it, the same column the query field `time_spent` compares;
+likewise only while the feature is on), and its start and due
 date (ADR-906 section 5; `start_date`, `due_date`: calendar days `YYYY-MM-DD`, null without one; likewise only while
 the feature is on), and its sprint and story points (ADR-906 section 4; `sprint_id` and `points`, null without one,
 `agent_hub.workplan`; likewise only while the feature is on). The rank of a task

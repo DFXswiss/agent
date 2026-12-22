@@ -12,8 +12,9 @@
 -- The statement triggers `work_log_spent` (after an insert) and `work_log_spent_void` (after an update) keep it, for
 -- every writer: a live log that is inserted adds its seconds, a void subtracts them. Those are the only changes
 -- `work_log_kept` lets through (a log is never deleted and never changed otherwise), so the column equals the sum after
--- every statement. Each reads the rows of its statement from transition tables and updates each task of them once,
--- with the sum of its rows: an insert of 2,000 logs of one task is one update of its row, not 2,000 (ADR-1191: per row
+-- every statement. Each reads the rows of its statement from transition tables and updates each task whose sum
+-- changes, once, in the order of the task IDs, with the sum of its rows; a task whose sum stays is not touched and
+-- takes no lock: an insert of 2,000 logs of one task is one update of its row, not 2,000 (ADR-1191: per row
 -- the insert of `test_estimates.py` took 134-138 ms). The update of the task row adds no lock: the work-log routes
 -- hold the task's row lock already (`agent_hub.workitems.store.LOCK_ORDER` step 3), a statement of logs of several
 -- tasks locks their rows in the order of their IDs, and `spent_seconds = spent_seconds + n` is atomic under concurrent

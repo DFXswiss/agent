@@ -638,7 +638,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-16 by #1395 (WM-08), the series above, on the statement #1447 carries.
 - Not known: whether its requests over 100 ms are the code or the machine (none of its statements over 100 ms, the time grew inside and outside the database at once, a stall of the work VM beside one of them); a run on a dedicated runner decides.
 - Repair: none yet; #1447 makes the page of 200 faster (median 47.6 ms before, 26.4 to 34.0 ms after).
-- Since #2015 a row's `time.spent` reads the column `task.spent_seconds`, which the trigger `work_log_spent` keeps equal to the sum of the task's live work logs (migration `20261222131500_task_spent_seconds`), instead of one sum over `hub.work_log` per listed task.
+- Since #2015 a row's `time.spent` reads the column `task.spent_seconds`, which the triggers `work_log_spent` and `work_log_spent_void` keep equal to the sum of the task's live work logs (migration `20261222131500_task_spent_seconds`), instead of one sum over `hub.work_log` per listed task.
 - A `query` over `time_spent` on this list reads the same column instead of a lookup in `work_log_live` per task of the workgroups; the counters' statement over such a tree took 101 to 118 ms before on the scene of [V63](#v63) with work logs, and its slowest tree 53 to 57 ms after.
 - These changes do not decide this entry's state, which rests on the children of a task.
 

@@ -900,7 +900,7 @@ Nothing is deleted: the writer role has `SELECT`,
     Never changed and never deleted: a correction voids it (`voided_at`, `voided_by`, once), an edit adds the log that names it in `replaces_id` (at most one per log); the trigger `work_log_kept` (BEFORE UPDATE OR DELETE, `ENABLE ALWAYS`) refuses every other change, for every writer.
     No workgroup column: a log belongs to its task, whose workgroup never changes (ADR-906 §12 invariant 3).
     The time spent on a task is the sum of its live logs (`voided_at` IS NULL), kept on the task's row as
-    `task.spent_seconds` by the trigger `work_log_spent` (below).
+    `task.spent_seconds` by the triggers `work_log_spent` and `work_log_spent_void` (below).
     At most 2000 live logs per task (the route, under the task's row lock)
 
 `task` gains two columns: `estimate_seconds` integer NULL CHECK `task_estimate_seconds` 0 to 999999999 (the original
@@ -921,11 +921,11 @@ task's time spent: the sum of the `seconds` of its live logs.
 The statement triggers `work_log_spent` (AFTER INSERT ON `work_log`, transition table of the new rows) and
 `work_log_spent_void` (AFTER UPDATE, transition tables of the old and new rows), both enabled always, add the seconds
 of the live logs a statement inserts and subtract them on their void, for every writer.
-Each updates every task of its statement once with the sum of its rows, in the order of the task IDs, under the task's
-row lock the work-log routes already hold.
+Each updates each task whose sum changes, once, in the order of the task IDs, with the sum of its rows, under the
+task's row lock the work-log routes already hold; a task whose sum stays is not touched and takes no lock.
 During a restore (`agent_hub.restoring`) they do nothing, because the task rows come with the exported value.
-The rows (`time.spent`) and the query field `time_spent` read the column, so a tree over `time_spent` costs no lookup
-in `work_log` per task.
+The rows (`time.spent`), the query field `time_spent` and the sums `time_children` and `time_total` read the column,
+so neither a tree over `time_spent` nor a sum costs a lookup in `work_log` per task.
 At most 1209600000, so an integer holds it.
 The migration backfilled it in sixteen statements by the last hex digit of the task ID; no history trigger watches it.
 
