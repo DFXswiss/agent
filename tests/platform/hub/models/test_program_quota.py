@@ -47,18 +47,28 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def as_central(keys: Keys, monkeypatch: pytest.MonkeyPatch, *devices: Actor) -> None:
-    """`devices` are the central executors that take the measurement (`agent_hub.central.store.measuring`): their
-    runner announced `central.measurement`, and the check of their central certificate (`central.store.executors`)
-    names them; no device without arguments. Only the certificate check is replaced, the hub's own read of the
-    announced feature and the runner version (`central.store.taking`) runs as in production."""
+MEASURES = central_store.FEATURES[central_store.MEASUREMENT]
+
+
+def announce(keys: Keys, *devices: Actor) -> None:
+    """The runner of each device announced `central.measurement` (a central executor's runner announces it with every
+    connection; a test client's own announcement replaces the list, so a push announces it again first)."""
     for device in devices:
         keys.execute(
-            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s AND NOT (%s = ANY(features))",
-            central_store.FEATURES[central_store.MEASUREMENT],
+            "UPDATE hub.device SET features = array_append(coalesce(features, '{}'), %s)"
+            " WHERE id = %s AND NOT (%s = ANY(coalesce(features, '{}')))",
+            MEASURES,
             device.id,
-            central_store.FEATURES[central_store.MEASUREMENT],
+            MEASURES,
         )
+
+
+def as_central(keys: Keys, monkeypatch: pytest.MonkeyPatch, *devices: Actor) -> None:
+    """`devices` are the central executors that take the measurement (`agent_hub.central.store.measuring`): their
+    runner announced `central.measurement` (`announce`), and the check of their central certificate
+    (`central.store.executors`) names them; no device without arguments. Only the certificate check is replaced, the
+    hub's own read of the announced feature and the runner version (`central.store.taking`) runs as in production."""
+    announce(keys, *devices)
     named = [UUID(device.id) for device in devices]
     monkeypatch.setattr(central_store, "executors", lambda _connection, _root: list(named))
 
@@ -88,6 +98,7 @@ def _reading(keys: Keys, *windows: dict[str, Any], unavailable: bool = False, se
         body["windows"] = list(windows)
     meter = keys.bill.meter
     meter.desk.online(meter.low)  # the polling device is online at its reading
+    announce(keys, meter.low)  # its runner's features; a central executor only while `as_central` names it
     return meter.status("quota", body, meter.low)
 
 
@@ -315,6 +326,7 @@ def test_a_family_reading_from_a_central_executor_is_kept_and_another_device_is_
     _record(keys, "subscription")
     meter.desk.online(meter.low)
     meter.desk.online(meter.high)
+    announce(keys, meter.low)  # announcing the feature alone makes no central executor
     body = {"owner_id": str(writer), "family": FAMILY, "windows": [_window("five_hour", 42, None)]}
     assert meter.status("quota", {**body, "fetched_at": format_time(_now(keys))}, meter.low) == (
         "rejected",
