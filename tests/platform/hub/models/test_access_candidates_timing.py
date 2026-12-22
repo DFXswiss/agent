@@ -14,11 +14,13 @@ right after such a restart before the job has run, when the decision checks ever
 **The verdict.** A request of a call and state that `KNOWN_OVER` does not list fails the test when the hub or the
 client measures it at 100 ms or more (`BOUND`, 0.1 s): strict, every single request, no retry, no percentile. A listed
 call and state is a known violation: it is measured in every run like the others, its figures and its count over the
-bound are printed (`E-87 known violation ...`), and it decides no verdict. At this volume on a one-core machine single
-requests over 100 ms occurred in every state, and the window before the job was over the bound throughout, so the
-rows list both calls in all three states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`)
-as V33 of `docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the
-statement budget still judges it).
+bound are printed (`E-87 known violation ...`), and it decides no verdict. At this volume on one-core machines every
+request after a restart, with or without the job, was over the bound in every counted run, and warm requests were over
+it too: on c0ff54a every `POST /v1/tasks` request warm and after the job, and 104 of 120 warm requests of
+`POST /v1/device/operations` (the inventory entries hold every counted run with its worst figure). So the rows list
+both calls in all three states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
+`docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the statement budget
+still judges it).
 
 These rows repair nothing: they record an open priority 1 defect, not solved, listed by the owner's
 decisions on #1942 (option D of 2026-12-21; of 2026-12-22: "the overruns the owner accepted with option D are listed

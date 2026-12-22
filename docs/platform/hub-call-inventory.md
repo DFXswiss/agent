@@ -365,7 +365,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/tasks`.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
-- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs): single requests in every state, warm included (up to 142.2 ms), after a restart once the job has run up to 176.0 ms, before the job `subscriptions.warm_signatures` up to 244.9 ms; an open priority 1 defect, its repair option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
+- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs), the worst request and the requests at 100 ms or more in the nine runs of #1942 that kept their counts (3f6dc25, c0ff54a, b58f0ab, below): warm 271.0 ms, 258 of 360; after a restart once the job has run 379.5 ms, 360 of 360; before the job `subscriptions.warm_signatures` 482.5 ms, 54 of 54.
+- Per run set and the review's run below; an open priority 1 defect, its repair option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
 - Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
@@ -395,8 +396,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Those runs: warm 62.2 to 96.8 ms, after a restart once the job has run 73.2 to 117.3 ms, before the job 127.4 to 167.4 ms (the range of the slowest per run; per-run figures not kept); at 10 candidates 24.2 to 44.7 ms.
 - On #1942's merge head 50efadb, with develop's `released_in` and the earlier restart, one run on a third one-core work VM: warm 95.5 / 98.0 ms, after a restart once the job has run 120.4 / 129.2 ms, before the job 222.3 / 204.3 ms; the job 117.6 to 189.7 ms per 1,000 records and the release statement 5.7 to 26.9 ms, the figures of [A11](#a11).
 - Review 1 of #1942 measured on 96b2866 with the earlier restart: warm 108.9 ms with ten owners, after a restart once the job has run 163.2 ms, before the job 136 to 175 ms.
-- Known violation at 1,000 candidates after #1942, an open priority 1 defect, not solved: single requests over 100 ms in every state, warm included (up to 142.2 ms), and after a restart once the job has run (up to 176.0 ms); their cause is not found (no statement over 100 ms in the runs of 1e6a80c).
-- Known violation as well: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (up to 244.9 ms): the decision then checks the 1,000 signatures itself.
+- Known violation at 1,000 candidates after #1942, an open priority 1 defect, not solved: requests over 100 ms warm (worst 271.0 ms, 258 of 360 in the nine counted runs; every request in the six runs on c0ff54a and b58f0ab on the slower work VM) and every request after a restart once the job has run (worst 379.5 ms, 360 of 360).
+- Their cause is not found (no statement over 100 ms in the runs of 1e6a80c).
+- Known violation as well: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (worst 482.5 ms, 54 of 54 in the nine counted runs): the decision then checks the 1,000 signatures itself.
+- The earlier runs (1e6a80c, 50efadb, Review 1 on 96b2866) kept the slowest request only, no counts; none of their figures is above the worst figures above.
 - The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR: #1963.
 - The owner decided on 2026-12-22 for #1942: "the overruns the owner accepted with option D are listed as measured, recorded known violations and stay an open priority 1 defect with its own follow-up; never call them solved and raise no limit."
 - So the timing test lists this call in its three states in `KNOWN_OVER` (`tests/platform/hub/models/test_access_candidates_timing.py`): measured and printed in every run, deciding no verdict of that test; every call and state it does not list still fails at 100 ms or more, and its bound stays 100 ms.
@@ -405,6 +408,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - 2026-12-22, c0ff54a, 120 of 120 warm (the hub's measure, three runs of both items; slowest 271.0 ms)
   - 2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items; slowest 379.5 ms)
   - 2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items; slowest 482.5 ms)
+- On b58f0ab (the test with `KNOWN_OVER`), three runs on the same VM as c0ff54a's, 2026-12-22, both items together, the hub's measure: warm 120 of 120 at 100 ms or more (slowest 166.6 ms), after a restart once the job has run 120 of 120 (206.1 ms), before the job 18 of 18 (451.1 ms); every item passed, the listed rows deciding no verdict.
+- Review 1 of #1942 on b58f0ab, one run on its own work VM, as the review reported it: warm 11 of 20 at 100 ms or more (slowest 120.8 ms), after a restart once the job has run 20 of 20 (138.5 ms), before the job 3 of 3 (237.4 / 288.3 ms).
+- The 3f6dc25 runs above in counts: warm 18 of 120, after a restart once the job has run 120 of 120, before the job 18 of 18.
 - Ten owners cost about 1 ms more than one owner (each owner's key read once by `verdict.Writers`).
 - Volume test run 11 on 539a5dc: 2 of 370, 113.6 ms, 5.8 ms / 0 of 5, 70.6 ms, 3.0 ms.
 - Volume test run 12 on d4e66e7 (the branch point of #1452, 8 CPUs, 15.6 GiB): 0 of 370, 77.9 ms, 7.0 ms / 0 of 5, 42.7 ms, 4.8 ms.
@@ -1116,7 +1122,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/device/operations` (until #1734 M31).
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
-- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs): single requests in every state, warm included (up to 150.4 ms), after a restart once the job has run up to 191.0 ms, before the job `subscriptions.warm_signatures` up to 239.3 ms (below).
+- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs), the worst request and the requests at 100 ms or more in the nine runs of #1942 that kept their counts (3f6dc25, c0ff54a, b58f0ab, below): warm 197.7 ms, 172 of 360; after a restart once the job has run 231.0 ms, 360 of 360; before the job `subscriptions.warm_signatures` 308.6 ms, 54 of 54.
+- Per run set and the review's run below.
 - Repair: none yet; for the access decision at 1,000 candidates, an open priority 1 defect, option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
 - Measured: by #1384, #1478, #1842 and #1942; until #1734 held as M31.
 - Until #1734 this entry was M31 (held); its record follows.
@@ -1146,14 +1153,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Earlier after #1942 (head 1e6a80c, the earlier restart, five runs on another VM): warm 58.8 to 81.4 ms, after a restart once the job has run 68.5 to 101.4 ms, before the job 119.9 to 160.6 ms (the range of the slowest per run).
 - On the merge head 50efadb (the earlier restart, one run on a third VM): warm 79.5 / 85.1 ms, after a restart once the job has run 94.0 / 107.7 ms, before the job 194.8 / 239.3 ms.
 - Review 1 of #1942 measured on 96b2866 with the earlier restart: after a restart once the job has run 113.4 ms, before the job 136 to 175 ms.
-- Known violation at 1,000 candidates after #1942, an open priority 1 defect, not solved: single requests over 100 ms in every state, warm included (up to 150.4 ms), and after a restart once the job has run (up to 191.0 ms); their cause is not found.
-- Known violation as well: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (up to 239.3 ms): the decision then checks the 1,000 signatures itself.
+- Known violation at 1,000 candidates after #1942, an open priority 1 defect, not solved: requests over 100 ms warm (worst 197.7 ms, 172 of 360 in the nine counted runs) and every request after a restart once the job has run (worst 231.0 ms, 360 of 360); their cause is not found.
+- Known violation as well: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (worst 308.6 ms, 54 of 54 in the nine counted runs): the decision then checks the 1,000 signatures itself.
+- The earlier runs (1e6a80c, 50efadb, Review 1 on 96b2866) kept the slowest request only, no counts; none of their figures is above the worst figures above.
 - The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR: #1963.
 - The owner's decision of 2026-12-22 for #1942 (quoted in [V7](#v7)) applies to this call alike: the timing test lists it in its three states in `KNOWN_OVER`, measured and printed in every run and deciding no verdict of that test; an open priority 1 defect, not solved, whose follow-up is #1963 (option C); the bound stays 100 ms.
 - Evidence of the rows, the three runs of [V7](#v7) on #1942's merge head c0ff54a, the hub's measure, requests at 100 ms or more of both items together:
   - 2026-12-22, c0ff54a, 104 of 120 warm (the hub's measure, three runs of both items; slowest 197.7 ms)
   - 2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items; slowest 184.5 ms)
   - 2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items; slowest 308.6 ms)
+- On b58f0ab, the three runs of [V7](#v7): warm 56 of 120 at 100 ms or more (slowest 122.7 ms), after a restart once the job has run 120 of 120 (231.0 ms), before the job 18 of 18 (262.2 ms).
+- Review 1 of #1942 on b58f0ab, one run on its own work VM, as the review reported it: warm 0 of 20 (slowest 94.2 ms), after a restart once the job has run 20 of 20 (160.2 ms), before the job 3 of 3 (about 207 ms).
+- The 3f6dc25 runs above in counts: warm 12 of 120, after a restart once the job has run 120 of 120, before the job 18 of 18.
 - Per round p50 / p95 / p99 / slowest in ms:
 
 | Case | Side | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 | Total |
