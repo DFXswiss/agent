@@ -322,7 +322,17 @@ The hub is operated as exactly one process
   - Request → Response: → `{bundle_ct}`; unlock without PRF (unlocking does not rotate the code; replacing it: `PUT /v1/me/bundles/recovery`)
 - Endpoint: `POST /v1/me/recovery/begin`
   - Right: user
-  - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement, one `register/begin {add:true}` or one `POST /v1/me/approval-passkeys/register/begin` (section 4.1b)
+  - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement, one `register/begin {add:true}`, one `POST /v1/me/approval-passkeys/register/begin` (section 4.1b) or one step confirmation (below)
+- Endpoint: `GET /v1/me/step-confirmations`
+  - Right: user (feature `step_confirmation`, ADR-1750 gap G1)
+  - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50, each with the decisive fields of its body (`fields`, with the defaults the handler fills in); the web client and every agent of the user read it
+- Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`
+  - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`)
+  - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`
+- Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/decline`
+  - Right: user
+  - Request → Response: `{}` → the confirmation with `outcome` `declined`; the gate refuses its request `403 forbidden` (`confirmation_declined`) until it expires
+  - Notes: while the feature is on, an active agent of an account with a passkey gets `403 confirmation_required` `{confirmation_id, expires_at}` on a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and on a trust entry of `POST /v1/orgs/{org}/log` until the person confirmed exactly that request (method, path with query, SHA-256 of the body), which then passes once within five minutes
 - Endpoint: `PUT /v1/me/bundles/{slot}`
   - Right: user
   - Request → Response: `{bundle_ct}` → `{}`; slot must be `passkey:<own credential>` or `recovery` (recovery replace requires `{new_recovery_id}` and either `assertion{ceremony_id,credential_id,authenticator_data,client_data_json,signature}` – an active own passkey over a `recovery_rotate` challenge, checked like a login, counter included – or, without it,
@@ -531,6 +541,20 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `GET /v1/orgs/{org}/log`
   - Right: org:member
   - Request → Response: `?after=` → `{entries:[{seq,entry}],head}`
+- Endpoint: `GET /v1/orgs/{org}/access`
+  - Right: org:admin
+  - Rights check: in the same snapshot as every read (a member who lost the role or left meanwhile gets `404 not_found`); read log `read.org.access`; ADR-1811
+  - Request → Response: `?after=&limit=` (optional; `after` the user ID of the last member of the previous page, `limit` 1 to 200, default 100) →
+    `{org_id,as_of,totals,counting,members:[…],next_after}`, `totals` = `{as_of,accounts:{total,admins,members},access:{permanent,passkeys,agents,sessions},inactive:{passkeys,agents},devices:{org,platform}}`
+  - Totals: counted by the hub's job `orgs.access_totals` in steps of at most 200 members, never in the request (`agent_hub.orgs.access_totals`); the first page (no `after`) asks for them and carries the stored ones with the time of their count, null before the first count, and `counting` while a count runs or is due; a later page carries `totals` null and `counting` false.
+  - Counting: every enabled current user member once, also without any access; `permanent` = sign-in passkeys that are not removed (no approval passkey) + agent pairings in state `active`;
+    `sessions` = browser sessions not ended, not expired and signed in with such a passkey, apart from `permanent`;
+    removed passkeys and agent pairings that are not active only in `inactive`; `devices` the active device members of the organization by kind, never a person's access.
+  - Member: `{user_id,role,own,enabled,joined_at,registered_at,restricted,counts,inactive,sessions_unlisted,passkeys:[…],agents:[…]}`, a passkey `{number,created_at,last_used_at,sessions,session_list:[{started_at,expires_at}]}`, an agent pairing `{number,kind,created_at,activated_at,last_used_at}`;
+    `kind` is `local`, `remote` or `hosted`; at most 20 sessions listed per passkey, `sessions` stays complete and `sessions_unlisted` names the rest; a disabled account has `enabled` false, `counts` and `inactive` null and no items.
+  - Privacy: the times of a credential or a session tell when a person was active anywhere on the platform, so they are given only for the reader's own account; for every other member they are null and `restricted` names `times`.
+    `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`.
+    No credential, key, session or pairing ID, no address and no token is in the answer; the items are numbered per member in the order they were set up.
 - Endpoint: `POST /v1/orgs/{org}/log`
   - Right: per entry type (`04-crypto.md` §4.7)
   - Request → Response: `{expected_seq,entries[],wraps[],events[],session_vm_cpus?}` (`expected_seq` = the `seq` of the first entry in the batch = current head + 1) → `{head}`; atomic;
@@ -1360,7 +1384,7 @@ as changed): it is taken while it is eligible among all candidates (strain count
 candidates as without a choice.
 A stored choice counts only while the actor of the task's newest `task.placement` audit row holds the role `operator` (a `POST /v1/tasks` with a device writes that row as well), so a device a member stored before rule E-78 counts as no choice (`placement_offline` and `placement_full` are no longer given; kept as known reasons of stored tasks).
 Running sessions, their prompts and resumes, their subagents and their work VMs are not touched.
-A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room; with none it waits without a device until one has room, or the request is denied `workvm_unavailable` where no other device could ever start it, never on its parent's closed device (rule E-92, ADR-1774 gap V5).
+A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room, and only with none on its parent's device, also a closed one.
 
 **The load score and the order** (rule E-71, ADR-819; `agent_hub.scheduler.core`).
 Every device measures the CPU use
@@ -1642,9 +1666,8 @@ The room is computed before
 the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
 processes never count the same room twice.
 With these terms the hub moves a task off a short device
-(§4.6.3, §4.6.5), places a new subagent on the first usable device with room in the one order of every candidate,
-its parent's device judged like any other, and with none lets it wait without a device or denies the request (§8.3,
-`child_elsewhere`; rule E-92) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a).
+(§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
+`child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a).
 All of it always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch), and a hub whose environment still sets it ignores it and names it once as retired.
 The queue rule of ADR-953 (decision 4, `agent_hub.capacity.stuck`) runs first in every round: a work start in a device's
 fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s), or longer than 60 s on a full device when another device is clearly less strained (ADR-1284), moves its task - its newest main session on
@@ -5854,8 +5877,8 @@ sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry
 `rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
 cut (§4.6.5) never counts it.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
-another device with room, or the child waits without a device until the hub places it on one (rule E-92; §4.6.2;
-`05-runner.md` §13); the requesting runner keeps a record of it instead of starting it (implementation step 4).
+another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
+it (implementation step 4).
 A `test.run` runs on the session's device:
 the hub hands no run to another device and takes no copy of its workspace (`13-work-vm.md` §12.2a, ADR-631 addendum of 2026-12-12).
 
@@ -6663,7 +6686,7 @@ of `agent_core.passkey.errors` (`client_data_invalid`, `challenge_mismatch`, `or
 `counter_regressed`). 401: `signature_missing`, `key_unknown`, `key_revoked`, `time_skew`, `signature_invalid`,
 `nonce_replayed`, `session_expired`, `unauthorized`. 403: `forbidden`, `last_admin`, `last_passkey`,
 `device_not_assigned`. 404: `not_found`, `invite_unknown`. 409: `id_conflict`, `event_conflict`, `seq_conflict`,
-`version_conflict`, `origin_seq_gap`, `origin_seq_conflict`, `no_device` (no longer answered, ADR-075), `already_assigned`, `rotation_required`, `placement_invalid` (a chosen VM that is no live VM, or a chosen device closed for new sessions). 403 also: `placement_forbidden`.
+`version_conflict`, `origin_seq_gap`, `origin_seq_conflict`, `no_device` (no longer answered, ADR-075), `already_assigned`, `rotation_required`, `placement_invalid` (a chosen VM that is no live VM, or a chosen device closed for new sessions). 403 also: `placement_forbidden`, `confirmation_required` (a step of the person without the person's confirmation of the request, ADR-1750 gap G1).
 410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6; the links of a task; a statement of a read with a query stopped at its time, scope `query`, ADR-906 §6). 429: `rate_limited`. 503: `unavailable` (with `detail.reason` `device_short` and `Retry-After` for an operation registration while its task moves, ADR-631, §8.3).
 Backup state (§4.1, contracts/changes/HEALTH-BACKUP.md): `backup_unhealthy` (503, `detail.status`, `detail.reasons`, `detail.last_success_at`, `detail.last_dump_at` and `detail.generations_fit`).
 Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above.

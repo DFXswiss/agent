@@ -222,16 +222,18 @@ def _strings(source: str) -> str:
         tree = ast.parse(source)
     except SyntaxError:
         return source
-    documented = {
-        id(node.body[0].value)
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.body
-        and isinstance(node.body[0], ast.Expr)
-        and isinstance(node.body[0].value, ast.Constant)
-    }
+    # one walk: `ast.walk` yields a node before its children, so a docstring is marked before it is reached (two
+    # walks of every test and source module were most of the minutes `affected` took under coverage)
+    documented: set[int] = set()
     found: list[str] = []
     for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+        ):
+            documented.add(id(node.body[0].value))
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             parts: list[str] = []
             current: ast.expr = node
@@ -288,6 +290,8 @@ def references(paths: Iterable[str], root: Path = REPO_ROOT) -> set[str]:
         if module is not None and module.count(".") >= 1:  # loaded by its name (`import_module("pkg.area.mod")`)
             names = module.split(".")
             needles |= {f'"{".".join(names[:count])}' for count in range(2, len(names) + 1)}
+    if not needles:
+        return set()  # nothing to look for: no reason to read every test and source file (`_readers`)
     return {path for path, text in _readers(root) if any(needle in text for needle in needles)}
 
 
@@ -322,6 +326,23 @@ def _with_parents(name: str) -> set[str]:
     return {".".join(parts[: index + 1]) for index in range(len(parts))}
 
 
+_BLOCKS = (ast.stmt, ast.excepthandler, ast.match_case)
+"""The nodes that hold statements: an `import` is a statement, so no expression below them can hold one."""
+
+
+def _statements(tree: ast.AST) -> Iterable[ast.AST]:
+    """Every statement of `tree`, also inside functions, classes, branches, handlers and match cases, without walking
+    any expression: `ast.walk` over every node of every file (eleven million in this repository) made `importers` take
+    minutes under coverage, where the statements are a small part of them."""
+    todo: list[ast.AST] = [tree]
+    while todo:
+        node = todo.pop()
+        yield node
+        for _, value in ast.iter_fields(node):
+            if isinstance(value, list):
+                todo.extend(item for item in value if isinstance(item, _BLOCKS))
+
+
 def _import_groups(source: str, module: str, package: bool) -> list[list[str]]:
     """What each imported name of a file names, the module it most likely is first: `import a.b` names `a.b`;
     `from a import b` names `a.b` (a module) or else `a` (a name defined in `a`); relative imports resolved against
@@ -332,7 +353,7 @@ def _import_groups(source: str, module: str, package: bool) -> list[list[str]]:
         return []
     anchor = module if package else module.rpartition(".")[0]
     groups: list[list[str]] = []
-    for node in ast.walk(tree):
+    for node in _statements(tree):
         if isinstance(node, ast.Import):
             groups += [[alias.name] for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -375,8 +396,10 @@ def importers(root: Path) -> dict[str, set[str]]:
 def dependents(paths: Iterable[str], root: Path = REPO_ROOT) -> set[str]:
     """Every file below `src/` and `tests/` that imports one of the changed modules of `paths`, directly or through
     other modules (module docstring)."""
-    graph = importers(root)
     queue = [module for module in (module_of(path) for path in paths) if module is not None]
+    if not queue:
+        return set()  # no changed module: no reason to read the imports of every file (`importers`)
+    graph = importers(root)
     seen = set(queue)
     found: set[str] = set()
     while queue:

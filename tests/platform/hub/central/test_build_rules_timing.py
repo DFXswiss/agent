@@ -34,6 +34,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import build_rules, buildrule, secretformat
 from agent_hub.centralbuilds import store as builds
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, root_private_key
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
@@ -162,11 +163,20 @@ def _figures(name: str, seconds: list[float]) -> None:
     )
 
 
+@pytest.fixture
+def seeded(desk: Desk) -> Desk:
+    """`_seed` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
+    inserts are the test's own SQL, reported with the test, not hub work."""
+    with statement_budget.fixture_setup("seeded"):
+        _seed(desk)
+    return desk
+
+
 @pytest.mark.timing
 def test_the_routes_of_the_build_records_hold_the_bound(
-    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    seeded: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _seed(desk)
+    desk = seeded
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     features(desk, executor, "central.secrets")

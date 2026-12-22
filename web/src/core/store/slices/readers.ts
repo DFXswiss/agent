@@ -28,6 +28,9 @@ export interface TaskReader {
   readonly children?: TaskChildren;
   /** Whether the task is overdue on the reader's day of the read's `tz` (ADR-906 section 5, WM-09). */
   readonly overdue?: boolean;
+  /** The time sums of the direct children and of the task with them (WM-16b, `task_time_sums`; read by WM-17). */
+  readonly time_children?: TimeSums;
+  readonly time_total?: TimeSums;
   /** The fields of later packages, kept unread. */
   readonly [field: string]: unknown;
 }
@@ -65,6 +68,25 @@ export function isTaskChildren(value: unknown): value is TaskChildren {
   return todo + inProgress + completed === total;
 }
 
+/** `task_time_sums` of the contracts: the estimates summed (null: none holds one) and the time spent, in seconds. */
+export interface TimeSums {
+  readonly original: number | null;
+  readonly remaining: number | null;
+  readonly spent: number;
+}
+
+const isSum = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** `task_time_sums` in its form. */
+export function isTimeSums(value: unknown): value is TimeSums {
+  return (
+    isRecord(value) &&
+    (value.original === null || isSum(value.original)) &&
+    (value.remaining === null || isSum(value.remaining)) &&
+    isSum(value.spent)
+  );
+}
+
 /**
  * `task_reader`: a task ID and the fields this client reads in their form; every other field is a later package's and
  * is kept as it came (the interface's comment). A field this client reads that is out of its form still refuses the
@@ -76,7 +98,9 @@ export function isTaskReader(value: unknown): value is TaskReader {
     typeof value.task_id === 'string' &&
     (value.watching === undefined || typeof value.watching === 'boolean') &&
     (value.overdue === undefined || typeof value.overdue === 'boolean') &&
-    (value.children === undefined || isTaskChildren(value.children))
+    (value.children === undefined || isTaskChildren(value.children)) &&
+    (value.time_children === undefined || isTimeSums(value.time_children)) &&
+    (value.time_total === undefined || isTimeSums(value.time_total))
   );
 }
 

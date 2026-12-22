@@ -281,6 +281,14 @@
         "local": false
       }
     },
+    "step_confirmation": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "run_vm_lifetime": {
       "environments": {
         "dev": false,

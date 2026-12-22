@@ -1,6 +1,8 @@
 # ADR-1478: In the working mode coordinator the light checks start on push, in parallel with Review 1
 
 Status: Proposed (2026-12-17); amends [ADR-902](902-no-ci-before-review-1.md) narrowly, [ADR-1259](1259-sessions-start-allowed-workflows.md) (the allowlist gains the light checks, check H4c the fact `light`) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) §3 and §5.
+Amended on 2026-12-21 by the owner's extension of D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) to the process writes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the hub also writes the review comments, the label `ci` and the closing comment, and Ready with #1939.
+The dispatch of the light checks is not among them: the statements below that the session starts them hold as they are.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no

@@ -249,13 +249,14 @@ def candidates(connection: Connection, limit: int, after: UUID = FIRST) -> list[
 
 
 def facts(
-    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime
+    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime, org: UUID | None = None
 ) -> tuple[machine.Facts, UUID | None] | None:
-    """The facts of the task's pull request and the device of its newest main session (module docstring)."""
+    """The facts of the task's pull request and the device of its newest main session (module docstring); `org` the
+    task's organization, for whether the hub writes for it now (`Facts.hub_writes`, `writes.writes_for`)."""
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
-    return _facts_of(connection, task_id, pull, switches, now)
+    return _facts_of(connection, task_id, pull, switches, now, org=org)
 
 
 def key_of(repo: str, number: int) -> str:
@@ -293,13 +294,18 @@ def _facts_of(
     now: datetime,
     *,
     own: bool = True,
+    org: UUID | None = None,
 ) -> tuple[machine.Facts, UUID | None]:
     """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session. Only
     the task's newest pull request (`own`) gets new carry-over judgements and scopes: their judges read and write the
     driver state's own head (`carry.TASK_PULL`), so another open pull request gets no carriable runs and no scopable
     Review 1 and never waits `CARRY_WAIT` for a judgement that does not come. The switches still name what its kept
     state holds (`carry_on`, `scope_on`): a review carried over or a scope written while it was the newest still counts
-    for its head (the addendum "Every open pull request")."""
+    for its head (the addendum "Every open pull request"). Only the newest one gets the hub's own writes too
+    (`Facts.hub_writes`, for the task's organization `org`): the writes job reads only the newest one's state
+    (`agent_hub.coordinator.writes`), so another open pull request keeps the session's steps."""
+    from . import writes  # noqa: PLC0415 - the writes module reads this one
+
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
     usable = read and hubfacts.fresh((head, *pull[13:22]), now)  # p.head and p.base follow (ADR-1478)
     built = cast(dict[str, Any] | None, pull[14])
@@ -357,6 +363,7 @@ def _facts_of(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
+        hub_writes=own and org is not None and writes.writes_for(org),
         review2_unread=unread,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
     )
@@ -505,7 +512,7 @@ def step(
     stored: dict[str, Any] = dict(row[0] or {})
     kept = {key: value for key, value in (stored.pop(OTHERS, None) or {}).items() if isinstance(value, dict)}
     before = machine.State.of(stored)
-    read = facts(connection, task_id, switches, now)
+    read = facts(connection, task_id, switches, now, cast(UUID, row[2]))
     task = TaskRow(*row[1:])
     stored_keys = set(kept)
     swapped = (

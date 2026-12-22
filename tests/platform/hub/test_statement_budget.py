@@ -309,7 +309,12 @@ def test_only_marked_fixture_setup_outside_a_request_is_reported_and_not_failed(
         lines = statement_budget.report_setup(slow_statements, item)  # type: ignore[arg-type]
     assert lines == [f"fixture marked_seed: {statement_budget.describe(record)}"]
     # the evidence that it is the fixture's own SQL: no code of the hub on its stack, the fixture's line on it
-    assert re.search(rf"\[hub none; test {_HERE}:\d+ in _slow < {_HERE}:\d+ in marked_seed[\] ]", lines[0]), lines[0]
+    # the origin, a further test frame or none, then the machine's pressure (`statement_budget.pressure`)
+    origin = (
+        rf"\[hub none; test {_HERE}:\d+ in _slow < {_HERE}:\d+ in marked_seed( < [^;\]]+)?;"
+        r" machine cpu_some_avg10="
+    )
+    assert re.search(origin, lines[0]), lines[0]
     assert item.user_properties == [("slow_fixture_statement", lines[0])]
     slow_statements.take(_is("INSERT INTO seed_marked VALUES (?)"), setup=True)
     # the teardown of `marked_seed` is reported by the hooks after this call (warning and user property)
@@ -451,6 +456,52 @@ def test_every_slow_statement_names_where_it_ran(slow_statements: statement_budg
         statement_budget.fail_on(slow_statements)
     slow_statements.take(_is("SELECT named"))
     assert statement_budget.origin(None).text() == "[hub none; test none]"
+
+
+def test_every_slow_statement_names_the_pressure_of_the_machine(
+    slow_statements: statement_budget.SlowStatements, tmp_path: Path
+) -> None:
+    """The line of a slow statement carries the machine's pressure when its record was made, read once; it decides
+    nothing (the statement fails as before)."""
+    _slow("SELECT pressed")
+    (record,) = slow_statements.records
+    found: statement_budget.Origin = getattr(record, statement_budget.ORIGIN)
+    assert re.fullmatch(
+        r"cpu_some_avg10=(\d+\.\d%|n/a) io_some_avg10=(\d+\.\d%|n/a) io_full_avg10=(\d+\.\d%|n/a)"
+        r" load1=(\d+\.\d\d|n/a)",
+        found.machine or "",
+    ), found
+    with pytest.raises(pytest.fail.Exception, match=r"sql=\"SELECT pressed\" \[hub none; test .*; machine cpu_some"):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is("SELECT pressed"))
+    # the figures of the files, and `n/a` for what cannot be read
+    (tmp_path / "cpu").write_text("some avg10=61.25 avg60=40.00 avg300=12.00 total=123\n", encoding="ascii")
+    (tmp_path / "io").write_text(
+        "some avg10=3.50 avg60=1.00 avg300=0.20 total=9\nfull avg10=1.04 avg60=0.50 avg300=0.10 total=4\n",
+        encoding="ascii",
+    )
+    assert statement_budget.pressure(tmp_path).startswith(
+        "cpu_some_avg10=61.2% io_some_avg10=3.5% io_full_avg10=1.0% load1="
+    )
+    assert statement_budget.pressure(tmp_path / "absent").startswith(
+        "cpu_some_avg10=n/a io_some_avg10=n/a io_full_avg10=n/a load1="
+    )
+    assert statement_budget.Origin(None, (), "x").text() == "[hub none; test none; machine x]"
+
+
+def test_the_pressure_of_the_machine_is_n_a_for_what_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file without the asked line, a value that is no number, a line without `avg10` and a load average the system
+    cannot give each read as `n/a`; the other figures stay."""
+
+    def unreadable() -> tuple[float, float, float]:
+        raise OSError("no load average")
+
+    monkeypatch.setattr("os.getloadavg", unreadable)  # the module reads it from `os` at each call
+    (tmp_path / "cpu").write_text("full avg10=5.00 avg60=1.00 avg300=0.20 total=7\n", encoding="ascii")
+    (tmp_path / "io").write_text("some avg10=x avg60=1.00 total=9\nfull total=4\n", encoding="ascii")
+    assert statement_budget.pressure(tmp_path) == "cpu_some_avg10=n/a io_some_avg10=n/a io_full_avg10=n/a load1=n/a"
 
 
 def _record(message: str) -> logging.LogRecord:
