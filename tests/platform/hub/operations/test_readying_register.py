@@ -819,6 +819,55 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
     assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(newer, str(wrote))]
 
 
+def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_head(ops: Ops, facts: Any) -> None:
+    """Review 1 of 7b80dee: auto-merge's Ready of `HEAD` is claimed and still being written while a session's Ready of
+    the same head already ended `stale` with a newer run row. `READIED_BEFORE` takes the Ready that wrote, else one in
+    flight, else the newest that ended: the fallback answers `OPEN` (auto-merge keeps its mark) instead of `SETTLED`;
+    once the first one ends `done` - the race reached the newer head - the compensation is recorded with its key."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    org, writing = _readied(ops, repo, now, "claimed")
+    second = "e" * 64
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'ready', %s, 'hub', '{}'::jsonb, %s)",
+        new_id(),
+        org,
+        repo,
+        HEAD,
+        second,
+        now + timedelta(seconds=1),
+    )
+    for key, outcome, seconds in ((second, "claimed", 5), (second, "stale", 8)):
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            new_id(),
+            org,
+            key,
+            outcome,
+            now + timedelta(seconds=seconds),
+        )
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, now=now + timedelta(seconds=10)) == readying.OPEN
+    assert [row for row in intents(ops) if row[0] == "draft_hold"] == []
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+        new_id(),
+        org,
+        writing,
+        now + timedelta(seconds=12),
+    )
+    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=13))  # the race's own
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, now=now + timedelta(seconds=20)) == readying.OPEN
+    reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
+    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(newer, str(writing))]
+
+
 def test_a_ready_that_ended_without_the_write_is_settled(ops: Ops, facts: Any) -> None:
     task, session = ops.session()
     repo = seed(ops, task, session)

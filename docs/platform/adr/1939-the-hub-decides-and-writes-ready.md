@@ -112,8 +112,10 @@ The outcome of a hub Ready is recorded at the end of its write (`ran_at`), its c
 
 Only for an answer without the head does auto-merge's report fall back to the reader (`readying.revert`), for a link
 whose state marks an older head readied.
-It looks at the newest readied head and, of it, at the Ready that wrote (`readying.READIED_BEFORE`), so another Ready of
-the same head that ended stale or failed later never hides the write.
+It looks at the newest readied head and, of it, at the Ready that wrote, else at one still being written, else at the
+newest that ended (`readying.READIED_BEFORE`), so another Ready of the same head that ended stale or failed never hides
+a Ready that wrote or is still writing; for one still being written the look waits for its outcome, at most
+`store.LIVE_WINDOW` from its claim.
 Its answer has three values: `reverted` (the compensation was written, `done`: told once, the mark dropped),
 `settled` (nothing to compensate, or the compensation ended without its write: the mark dropped) and `open` (the
 Ready still in flight, the reader's row does not show the newer head out of draft yet - its delivery of the push may

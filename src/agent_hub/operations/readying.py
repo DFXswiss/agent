@@ -249,14 +249,16 @@ READIED_BEFORE = (
     " AND i.recorded_at >= %s GROUP BY i.key, i.head_sha)"
     " SELECT runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key FROM runs"
     " WHERE runs.head_sha = (SELECT newest.head_sha FROM runs newest ORDER BY newest.ran DESC LIMIT 1)"
-    " ORDER BY runs.done DESC, runs.ran DESC LIMIT 1"
+    " ORDER BY runs.done DESC, runs.ended ASC, runs.ran DESC LIMIT 1"
 )
 """The hub Ready of the newest readied head of the pull request other than `head_sha`, recorded within twice
 `store.LIVE_WINDOW` (an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a
 generic plan never reads the pull request's whole history; `core_pull_intent_hub` or `core_pull_intent_pull`, the
-run's unique key). First the head whose Ready ran last, then of that head the Ready that wrote (`done`), else its
-newest (Review 1 of f6fa9fe: a session's Ready of the same head that ended stale or failed after auto-merge's writing
-one never hides the write; an older head's written Ready never wins over a newer head's Ready still in flight). Its
+run's unique key). First the head whose Ready ran last, then of that head the Ready that wrote (`done`), else one still
+in flight (claimed without an outcome), else the newest that ended (Review 1 of f6fa9fe and of 7b80dee: a session's
+Ready of the same head that ended stale or failed never hides auto-merge's Ready that wrote or is still writing - the
+look waits for its outcome, at most `store.LIVE_WINDOW` from its claim; an older head's written Ready never wins over a
+newer head's Ready still in flight). Its
 head, the time of its claim (the start of the write), the time of its newest row (the end of the write for an
 outcome), whether it was written, whether it has an outcome at all (a claim alone is a write in flight) and its key
 (the compensation's `detail.readied_key`)."""
