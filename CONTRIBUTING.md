@@ -566,9 +566,11 @@ A dispatch on develop, staging or main always runs them, since on develop that c
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (owner order of 2026-12-21, the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
-On feature PRs and merge groups `check` runs them unconditionally.
-On every push to develop, staging or main the second required job `static` runs them with the web consistency and UI tests alongside the Python checks.
-A manual retry on a release branch includes them in either light job.
+On feature PRs and merge groups `check` runs them unconditionally, with the web consistency and UI tests.
+Only light checks run automatically (owner decision of 2026-12-22, [ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), in the owner's words: „du musst es so bauen dass wir nur leichte tests automatisch laufen lassen, dann reichen auch die 10 minuten“.
+So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips the web step on a push.
+On the release head they run in `platform-web` of the manual `release suites` on `staging`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
+The release gate requires all three jobs on exactly the release head before the merge into `main`.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
@@ -597,7 +599,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.
   - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
 - Suite: `platform-web`
-  - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy).
+  - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness (job `e2e static`); on the release head it holds the static checks the push runs no longer run (ADR-1998).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
   - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
@@ -619,7 +621,7 @@ The following allocations are upper bounds in runner-minutes, including the upda
 - Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static`, both on every feature PR.
 - Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
 - Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
-- Push to `main` — 5 for `check` and 5 for `static`.
+- Push to `main` — 5 for `check` and 3 for `static`.
 - Merge queue of `develop` — 7 for `check` and 2 for `static` on the merge result.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
@@ -627,7 +629,7 @@ The review gate requests the same `check` for a documentation-only change as for
 The coordinator can start the same light jobs before Review 1 (ADR-1478).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
-The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change and on every combined release head.
+The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; on the release head the job `vitest` of `platform-web` runs them.
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
 The release PR takes both results from its current head.
 

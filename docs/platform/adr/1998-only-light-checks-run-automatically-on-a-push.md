@@ -1,0 +1,63 @@
+# ADR-1998: Only light checks run automatically on a push
+
+Status: Accepted (2026-12-22), on the owner's decision of that day.
+It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push no longer runs the static checks of the web client and the E2E harness) and [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests).
+It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform-web` of the release suites holds these checks for the release head, and the release gate requires its three jobs).
+
+- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
+- Deviates from DESIGN.md: no
+- Summary: The automatic push run of `static` on `develop`, `staging` and `main` runs only the Python lint and types, the same work as on every other event.
+  The web and E2E static checks and the web consistency and UI tests leave the push runs: a feature pull request keeps them in the job `check`, and the release head gets them in `platform-web` of the manual release suites, whose jobs `web`, `vitest` and `e2e static` the release gate requires before `main`.
+  The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The release pull request #1997 (`develop` -> `staging`) showed `static` red: run 51037473033 on `3f5d9044` ended with "The job has exceeded the maximum execution time of 3m0s", and no check had failed.
+- Of the 92 push runs of `platform-static` on `develop`, `staging` and `main` from 2026-12-21 to 2026-12-22 11:00 UTC, 20 ended at that limit after 182 to 197 s (15 on `develop`, 3 on `staging`, 2 on `main`), and 12 more were replaced by a newer push.
+- The successful push runs took 93 to 177 s.
+- A dispatch on a feature branch, which runs the Python checks alone, took 31 to 60 s for the same step (12 runs of 2026-12-22); on a long-lived branch the step took 163 s (run 51039220316 with `extended`).
+- So the web part of the push run cost about 110 to 130 s of the 180 s.
+- The budget leaves no minute to give: a push to `develop` already allocates 5 minutes to `check`, 3 to `static` and 1 each to the release pull request and the release source, and a push to `staging` 4, 3, 1, 1 and 1.
+- `check` itself took up to 234 s of its 300 s on `develop` and up to 229 s of its 240 s on `staging`.
+
+## Owner decision of 2026-12-22
+
+- In the owner's words: „du musst es so bauen dass wir nur leichte tests automatisch laufen lassen, dann reichen auch die 10 minuten“.
+- In English: "you must build it so that only light tests run automatically; then the 10 minutes are enough".
+- The budget of 10 runner-minutes per push stays unchanged on `develop`, `staging` and `main`.
+
+## Measurements
+
+Each part of the former push run of `static` alone, on the content of this pull request, in a work VM with one core: the times are single-core times, while GitHub's runner has four cores.
+
+MEASUREMENTS
+
+## Decision
+
+1. Every run of `static` runs `make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` and nothing else: Ruff (lint and format), the migration series, the Markdown rule and mypy.
+   No setup-node, no `npm ci`, no web part and no condition by branch.
+2. These checks leave the automatic push runs, and each still has to pass on exactly the release head before `main`:
+   - ESLint and Prettier of `web/` (`make platform-static-web-lint`, `platform-static-web-format`): the job `web` of `platform-web.yml` runs `npm run lint`, the same two commands.
+   - tsc of `web/` (`make platform-static-web-types`): the job `web` runs `npm run typecheck`.
+   - The web consistency tests (`scripts/light_consistency.py web`) and the UI tests (`scripts/light_consistency.py ui`): the job `vitest` runs `npm run test:coverage`, every Vitest file of both projects `node` and `ui`.
+   - ESLint, Prettier, tsc, Ruff and mypy of `e2e/platform` (`make platform-static-e2e-js`, `platform-static-e2e-py`): the new job `e2e static` of `platform-web.yml`; before, no heavy suite ran them.
+3. The release suites call `platform-web.yml` on `staging`, and the release gate requires a green run of it at exactly the release head; its table `REQUIRED_JOBS` names `web`, `vitest` and `e2e static`, so a run without one of them never passes.
+4. A feature pull request keeps every one of these checks in the job `check` of `platform-pr-check.yml`, unchanged, and the merge queue of `develop` keeps them there as well.
+5. `check` keeps what its push run does today: the JSON and Markdown checks, the platform consistency tests and the release build checks of the web client are light, and they catch consequential failures early.
+6. The limits stay: `static` 3 minutes on `develop`, `staging` and `main`, 2 on a feature dispatch and in the merge queue, 9 for a manual `extended` dispatch; the budget sums stay 600, 600, 600, 480 and 540 seconds for a feature pull request, `develop`, `staging`, `main` and the merge queue.
+
+## Consequences
+
+- The push run of `static` takes about the time of a feature dispatch, about 1.5 minutes, so its 3 minutes leave about half as headroom.
+- A web or E2E static finding, or a failing web consistency or UI test, that two pull requests produce only together shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`.
+- `develop` and `staging` may stay red on such a finding until the release suites run; each pull request still gets these checks before its merge.
+- The release suites cost one more job, `e2e static`, of about a minute; they run only by hand.
+- `tests/platform/test_ci_budget.py` pins the limits and what the automatic run of `static` runs, `tests/platform/test_release_gate.py` pins the three jobs of `platform-web.yml`, the commands they run and the gate's `REQUIRED_JOBS`, and `tests/platform/test_develop_merge_gate.py` pins that no push runs the moved checks and a feature dispatch still does.
+
+## Alternatives
+
+- Raise the limit of `static` on `develop` and `staging` to 5 minutes: the budget of 10 runner-minutes per push would not hold, and the owner kept it.
+- Give `static` a minute of `check`: `check` already reached 234 s of 300 s on `develop` and 229 s of 240 s on `staging`.
+- Cache `npm ci`: `npm ci` and the web consistency tests together took about 12 s on GitHub's runner (run 50851134882), so a cache saves seconds, not the 30 s the limit lacked.

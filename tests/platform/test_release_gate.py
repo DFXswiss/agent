@@ -61,7 +61,7 @@ JOBS = {
     "platform-pr-check.yml": ["check"],
     "test.yml": ["pytest 1/4", "pytest 2/4", "pytest 3/4", "pytest 4/4", "timing", "pytest"],
     "platform-runner.yml": ["plan", "platform tests 1/39", "guest-linux / guest-linux", "combine"],
-    "platform-web.yml": ["web", "vitest"],
+    "platform-web.yml": ["web", "vitest", "e2e static"],
     "platform-web-e2e.yml": [
         "e2e unit coverage",
         *(
@@ -720,6 +720,60 @@ def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
     assert required is not None
     names = re.findall(r'"([^"]+)"', required.group(1))
     assert sorted(names) == sorted(_e2e_jobs(workflow)) == sorted(JOBS["platform-web-e2e.yml"])
+
+
+MOVED_STATIC = {
+    "web": ("npm run lint", "npm run typecheck"),
+    "vitest": ("npm run test:coverage",),
+    "e2e static": ("make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py",),
+}
+"""ADR-1998: the checks that left the automatic push run of platform-static, by the job of platform-web.yml that runs
+them on the release head - web ESLint and Prettier (`npm run lint`), web tsc (`npm run typecheck`), the web consistency
+and UI tests (every Vitest file of both projects in `npm run test:coverage`) and the E2E static checks."""
+
+
+def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
+    """REQUIRED_JOBS of the gate names exactly the jobs of platform-web.yml, each job runs the moved checks, and the
+    release suites call platform-web.yml on staging, so every check that left the automatic push run of `static` must
+    pass on exactly the release head before main (ADR-1998)."""
+    workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
+    script = yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]
+    required = re.search(r'\n {4}"platform-web": \(([^)]*)\),', script)
+    assert required is not None
+    names = re.findall(r'"([^"]+)"', required.group(1))
+    jobs = {job["name"] if "name" in job else key: job for key, job in workflow["jobs"].items()}
+    assert sorted(names) == sorted(jobs) == sorted(JOBS["platform-web.yml"]) == sorted(MOVED_STATIC)
+    assert "platform-web.yml" in HEAVY
+    for name, commands in MOVED_STATIC.items():
+        job = jobs[name]
+        assert "if" not in job and "continue-on-error" not in job, name
+        runs = [str(step.get("run") or "") for step in job["steps"]]
+        for command in commands:
+            assert command in runs, (name, command)
+        assert all("continue-on-error" not in step and "if" not in step for step in job["steps"]), name
+    package = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["scripts"]
+    assert package["lint"] == "eslint . --max-warnings 0 && prettier --check ."
+    assert package["typecheck"].startswith("tsc ")
+    # every project of the Vitest configuration, no --project filter: the node project holds the listed web
+    # consistency tests, the ui project the UI tests of scripts/light_consistency.py
+    assert package["test:coverage"].startswith("vitest run --coverage") and "--project" not in package["test:coverage"]
+    suites = yaml.safe_load((WORKFLOWS / "platform-release-suites.yml").read_text(encoding="utf-8"))["jobs"]
+    assert suites["platform-web"] == {
+        "name": "platform-web",
+        "if": "github.ref == 'refs/heads/staging'",
+        "uses": "./.github/workflows/platform-web.yml",
+    }
+
+
+@pytest.mark.parametrize("dropped", ["e2e static", "vitest"])
+def test_a_run_of_the_web_suite_without_a_job_fails(tmp_path: Path, dropped: str) -> None:
+    """A green run of platform-web that lacks a job (taken out of the workflow, never created) is no passed suite."""
+    runs, jobs = green_runs()
+    run_id = str(runs["platform-web.yml"][0]["id"])
+    jobs[run_id] = [job for job in jobs[run_id] if job["name"] != dropped]
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
+    assert run.final() == "failure"
+    assert run.description() == f"platform-web: failed: no job {dropped}; start a new run by hand"
 
 
 @pytest.mark.parametrize("dropped", ["e2e volume-2", "e2e merge", "e2e unit coverage"])

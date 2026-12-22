@@ -4,10 +4,11 @@
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
-# (on pushes platform-static takes the web tests of tests/platform/light-consistency.json; no PostgreSQL, browser,
-# Docker or internet), in a few minutes; lint, format and types of the platform's Python are platform-static.yml, the
-# second required check (ADR-1921). Web and E2E static checks run here for PRs and in platform-static on long-lived
-# pushes. When
+# (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet), in a few minutes; lint, format and
+# types of the platform's Python are platform-static.yml, the second required check (ADR-1921). The web and E2E static
+# checks and the web consistency and UI tests run here for pull requests and the merge queue; a push runs none of them
+# (only light checks run automatically, ADR-1998), and the release head gets them in platform-web.yml of the release
+# suites, which the release gate requires before main. When
 # the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on every push run and every run of the merge queue of develop (ADR-1458)
@@ -145,8 +146,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
-      # On a feature PR check runs the web and E2E static checks; on a long-lived push static runs them.
-      # Every event runs both jobs, so the work sits on the runner with time to spare for that event.
+      # On a feature PR and in the merge queue check runs the web and E2E static checks and the web and UI tests. A push
+      # skips them (ADR-1998): the release suites run them on the release head (platform-web.yml), judged by the gate.
       - name: The static checks of the web client and the E2E harness
         run: |
           if [ "$GITHUB_EVENT_NAME" != push ]; then

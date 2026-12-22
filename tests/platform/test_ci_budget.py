@@ -39,23 +39,22 @@ def standard_minutes(name: str, job: dict[str, Any], *, target: str, manual: boo
         prefix = r"\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.extended && (\d+) \|\| "
         release_branch = target in {"develop", "staging", "main"}
         if name == CHECK:
-            # `check`: its own limit for a push to staging, then every other push
-            special, special_target = "github.event_name == 'push' && github.ref == 'refs/heads/staging'", "staging"
+            prefix += r"github\.event_name == 'push' && github\.ref == 'refs/heads/staging' && (\d+) \|\| "
             condition = "github.event_name == 'push'"
         else:
-            # `static`: its own limit on main (push or dispatch), then develop and staging
-            special, special_target = "github.ref == 'refs/heads/main'", "main"
-            condition = "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging')"
-        pattern = prefix + re.escape(special) + r" && (\d+) \|\| " + re.escape(condition) + r" && (\d+) \|\| (\d+) \}\}"
-        match = re.fullmatch(pattern, str(value))
+            condition = (
+                "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
+                "github.ref == 'refs/heads/main')"
+            )
+        match = re.fullmatch(prefix + re.escape(condition) + r" && (\d+) \|\| (\d+) \}\}", str(value))
         assert match, value
-        extended, own, release, ordinary = map(int, match.groups())
+        extended, *staging, release, ordinary = map(int, match.groups())
         assert 0 < extended <= 9
-        assert min(own, release, ordinary) > 0
+        assert min(*staging, release, ordinary) > 0
         if name == CHECK and manual:
             return ordinary
-        if target == special_target:
-            return own
+        if staging and target == "staging":
+            return staging[0]
         return release if release_branch else ordinary
     if name == GATE:
         assert value == "${{ github.event_name == 'pull_request' && 1 || 3 }}"
@@ -86,7 +85,7 @@ def files() -> dict[str, Any]:
 def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) -> None:
     spent = {event: seconds(files, event) for event in FANOUT}
     assert all(0 < total <= LIMIT for total in spent.values()), spent
-    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 600, "merge_group": 540}
+    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 480, "merge_group": 540}
     # ADR-1478: the coordinator can start both before Review 1. That same gate checks the dispatch
     # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
     gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
@@ -99,36 +98,48 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
     assert seconds(larger, "staging") > LIMIT
 
 
-@pytest.mark.parametrize(("branch", "static"), [("develop", 3), ("staging", 3), ("main", 5)])
-def test_release_dispatch_without_extended_gets_time_for_the_work_it_runs(
-    files: dict[str, Any], branch: str, static: int
-) -> None:
-    # A dispatch runs the full check and the release branch's static targets, even on staging.
+@pytest.mark.parametrize("branch", ["develop", "staging", "main"])
+def test_release_dispatch_without_extended_gets_time_for_the_work_it_runs(files: dict[str, Any], branch: str) -> None:
+    # A dispatch runs the full check and the same light static targets as every other run of `static`.
     assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=branch, manual=True) == 7
-    assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == static
+    assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == 3
 
 
 STATIC_LIMIT = (
     "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || "
-    "github.ref == 'refs/heads/main' && 5 || "
-    "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging') && 3 || 2 }}"
+    "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') "
+    "&& 3 || 2 }}"
 )
+STATIC_RUN = "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint"
+"""The only work of `static` on every event (ADR-1998): Python lint, format, migrations, Markdown and types."""
 
 
 @pytest.mark.parametrize(
     ("target", "minutes"),
-    [("main", 5), ("develop", 3), ("staging", 3), ("feature", 2), ("merge_group", 2)],
+    [("main", 3), ("develop", 3), ("staging", 3), ("feature", 2), ("merge_group", 2)],
 )
 def test_static_limit_per_branch(files: dict[str, Any], target: str, minutes: int) -> None:
-    """`static` gets 5 minutes on main, where the budget leaves room (5 for `check` and 5 for `static`), and keeps 3 on
-    develop and staging, whose other jobs spend the remaining 7 of the 10 runner-minutes; a feature dispatch and the
-    merge queue run the Python targets alone and keep 2, a manual `extended` dispatch keeps 9 (CONTRIBUTING.md,
-    "Default CI budget")."""
+    """`static` keeps 3 minutes on develop, staging and main and 2 on a feature dispatch and in the merge queue, a
+    manual `extended` dispatch 9 (CONTRIBUTING.md, "Default CI budget"). Since only light checks run automatically
+    (owner decision of 2026-12-22, ADR-1998) every run does the same work, about 1.5 minutes on GitHub's runner, so 3
+    minutes leave about half of the limit as headroom on a long-lived branch."""
     job = files[STATIC]["jobs"]["static"]
     assert job["timeout-minutes"] == STATIC_LIMIT
     assert standard_minutes(STATIC, job, target=target) == minutes
     if target in {"develop", "staging", "main"}:
         assert minutes + standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=target) <= LIMIT // 60
+
+
+def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
+    """The push run of `static` runs the Python checks alone, with no condition by branch: no `npm ci`, no web or E2E
+    static check, no web consistency or UI test (ADR-1998; they run in platform-web.yml of the release suites)."""
+    steps = files[STATIC]["jobs"]["static"]["steps"]
+    last = steps[-1]
+    assert last == {"name": "Static checks for this branch", "run": STATIC_RUN}
+    commands = "\n".join(str(step.get("run") or "") for step in steps)
+    for moved in ("npm", "light_consistency", "platform-static-web", "platform-static-e2e", "GITHUB_REF"):
+        assert moved not in commands, moved
+    assert not any("setup-node" in str(step.get("uses") or "") for step in steps)
 
 
 def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:

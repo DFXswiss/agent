@@ -1962,7 +1962,8 @@ CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
+    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more
+    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
     # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
     # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`)
     "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
@@ -6612,7 +6613,10 @@ def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
     """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy). Push runs have a mandatory static job which takes this work."""
+    install (ruff, mypy). A push run skips it: only light checks run automatically (owner decision of 2026-12-22,
+    ADR-1998), and the release head gets these checks in platform-web.yml of the release suites, which the release gate
+    requires before main (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types
+    alone, the same work as on every other event."""
     steps = _pr_check_steps()
     step = _web_static_step()
     assert step == {
@@ -6626,22 +6630,13 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         ),
     }
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    assert static[-2] == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
     assert static[-1] == {
         "name": "Static checks for this branch",
-        "run": (
-            "targets=(platform-types platform-lint)\n"
-            'case "$GITHUB_REF" in\n'
-            "  refs/heads/develop|refs/heads/staging|refs/heads/main)\n"
-            "    npm ci --prefix web\n"
-            "    python3 -I scripts/light_consistency.py web\n"
-            "    python3 -I scripts/light_consistency.py ui\n"
-            "    targets+=(platform-static-web)\n"
-            "    ;;\n"
-            "esac\n"
-            'make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "\x24{targets[@]}"\n'
-        ),
+        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
     }
+    assert [step for step in static if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
+    runs = [str(step.get("run") or "") for step in static]
+    assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
