@@ -3751,7 +3751,8 @@ Log: `runner.central channel_reported`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
-and are candidates of the election as before (D-538-1).
+and are candidates of the election only for an owner no central executor is eligible for (D-538-1, amended by
+the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes").
 
 ### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
 
@@ -5137,8 +5138,9 @@ its lane: writes always (and every further request of a step that sent a write t
 not the mint of an App token), background work (keeper, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own operation requests; background work for it is not counted); a held request
-is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
-or waited by the pipeline, §12 step 3).
+is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again, below a
+floor of the hub's view at most until that view runs out (`quota.Budget.recheck`, ADR-1051 addendum of 2026-12-21),
+when the scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
 The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
 permission - except a GitHub App's, which writes what its installation grants, never by that answer, so its read

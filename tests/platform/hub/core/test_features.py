@@ -72,6 +72,7 @@ ALL = frozenset(
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
+        "head_read_installation",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -161,6 +162,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
+        "head_read_installation",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -217,6 +219,12 @@ def test_the_fleet_hardware_is_a_feature_without_a_kind() -> None:
     assert features.FLEET_DEVICE_HARDWARE == "fleet_device_hardware"
     assert features.FLEET_DEVICE_HARDWARE in features.FEATURES
     assert features.FLEET_DEVICE_HARDWARE not in features.KIND_FEATURES.values()
+
+
+def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
+    """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
+    assert features.HEAD_READ_INSTALLATION == "head_read_installation"
+    assert features.HEAD_READ_INSTALLATION not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -278,8 +286,8 @@ def test_switches_of_an_environment() -> None:
             changed(("features",), {}),
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
-            " device_capacity_charts, device_retirement, direct_messages, fleet_device_hardware, hub_pr_live,"
-            " hub_pr_merge_handoff,"
+            " device_capacity_charts, device_retirement, direct_messages, fleet_device_hardware,"
+            " head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"
@@ -456,6 +464,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "warm_vm_pool",
                 "org_subscriptions",
                 "fleet_device_hardware",
+                "head_read_installation",
             }
         ),
     )
