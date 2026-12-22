@@ -365,23 +365,25 @@ function Blockers({ blockers }: { readonly blockers: readonly Blocker[] }) {
       </span>
     );
   }
+  // a few chips of one row, a labelled group rather than a list of its own (the shared list rule of calm pages)
   return (
-    <ul
+    <span
+      role="group"
       className="flex min-w-0 flex-wrap gap-1"
       aria-label={t('pulls.every.blockers')}
       data-testid="pulls.every.blockers"
     >
       {blockers.map((blocker) => (
-        <li
+        <span
           key={blocker}
           className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700"
           data-testid="pulls.every.blocker"
           data-blocker={blocker}
         >
           {t(`pulls.every.blocker.${blocker}`)}
-        </li>
+        </span>
       ))}
-    </ul>
+    </span>
   );
 }
 
