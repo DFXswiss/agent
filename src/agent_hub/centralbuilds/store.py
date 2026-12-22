@@ -23,7 +23,9 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    announces `central.builds.socket` (`SOCKET_FEATURE`, its secrets socket is set up); while none does, the build
    waits and shows the reason `no_socket_executor` once.
 4. **Placement.** A build `placing` goes to the platform runner device with the smallest occupancy once it takes the
-   build, then the lowest load, then in turn (ADR-1452, `agent_hub.scheduler.occupancy`), that
+   build, then the lowest load - while the switch `placement_free_figure` is on and every eligible device has a free
+   figure, the highest free figure instead (ADR-2020 D-2020-15, ML-22, `agent_hub.scheduler.core.free_key`) -, then in
+   turn (ADR-1452, `agent_hub.scheduler.occupancy`), that
    the scheduler offers
    the workgroup of the rule's fixed task (`agent_hub.scheduler.load.candidates`: active, online, not closed for new
    work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
@@ -442,7 +444,7 @@ def device_for(
     placed on each device and not ended, which its report may not count yet: they take their room. `refused` are the
     devices that refused a VM of the build's head within the hold (`refusing`, `refusal_hold`): no candidates, whatever
     their report says."""
-    from agent_hub.scheduler import load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
+    from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
     if row is None:
@@ -474,8 +476,10 @@ def device_for(
     }
     eligible = [candidate for candidate in found if candidate.device_id in announced]
     # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows of this
-    # transaction already, so they count), then the lowest load score, then the turn of the round - never the smallest
-    # device ID for good
+    # transaction already, so they count), then the lowest load score - or, while every eligible build device has a
+    # free figure (only with the switch `placement_free_figure` on), the highest figure (`core.free_key`, ML-22) -,
+    # then the turn of the round - never the smallest device ID for good
+    by_free = core.free_ordered(eligible)
     weights = occupancy.weights({candidate.device_id: candidate.cores for candidate in eligible})
     round_ = occupancy.round_of(
         (candidate.occupancy for candidate in eligible), (candidate.turn for candidate in eligible)
@@ -485,7 +489,9 @@ def device_for(
     def key(candidate: Any) -> tuple[Any, ...]:
         return (
             occupancy.after(candidate.occupancy, weights[candidate.device_id]),
-            LOAD_UNKNOWN_SCORE if candidate.load is None else candidate.load.score,
+            core.free_key(
+                candidate, LOAD_UNKNOWN_SCORE if candidate.load is None else candidate.load.score, by_free=by_free
+            ),
             occupancy.turn(ranks, round_, candidate.device_id),
         )
 
