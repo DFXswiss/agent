@@ -8,9 +8,18 @@
   "primary_key": ["org_id", "entry_n"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "entry_n": 1,
+    "earning_micro_usd": 10,
+    "at": {"time": "now"}
+  },
   "notes": {
     "primary_key": [
       "ADR-1104: a purchase earns once"
+    ],
+    "append_only_sample": [
+      "referral credit (ADR-1104, migration 20261214090514_referral_credit)"
     ]
   }
 }

@@ -20,6 +20,9 @@
     "(task_id) INCLUDE (seconds) WHERE (voided_at IS NULL)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["work_log_kept", "A", ["row", "before", "delete", "update"], "work_log_kept"]
+  ],
   "notes": {
     "columns": [
       "the work logs of a task (ADR-906 section 9, migration 20261214072516_work_logs): IDs, seconds and times; a log",
@@ -31,6 +34,10 @@
     "indexes": [
       "ADR-906 section 9, migration 20261214072516_work_logs: the logs of a task newest first, and the live logs",
       "with their seconds for the sums"
+    ],
+    "triggers": [
+      "and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,",
+      "migration 20261214072516_work_logs; 8 = delete, 16 = update)"
     ]
   }
 }

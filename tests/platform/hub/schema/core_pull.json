@@ -64,6 +64,10 @@
     "review_decision"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_pull_claimed", "O", ["row", "before", "insert"], "core_pull_claimed"],
+    ["core_pull_changed", "O", ["row", "before", "insert", "update"], "core_pull_changed"]
+  ],
   "notes": {
     "columns": [
       "the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)",
@@ -73,6 +77,14 @@
       "closed list no_defect/defects/invalid",
       "the names of a pull request's labels (ADR-1137 sections 4 and 8)",
       "GitHub's closed list APPROVED/CHANGES_REQUESTED/REVIEW_REQUIRED, display only"
+    ],
+    "triggers": [
+      "and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a",
+      "link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;",
+      "4 = insert, 16 = update)",
+      "and the time of the newest change of a core pull request: set before an insert or update of the pull request, and",
+      "after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration",
+      "20261215213012_core_pull_facts; 4 = insert, 16 = update)"
     ]
   }
 }

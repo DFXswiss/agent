@@ -18,6 +18,19 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "operation_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "actor_id": {"uuid": "new"},
+    "repo": "o/r",
+    "number": 1,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "epoch": 1,
+    "tag": "ttttttttttttttttttttttttttttttttttttttttttt",
+    "answer": {"jsonb": {"error": "rights_denied", "reason": "no_grant"}},
+    "at": {"time": "now"}
+  },
   "notes": {
     "columns": [
       "the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)"
@@ -31,6 +44,9 @@
       "20261221135740_merge_operation)",
       "the hub's own answer to that registration: the merge request it asked (IDs, repository, number, base, head, state",
       "and the hub's codes) or a refusal code - written by the hub, never a text of a person or of the repository"
+    ],
+    "append_only_sample": [
+      "the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)"
     ]
   }
 }

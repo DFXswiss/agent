@@ -68,6 +68,18 @@
     ["urgency", "'normal'::text"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["task_number", "O", ["row", "before", "insert"], "task_number"],
+    ["task_status", "O", ["row", "before", "insert", "update"], "task_status"],
+    ["task_workflow_status", "O", ["row", "before", "insert", "update"], "task_workflow_status"],
+    ["task_key_assign", "O", ["row", "insert", "update"], "task_key_assign"],
+    ["task_subtask_topic", "O", ["row", "update"], "task_subtask_topic"],
+    ["task_tree", "O", ["row", "before", "insert", "update"], "task_tree"],
+    ["task_rank_assign", "O", ["row", "before", "insert", "update"], "task_rank_assign"],
+    ["task_tree_sprint", "A", ["row", "before", "update"], "task_tree_sprint"],
+    ["task_reopen_sprint", "A", ["row", "update"], "task_reopen_sprint"],
+    ["task_core_pull_claims", "O", ["row", "update"], "core_pull_claimed"]
+  ],
   "notes": {
     "columns": [
       "2.4",
@@ -111,6 +123,26 @@
     ],
     "defaults": [
       "KOR-77: the previous hub code inserts agent tasks"
+    ],
+    "triggers": [
+      "the numbering of tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)",
+      "and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)",
+      "and the workflow status of a task (a status_id that is no live status of its category in its topic's workflow",
+      "cleared, the resolution cleared outside completed, status_at set) before every insert and update (ADR-906",
+      "section 1, migration 20261211180655_workflows)",
+      "and the hierarchy and keys of a task (ADR-906 section 2, migration 20261212172315_issue_types): the guard of its",
+      "tree before an insert and an update (a sub-task takes its parent's topic, a colour stays only on an epic), the",
+      "topic of its sub-tasks after an update, and the end of its key and the next one of its topic after an insert and",
+      "an update",
+      "and the rank of a new task from the sequence before every insert, also for an insert of the previous hub code, and",
+      "the sequence moved above a rank of a new task's form written explicitly, before an insert or an update of the rank",
+      "(ADR-906 section 3, migration 20261214072649_boards; 16 = update)",
+      "and the sprint of a task kept valid before an update of its sprint, parent, type or topic, also for a write of the",
+      "previous hub code and under replication (ADR-906 section 4, migration 20261216091619_sprints; 16 = update)",
+      "and a task reopened in a closed sprint taken out of it after the update, for every writer (the same migration)",
+      "and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a",
+      "link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;",
+      "4 = insert, 16 = update)"
     ]
   }
 }

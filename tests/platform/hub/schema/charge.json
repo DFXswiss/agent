@@ -24,9 +24,26 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "session_id": {"uuid": "new"},
+    "device_id": {"uuid": "new"},
+    "origin_seq": 1,
+    "kind": "runtime",
+    "at": {"time": "now"},
+    "amount_micro_usd": 1,
+    "price_version": 1,
+    "quantity": "{}"
+  },
   "notes": {
     "columns": [
       "KOR-50, migration 0025: the shares of one per-device key booking"
+    ],
+    "append_only_sample": [
+      "billing (KOR-31, ADR-062)"
     ]
   }
 }
