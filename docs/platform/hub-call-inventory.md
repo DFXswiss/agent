@@ -2462,6 +2462,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Base (develop 9166716, the same volume, the same work VM): `GET .../subscriptions` 45.9, `GET .../models` 17.8 and 5.1, `GET /v1/me/devices?purpose=program_login&org=` 13.0 (the admin's own `CK`, no row of the organization) and `?purpose=subscription_login&org=` (the key holders) 42.3.
   That base predates #2040: the rise of `GET .../subscriptions` from 45.9 to 71.2 and 77.7 ms is develop's `owner_requests` (#2040, `summary.org_owner_keys`), not this pull request, whose one statement on the route (`records.org_program_records`) takes 0.6 and 0.2 ms; no base of develop after #2040 was measured.
 - Measured: 2026-12-22 by #1979 at the hub in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16, at the head after the merge of develop 24887cfa.
+- The change notice of the organization's record (ADR-1882 amendment, decision 4) goes only to the valid central executors among the key holders (`notices.note_change` with `central_kinds`).
+  The `PUT` of a login or renewal and `POST /v1/orgs/{org}/credentials/rotate` with that record read `central.store.EXECUTORS` and the head of the platform log once more, and write no notice for the other 301 key holders of the scene.
+  Measured with this change on top of 12f446a, one run on a work VM with 1 core and PostgreSQL 16: `PUT` of a login 4.7 ms, the other routes of this entry at most 74.7 ms; `POST /v1/orgs/{org}/credentials/rotate` of `test_org_owned_timing.py` 83.4 ms (its scene holds no record of the second program, so the read does not run there).
 - #1979 named it M66, which #1811 took on develop first, then M67, which #1840 took on develop first, then M68, which #2021 took on develop first; the ID is M69.
 
 ## Partly measured

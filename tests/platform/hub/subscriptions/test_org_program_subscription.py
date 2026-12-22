@@ -6,7 +6,8 @@ executor stores it as the organization's primary `openai_subscription` record un
 (`PUT /v1/device/credentials/{org}/openai_subscription` answering the request), reads it back, and renews it without a
 request as the elected device. Every admin's list carries it, and the rotation of the organization's key seals it again
 with the organization's other records. A member that is no admin, a device without the key, a key holder that is no
-central executor and a request without an admin get nothing. The central certificate of the scene's device is
+central executor and a request without an admin get nothing; its change notice and hint go to the central executors
+alone (decision 4). The central certificate of the scene's device is
 simulated (`_executor`, as `test_relay` does); everything else is the hub's code.
 """
 
@@ -18,7 +19,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.central import store as central
-from agent_hub.credentials import eligibility
+from agent_hub.credentials import eligibility, notices
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions.test_org_owned import (
@@ -219,3 +220,82 @@ def test_the_rotation_of_the_organizations_key_takes_its_subscription_of_the_sec
     rotated = _key_epoch(studio, 2, readers, [resealed])
     assert rotated.status_code == 200, rotated.text
     assert studio.rows("SELECT version, epoch FROM hub.credential WHERE owner_id = %s", studio.org) == [(2, 2)]
+
+
+def _hints(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The `credentials` hints the hub sends, as (device, owner)."""
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        notices, "hint", lambda device, _kind, payload: sent.append((str(device), str(payload["owner_id"])))
+    )
+    return sent
+
+
+def _noticed(studio: Studio, device: Any) -> list[tuple[str]]:
+    return studio.rows(
+        "SELECT kind FROM hub.credential_notice WHERE device_id = %s AND owner_id = %s ORDER BY kind",
+        device.id,
+        studio.org,
+    )
+
+
+def _changed(studio: Studio, device: Any) -> list[str]:
+    return list(studio.desk.client(device).get("/v1/device/state").json()["credentials_changed"])
+
+
+def test_a_key_holder_that_is_no_central_executor_gets_no_notice_of_the_organizations_subscription(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 amendment, decision 4: only a central executor reads the record, so only it gets its change notice and
+    hint - at the login, the renewal and the rotation of the organization's key. Another holder of the organization's
+    key would keep a notice it can never clear and repeat its refresh at every reconcile."""
+    studio = Studio(desk)
+    scene = studio.scene
+    _executor(studio, monkeypatch)
+    _first_key(studio)
+    program_device(desk, scene.device)
+    sent = _hints(monkeypatch)
+    first = _record(studio, scene.device)
+    assert _store(studio, first, 0, request_id=_login(studio, scene.admin)).status_code == 200
+    _online(studio, scene.device)
+    renewed = _record(studio, scene.device, version=2, record_id=first["header"]["id"])
+    assert _store(studio, renewed, 1, renewal=True).status_code == 200
+    # the writing executor itself is never noticed, and the other key holder neither
+    assert (_noticed(studio, scene.other_device), _noticed(studio, scene.device), sent) == ([], [], [])
+    resealed = studio.desk.record(
+        studio.org_actor,
+        KIND,
+        record_id=first["header"]["id"],
+        version=3,
+        epoch=2,
+        author=scene.admin,
+        key=studio.org_key(2),
+        body=PROGRAM_LOGIN,
+    )
+    rotated = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin], [resealed])
+    assert rotated.status_code == 200, rotated.text
+    # the rotation notices the central executor alone
+    assert _noticed(studio, scene.other_device) == []
+    assert _noticed(studio, scene.device) == [(KIND,)]
+    assert sent == [(scene.device.id, studio.org)]
+    assert studio.org not in _changed(studio, scene.other_device)
+    assert studio.org in _changed(studio, scene.device)
+
+
+def test_another_central_executor_gets_the_notice_of_the_organizations_subscription(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second valid central executor that holds the organization's key is noticed of the login like before."""
+    studio = Studio(desk)
+    scene = studio.scene
+    _executor(studio, monkeypatch)
+    executors = [UUID(scene.device.id), UUID(scene.other_device.id)]
+    monkeypatch.setattr(central, "executors", lambda _connection, _root: executors)
+    _first_key(studio)
+    program_device(desk, scene.device)
+    sent = _hints(monkeypatch)
+    assert _store(studio, _record(studio, scene.device), 0, request_id=_login(studio, scene.admin)).status_code == 200
+    assert _noticed(studio, scene.other_device) == [(KIND,)]
+    assert _noticed(studio, scene.device) == []
+    assert sent == [(scene.other_device.id, studio.org)]
+    assert studio.org in _changed(studio, scene.other_device)

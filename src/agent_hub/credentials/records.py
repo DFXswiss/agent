@@ -520,7 +520,16 @@ def put_record(
         _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
     version = cast(int, header["version"])
     _put_audit(connection, author, user, record_id=record_id, version=version, now=now, kind=kind)
-    devices = notices.note_change(connection, owner, [kind], now, root_key=root_key, except_device=author.device_id)
+    # an organization's record is noticed only to the central executors that read it (`notices`, ADR-1882 decision 4)
+    devices = notices.note_change(
+        connection,
+        owner,
+        [kind],
+        now,
+        root_key=root_key,
+        except_device=author.device_id,
+        central_kinds=ORG_PRIMARY_KINDS if owner_kind == ORG else (),
+    )
     return Change(version=version, devices=tuple(devices))
 
 

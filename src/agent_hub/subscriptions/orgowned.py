@@ -501,7 +501,14 @@ def rotate_org(
         detail={"epoch": epoch, "records": len(updates), "owner_kind": records.ORG},
         agent=author.id if author.kind == "agent" else None,
     )
-    devices = notices.note_change(connection, org, sorted(kinds), now, root_key=root_key) if kinds else []
+    # the organization's primary records of `records.ORG_PRIMARY_KINDS` only to the central executors that read them
+    devices = (
+        notices.note_change(
+            connection, org, sorted(kinds), now, root_key=root_key, central_kinds=records.ORG_PRIMARY_KINDS
+        )
+        if kinds
+        else []
+    )
     return records.Rotation(devices=tuple(devices), recipients=wrapped.recipients)
 
 
