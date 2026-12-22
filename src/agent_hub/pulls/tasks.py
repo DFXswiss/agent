@@ -151,15 +151,15 @@ def lock_claims(connection: Connection, repo_id: UUID, *, org_id: UUID | None = 
     The lock is reentrant within the transaction, so the trigger's own lock then holds already.
 
     With the organization and the title to write, a title with a task prefix first takes the lock of the organization
-    and prefix shared (`core_pull_title:<org_id>:<prefix>`, migration `20261222190503_core_pull_responsible_task`): the
-    creation of a task of that prefix takes it exclusive before it looks for the pull requests of its prefix, so the
-    stored responsible task of the title is the one of whichever of the two committed first. It comes before the
-    repository's lock (the migration's lock order)."""
+    and prefix shared (migration `20261222190503_core_pull_responsible_task`): the creation of a task of that prefix
+    takes it exclusive before it looks for the pull requests of its prefix, so the stored responsible task of the title
+    is the one of whichever of the two committed first. The key is the triggers' own, `hub.core_pull_title_lock` (one of
+    256 per organization, the prefix's bucket), so a transaction of many titles holds at most 256 such locks per
+    organization. It comes before the repository's lock (the migration's lock order)."""
     found = None if title is None or org_id is None else TITLE_RE.match(title)
     if found is not None:
         connection.execute(
-            "SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended("
-            "'core_pull_title:' || %s::uuid || ':' || %s, 0))",
+            "SELECT pg_catalog.pg_advisory_xact_lock_shared(hub.core_pull_title_lock(%s::uuid, %s))",
             (org_id, found.group(1)),
         )
     connection.execute(

@@ -3821,6 +3821,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_claimed_now",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
             ("core_pull_responsible_now",),
+            ("core_pull_title_lock",),
             ("core_pull_title_task",),
             ("device_presence_kept",),
             ("device_retired_final",),
@@ -4784,6 +4785,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_claimed",
         "core_pull_claimed_now",
         "core_pull_responsible_now",
+        "core_pull_title_lock",
         "core_pull_title_task",
         "core_pull_changed",
         "core_pull_changed_by",
