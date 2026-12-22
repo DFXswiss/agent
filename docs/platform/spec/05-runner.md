@@ -5114,7 +5114,9 @@ Pipeline for every `request_operation`:
     `POST /repos/{r}/issues/{n}/labels {labels: [<name>]}` for each added label, `DELETE /repos/{r}/issues/{n}/labels/{name}` for each removed one, never a replacement of the whole set,
     plus the gate's dispatch when `ci` is newly added (`app.GATE` only then; the hub's `label_forbidden` of `ci`, ADR-983, holds as before);
     no difference writes nothing; no company App for the owner on the device fails `upstream_error` naming the step and the reason;
-    a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked)
+    an added `ci` is written last, after every other write succeeded;
+    a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked),
+    followed by `; already written: <+a, -b or nothing>; not written: <the refused write and the rest>.` (the earlier writes stay)
     → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)

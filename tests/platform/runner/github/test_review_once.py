@@ -1085,8 +1085,8 @@ def test_without_the_company_app_the_review_1_fails_visibly_and_posts_nothing(
         post(hub, comment_ctx(log))
     assert failed.value.code == "upstream_error"
     assert failed.value.message == (
-        f"Label ci: the company App must write it, and there is no company App for octo-org on this device ({reason});"
-        f" nothing was changed in {REPO}."
+        "Label ci: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({reason}); nothing was changed in {REPO}."
     )
     assert hub.writes == []
     expected = ["runner.github labeller apps_unreadable error=OperationalError\n"] if apps is None else []
@@ -1444,8 +1444,45 @@ def test_a_refused_single_label_names_the_label(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(OperationFailed) as failed:
         update(hub, {"labels": []})
     assert failed.value.message == (
-        "Label old refused by dfx-agent: DELETE /repos/{r}/issues/*/labels/* answered HTTP 403 (forbidden): refused."
+        "Label old refused by dfx-agent: DELETE /repos/{r}/issues/*/labels/* answered HTTP 403 (forbidden): refused;"
+        " already written: nothing; not written: -old."
     )
+
+
+def test_a_refusal_partway_names_what_was_written_and_writes_ci_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2050 at 8c42ac3: the second of three writes is refused - the first stays, the message names it
+    and the rest, and `ci` (requested first) was not written, so no `ci` stays without the gate's dispatch and a
+    repeat still adds it."""
+    hub = Hub(role="pull", labels=("old",))
+    hub.refuse_app[f"/repos/{REPO}/issues/1105/labels/old"] = 403
+    with_company_app(monkeypatch, hub, [])
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": ["ci", "bug"]})
+    assert failed.value.message == (
+        "Label old refused by dfx-agent: DELETE /repos/{r}/issues/*/labels/* answered HTTP 403 (forbidden): refused;"
+        " already written: +bug; not written: -old, +ci."
+    )
+    assert hub.writes == [("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["bug"]})]
+    assert hub.labels == ["old", "bug"]
+    # the repeat: `ci` is still missing, so it is added - last - and the gate is dispatched
+    del hub.refuse_app[f"/repos/{REPO}/issues/1105/labels/old"]
+    hub.writes.clear()
+    _result, log = update(hub, {"labels": ["ci", "bug"]})
+    assert hub.writes == [
+        ("DELETE", f"/repos/{REPO}/issues/1105/labels/old", None),
+        ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["ci"]}),
+        DISPATCH,
+    ]
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
+
+
+def test_a_long_refusal_keeps_the_writes_within_the_contract() -> None:
+    error = GitHubError("forbidden", status=403, message="x" * 2000, call="DELETE /repos/{r}/issues/*/labels/*")
+    failed = labeller.refused("Label old", "dfx-agent", error, (["+bug"], ["-old", "+ci"]))
+    assert isinstance(failed, OperationFailed)
+    assert failed.message is not None
+    assert len(failed.message) <= ops.REFUSED_MAX
+    assert failed.message.endswith("...; already written: +bug; not written: -old, +ci.")
 
 
 def test_labels_of_an_author_who_may_label_stay_with_the_author(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1464,7 +1501,8 @@ def test_a_refused_ci_names_the_step_the_writer_and_the_status(monkeypatch: pyte
     with pytest.raises(OperationFailed) as failed:
         update(hub, {"labels": ["ci"]})
     assert failed.value.message == (
-        "Label ci refused by dfx-agent: POST /repos/{r}/issues/*/labels answered HTTP 403 (forbidden): refused."
+        "Label ci refused by dfx-agent: POST /repos/{r}/issues/*/labels answered HTTP 403 (forbidden): refused;"
+        " already written: nothing; not written: +ci."
     )
 
 
@@ -1473,7 +1511,7 @@ def test_ci_of_an_author_with_the_role_read_without_the_app_fails_visibly() -> N
     with pytest.raises(OperationFailed) as failed:
         update(hub, {"labels": ["ci"]})
     assert failed.value.message is not None
-    assert failed.value.message.startswith("Labels: the company App must write it, and there is no company App")
+    assert failed.value.message.startswith("Labels: the company App must write them, and there is no company App")
     assert hub.writes == []
 
 

@@ -12,10 +12,12 @@ rights profile, approving is no operation at all.
    may label (`labeller.MAY_LABEL`). For an account that may not (the role read: GitHub drops its labels silently) the
    company App `dfx-agent` writes exactly the requested difference to the labels of step 1 (`difference`), one label
    at a time - `POST …/labels {labels: [name]}` for each added label, `DELETE …/labels/{name}` for each removed one,
-   never a replacement of the whole set - and sends the gate's dispatch of step 6 when `ci` is newly added
-   (`labeller.labeller`, widened by `app.GATE` only then; the production incident of 2026-12-22). No difference writes
-   nothing (log line `labels … unchanged=true`). A refused write names the step with its label, the writer, the
-   request and GitHub's status (`Label <name> refused by <writer>: …`, `labeller.refused`); no App on the device fails
+   never a replacement of the whole set; an added `ci` last, after every other write succeeded (`order`) - and sends
+   the gate's dispatch of step 6 when `ci` is newly added (`labeller.labeller`, widened by `app.GATE` only then; the
+   production incident of 2026-12-22). No difference writes nothing (log line `labels … unchanged=true`). A refused
+   write names the step with its label, the writer, the request, GitHub's status and the writes already done and not
+   done (`Label <name> refused by <writer>: …; already written: +bug; not written: -old, +ci.`, `labeller.refused`;
+   the earlier writes stay); no App on the device fails
    visibly (`labeller.NO_APP`). The hub's rule of `ci` (`label_forbidden`, ADR-983) holds as before.
 4. `draft` given and different from the current state: GraphQL `convertPullRequestToDraft` (`true`) or
    `markPullRequestReadyForReview` (`false`) with the node id (`client.graphql`; the REST API cannot change it). The
@@ -96,14 +98,23 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         ctx.context.log.write(f"runner.github labels operation_id={ctx.operation.id} pr={number} unchanged=true\n")
         return await _rest(ctx, client, repo, number, current, labels=None)
     adds_ci = any(is_ci(name) for name in added)
+    writes = order(added, removed)
     async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=adds_ci) as (writer, who):
-        for name in added:
-            path = f"/repos/{repo}/issues/{number}/labels"
-            await _one(writer, who, "POST", path, name=name, body={"labels": [name]})
-        for name in removed:
-            path = f"/repos/{repo}/issues/{number}/labels/{quote(name, safe='')}"
-            await _one(writer, who, "DELETE", path, name=name)
+        for done, (sign, name) in enumerate(writes):
+            try:
+                await _one(writer, repo, number, sign, name)
+            except GitHubError as error:
+                marks = [f"{mark}{label}" for mark, label in writes]
+                raise labeller.refused(f"Label {name}", who, error, (marks[:done], marks[done:])) from None
         return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds_ci else None)
+
+
+def order(added: list[str], removed: list[str]) -> list[tuple[str, str]]:
+    """The writes of the company App (`+name` added, `-name` removed): every other added label, then every removed
+    one, and an added `ci` last - only after all of them succeeded, so a refusal partway never leaves `ci` behind
+    without the gate's dispatch (a repeat would see `ci` present and dispatch nothing)."""
+    plain = [("+", name) for name in added if not is_ci(name)]
+    return plain + [("-", name) for name in removed] + [("+", name) for name in added if is_ci(name)]
 
 
 def _key(name: str) -> str:
@@ -130,15 +141,14 @@ def _missing(names_of: list[str], other: list[str]) -> list[str]:
     return found
 
 
-async def _one(
-    writer: GitHubClient, who: str, method: str, path: str, *, name: str, body: dict[str, Any] | None = None
-) -> None:
-    """One label added (`POST …/labels {labels: [name]}`) or removed (`DELETE …/labels/{name}`) by the writer; a
-    refusal names the step with the label, the writer, the request and GitHub's status (`labeller.refused`)."""
-    try:
-        await writer.request(method, path, body=body)
-    except GitHubError as error:
-        raise labeller.refused(f"Label {name}", who, error) from None
+async def _one(writer: GitHubClient, repo: str, number: int, sign: str, name: str) -> None:
+    """One label added (`+`: `POST …/labels {labels: [name]}`) or removed (`-`: `DELETE …/labels/{name}`) by the
+    writer; a refusal is raised to the caller, which names what was written and what not (`labeller.refused`)."""
+    path = f"/repos/{repo}/issues/{number}/labels"
+    if sign == "+":
+        await writer.request("POST", path, body={"labels": [name]})
+    else:
+        await writer.request("DELETE", f"{path}/{quote(name, safe='')}")
 
 
 async def _rest(

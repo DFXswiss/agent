@@ -21,9 +21,10 @@ This module reads nothing at GitHub itself (REVIEW.md E-93): whether the account
   `always` (the owner's decision of 2026-12-22: the label of the platform's Review 1 is the App's).
 - `company_app(context, repo)`: the App and, without one, the reason (`no_installation`, or `records_unreadable` when
   the device's store of records cannot be read: `psycopg.Error`).
-- `refused(step, who, error)`: the operation's failure of a refused step, `<step> refused by <who>: <call> answered
-  HTTP <status> (<kind>): <GitHub's message>`, secrets masked (`ops.refused_text`); a retryable failure stays a
-  `GitHubError` for the pipeline's retry.
+- `refused(step, who, error, progress)`: the operation's failure of a refused step, `<step> refused by <who>: <call>
+  answered HTTP <status> (<kind>): <GitHub's message>`, secrets masked (`ops.refused_text`), for a series of writes
+  ended by `; already written: +a, -b; not written: -c, +ci.`; a retryable failure stays a `GitHubError` for the
+  pipeline's retry.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ AUTHOR = "author"
 WRITE_ROLES = ("triage", "push", "maintain", "admin")
 NO_INSTALLATION, RECORDS_UNREADABLE = "no_installation", "records_unreadable"
 NO_APP = (
-    "{step}: the company App must write it, and there is no company App for {owner} on this device ({reason});"
+    "{step}: the company App must write them, and there is no company App for {owner} on this device ({reason});"
     " nothing was changed in {repo}."
 )
 
@@ -93,10 +94,22 @@ async def labeller(
         yield made, found.slug
 
 
-def refused(step: str, who: str, error: GitHubError) -> GitHubError | OperationFailed:
+def refused(
+    step: str, who: str, error: GitHubError, progress: tuple[list[str], list[str]] | None = None
+) -> GitHubError | OperationFailed:
     """The failure of a refused step (module docstring): a retryable `GitHubError` as it is, else `upstream_error`
-    whose message names the step, the writer, the status and GitHub's message."""
+    whose message names the step, the writer, the status and GitHub's message. `progress`, the writes of a series
+    already done and those not done (the refused one first, `+name` / `-name`), ends the message as `; already
+    written: ...; not written: ...`; GitHub's message is cut first, so that end always fits the contract."""
     if error.retryable:
         return error
     detail = ops.refused_text(error).removeprefix(ops.REFUSED + ": ")
-    return OperationFailed("upstream_error", message=ops.printable_cut(f"{step} refused by {who}: {detail}"))
+    head = f"{step} refused by {who}: "
+    if progress is None:
+        return OperationFailed("upstream_error", message=ops.printable_cut(head + detail))
+    written, unwritten = progress
+    tail = f"; already written: {', '.join(written) or 'nothing'}; not written: {', '.join(unwritten)}."
+    detail, room = detail.removesuffix("."), ops.REFUSED_MAX - len(head) - len(tail)
+    if len(detail) > room:
+        detail = detail[: max(room - 3, 0)] + "..."
+    return OperationFailed("upstream_error", message=ops.printable_cut(head + detail + tail))

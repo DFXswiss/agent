@@ -54,6 +54,7 @@ the label `ci` of a Review 1 and its removal are written by the company App `dfx
 no company App for the owner on the device fails visibly and posts nothing.
 Where the session's account may not label (no triage, push, maintain or admin, as the pre-check read it), `github.update_pull_request` has the App write exactly the requested label difference to the labels its first `GET` of the pull request already read (no further read), label by label:
 `POST .../labels {labels: [name]}` for each added label, `DELETE .../labels/{name}` for each removed one, never a replacement of the whole set.
+An added `ci` is written last, after every other write succeeded, so a refusal partway never leaves `ci` without the gate's dispatch; the earlier writes stay, and the refusal names them and the writes not done (`; already written: +bug; not written: -old, +ci.`).
 `ci` keeps its rules: the hub refuses it before a defect-free Review 1 (`label_forbidden`, ADR-983), and only a newly added `ci` widens the App's scope by `actions` write (`app.GATE`) and sends the gate's dispatch.
 An account that may label writes its labels itself as before.
 A refused step names itself, its label, its writer, the request and GitHub's status (`Label <name> refused by <writer>: <request> answered HTTP 403 (forbidden): <message>`).
