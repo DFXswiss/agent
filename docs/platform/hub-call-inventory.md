@@ -1963,6 +1963,23 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   the newest samples took 14 ms and the Python about 15 ms.
 - Repair: #2025 reads the overview without JIT (`SET LOCAL jit = off` in one transaction), counts the alarmed work VMs from the newest samples it reads anyway when the session cap cut no visible session (`read.memory_alarmed`) and, when it cut, probes each alarmed work VM's session by its key (`LATERAL ... OFFSET 0`, 4 ms), and turns a stored sample into JSON by position.
 - Repair figures, the same scene and driver, two runs of 1 cold and 20 warm requests each: develop 2e41dc3c cold 91.7 and 104.5 ms, warm 72.9 to 86.6 ms, 1 of 42 over 100 ms; #2025 at d66b35dc cold 55.8 and 60.5 ms, warm 41.7 to 49.6 ms, 0 of 42 over; the visible sessions 3.6 to 6.4 ms, the alarm count not run (every session listed).
+- Measured on develop 27e23d73 on a work VM with 1 core, 100 requests, 20,001 visible sessions: slowest 125.4 ms, median 102.0 ms, 62 of 100 over 100 ms, 19 statements per request.
+- Its slowest statement was the visible sessions (`count(*) OVER ()`), 82.5 ms slowest, 70.2 ms median; at 1,201 visible sessions the slowest request took 91.5 ms.
+- Cause, found by #2093: the statement read every visible session, probed its newest transition per row for the order (`COALESCE((SELECT received_at ... ORDER BY seq DESC LIMIT 1), created_at)`) and kept every row for its two window counts before the cap of 2,000 cut the list.
+- Repair: #2093 keeps the order key on the session (`hub.session.active_at`, migration `20261222182519_session_active_order`), set with each transition in the writer's transaction.
+- The number of open sessions per workgroup and VM is the folded total (`hub.session_open_count`) plus the delta rows statement triggers insert (`hub.session_open_delta`); the job `monitoring.session_counts` folds them every 10 s.
+- No writer updates a shared counter row: Review 1 of #2093 found that an in-place counter made unrelated writers wait (up to 302.7 ms) and two of them deadlock, and the delta rows replace it.
+- The list reads at most 2,000 open sessions per readable workgroup through the partial index `session_wg_active` and adds the ended sessions the grace or a running work VM keeps (index `session_wg_ended`); the counts sum the totals and the unfolded deltas.
+- `sessions_total` and `summary.unassigned` keep their meaning (ADR-086); the test compares the list and both counts with the statement of develop read by the test's owner connection.
+- Volume of #2093: the test runs two scenes, `listed` (1,000 resting sessions, 1,201 visible) and `capped` (19,800 resting sessions, 20,001 visible); every copied session has four transitions, the newest at its own time within an hour.
+- Measured by #2093 on 2026-12-22 on a work VM with 1 core and PostgreSQL 16, at the hub (`HubTime`) and by the hub's statement timings, 1 cold and 99 warm requests per scene.
+- Develop 91432064, `listed`: slowest 80.0 ms, median 44.8 ms, 0 of 100 over; the visible sessions 9.7 ms slowest, 3.5 ms median; 18.1 statements per request.
+- Develop 91432064, `capped`: slowest 100.6 ms (the cold request), warm median 46.0 ms, 1 of 100 over; the visible sessions 25.3 ms slowest, 18.0 ms median; 19.1 statements per request.
+- #2093 with the delta rows, `listed`: slowest 73.8 ms (one warm request), median 42.2 ms, 0 of 100 over; the visible sessions 8.8 ms slowest, 4.1 ms median; 18.1 statements per request.
+- #2093 with the delta rows, `capped`: slowest 50.3 ms (the cold request), warm slowest 41.5 ms, median 32.6 ms, 0 of 100 over; the visible sessions 6.5 ms slowest, 5.1 ms median; 19.1 statements per request.
+- The visible sessions' statement with unfolded delta rows of the workgroup at 20,001 visible sessions, 30 runs each: none 4.8 ms median, 11.2 ms slowest; 1,000 rows 4.8 ms median, 6.7 ms slowest; 10,000 rows 6.4 ms median, 8.0 ms slowest.
+- The fold (`hub.session_open_fold()`) of 1,000 delta rows took 0.8 ms and of 10,000 rows 3.8 ms.
+- The rest of a `listed` request is mostly the Python of its answer of 1,201 sessions and 2,200 work VMs (2.4 MB), which #2093 does not change.
 - The call stays a violation until a run of CI measures it within the bound.
 - Earlier figures of #1891 without ended sessions (head 4c818de, two runs): develop at most 163.7 ms, 21 of 21 over; the repair of two statements at most 88.9 ms; the work VM read alone, before the split, reached 105.1 ms.
 - The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
