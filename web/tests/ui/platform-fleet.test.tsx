@@ -433,6 +433,52 @@ describe('platform overview: the landing page', () => {
     expect(order()).toHaveLength(2);
   });
 
+  it('shows the test VMs per kind (ADR-1836) and sets the sort and the state back to their first option', async () => {
+    const summary = { devices: 1, online: 1, paused: 0, vms: 3, memory_alarms: 0, active_vms: 0, active_sessions: 0 };
+    for (const [extra, hint] of [
+      [
+        { test_vms: { ci: 2, test_run: 1 }, active_test_vms: { ci: 1, test_run: 0 } },
+        'CI: 2 · test run: 1 · active: 1 / 0',
+      ],
+      // a hub that counts the test VMs but sends no active ones: none active, never a guess
+      [{ test_vms: { ci: 2, test_run: 1 } }, 'CI: 2 · test run: 1 · active: 0 / 0'],
+    ] as const) {
+      const w = await adminWorld();
+      w.client.on(GET, () => fleetBody(w, { devices: [deviceJson()], vms: [], summary: { ...summary, ...extra } }));
+      mount(w, at, '/platform/fleet');
+      await waitFor(() => expect(devices()).toHaveLength(1));
+      expect(tile('tests')).toHaveTextContent(new RegExp(`^Test VMs3${hint}$`));
+      cleanup();
+    }
+    const w = await adminWorld();
+    w.client.on(GET, () =>
+      fleetBody(w, {
+        devices: [deviceJson(), deviceJson({ device_id: OTHER_DEVICE, name_hint: 'Alpha', online: false })],
+        vms: [],
+        summary: { ...summary, devices: 2 },
+      }),
+    );
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    // no test VMs from this hub: no tile of them
+    expect(screen.queryByTestId('platform-fleet.tile.tests')).toBeNull();
+    const order = () => devices().map((row) => row.dataset.device);
+    const sort = screen.getByTestId('platform-fleet.filter.sort');
+    fireEvent.change(sort, { target: { value: 'name' } });
+    expect(order()).toEqual([OTHER_DEVICE, DEVICE]);
+    // back to the first option: the hub's order, nothing chosen, no reset
+    fireEvent.change(sort, { target: { value: '' } });
+    expect(order()).toEqual([DEVICE, OTHER_DEVICE]);
+    expect(screen.queryByTestId('platform-fleet.filter.reset')).toBeNull();
+    const state = screen.getByTestId('platform-fleet.filter.presence');
+    fireEvent.change(state, { target: { value: 'offline' } });
+    expect(order()).toEqual([OTHER_DEVICE]);
+    // "All" again: every listed device
+    fireEvent.change(state, { target: { value: '' } });
+    expect(order()).toEqual([DEVICE, OTHER_DEVICE]);
+    expect(screen.queryByTestId('platform-fleet.filter.reset')).toBeNull();
+  });
+
   it('shows ten of more devices and leads to all of them; says what the hub cut', async () => {
     const w = await adminWorld();
     const many = Array.from({ length: 12 }, (_, index) =>
