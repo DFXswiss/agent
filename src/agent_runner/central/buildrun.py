@@ -16,7 +16,9 @@
   ordered, and `seams.keep` forgets the others.
 - **The reads at GitHub** (`AppReads`): an installation token of the rule's App (`github_app` record), narrowed at
   GitHub to the rule's repository and the permission Contents read (`agent_runner.github.app.mint`), kept in memory for
-  one step only; the branch's head, GitHub's comparison and the head's tarball.
+  one step only; the branch's head, GitHub's comparison and the head's tarball. Each request counts in the daemon's
+  meter as the type of work `central_build` (`meter_of`, ADR-2032 S0); the Git fetch of an external rule's source
+  remotes (`external.Git`, anonymous) is no request of GitHub's API and is not counted.
 - **The registry** (`registry_of`): `agent_runner.ci.publish.Publisher` with the rule's `registry_token` record.
 - **External image rules** (amendment of #1632): the recipe's files at the head (`AppReads.contents`), the source
   remotes (`agent_runner.central.external.Git`, anonymous `https`); the report of `published` names the signed digest
@@ -33,10 +35,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -48,9 +51,10 @@ from agent_runner.central import archive, builds, buildseams, credsocket, extern
 from agent_runner.central.operations import device_keys
 from agent_runner.ci import publish
 from agent_runner.credentials import cache
+from agent_runner.github import quota
 from agent_runner.github.app import mint
 from agent_runner.github.app_form import app_jwt
-from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate, settings_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -59,6 +63,21 @@ SPOOL = "central-builds"
 """The executor's spool below its home; the building device's is another one (`agent_runner.ci.central_build.SPOOL`)."""
 API_URL, WEB_URL = "https://api.github.com", "https://github.com"
 CONTENTS_READ = {"contents": "read"}
+KIND = "central_build"
+"""The type of work of a build's requests at GitHub (`quota.CALLER`, ADR-2032 S0): in no lane set of `quota`, so a read
+lane on the client's own rate gate, as before; it only names the requests in the daemon's meter."""
+
+
+def meter_of(context: Any) -> quota.Meter:
+    """The daemon's meter (`client.settings_for`: its one `GitHubSettings`, made on first use), which the runner's
+    textfile shows (`AppReads.meter`)."""
+    return settings_for(context).meter
+
+
+def live_of(context: Any) -> dict[str, float]:
+    """The owners whose webhooks the hub's feed names live, as the daemon keeps them (`quota.ResponseCache.live` of its
+    `GitHubSettings.cache`, `AppReads.live`): read, never written here."""
+    return settings_for(context).cache.live
 
 
 def configured(context: Any) -> bool:
@@ -85,17 +104,34 @@ class AppReads:
     transport: httpx.AsyncBaseTransport | None = None
     wall: Any = time.time
     token: str | None = None
+    meter: quota.Meter = field(kw_only=True)
+    """The daemon's meter (`meter_of`, ADR-2032 S0), required: the build's requests count there with the type of work
+    `KIND` and reach the runner's textfile (`agent_runner_github_requests_total{type="central_build"}`); before, each
+    client counted into a meter of its own that nobody read."""
+    live: dict[str, float] = field(kw_only=True)
+    """The daemon's live owners (`live_of`), required: the build's client answers whether a repository's owner is
+    hooked from them (`quota.ResponseCache.hooked`, `agent_runner_github_owner_requests_total`), while its kept answers
+    stay its own (a response cache of its own, as before)."""
 
-    def _client(self, token: str) -> GitHubClient:
-        return GitHubClient(
-            api_url=API_URL,
-            web_url=WEB_URL,
-            token=token,
-            wall=self.wall,
-            sleep=asyncio.sleep,
-            gate=RateGate(),
-            transport=self.transport,
-        )
+    @contextlib.asynccontextmanager
+    async def _client(self, token: str) -> AsyncIterator[GitHubClient]:
+        """A client of `token` whose requests count as the type of work `KIND` (`quota.CALLER`)."""
+        caller = quota.CALLER.set((KIND, None))
+        try:
+            async with GitHubClient(
+                api_url=API_URL,
+                web_url=WEB_URL,
+                token=token,
+                wall=self.wall,
+                sleep=asyncio.sleep,
+                gate=RateGate(),
+                transport=self.transport,
+                meter=self.meter,
+                cache=quota.ResponseCache(live=self.live),  # the daemon's live owners, the build's own answers
+            ) as client:
+                yield client
+        finally:
+            quota.CALLER.reset(caller)
 
     async def _token(self, repo: str) -> str:
         if self.token is None:
@@ -217,7 +253,9 @@ def socket_access(context: Any, rule: Mapping[str, Any]) -> builds.Access:
     registry = publish.Publisher(
         host=str(rule["registry"]), token_host=str(named["token_host"]), credential=lambda: (username, token)
     )
-    reads = AppReads(app_id=int(named["app_id"]), key=found.app_key.encode())
+    reads = AppReads(
+        app_id=int(named["app_id"]), key=found.app_key.encode(), meter=meter_of(context), live=live_of(context)
+    )
     return builds.Access(reads=reads, registry=registry, key=signing.load_key(found.signing_key))
 
 
@@ -232,7 +270,9 @@ def records_of(context: Any, build: str) -> tuple[Any, Any]:
     def reads(rule: Mapping[str, Any]) -> builds.Reads:
         refuse_external(rule)
         app = buildseams.record(context, "github_app", str(rule["app"]), build)
-        return AppReads(app_id=int(app["app_id"]), key=str(app["secret"]).encode())
+        return AppReads(
+            app_id=int(app["app_id"]), key=str(app["secret"]).encode(), meter=meter_of(context), live=live_of(context)
+        )
 
     def registry(rule: Mapping[str, Any]) -> builds.Registry:
         refuse_external(rule)

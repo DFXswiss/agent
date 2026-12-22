@@ -8,9 +8,9 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
   The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
   The runner's own version rises to 12 (`RUNNER_VERSION`, `runner_version.RAISES[12]`, ADR-1932 section 1: it
-  carries out something an older runner does not); develop released 9 (ADR-1892) and 10 (ADR-1316 P3), and 11 belongs
-  to the open #1970, which stays reserved (`runner_version.RESERVED`) until #1970 merges (section 5); this change does
-  not wait for it.
+  carries out something an older runner does not); develop released 9 (ADR-1892), 10 (ADR-1316 P3) and 11
+  (ADR-2054), so 12 is the next free number and `runner_version.RESERVED` is empty (section 5); the open #1970 takes the
+  next free number when it merges.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -294,15 +294,15 @@ The same holds for a head the hub had no writer for (section 3) once the writer 
 `agent_hub.device.features.MAX_FEATURES` rises from 48 to 64: a fully configured runner now announces 48 tokens, which
 a hub of the old bound still keeps whole.
 There is no feature switch for the removal.
-Its runner names version 12 (`RAISES[12]`); develop released 9 (ADR-1892) and 10 (ADR-1316 P3), and 11 below it
-belongs to the open #1970 (the orchestrator's order of the open raises: #1970 11, #1939 12, #1966 13).
-11 is reserved for #1970 (`runner_version.RESERVED`): only a version not released on develop, never the minimum and
-never beside a `RAISES` entry.
-The merge order is free as well (the orchestrator's decision of 2026-12-22): this change may merge with the
-reservation still in place, since `MINIMUM` never rises for a reserved version and the hub decides nothing by a runner
-version above it (H3e is gated on the feature `ready.hub`); when #1970 merges it brings `RAISES[11]`, and the next
-merge of develop removes the reservation (`test_runner_minimum_vm_only.py`,
-`test_a_reserved_version_is_never_a_released_one`, fails while a reserved version has a raise).
+Its runner names version 12 (`RAISES[12]`), the next free number above develop's highest: develop released 9
+(ADR-1892), 10 (ADR-1316 P3) and 11 (ADR-2054), so the reservation of 11 for the open #1970 fell away, and #1970 takes
+the next free number above the highest released one when it merges.
+`runner_version.RESERVED` holds only a version not released on develop and claimed by an open pull request, never the
+minimum and never beside a `RAISES` entry; with this change it is empty.
+The merge order is free as well (the orchestrator's decision of 2026-12-22): `MINIMUM` never rises for a reserved
+version and the hub decides nothing by a runner version above it (H3e is gated on the feature `ready.hub`)
+(`test_runner_minimum_vm_only.py`, `test_a_reserved_version_is_never_a_released_one`, fails while a reserved version
+has a raise).
 
 ## Consequences
 
