@@ -1071,7 +1071,9 @@ def test_a_busy_table_is_skipped(store: Store, migrated_db: HubDatabase, owner_p
             assert holding.wait(20)
             out = io.StringIO()
             done, skipped = cleanup.apply(
-                run_of(owner_pool, store, out, lock_timeout_ms=100), ("nonce-archive", "receipt-archive")
+                # 50 ms: the skipped table's ALTER TABLE waits that long, within the statement budget of 100 ms
+                run_of(owner_pool, store, out, lock_timeout_ms=50),
+                ("nonce-archive", "receipt-archive"),
             )
         finally:
             release.set()

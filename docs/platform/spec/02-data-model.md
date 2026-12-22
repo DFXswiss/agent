@@ -1230,7 +1230,7 @@ board).
   - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the lowest remaining win (class `additive`); the rates and holds of the hub's view and textfile; not exported
 - Table: `github_budget_window`
   - Columns: (`identity`, `resource`, `reset_at`) PK, `sessions` uuid[]
-  - Notes: the sessions of every executor that spent a request of their own in a window of a budget, for the fair share (class `additive`); not exported
+  - Notes: the sessions of every executor that spent a read of their own (neither background work nor writes count) in a window of a budget, for the fair share (class `additive`); not exported
 - Table: `github_app_word`
   - Columns: (`slug`, `device_id` → `device.id`) PK, `events` text[], `received_at`
   - Notes: an executor's newest word on the webhook events of a GitHub App (`GET /app`, read at its start and hourly; ADR-1051 §5): the hub alarms an App that lacks an event it routes; replaced by the next report (class `cursor`); not exported

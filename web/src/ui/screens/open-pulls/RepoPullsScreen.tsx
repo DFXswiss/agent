@@ -29,6 +29,7 @@ import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { openPullsPath, usePersonChoice, usePersonFilter, useOrgRead } from './OpenPullsScreen';
+import { AgeFilter, useAgeChoice } from './age';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
@@ -58,11 +59,12 @@ async function readPages(
   repo: string,
   pages: number,
   person: string | null,
+  age: string | null = null,
 ): Promise<OpenList> {
-  let answer = await loadOpenList(tasks, org, repo, null, person);
+  let answer = await loadOpenList(tasks, org, repo, null, person, age);
   const pulls = [...answer.pulls];
   for (let page = 1; page < pages && answer.next !== null; page += 1) {
-    answer = await loadOpenList(tasks, org, repo, answer.next, person);
+    answer = await loadOpenList(tasks, org, repo, answer.next, person, age);
     if (answer.open === null) return { ...answer, pulls: [] };
     pulls.push(...answer.pulls);
   }
@@ -126,6 +128,9 @@ export function RepoPullsScreen() {
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
   const repo = `${owner}/${name}`;
   const { choice, person } = usePersonChoice();
+  // the age of the filter at the top of the one page goes with the link here and stays the filter of this page
+  // (ADR-1516 section 11): the hub counts and lists only the pull requests older than it
+  const { choice: ageChoice, age } = useAgeChoice();
   const [pagesValue, setPages] = useQueryParam(PAGES_KEY);
   const [sortValue] = useQueryParam(SORT_KEY);
   // an order other than the hub's (newest number first) sorts the whole list, never the newest loaded pages: it reads
@@ -133,12 +138,12 @@ export function RepoPullsScreen() {
   const whole = sortValue === 'oldest' || sortValue === 'updated';
   const pages = whole ? MAX_PAGES : pagesOf(pagesValue);
   const load = useCallback(
-    (tasks: TasksContext) => readPages(tasks, org, repo, pages, person),
-    [org, repo, pages, person],
+    (tasks: TasksContext) => readPages(tasks, org, repo, pages, person, age),
+    [org, repo, pages, person, age],
   );
   // the read is the repository's and the person's: a further page keeps the rows on screen (the windowed list moves
   // the focus to the first new row) and reads the pages again with one more; the newest `load` names the pages
-  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}`, load);
+  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, load);
   const { reload } = read;
   const asked = useRef(pages);
   useEffect(() => {
@@ -170,7 +175,7 @@ export function RepoPullsScreen() {
   return (
     <FullListPage<Row>
       title={t('repos.open.repo.title', { repo })}
-      back={{ to: openPullsPath(org, choice), label: t('repos.open.back') }}
+      back={{ to: openPullsPath(org, choice, ageChoice), label: t('repos.open.back') }}
       listId="open-pulls.repo"
       items={items}
       getKey={(item) => String(item.number)}
@@ -181,21 +186,23 @@ export function RepoPullsScreen() {
       sorts={sorts}
       filters={filters}
       intro={
-        answer !== null && (
-          <>
+        <>
+          {/* the filter stands in every state of the read, also while a new age is read or after a failed read */}
+          <AgeFilter />
+          {answer !== null && (
             <p className="text-sm text-gray-700" data-testid="open-pulls.repo.open">
               {t('repos.open.repo.count')}:{' '}
               <span className="font-bold tabular-nums">
                 {answer.open === null ? t('repos.ci.absent') : formatNumber(answer.open, locale)}
               </span>
             </p>
-            {capped && (
-              <p className="text-sm text-gray-600" data-testid="open-pulls.repo.capped">
-                {t('repos.open.repo.capped', { count: formatNumber(answer.pulls.length, locale) })}
-              </p>
-            )}
-          </>
-        )
+          )}
+          {answer !== null && capped && (
+            <p className="text-sm text-gray-600" data-testid="open-pulls.repo.capped">
+              {t('repos.open.repo.capped', { count: formatNumber(answer.pulls.length, locale) })}
+            </p>
+          )}
+        </>
       }
       // an order of the whole list waits for every page: never a sorted part that looks like the whole
       ready={answer !== null && !(whole && loading)}

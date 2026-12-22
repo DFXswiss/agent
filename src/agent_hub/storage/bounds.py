@@ -284,6 +284,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
+        "org_access_totals": (
+            "latest",
+            "one row per organization whose access page an admin opened: its newest counted totals and the count that"
+            " runs, replaced only by the job orgs.access_totals, never deleted (ADR-1811,"
+            " 20261219165512_org_access_totals)",
+        ),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
         "monitor": ("latest", "one row per task that had the mode monitor: its newest state and settings (ADR-940)"),
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
