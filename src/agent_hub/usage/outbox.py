@@ -46,6 +46,10 @@ belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-
 `agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
 the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item
 the hub ignores, from any device, nothing stored, no sample written, no limit ended and no decision left.
+While it is on, only a central executor that takes the measurement reads that quota (decision of 2026-12-22, variant B,
+ADR-1027; `agent_hub.usage.polling.reads_family`): such an item from any other device is `403 forbidden` like a report
+of a device that does not poll the owner (`agent_hub.usage.binding.family_refused`, the one predicate this handler and
+`quota_read` share) - nothing stored, no sample written, no limit ended and no decision left.
 
 Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
 the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
@@ -73,7 +77,6 @@ from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from agent_hub.central.store import measuring
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.costs import record as cost_record
 from agent_hub.errors import HubError
@@ -84,7 +87,7 @@ from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
-from agent_hub.usage.polling import polls_for, subscription_kinds
+from agent_hub.usage.polling import polls_for, reads_family, subscription_kinds
 
 COUNTERS = (
     "requests",
@@ -186,9 +189,12 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
         return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
-    central = measuring(item.connection, binding.root_key())
+    central = binding.measuring(item)  # kept on the item context: `quota_read` of the same item reads it no more
+    if binding.family_refused(body.family, item.device, central):
+        raise HubError("forbidden")  # the second program's quota: a central executor only, nothing read for it
     kinds = subscription_kinds(binding.features())
-    if not polls_for(
+    elected = polls_for if body.family is None else reads_family
+    if not elected(
         item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
     ):
         raise HubError("forbidden")

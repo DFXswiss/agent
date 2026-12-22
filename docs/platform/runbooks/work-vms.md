@@ -9,6 +9,11 @@ This runbook covers setting them up, operating them, handling
 faults and removing them.
 Devices are named by role only.
 
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): the slot accounts, their group, sudo rule and `limactl` wrapper, the remount of their volume and the root watcher of the packet filter run on macOS today.
+They go with the work packages of [runner-host-inventory.md](../runner-host-inventory.md).
+On macOS only the launcher of ADR-2020 stays, as one account without sudo; the boundary of the VMs without slot accounts is open decision O-2020-2.
+Install them on no further device beyond what this runbook installs today, and never extend them.
+
 ## Known limit of the per-account filter
 
 Known limit of the per-account filter (rehearsal of 2026-11-24, decisions #34/#35): pf matches a slot by the

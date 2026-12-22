@@ -11,9 +11,9 @@ GitHub's last word to it (`Word`: limit, remaining, reset) and what it counted a
 the hub adds those up per minute (`Count`).
 
 **The view** (`merge`): of each daemon's newest word - younger than `FRESH_S` and of a window that has not ended - the
-earliest reset wins and, of the words of that window, the lowest remaining and the highest limit; the sessions are
-those of every daemon in the window. The rates per lane are the requests counted by all daemons in the last `RATE_S`,
-per hour.
+window of the word GitHub gave last wins (`window_of`, by `Word.seen`; among equally new words the earliest reset)
+and, of the words of that window, the lowest remaining and the highest limit; the sessions are those of every daemon
+in the window. The rates per lane are the requests counted by all daemons in the last `RATE_S`, per hour.
 
 **The floors** (`floors`, decided here, carried out by the daemons): a request of a lane waits while the remaining is
 below the floor of its lane; a write never waits.
@@ -24,7 +24,9 @@ below the floor of its lane; a write never waits.
   never use it, so writes never meet GitHub's 0.
 - `background`: the read floor plus what the reads need until the reset at their measured rate, at least
   `BACKGROUND_SHARE` (40 %) of the limit. Background work (the branch keeper, the outcome reads) only uses what the
-  steps a person waits for leave over in the window.
+  steps a person waits for leave over in the window, and it is paced: once what it counted in the window reached
+  `BACKGROUND_PACE_SHARE` (25 %) of the limit times the part of the window that has passed, its floor is the limit
+  until the window has passed further.
 
 `following` are the floors of the next window from its start: the operations held to the reset go on all at once, before
 a daemon's next report brings the new window's view.
@@ -65,6 +67,10 @@ NEXT_S = 10
 RATE_S = 3600.0
 """The time over which the rates of the lanes are measured: a whole window, so the operations held to a reset and
 sent all at once count as the demand they are, without making a short burst the rate of the hour."""
+BACKGROUND_PACE_SHARE = 0.25
+"""Background work spends at most this share of the limit per window, paced over the window (`floors`): on
+2026-12-22 it took 1 852 and 2 679 requests within five minutes at the turn of a window, before the reads held to the
+reset got theirs."""
 HELD_S = 900.0
 """The time over which holds are shown and alarmed."""
 BUCKET_S = 60.0
@@ -98,6 +104,9 @@ class Word:
     limit: int
     remaining: int
     reset: float
+    seen: float | None = None
+    """When GitHub gave the word (the daemon's `seen`), None while unknown: a daemon repeats its last word in every
+    report, so `at` tells when the hub heard it, `seen` how old it is (`merge`)."""
 
 
 @dataclass(frozen=True)
@@ -148,12 +157,27 @@ class View:
         }
 
 
-def floors(limit: int, reset: float, rates: Mapping[str, float], now: float) -> dict[str, int]:
-    """The floors of the read and the background lane (module docstring)."""
+def floors(
+    limit: int,
+    reset: float,
+    rates: Mapping[str, float],
+    now: float,
+    *,
+    background_spent: int | None = None,
+) -> dict[str, int]:
+    """The floors of the read and the background lane (module docstring). `background_spent` is what background work
+    counted in this window so far, the minute the window turned in counted in full: once it reached its paced share
+    (`BACKGROUND_PACE_SHARE` of the limit times the part of the window that has passed, at least a minute's),
+    background waits (its floor is the limit) until the window has passed further, so it never takes the budget at the
+    turn of a window before the reads held to the reset."""
     left = min(max(reset - now, 0.0) / HOUR_S, 1.0)
     margin = WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left
     read = math.ceil(limit * margin) + math.ceil(rates.get("write", 0.0) * left)
     background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(rates.get("read", 0.0) * left))
+    if background_spent is not None:
+        passed = max(1.0 - left, BUCKET_S / HOUR_S)
+        if background_spent >= math.ceil(limit * BACKGROUND_PACE_SHARE * passed):
+            background = max(background, limit)
     return {"read": read, "background": background}
 
 
@@ -169,6 +193,16 @@ def rates(counts: Sequence[Count], now: float) -> dict[str, float]:
     return {lane: sum(item.counted.get(lane, 0) for item in recent) * HOUR_S / span for lane in LANES}
 
 
+def window_of(words: Sequence[Word]) -> float:
+    """The reset of the window the view goes by: the window of the word GitHub gave last (`Word.seen`). One budget has
+    one window, so words of another reset are older readings or another bucket; on 2026-12-22 two windows of the same
+    installation were reported at once (resets 16:19 and 16:57) and the earliest reset decided the floors. A `Word`
+    built without `seen` counts as given when the hub heard it (every report and `hub.github_budget_word.seen_at` carry
+    it); among equally new words the earliest reset wins, as before."""
+    newest = max(words, key=lambda item: (item.seen if item.seen is not None else item.at, -item.reset))
+    return newest.reset
+
+
 def merge(
     identity: str, resource: str, words: Sequence[Word], counts: Sequence[Count], *, sessions: int, now: float
 ) -> View | None:
@@ -177,11 +211,14 @@ def merge(
     current = [item for item in words if 0 <= now - item.at <= FRESH_S and item.reset > now and item.limit > 0]
     if not current:
         return None
-    reset = min(item.reset for item in current)
+    reset = window_of(current)
     window = [item for item in current if item.reset == reset]
     limit = max(item.limit for item in window)
     remaining = min(item.remaining for item in window)
     measured = rates(counts, now)
+    start = reset - HOUR_S
+    # every minute that overlaps the window counts in full: a window turns at any second, the minute it turns in too
+    spent = sum(item.counted.get("background", 0) for item in counts if start - BUCKET_S < item.at <= now)
     shown = [item for item in counts if 0 <= now - item.at < HELD_S]
     held = {lane: sum(item.held.get(lane, 0) for item in shown) for lane in LANES}
     longest = {lane: max((float(item.longest.get(lane, 0.0)) for item in shown), default=0.0) for lane in LANES}
@@ -194,8 +231,8 @@ def merge(
         sessions=sessions,
         devices=len({item.device for item in current}),
         rates=measured,
-        floors=floors(limit, reset, measured, now),
-        following=floors(limit, reset + HOUR_S, measured, reset),
+        floors=floors(limit, reset, measured, now, background_spent=spent),
+        following=floors(limit, reset + HOUR_S, measured, reset, background_spent=0),
         low=low(limit, remaining, reset, now),
         held=held,
         longest=longest,

@@ -3,16 +3,13 @@ parameter schema of `contracts/ops/web.request.params.json` and the rules betwee
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
-from agent_runner.model.selection import load_catalog
 from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import DEFAULTS
-from agent_runner.sessions.records import LocalSession
 
 ITEM = "0193002d-0000-7000-8000-0000000000c3"
 URL = "https://api.example.com/v1/accounts"
@@ -22,9 +19,7 @@ def _check(params: dict[str, Any]) -> dict[str, Any]:
     request = checks.CheckRequest(
         op_type="web.request",
         params=params,
-        session=cast(LocalSession, SimpleNamespace(model_access=None)),
         settings=DEFAULTS,
-        catalog=load_catalog(None),
         connected=False,
         task_commits=frozenset(),
     )
