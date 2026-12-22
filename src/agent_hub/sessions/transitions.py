@@ -125,6 +125,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "context_overflow",
         "model_outdated",
         "combination_unavailable",
+        "runner_not_updated",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""
@@ -363,8 +364,10 @@ def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effect
     session, received_at = entry.session, entry.received_at
     if ending or (entry.state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
-        # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4)
-        for user, agent in orchestrator.end_session(connection, session.id, received_at):
+        # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4), and its main session that ended by
+        # itself parks them for the next main session of its task (the owner's decision of 2026-12-22)
+        park = ending and hosted.parks(connection, session.id, entry.state, entry.task.state)
+        for user, agent in orchestrator.end_session(connection, session.id, received_at, park=park):
             effects.close_keys(user, [key_id_of(agent)])
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an
             # orchestrator has run on its device
@@ -372,6 +375,13 @@ def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effect
     if entry.state in orchestrator.RUNNING and session.state not in orchestrator.RUNNING:
         # back from a pause: the restore of a missing claim is ordered again and its bound starts anew (ADR-320 §4)
         orchestrator.resumed(connection, session.id, received_at)
+        if hosted.is_hosted_session(connection, session.id):
+            # a new main session of the hosted orchestrator takes over the parked orchestrator of its task (step 7)
+            taken, dropped = orchestrator.take_over(connection, session.id, received_at)
+            for user, agent in dropped:
+                effects.close_keys(user, [key_id_of(agent)])
+            if taken:  # the device restores the kept state into the new VM at once (`orchestrators` step `restore`)
+                effects.hint(cast(UUID, session.device_id), orchestrator.HINT, {"session_id": str(session.id)})
     if ending:
         # the end may make the next main session a start of the routing, when one exists already (ADR-1191)
         prompts.record_starts_after_end(connection, entry.task.id, session.id, received_at)

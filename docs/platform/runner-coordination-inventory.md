@@ -160,10 +160,10 @@ Paths are below `src/agent_runner`, except where a path names its package.
 
 - **Pull request watch** (P3, P4, P5, P6, P7): `github/watch.py` with the route `GET`/`POST /v1/device/pr-watch` reads every linked pull request of a session on this device, its conflict and the pull request text rule (`github/pull_text.py`, P7).
   - The auto-merge facts are the hub's since ADR-1316 P5 (`agent_hub.automerge.hubfacts`): the device reads none any more and only reports the outcome of an attempt (`watch._auto_merge`, `automerge.item`).
-  - The merge, the ready marking and the gate dispatch of auto-merge run there as well, reported with `POST /v1/device/auto-merge-attempts` (P6).
+  - The ready marking and the gate dispatch of auto-merge run there as well; the merge does not since WP-29a (RG-04): the hub's merge executor merges, and the device only reports and settles the outcome of an attempt a hub before WP-29a ordered (`POST /v1/device/auto-merge-attempts`, P6).
   - The device writes notices to the session itself (P4): the watch's `_told` (`github/watch.py` line 1637) hands the text of `automerge.tell_text` (`github/automerge.py` line 2139), with the device's own notices `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279).
-  - Under the merge lock the attempt reads only the pull request's head, base and mergeable state and decision D4 (the counted review comments, the reviews, the commits and the merge account's own user; a read GitHub refuses is `refused` `rights_denied`, a transient failure `outdated` and not counted) again (`automerge.still`, `duties_hold`).
-  - Its GitHub calls stay on the device until the hub holds a write credential of its own (decision D-1 of ADR-1316, decided by the owner on 2026-12-18 for the merge, ADR-1660): `P5.json` keeps its one entry `agent_runner.github.automerge` until P6 moves the merge, the Ready marking and the dispatch to the hub.
+  - The device's merge under the merge lock (`automerge.carry_out` with `still` and `duties_hold`) is removed by WP-29a; an attempt an older hub still orders is recorded `outdated` with no GitHub write.
+  - Its remaining GitHub calls (the Ready marking, the dispatch and the read that settles an attempt a device held before WP-29a) stay on the device until P6 moves them: `P5.json` keeps its one entry `agent_runner.github.automerge`.
   - Moves to: the hub's reader of ADR-1137 for the state (P3), the hub for text rule and merge (P7, P6), the hub's notices (P4).
 - **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
   - The keeper writes its notices to the session itself (`notice_of`, `github/keeper.py` line 1101, P4).
@@ -241,6 +241,7 @@ Each package is its own pull request: it moves its items to the hub, removes the
 - **P4** One route for orders from the hub to a session; the hub writes every notice: the route and the notices of monitors are done (#1333); left are the wake prompt of the step `monitor`, the watch's `_told` with `automerge.tell_text` and its `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (after #1325), and the keeper's `notice_of` (with P9).
 - **P5** The auto-merge facts are read on the hub, with every read error shown with GitHub's error and the quota (`github/automerge.py`).
 - **P6** The auto-merge is carried out on the hub (`/v1/device/auto-merge-attempts`), with the hub's write credential and `criteria` checked right before the merge call (D-7); the owner decided D-1 for it on 2026-12-18, and ADR-1660 builds the hub's merge executor on the shared credential provider of DFX Agent's one App (settled on 2026-12-19).
+  The merge itself left the device with WP-29a (2026-12-21, RG-04): the hub orders no device to merge; the route stays for the outcomes of attempts a device held before it, and the Ready marking and the dispatch remain for P6.
 - **P7** The pull request text rule runs on the hub (`github/pull_text.py`).
 - **P8** Outcomes and obligations come from the hub's state (`contexts/outcomes.py`, `contexts/obligations.py`, the coordination of the task `contexts`).
 - **P9** Branch keeper and moved-target check run on the hub (the task `github_branch_keeper`), as D-4 and D-5 decided.
