@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from agent_hub.errors import HubError
-from agent_hub.outbox import handlers_metrics
+from agent_hub.outbox import handlers_metrics, process
 from agent_hub.outbox.base import ItemContext, moment
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 from tests.platform.hub.orgs.support import new_id
@@ -398,10 +398,14 @@ def test_random_items_decide_as_the_reference(outbox: Outbox, differential: Diff
     assert drops > 0  # some kept items dropped a work VM's samples
 
 
-def test_a_push_in_flight_while_another_device_claims_its_work_vms(outbox: Outbox, differential: Differential) -> None:
+def test_a_push_in_flight_while_another_device_claims_its_work_vms(
+    outbox: Outbox, differential: Differential, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The other device's push is in flight (its request is taken, its checks wait) while this device's push of the
     first samples of the same 40 new work VMs commits; the held push then checks against that commit: both versions
-    drop all its samples, and every work VM keeps this device's series."""
+    drop all its samples, and every work VM keeps this device's series. The push's lock of its work VMs
+    (`process.CLAIM`) is taken away here, else the held push would hold it (`test_metrics_claims.py` covers it)."""
+    monkeypatch.setattr(process, "CLAIM", "SELECT cardinality(%s::text[])")
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)

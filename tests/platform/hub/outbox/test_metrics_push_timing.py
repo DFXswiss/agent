@@ -1,6 +1,6 @@
 """U-HUB-outbox-timing (rule E-87, ADR-1191 sections 2 and 6) for task 01a298c9: a `metrics` item of `SAMPLES` work VM
-samples of `SAMPLES` work VMs of one session, pushed with `POST /v1/device/outbox`, as a runner pushes them, against
-`GROUPS` x `SAMPLES` work VMs with `HISTORY` stored samples each (the steady case: every work VM has a newest sample),
+samples of `WORKVMS` work VMs of one session (8 rounds; WORKVM-CAP allows 128), pushed with `POST /v1/device/outbox`, as
+a runner pushes them, against `GROUPS` x `WORKVMS` work VMs with `HISTORY` stored samples each (the steady case: every work VM has a newest sample),
 against new work VM IDs (their first samples), and against work VMs whose samples are gone but whose newest row is
 another device's (every sample a claim compared against that row, `handlers_metrics.LATEST`).
 
@@ -29,6 +29,8 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 SAMPLES, CALLS, HISTORY = 1_000, 10, 20
+WORKVMS = 125
+"""The work VMs of one push: at most 128 (WORKVM-CAP), so a push's 1,000 samples are 8 rounds of 125 work VMs."""
 GROUPS = CALLS + 2
 BOUND_SECONDS = 0.100
 ROUTE = "POST /v1/device/outbox"
@@ -53,7 +55,7 @@ is a fresh work VM whose claim compares against that row (`handlers_metrics.LATE
 
 @pytest.fixture
 def seeded(outbox: Outbox, migrated_db: HubDatabase) -> tuple[Outbox, str]:
-    """`GROUPS` x `SAMPLES` work VMs of one session of the device with `HISTORY` samples each, and as many of another
+    """`GROUPS` x `WORKVMS` work VMs of one session of the device with `HISTORY` samples each, and as many of another
     device with only a day-old newest row, quieted; the bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`)."""
     _task, session = outbox.session()
@@ -61,9 +63,9 @@ def seeded(outbox: Outbox, migrated_db: HubDatabase) -> tuple[Outbox, str]:
     with statement_budget.fixture_setup("seeded"):
         with outbox.hub.pool.connection() as connection, connection.transaction():
             values = {"now": outbox.hub.clock(), "device": outbox.device.id, "session": session}
-            connection.execute(SEED, {**values, "groups": GROUPS, "samples": SAMPLES, "history": HISTORY})
+            connection.execute(SEED, {**values, "groups": GROUPS, "samples": WORKVMS, "history": HISTORY})
             pruned = {"now": outbox.hub.clock(), "device": outbox.scene.other_device.id, "session": foreign}
-            connection.execute(SEED_PRUNED, {**pruned, "groups": GROUPS, "samples": SAMPLES})
+            connection.execute(SEED_PRUNED, {**pruned, "groups": GROUPS, "samples": WORKVMS})
         quiet(migrated_db, "hub.metric_sample", "hub.metric_latest", "hub.session", "hub.pr_link")
     return outbox, session
 
@@ -95,7 +97,13 @@ def test_a_metrics_push_of_a_thousand_work_vms(seeded: tuple[Outbox, str], monke
         nonlocal seq
         seq += 1
         samples = [
-            sample("workvm", f"wvm-{prefix}{group:03x}{index:04x}", outbox.now(seconds), session_id=session, cpus=4)
+            sample(
+                "workvm",
+                f"wvm-{prefix}{group:03x}{index % WORKVMS:04x}",
+                outbox.now(seconds - index // WORKVMS),
+                session_id=session,
+                cpus=4,
+            )
             for index in range(SAMPLES)
         ]
         assert outbox.statuses(item(seq, "metrics", {"samples": samples})) == [(seq, "ok", None)]
@@ -142,14 +150,14 @@ def test_a_metrics_push_of_a_thousand_work_vms(seeded: tuple[Outbox, str], monke
                 if text.startswith("SELECT") and any(table in text for table in CHECK_TABLES):
                     checks[f"{name}: {text[:60]}"] = max(checks.get(f"{name}: {text[:60]}", 0.0), largest)
     shown = "\n".join(lines)
-    print(f"metrics push at the hub ({GROUPS * SAMPLES} work VMs with {HISTORY} samples each):\n{shown}")
+    print(f"metrics push at the hub ({GROUPS * WORKVMS} work VMs with {HISTORY} samples each):\n{shown}")
     job_summary(f"`outbox/test_metrics_push_timing.py`: {'; '.join(lines)}")
     assert checks, "the entity checks ran no statement"
     assert len(requests) == len(cases) * (CALLS + 2)
     taken = outbox.desk.rows(
         "SELECT count(*) FROM hub.metric_latest WHERE entity_id LIKE 'wvm-c%%' AND device_id = %s", outbox.device.id
     )
-    assert taken == [(GROUPS * SAMPLES,)]  # every claim against a day-old row held
+    assert taken == [(GROUPS * WORKVMS,)]  # every claim against a day-old row held
     over = [round(seconds * 1000, 1) for seconds in requests if seconds > BOUND_SECONDS]
     assert not over, f"requests over 100 ms: {over}"
     slow = {text: round(seconds * 1000, 1) for text, seconds in statements.items() if seconds > BOUND_SECONDS}

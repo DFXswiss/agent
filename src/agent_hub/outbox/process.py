@@ -55,7 +55,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
-from agent_hub.outbox.bodies import EventBody, RawItem, parse
+from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import TransitionRefused
@@ -227,6 +227,64 @@ def _content_refusal(error: HubError) -> str:
     return error.code
 
 
+WORKVM_CAP = METRICS_WORKVMS
+"""The most distinct work VM IDs the `metrics` items of one push may name (task 01a298c9, owner decision of
+2026-12-22): the push takes one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes each one
+(`handlers_metrics.NEWEST_WORKVM`). At most 128 locks a push, and with the hub's 10 device connections at most 1,280
+of the database's shared lock table (64 per connection by default); 128 probes stay far below 100 ms also at
+production's row counts (`tests/platform/hub/outbox/test_metrics_push_timing.py`)."""
+CLAIM = (
+    "SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT DISTINCT hashtextextended('hub.workvm:' || id, 0) AS k"
+    " FROM unnest(%s::text[]) AS id ORDER BY k OFFSET 0) AS s"
+)
+"""Lock the work VM IDs of a push in the order of their keys (`claim_workvms`); a key two IDs share only makes their
+pushes wait for each other."""
+
+
+def workvm_ids(item: RawItem) -> set[str]:
+    """The work VM IDs a `metrics` item names, read from its raw body (the item's own checks come later; anything that
+    is not a work VM ID of the contract's form is left out)."""
+    if item.item_kind != "metrics":
+        return set()
+    samples = item.body.get("samples")
+    if not isinstance(samples, list):
+        return set()
+    return {
+        entity
+        for sample in samples
+        if isinstance(sample, dict)
+        and sample.get("entity_kind") == "workvm"
+        and isinstance(entity := sample.get("entity_id"), str)
+        and entity.startswith("wvm-")
+        and len(entity) == 12
+    }
+
+
+def claim_workvms(connection: Connection, planned: list[Planned]) -> list[Planned]:
+    """Before any other step of the push: lock every work VM ID its new `metrics` items name, in one order of keys for
+    every push, so two pushes that report the same new work VMs in opposite item order wait instead of deadlocking,
+    and a push's owner reads see what an earlier push of another device stored (`handlers_metrics`). The push ends
+    before the first new item whose IDs would take it over `WORKVM_CAP` (a later push carries it, as after a reseal;
+    the runner pushes from `acked_through` on); the first new item is always taken, and one that alone names more is
+    refused by its body's model and locks nothing. Returns the items to process."""
+    ids: set[str] = set()
+    taken: list[Planned] = []
+    first = True
+    for entry in planned:
+        if not entry.resend:
+            named = workvm_ids(entry.item)
+            if len(named) > WORKVM_CAP:
+                named = set()  # the item itself is refused (`bodies.MetricsBody`): nothing of it is written
+            if not first and len(ids | named) > WORKVM_CAP:
+                break
+            ids |= named
+            first = False
+        taken.append(entry)
+    if ids:
+        connection.execute(CLAIM, (sorted(ids),))
+    return taken
+
+
 def _poison(device: UUID, origin_seq: int, item_kind: str, error: Exception) -> str:
     """The code of a content refusal that is no `HubError` (`DATA_REFUSALS`), logged with the class of the refusal
     only: its text may carry a value of the item."""
@@ -349,6 +407,7 @@ def process(
     `agent_hub.outbox.handlers_audit`)."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
+    planned = claim_workvms(connection, planned)
     push = PushContext(
         connection=connection,
         device=device,

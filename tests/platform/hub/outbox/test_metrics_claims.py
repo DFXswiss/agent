@@ -1,5 +1,10 @@
-"""U-HUB-outbox (task 01a298c9): two devices that report the first samples of the same work VM at the same time
-(`handlers_metrics.LATEST` is the claim, module docstring of `handlers_metrics`).
+"""U-HUB-outbox (task 01a298c9): two devices that report the first samples of the same work VM at the same time.
+
+A push locks the work VM IDs of its metrics items before any other step (`process.claim_workvms`, WORKVM-CAP), so a
+second push waits before its checks and then drops what the first one stored; two pushes of the same new work VMs in
+opposite item order wait instead of deadlocking; a push ends before an item that takes it over 128 work VMs. Behind
+the lock the upsert of the newest rows still claims every fresh work VM (`handlers_metrics.LATEST`); the tests marked
+`no_claim` take the lock away to show what that claim decides alone.
 
 The pushes are interleaved deterministically: `Gates` holds a device's item inside its push's transaction, before its
 writes (`before`) or after them and before its commit (`after`), until the test releases it; a push that waits for
@@ -23,18 +28,19 @@ import psycopg
 import pytest
 from psycopg import Cursor
 
-from agent_hub.outbox import handlers_metrics
+from agent_hub.outbox import handlers_metrics, process
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.outbox.support import Outbox, item, sample
+from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item, sample
 
 ORIGINAL = handlers_metrics.store
 VMS = [f"wvm-0000ab{index:02x}" for index in range(40)]
 WAITING = (
     "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
-    " WHERE NOT l.granted AND l.locktype = 'transactionid' AND a.datname = current_database()"
+    " WHERE NOT l.granted AND l.locktype IN ('transactionid', 'advisory') AND a.datname = current_database()"
 )
-"""A push of this test's database waiting for another transaction (the wait of `ON CONFLICT` on an uncommitted
-inserter); other databases of the same server (other test workers) do not count."""
+"""A push of this test's database waiting for another one: at the claim of its work VMs (`process.CLAIM`, an advisory
+lock) or at a row an uncommitted push wrote (`ON CONFLICT`); other databases of the same server (other test workers)
+do not count."""
 
 
 @dataclass
@@ -85,6 +91,13 @@ def gates(monkeypatch: pytest.MonkeyPatch) -> Gates:
 
 
 @pytest.fixture
+def no_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The push without its lock of the work VMs (`process.CLAIM`), so two pushes can check before either writes: what
+    the upsert's claim (`handlers_metrics.LATEST`) decides alone, the second guard behind the lock."""
+    monkeypatch.setattr(process, "CLAIM", "SELECT cardinality(%s::text[])")
+
+
+@pytest.fixture
 def watch(migrated_db: HubDatabase) -> Iterator[psycopg.Connection[Any]]:
     """A connection of its own to see waiting locks: the hub's pool may be held by the pushes the test holds."""
     with psycopg.connect(**{**migrated_db.admin_params, "dbname": migrated_db.name}, autocommit=True) as connection:
@@ -123,8 +136,10 @@ def owners_of(outbox: Outbox) -> dict[str, set[tuple[str, str]]]:
     return {table: set(outbox.desk.rows(query)) for table, query in tables.items()}
 
 
+@pytest.mark.usefixtures("no_claim")
 def test_both_checked_before_either_writes(outbox: Outbox, gates: Gates) -> None:
-    """Both pushes read no stored sample and keep their samples by the checks; the first one to write wins."""
+    """Without the lock: both pushes read no stored sample and keep their samples by the checks; the first one to
+    write wins at the upsert."""
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
@@ -147,9 +162,34 @@ def test_both_checked_before_either_writes(outbox: Outbox, gates: Gates) -> None
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(40,)]
 
 
+def test_the_second_push_waits_at_the_lock_and_drops_its_samples(
+    outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
+) -> None:
+    """With the lock: the second push waits before its checks, then finds the first one's samples and drops its own."""
+    other = outbox.scene.other_device
+    _task, mine = outbox.session()
+    _task, foreign = outbox.session(other)
+    gates.after[outbox.device.id] = Gate()
+    first, first_result = in_thread(outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, mine, 0)}))
+    assert gates.after[outbox.device.id].arrived.wait(30)  # written, not committed
+    second, second_result = in_thread(
+        outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, foreign, 1)}), device=other
+    )
+    wait_for_a_waiter(watch)
+    gates.after[outbox.device.id].release.set()
+    first.join(30)
+    second.join(30)
+    assert first_result["value"] == [(1, "ok", None)]
+    assert second_result["value"] == [(1, "ok", None)]
+    expected = {(outbox.device.id, mine)}
+    assert owners_of(outbox) == {"metric_sample": expected, "metric_latest": expected, "test_vm": expected}
+
+
+@pytest.mark.usefixtures("no_claim")
 def test_the_second_claim_waits_for_the_first_and_loses(
     outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
 ) -> None:
+    """Without the lock: the second push waits at the first one's row in the upsert and loses its claim."""
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
@@ -226,6 +266,7 @@ def test_a_newest_row_without_samples_is_taken_over_as_before(outbox: Outbox, ga
     ) == [(VMS[0], outbox.device.id, mine), (VMS[1], outbox.device.id, mine)]
 
 
+@pytest.mark.usefixtures("no_claim")
 def test_two_claims_of_a_row_newer_than_their_samples(
     outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
 ) -> None:
@@ -264,6 +305,61 @@ def test_two_claims_of_a_row_newer_than_their_samples(
         "metric_latest": {(other.id, stale)},  # the newer row keeps its values, as the newest rule says
         "test_vm": claimed,
     }
+
+
+def test_two_items_in_opposite_order_wait_instead_of_deadlocking(
+    outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
+) -> None:
+    """The deadlock of develop: two devices push two metrics items each, the same new work VMs in opposite item order.
+    The first push holds after its first item's writes; the second one waits at the claim of its work VMs
+    (`process.CLAIM`) before any write, and after the first one's commit drops everything of them."""
+    other = outbox.scene.other_device
+    _task, mine = outbox.session()
+    _task, foreign = outbox.session(other)
+    x, y = VMS[:20], VMS[20:]
+
+    def items(session: str, seconds: float, order: list[list[str]]) -> list[dict[str, Any]]:
+        return [
+            item(seq, "metrics", {"samples": first_samples(outbox, session, seconds, vms)})
+            for seq, vms in enumerate(order, 1)
+        ]
+
+    gates.after[outbox.device.id] = Gate()
+    first, first_result = in_thread(outbox.ok, *items(mine, 0, [x, y]))
+    assert gates.after[outbox.device.id].arrived.wait(30)  # first item written, not committed
+    second, second_result = in_thread(outbox.ok, *items(foreign, 1, [y, x]), device=other)
+    wait_for_a_waiter(watch)
+    gates.after[outbox.device.id].release.set()
+    first.join(30)
+    second.join(30)
+    assert first_result["value"]["acked_through"] == 2
+    assert second_result["value"]["acked_through"] == 2
+    assert [r["status"] for r in second_result["value"]["results"]] == ["ok", "ok"]
+    expected = {(outbox.device.id, mine)}
+    assert owners_of(outbox) == {"metric_sample": expected, "metric_latest": expected, "test_vm": expected}
+    assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(40,)]
+
+
+def test_a_push_ends_before_the_item_that_takes_it_over_the_cap(outbox: Outbox, gates: Gates) -> None:
+    """WORKVM-CAP: items of 100 distinct work VMs each; the second would take the push to 200 of 128, so the push ends
+    after the first (`acked_through` 1) and the next push carries it. An item of 129 work VMs is refused."""
+    _task, session = outbox.session()
+    one = [f"wvm-0001{index:04x}" for index in range(100)]
+    two = [f"wvm-0002{index:04x}" for index in range(100)]
+    pushed = outbox.ok(
+        item(1, "metrics", {"samples": first_samples(outbox, session, 0, one)}),
+        item(2, "metrics", {"samples": first_samples(outbox, session, 0, two)}),
+    )
+    assert pushed == {"acked_through": 1, "results": [{"origin_seq": 1, "status": "ok"}]}
+    assert outbox.statuses(item(2, "metrics", {"samples": first_samples(outbox, session, 0, two)})) == [
+        (2, "ok", None)
+    ]
+    assert outbox.desk.rows("SELECT count(DISTINCT entity_id) FROM hub.metric_sample") == [(200,)]
+    many = [f"wvm-0003{index:04x}" for index in range(129)]
+    response = outbox.push(
+        item(3, "metrics", {"samples": first_samples(outbox, session, 0, many)}), extensions=NOT_CONTRACT
+    )
+    assert response.json()["results"] == [{"origin_seq": 3, "status": "rejected", "error": "request_invalid"}]
 
 
 def test_pushes_of_other_work_vms_never_wait(outbox: Outbox, gates: Gates) -> None:
