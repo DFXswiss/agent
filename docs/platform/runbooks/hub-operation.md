@@ -216,13 +216,15 @@ Checked on 2026-12-22 against GitHub's page "Webhook events and payloads" (78 ev
 |---|---|
 | Repository: Metadata | `label`, `public`, `repository`, `star`, `watch` |
 | Repository: Contents | `commit_comment`, `create`, `delete`, `fork`, `gollum`, `push`, `release`, `repository_dispatch`, `workflow_dispatch` |
-| Repository: Pull requests | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `pull_request_review_thread`, `milestone` (or Issues) |
-| Repository: Issues | `issue_comment`, `issues`, `issue_dependencies`, `issue_relates_to`, `sub_issues`, `milestone` (or Pull requests) |
-| Repository: Checks (write for `check_run` `rerequested`, `requested_action` and `check_suite` `requested`, `rerequested`) | `check_run`, `check_suite` |
+| Repository: Pull requests | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `pull_request_review_thread` |
+| Repository: Issues | `issue_comment`, `issues`, `issue_dependencies`, `issue_relates_to`, `sub_issues` |
+| Repository: Pull requests or Issues | `milestone` |
+| Repository: Checks (write for the actions `requested`, `rerequested` and `requested_action`) | `check_run`, `check_suite` |
 | Repository: Commit statuses | `status` |
 | Repository: Actions | `workflow_job`, `workflow_run` |
 | Repository: Deployments | `deploy_key`, `deployment`, `deployment_status`, `deployment_protection_rule`, `deployment_review` |
-| Repository: Administration | `branch_protection_configuration`, `branch_protection_rule`, `security_and_analysis`, `secret_scanning_custom_pattern`, `repository_ruleset` (or the organization's) |
+| Repository: Administration | `branch_protection_configuration`, `branch_protection_rule`, `security_and_analysis` |
+| Repository: Administration (also) | `secret_scanning_custom_pattern`, `repository_ruleset` (or the organization's) |
 | Repository: Code scanning alerts | `code_scanning_alert`, `code_scanning_analysis` |
 | Repository: Dependabot alerts | `dependabot_alert` |
 | Repository: Secret scanning alerts | `secret_scanning_alert`, `secret_scanning_alert_location`, `secret_scanning_scan` |
@@ -237,7 +239,8 @@ Checked on 2026-12-22 against GitHub's page "Webhook events and payloads" (78 ev
 | Organization: Custom properties | `custom_property`, `custom_property_values` |
 | Organization: Personal access token requests | `personal_access_token_request` |
 | App: Meta | `meta` |
-| None (sent to every App) | `installation`, `installation_repositories`, `installation_target`, `github_app_authorization`, `security_advisory`, `ping` |
+| None (sent to every App) | `installation`, `installation_repositories`, `installation_target`, `ping` |
+| None (sent to every App, also) | `github_app_authorization`, `security_advisory` |
 
 - Only an organization or repository webhook gets `package`, `projects_v2`, `projects_v2_item`, `projects_v2_status_update`, `repository_import` and `repository_vulnerability_alert`; the page also names an organization permission "Projects" for the three `projects_v2` events, which no App receives.
 - `marketplace_purchase` and `sponsorship` belong to a Marketplace listing and a sponsored account, which the platform has neither of.

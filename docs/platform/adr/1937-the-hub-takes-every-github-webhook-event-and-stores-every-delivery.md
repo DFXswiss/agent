@@ -110,7 +110,8 @@ A hook gets a kind:
 
 Today a delivery of the App for an owner without a hook of its own is refused with the reason `owner`; with the kind `app` it is stored.
 A delivery without a valid signature is no message of GitHub and stays refused and counted.
-Built on 2026-12-22 (ADR-2032 S2, behind the switch `github_hook_kinds`): "installed the App" is read from the rows the hub already holds, not from GitHub - an `app` hook speaks for the installation IDs that an organization of the platform which is not private chose for that App (`hub.github_app`, ADR-1759), read in the same statement as the active secrets; a delivery of another installation, or without one, stays refused with the reason `owner`.
+Built on 2026-12-22 (ADR-2032 S2, behind the switch `github_hook_kinds`): "installed the App" is read from the rows the hub already holds, not from GitHub.
+An `app` hook speaks for the installation IDs that an organization of the platform which is not private chose for that App (`hub.github_app`, ADR-1759), read in the same statement as the active secrets; a delivery of another installation, or without one, stays refused with the reason `owner`.
 An `owner` hook is checked against its owner as before, also while an `app` hook is active, and only one hook of the same kind rotates another.
 
 ### 4.4 Store the complete delivery, in the clear
