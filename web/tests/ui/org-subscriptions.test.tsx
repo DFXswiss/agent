@@ -1,35 +1,49 @@
 // U-WEB-ui-subscriptions (ADR-1892): "My subscriptions" of an active admin of an organization. The section of the
-// organization lists its subscription that waits for an admin's check for humans with its name and need and the note of
-// a key whose rotation is due; "Log in now" sends the login naming the organization to the device of its key, the
-// picture of the check is shown, and the admin's click goes to that device naming the organization again. A plain
-// member sees no section.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+// organization lists exactly its subscriptions that wait for an admin (`owner_requests`) with name, address, need and
+// since when, the note of a key whose rotation is due, and per row "Log in now" and "Own mailbox": the login goes to the
+// device of the organization's key and names the organization, the picture of the check for humans is shown and the
+// admin's click goes to that device naming the organization again; the own mailbox is set and checked under the
+// organization's key. A row that does not open has no action; the landing page shows the first rows and "Show all"; a
+// failure says so; a plain member, an organization with nothing waiting and a closed page show nothing.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Sealed } from '../../src/core/crypto/signed';
+import { HubError } from '../../src/core/net/signedFetch';
 import { OrgSubscriptions } from '../../src/ui/subscriptions/OrgSubscriptions';
-import { orgDevices, orgWorld } from '../core/credentials/org-hub';
-import { A } from '../core/credentials/sub-hub';
+import { ORG_MAILBOX, orgDevices, orgWorld } from '../core/credentials/org-hub';
+import { A, B, C } from '../core/credentials/sub-hub';
 import { TS } from '../core/log/world';
 import { mount } from './chat-world';
 import { device } from './device-requests';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
-const PAGE = [{ path: '/subscriptions', element: <OrgSubscriptions now={Date.parse(TS)} limit={10} /> }];
+const page = (limit: number | null) => [
+  { path: '/subscriptions', element: <OrgSubscriptions now={Date.parse(TS)} limit={limit} /> },
+];
+const row = (key: string) => screen.getAllByTestId('orgsubs.row').find((item) => item.dataset.key === key)!;
+const list = (t: { org: string }) => `GET /v1/orgs/${t.org}/subscriptions`;
 
 afterEach(cleanup);
 
 describe('the subscriptions of an organization on My subscriptions (ADR-1892)', () => {
-  it('lists the waiting one to an admin, logs it in and sends the click into its check to the device of the key', async () => {
+  it('lists the waiting ones, logs one in and sends the click into its check to the device of the key', async () => {
     const { t } = await orgWorld();
     const d = device(t);
     orgDevices(t, t.device.id);
-    mount(t, PAGE, '/subscriptions');
-    const row = await screen.findByTestId('orgsubs.row');
-    expect(row).toHaveAttribute('data-key', A);
-    expect(within(row).getByTestId('orgsubs.row.name')).toHaveTextContent('Tessa');
-    expect(within(row).getByTestId('orgsubs.row.need')).toHaveAttribute('data-blocker', 'human_check');
-    expect(screen.getAllByTestId('orgsubs.row')).toHaveLength(1);
+    mount(t, page(10), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    // the hub's set, the longest waiting first; nothing of the measured one
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
+    expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent('Tessa');
+    expect(within(row(A)).getByTestId('orgsubs.row.email')).toHaveTextContent(ORG_MAILBOX.email);
+    expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveAttribute('data-blocker', 'human_check');
+    expect(within(row(B)).getByTestId('orgsubs.row.name')).toHaveTextContent(/^subscription$/);
+    expect(within(row(B)).queryByTestId('orgsubs.row.need')).toBeNull();
+    expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'decrypt_failed');
+    expect(within(row(C)).queryByTestId('orgsubs.row.login')).toBeNull();
     expect(screen.getByTestId('orgsubs.rotation')).toHaveTextContent(`subscriptions org-rotate --org ${t.org}`);
-    fireEvent.click(within(row).getByTestId('orgsubs.row.login'));
+    expect(screen.queryByTestId('orgsubs.show-all')).toBeNull();
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     expect(await d.opened(0)).toEqual({ mode: 'automatic', subscription_id: A, extended: true, owner: t.org });
     expect(d.sent[0]!.posted).toMatchObject({ slot: A, org_id: t.org });
@@ -40,13 +54,132 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     expect(await screen.findByTestId('claude.verify.clicked')).toBeVisible();
     expect(await d.opened(1)).toEqual({ click: { x: 0.25, y: 0.5 }, owner: t.org });
     expect(d.sent[1]!.posted).toMatchObject({ org_id: t.org });
+    // the device logged it in: the login closes and the list is read again
+    const reads = t.client.of(list(t)).length;
+    await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+    await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
+  });
+
+  it('logs one without a mailbox in by hand, and a second click closes it again', async () => {
+    const { t } = await orgWorld();
+    const d = device(t);
+    orgDevices(t, t.device.id);
+    mount(t, page(10), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(B)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toEqual({ mode: 'manual', subscription_id: B, extended: true, owner: t.org });
+    fireEvent.click(within(row(B)).getByTestId('orgsubs.row.login'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+    fireEvent.click(within(row(B)).getByTestId('orgsubs.row.login'));
+    fireEvent.click(await screen.findByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+  });
+
+  it("sets the own mailbox under the organization's key and checks it on the device of the key", async () => {
+    const { t, hub } = await orgWorld();
+    const d = device(t);
+    mount(t, page(10), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    // the check of A's own mailbox: without a device of the key, it says so
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [], preferred: null }));
+    fireEvent.click(await screen.findByTestId('submailbox.check'));
+    expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'no_device_available');
+    orgDevices(t, t.device.id);
+    fireEvent.click(screen.getByTestId('submailbox.check'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toEqual({ subscription_id: A, owner: t.org });
+    expect(d.sent[0]!.posted).toMatchObject({ org_id: t.org });
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    expect(screen.queryByTestId('submailbox')).toBeNull();
+    // B's mailbox is set: a new version sealed under the organization's key, the admin its author
+    fireEvent.click(within(row(B)).getByTestId('orgsubs.row.mailbox'));
+    const fields = await screen.findByTestId('submailbox');
+    for (const [name, value] of Object.entries({
+      host: ORG_MAILBOX.imap_host,
+      user: ORG_MAILBOX.imap_user,
+      password: ORG_MAILBOX.imap_password,
+      email: ORG_MAILBOX.email,
+    }))
+      fireEvent.change(within(fields).getByTestId(`submailbox.fields.${name}`), { target: { value } });
+    const save = screen.getByTestId('submailbox.save');
+    await waitFor(() => expect(save).toBeEnabled());
+    const reads = t.client.of(list(t)).length;
+    fireEvent.click(save);
+    await waitFor(() => expect(hub.puts).toHaveLength(1));
+    const header = (hub.puts[0]!.body.record as Sealed).header as Record<string, unknown>;
+    expect([hub.puts[0]!.id, header.owner, header.author]).toEqual([B, t.org, t.me.id]);
+    await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
+    expect(screen.queryByTestId('submailbox')).toBeNull();
+  });
+
+  it('shows the first rows on the landing page with the way to all of them', async () => {
+    const { t } = await orgWorld();
+    mount(t, page(1), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B]);
+    const all = screen.getByTestId('orgsubs.show-all');
+    expect(all).toHaveTextContent('3');
+    expect(all).toHaveAttribute('href', '/subscriptions/all?waiting=1');
+  });
+
+  it('says when the list cannot be read, and shows nothing when nothing waits', async () => {
+    const failing = await orgWorld();
+    failing.t.client.on(list(failing.t), () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(failing.t, page(null), '/subscriptions');
+    expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'unavailable');
+    cleanup();
+    const quiet = await orgWorld();
+    quiet.t.client.on(list(quiet.t), () => ({
+      subscriptions: [],
+      rotation_due: false,
+      owner_requests: { count: 0, subscriptions: [] },
+    }));
+    mount(quiet.t, page(null), '/subscriptions');
+    await waitFor(() => expect(quiet.t.client.of(list(quiet.t))).toHaveLength(1));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(screen.queryByTestId('orgsubs.org')).toBeNull();
+    // only the note of a rotation that is due
+    cleanup();
+    const due = await orgWorld();
+    due.t.client.on(list(due.t), () => ({
+      subscriptions: [],
+      rotation_due: true,
+      owner_requests: { count: 0, subscriptions: [] },
+    }));
+    mount(due.t, page(null), '/subscriptions');
+    expect(await screen.findByTestId('orgsubs.rotation')).toBeVisible();
+    expect(screen.queryByTestId('orgsubs.list')).toBeNull();
+  });
+
+  it('sets nothing once the page is closed before the list arrives', async () => {
+    for (const fails of [false, true]) {
+      const { t, answer } = await orgWorld();
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      t.client.on(list(t), async () => {
+        await held;
+        if (fails) throw new HubError('unavailable', 503);
+        return answer;
+      });
+      mount(t, page(null), '/subscriptions');
+      await waitFor(() => expect(t.client.of(list(t))).toHaveLength(1));
+      cleanup();
+      release();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(screen.queryByTestId('orgsubs.org')).toBeNull();
+    }
   });
 
   it('shows a plain member nothing of it', async () => {
     const { t } = await orgWorld({ member: true });
-    mount(t, PAGE, '/subscriptions');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    mount(t, page(10), '/subscriptions');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(screen.queryByTestId('orgsubs')).toBeNull();
-    expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(0);
+    expect(t.client.of(list(t))).toHaveLength(0);
   });
 });

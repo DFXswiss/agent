@@ -12,7 +12,11 @@ import { openCredential } from '../../../src/core/crypto/credential';
 import { openRequest } from '../../../src/core/crypto/request';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/credentials/login';
-import { orgKeys } from '../../../src/core/credentials/orgkeys';
+import { adminLog, orgAuthorKey, orgDeviceKeys, orgKeys } from '../../../src/core/credentials/orgkeys';
+import { Secret } from '../../../src/core/crypto/secret';
+import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
+import { setLog } from '../../../src/core/store/slices/orgs';
+import { actor } from '../log/world';
 import {
   orgLoginDevices,
   setSubscriptionMailbox,
@@ -21,8 +25,8 @@ import {
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { prepareRequest } from '../../../src/core/requests/client';
 import { adminOrgIds, loadOrgSubscriptions, orgWaiting } from '../../../src/core/subscriptions/orgs';
-import { ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
-import { A, B } from './sub-hub';
+import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
+import { A, B, C } from './sub-hub';
 import type { CredWorld } from './world';
 
 function devices(t: CredWorld, device: string) {
@@ -50,14 +54,92 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect((await orgKeys(t.context, t.org)).map((item) => item.epoch)).toEqual([1]);
     const found = await loadOrgSubscriptions(t.context, t.org);
     expect(found.rotationDue).toBe(true);
-    expect(found.rows.map((row) => [row.key, row.name, row.mailbox, row.token, row.code])).toEqual([
-      [A, 'Tessa', MAILBOX.email, true, null],
-      [B, 'Hugo', null, true, null],
+    // the record that is gone is left out; the one that does not open names its code and nothing of it
+    expect(found.rows.map((row) => [row.key, row.name, row.email, row.mailbox, row.token, row.code])).toEqual([
+      [A, 'Tessa', MAILBOX.email, MAILBOX.email, true, null],
+      [B, null, 'team@example.com', null, true, null],
+      [C, null, null, null, false, 'decrypt_failed'],
+      [D, 'Hugo', 'team@example.com', null, true, null],
     ]);
-    expect(orgWaiting(found).map((row) => [row.key, row.need?.blocker])).toEqual([[A, 'human_check']]);
+    // the hub's set, the longest waiting first (no need stored yet counts as the oldest), then by key
+    expect(orgWaiting(found).map((row) => [row.key, row.need?.blocker ?? null])).toEqual([
+      [B, null],
+      [A, 'human_check'],
+      [C, 'manual'],
+    ]);
     expect(JSON.stringify(found)).not.toContain(MAILBOX.imap_password);
     // from a hub that names no `owner_requests`: the rows whose need names a blocker
-    expect(orgWaiting({ ...found, asking: null }).map((row) => row.key)).toEqual([A]);
+    expect(orgWaiting({ ...found, asking: null }).map((row) => row.key)).toEqual([A, C]);
+  });
+
+  it('reads an older answer, an empty list and refuses a malformed one', async () => {
+    const { t, answer } = await orgWorld();
+    const older = { subscriptions: answer.subscriptions, rotation_due: answer.rotation_due };
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => older);
+    expect((await loadOrgSubscriptions(t.context, t.org)).asking).toBeNull();
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ ...answer, owner_requests: { count: 0 } }));
+    expect((await loadOrgSubscriptions(t.context, t.org)).asking).toBeNull();
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ subscriptions: [], rotation_due: false }));
+    const wraps = t.client.of('GET /v1/wraps').length;
+    expect((await loadOrgSubscriptions(t.context, t.org)).rows).toEqual([]);
+    expect(t.client.of('GET /v1/wraps')).toHaveLength(wraps);
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ subscriptions: [] }));
+    await expect(loadOrgSubscriptions(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => null);
+    await expect(loadOrgSubscriptions(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it("takes only the organization's wraps to the user that verify, newest epoch first", async () => {
+    const { t } = await orgWorld();
+    const own = t.hub.wraps.at(-1)!;
+    const second = Secret.random();
+    const slot = { scope: 'cred', scope_id: t.org, epoch: 2, recipient: t.me.id };
+    const wrap = await wrapKey(b64uDecode(t.me.identity.public().kem), slot, second);
+    t.hub.wraps.push(
+      { ...own, scope_id: B }, // another scope
+      { ...own, recipient_id: t.device.id }, // to another reader
+      { ...own, epoch: 0 }, // no epoch
+      { ...own, sig: own.sig === 'x' ? 'y' : 'x' }, // a second one of epoch 1 is not read again
+      { ...own, epoch: 3, sig: 'x' }, // does not verify
+      {
+        ...own,
+        epoch: 2,
+        wrap,
+        sig: await signWrap(t.me.identity.sig.privateKey, slot, wrap),
+      },
+    );
+    expect((await orgKeys(t.context, t.org)).map((item) => item.epoch)).toEqual([2, 1]);
+    t.client.on('GET /v1/wraps', () => ({ wraps: 'none' }));
+    expect(await orgKeys(t.context, t.org)).toEqual([]);
+    t.client.on('GET /v1/wraps', () => null);
+    expect(await orgKeys(t.context, t.org)).toEqual([]);
+  });
+
+  it('opens the key without a platform log and names the readers of the log only', async () => {
+    const { t } = await orgWorld({ noPlatform: true });
+    expect((await orgKeys(t.context, t.org)).map((item) => item.epoch)).toEqual([1]);
+    expect(orgDeviceKeys(t.store, t.org, t.device.id)).toMatchObject({ device: t.device.id });
+    expect(orgDeviceKeys(t.store, t.org, t.me.id)).toBeNull(); // no device
+    expect(orgDeviceKeys(t.store, t.org, D)).toBeNull(); // unknown
+    expect(orgDeviceKeys(t.store, D, t.device.id)).toBeNull(); // no organization of the user
+    expect(orgAuthorKey(t.store, t.org, t.me.id)).not.toBeNull();
+    expect(orgAuthorKey(t.store, t.org, 42)).toBeNull();
+    expect(orgAuthorKey(t.store, t.org, D)).toBeNull();
+    expect(orgAuthorKey(t.store, D, t.me.id)).toBeNull();
+    // a member that is no admin reads no organization key, and writes nothing the admin accepts
+    const member = await actor('org-member');
+    await t.world.admitUser(t.me, member, 'member');
+    setLog(t.store, t.org, t.world.log!);
+    expect(orgAuthorKey(t.store, t.org, member.id)).toBeNull();
+    // no session, a blocked log, a log not loaded: no organization to administer
+    const state = t.store.getState();
+    const entry = state.orgs.byId[t.org]!;
+    expect(adminLog({ ...state, me: { ...state.me, userId: null } }, t.org)).toBeNull();
+    for (const changed of [
+      { ...entry, blocked: 'log_chain' },
+      { ...entry, log: null },
+    ])
+      expect(adminLog({ ...state, orgs: { ...state.orgs, byId: { [t.org]: changed } } } as never, t.org)).toBeNull();
   });
 
   it('shows nothing to a plain member or while the switch is off', async () => {
@@ -134,6 +216,37 @@ describe("an organization's subscriptions in an admin's browser", () => {
     devices(t, '0190f000-0000-7000-8000-0000000000ee');
     const found = await orgLoginDevices(t.context, t.org, false);
     expect([found.devices, found.preselected, found.cause]).toEqual([[], null, null]);
+  });
+
+  it('lists a device once, and names why none of the key can run the login', async () => {
+    const { t } = await orgWorld();
+    const row = (can: string[], features?: string[]) => ({
+      device_id: t.device.id,
+      kind: 'platform',
+      org_id: t.org,
+      wg_ids: [t.wg],
+      online: true,
+      last_seen_at: null,
+      can,
+      ...(features !== undefined && { features }),
+    });
+    const answer = (rows: unknown[], preferred: string | null) => () => ({ devices: rows, preferred });
+    t.client.on('GET /v1/me/devices', answer([row(['subscription_login']), row(['subscription_login'])], t.device.id));
+    const once = await orgLoginDevices(t.context, t.org, false);
+    expect([once.devices.length, once.preselected, once.parallel, once.cause]).toEqual([1, t.device.id, false, null]);
+    t.client.on('GET /v1/me/devices', answer([row([], ['login.cli_missing'])], null));
+    expect((await orgLoginDevices(t.context, t.org, true)).cause).toBe('login_cli_missing');
+    t.client.on('GET /v1/me/devices', answer([row(['subscription_login'])], null));
+    expect((await orgLoginDevices(t.context, t.org, true)).cause).toBe('device_outdated');
+    t.client.on('GET /v1/me/devices', answer([], null));
+    expect((await orgLoginDevices(t.context, t.org, true)).cause).toBeNull();
+  });
+
+  it('changes nothing of an organization whose key has not reached the user', async () => {
+    const { t } = await orgWorld({ member: true });
+    await expect(setSubscriptionMailbox(t.context, B, MAILBOX, t.org)).rejects.toMatchObject({
+      code: 'org_key_missing',
+    });
   });
 
   it('sets the own mailbox under the organization key, the admin its author', async () => {

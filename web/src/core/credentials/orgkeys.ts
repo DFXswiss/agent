@@ -65,9 +65,9 @@ export function orgDeviceKeys(
 /** The signing key of the author of one of the organization's records (module comment), else null. */
 export function orgAuthorKey(store: Store, org: string, author: unknown): Uint8Array | null {
   const log = adminOrg(store, org);
-  if (log === null || typeof author !== 'string' || !readers(store, log).has(author)) return null;
+  if (log === null || typeof author !== 'string') return null;
   const found = log.state.principals.get(author);
-  return found === undefined ? null : b64uDecode(found.sig);
+  return found !== undefined && readers(store, log).has(author) ? b64uDecode(found.sig) : null;
 }
 
 /** Every epoch of the organization's key the user opens (module comment), newest first; none for a non-admin. */

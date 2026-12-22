@@ -1,6 +1,8 @@
 // The organization part of the credential world (ADR-1892): the organization's key with the user's own wrap, its
-// subscriptions `A` (waiting for a check for humans, with its own mailbox) and `B` (measured, without one), the
-// organization's list as the hub answers it, and the devices of its key (`orgDevices`).
+// subscriptions as the hub lists them - `A` waits for a check for humans and holds its own mailbox, `B` waits for its
+// mailbox (no name, no mailbox, no need stored yet), `C` waits for a login but does not open here (sealed under
+// another key), `D` is measured and waits for nothing, `GONE` is listed but its record is gone -, `owner_requests`
+// naming `A`, `B` and `C`, and the devices of its key (`orgDevices`).
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { Secret } from '../../../src/core/crypto/secret';
@@ -8,8 +10,11 @@ import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import { TS } from '../log/world';
-import { A, B, body, SubHub } from './sub-hub';
+import { A, B, body, C, SubHub } from './sub-hub';
 import { credWorld, type CredWorld } from './world';
+
+export const D = '0190f000-0000-7000-8000-0000000000c4';
+export const GONE = '0190f000-0000-7000-8000-0000000000c5';
 
 export const ORG_MAILBOX = {
   imap_host: 'imap.example.com',
@@ -19,9 +24,13 @@ export const ORG_MAILBOX = {
   email: 'tessa@example.com',
 };
 
-/** The world of an admin (`member`: a plain member) of the organization; `on` the hub's switch (default on). */
-export async function orgWorld(options: { member?: boolean; on?: boolean } = {}) {
-  const t = await credWorld(options.member === true ? { member: true } : {});
+/** The world of an admin (`member`: a plain member) of the organization; `on` the hub's switch (default on);
+ *  `noPlatform`: without the platform log. */
+export async function orgWorld(options: { member?: boolean; on?: boolean; noPlatform?: boolean } = {}) {
+  const t = await credWorld({
+    ...(options.member === true && { member: true }),
+    ...(options.noPlatform === true && { noPlatform: true }),
+  });
   const hub = new SubHub(t);
   setConfig(t.store, { features: { org_subscriptions: options.on ?? true } } as unknown as PlatformConfig);
   const key = Secret.random();
@@ -36,11 +45,13 @@ export async function orgWorld(options: { member?: boolean; on?: boolean } = {})
     sig: await signWrap(t.me.identity.sig.privateKey, slot, wrap),
     wrapped_by: t.me.id,
   });
-  for (const [id, content] of [
-    [A, body({ name: 'Tessa', email: ORG_MAILBOX.email, mailbox: ORG_MAILBOX })],
-    [B, body({ name: 'Hugo' })],
+  for (const [id, content, sealer] of [
+    [A, body({ name: 'Tessa', email: ORG_MAILBOX.email, mailbox: ORG_MAILBOX }), key],
+    [B, body(), key],
+    [C, body({ name: 'Kuno' }), Secret.random()],
+    [D, body({ name: 'Hugo' }), key],
   ] as const) {
-    const record = await sealed(t, { id, owner: t.org, kind: 'claude_subscription', body: content, key });
+    const record = await sealed(t, { id, owner: t.org, kind: 'claude_subscription', body: content, key: sealer });
     hub.rows.set(id, { primary: false, record, version: 1, reading: null, owner: t.org });
   }
   const row = (id: string, need: unknown) => ({
@@ -54,12 +65,19 @@ export async function orgWorld(options: { member?: boolean; on?: boolean } = {})
     reading: null,
     need,
   });
-  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
-    subscriptions: [row(A, { cause: 'token_expired', blocker: 'human_check', since: TS }), row(B, null)],
+  const answer = {
+    subscriptions: [
+      row(A, { cause: 'token_expired', blocker: 'human_check', since: TS }),
+      row(B, null),
+      row(C, { cause: 'token_refused', blocker: 'manual', since: TS }),
+      row(D, null),
+      row(GONE, null),
+    ],
     rotation_due: true,
-    owner_requests: { count: 1, subscriptions: [A] },
-  }));
-  return { t, hub, key };
+    owner_requests: { count: 3, subscriptions: [A, B, C] },
+  };
+  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => answer);
+  return { t, hub, key, answer };
 }
 
 /** `GET /v1/me/devices` for a login of the organization's subscription: `device`, preferred, that runs logins side by

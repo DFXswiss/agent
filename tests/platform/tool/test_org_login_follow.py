@@ -47,7 +47,7 @@ def test_a_resumed_login_names_the_organization_of_its_request(monkeypatch: pyte
 
 def test_the_code_of_an_admins_login_names_the_organization(monkeypatch: pytest.MonkeyPatch) -> None:
     org, device, request = uuid7(), uuid7(), uuid7()
-    prepared = {"id": request, "kind": "claude.login", "device": device, "keys": KEYS, "org": org}
+    prepared: dict[str, Any] = {"id": request, "kind": "claude.login", "device": device, "keys": KEYS, "org": org}
     sent: list[tuple[Any, ...]] = []
     monkeypatch.setattr(creds, "resume", lambda account, found, kinds: prepared)
 

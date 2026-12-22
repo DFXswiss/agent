@@ -81,14 +81,20 @@ function Row({
   const { t } = useI18n();
   const reason = useReason();
   const running = open !== null && open.key === row.key ? open : null;
-  const close = () => onOpen(running?.what ?? 'login');
+  // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
+  const closeLogin = () => onOpen('login');
+  const closeMailbox = () => onOpen('mailbox');
   return (
     <li className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium" data-testid="orgsubs.row.name">
-          {row.name ?? row.email ?? t('subscriptions.unnamed')}
+          {row.name ?? t('subscriptions.unnamed')}
         </span>
-        {row.email !== null && row.name !== null && <span className="text-gray-600">{row.email}</span>}
+        {row.email !== null && (
+          <span className="text-gray-600" data-testid="orgsubs.row.email">
+            {row.email}
+          </span>
+        )}
         {row.need !== null && row.need.blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={row.need.blocker}>
             {t(`subscriptions.blocker.${row.need.blocker}`)}
@@ -121,14 +127,20 @@ function Row({
             ...(row.mailbox !== null && { ownMailbox: true }),
           }}
           onDone={() => {
-            close();
+            closeLogin();
             onChanged();
           }}
-          onClose={close}
+          onClose={closeLogin}
         />
       )}
       {running?.what === 'mailbox' && (
-        <SubscriptionMailbox id={row.key} email={row.mailbox} org={row.org} onChanged={onChanged} onClose={close} />
+        <SubscriptionMailbox
+          id={row.key}
+          email={row.mailbox}
+          org={row.org}
+          onChanged={onChanged}
+          onClose={closeMailbox}
+        />
       )}
     </li>
   );
