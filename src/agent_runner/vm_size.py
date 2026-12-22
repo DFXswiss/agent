@@ -65,8 +65,9 @@ class VmClass:
     sizes: tuple[Size, ...]
     legacy_names: Mapping[str, int]
     run_disk_gib: int
-    """The disk of every test and CI work VM of the class in GiB, whatever its cores (`run_disk_gib` of the catalogue,
-    ADR-1085 addendum of 2026-12-22): a real cap of the VM disk (`run_disk_gib`)."""
+    """The disk of the VM of every CI check of the class in GiB, whatever its cores (`run_disk_gib` of the catalogue,
+    ADR-1085 addendum of 2026-12-22): a real cap of the VM disk (`run_disk_gib`); a test run and an image build keep the
+    disk of their cores."""
 
     @property
     def cpus(self) -> tuple[int, ...]:
@@ -148,7 +149,7 @@ def sold(vm_class: str) -> bool:
 
 
 def run_disk_gib(vm_class: str) -> int:
-    """The disk of a test or CI work VM of the class in GiB, whatever its cores (`VmClass.run_disk_gib`): the hub's need
+    """The disk of the VM of a CI check of the class in GiB, whatever its cores (`VmClass.run_disk_gib`): the hub's need
     of such a start (`agent_hub.vm_size.work_disk_gib`) and its clone's disk agree on it."""
     return CLASSES[vm_class].run_disk_gib
 

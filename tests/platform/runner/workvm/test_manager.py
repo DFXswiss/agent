@@ -3240,15 +3240,16 @@ def test_a_central_wait_has_no_local_slot_or_memory_ticket(world: World) -> None
     ("scope", "kind", "cpus", "purpose"),
     [
         ("task", "work", 1, None),  # an ordinary work VM names no purpose: the hub needs the disk of its cores
-        ("run", "work", 4, "test_run"),  # the test VM of one `test.run`
-        ("ci", "ci", 4, "ci"),  # the VM of one CI check
+        ("run", "work", 4, "test_run"),  # the test VM of one `test.run`: named, but the disk of its cores
+        ("ci", "ci", 4, "ci"),  # the VM of one CI check: the class's cap, the only capped purpose
     ],
 )
 def test_a_work_start_names_the_purpose_that_sizes_its_disk(
     world: World, scope: str, kind: str, cpus: int, purpose: str | None
 ) -> None:
-    """ADR-1085 addendum of 2026-12-22: the hub's need of a test or CI start is the class's `run_disk_gib`, so the
-    work-start body names its purpose (`work_cap.purpose`); the VM is cloned at exactly that disk."""
+    """ADR-1085 addendum of 2026-12-22: the work-start body names its purpose (`work_cap.purpose`), which sizes the
+    hub's need: the class's `run_disk_gib` for the VM of a CI check, the disk of its cores for a test run and every
+    other VM; the VM is cloned at exactly that disk."""
     bodies: list[dict[str, Any]] = []
 
     async def body(vms: WorkVms) -> Any:
@@ -3266,7 +3267,10 @@ def test_a_work_start_names_the_purpose_that_sizes_its_disk(
     assert all(item.get("purpose") == purpose and ("purpose" in item) == (purpose is not None) for item in bodies)
     assert {item["kind"] for item in bodies} == {kind}
     cores_gib = vm_size.CLASSES[vm_size.DEFAULT_CLASS].size(cpus).disk_gib  # type: ignore[union-attr]
-    assert vm.disk_gib == (cores_gib if purpose is None else vm_size.run_disk_gib(vm_size.DEFAULT_CLASS))
+    assert vm.disk_gib == (vm_size.run_disk_gib(vm_size.DEFAULT_CLASS) if purpose == "ci" else cores_gib)
+    assert f'.disk="{vm.disk_gib}GiB"' in world.sets[vm.lima_name]
+    if scope == "run":  # 60 GiB on M6, not the 15 GiB cap of a CI VM
+        assert cores_gib > vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
 
 
 def test_an_image_build_keeps_the_disk_of_its_cores_and_a_ci_check_of_the_same_cores_is_capped(world: World) -> None:
@@ -3305,34 +3309,39 @@ def test_an_image_build_keeps_the_disk_of_its_cores_and_a_ci_check_of_the_same_c
     assert (check_start.get("purpose"), check_start["kind"]) == ("ci", "ci")
 
 
-def test_a_test_or_ci_vm_of_the_pools_cores_is_cloned_fresh_and_the_pool_entry_stays(world: World) -> None:
-    """ADR-1085 addendum of 2026-12-22 (`_from_pool`, `start_purpose`): a pool entry holds the disk of the pool's cores
-    (60 GiB), more than the cap of a test or CI VM. A `test.run` and a CI check of `POOL_CPUS` cores with a ready entry
-    each get a fresh clone at the class's `run_disk_gib` (15 GiB); the entry is not taken and stays ready."""
+def test_a_ci_vm_of_the_pool_cores_is_cloned_fresh_and_a_test_run_takes_the_pool_entry(world: World) -> None:
+    """ADR-1085 addendum of 2026-12-22 (`_from_pool`, `CI_SCOPE`): a pool entry holds the disk of the pool's cores
+    (60 GiB), more than the cap of a CI VM. A CI check of `POOL_CPUS` cores with a ready entry gets a fresh clone at the
+    class's `run_disk_gib` (15 GiB) and leaves the entry ready; the cap applies to the VM of a CI check only, so a
+    `test.run` of the same cores has the disk of its cores - the entry's 60 GiB - and takes the entry, as before."""
     pooled(world, size=1, slots=3)
     cap_gib = vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
-    assert (manager_module.POOL_CPUS, cap_gib) == (4, 15)
+    cores_gib = vm_size.CLASSES[vm_size.DEFAULT_CLASS].size(4).disk_gib  # type: ignore[union-attr]
+    assert (manager_module.POOL_CPUS, cap_gib, cores_gib) == (4, 15, 60)
 
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         assert await vms.pool_pass() == 1
         [entry] = await records.pool(vms.deps.db)
         cpus = manager_module.POOL_CPUS
-        run_vm = await vms.obtain(session(), scope=manager_module.RUN_SCOPE, cpus=cpus)
         ci_vm = await vms.obtain(session(CHILD, task_id=TASK_B), scope=manager_module.CI_SCOPE, cpus=cpus, kind="ci")
-        return entry, run_vm, ci_vm, await records.pool(vms.deps.db)
+        left = await records.pool(vms.deps.db)
+        pooled_before = sum("pooled=1" in line for line in world.logs)
+        run_vm = await vms.obtain(session(), scope=manager_module.RUN_SCOPE, cpus=cpus)
+        return entry, ci_vm, left, pooled_before, run_vm
 
-    entry, run_vm, ci_vm, left = world.run(body)
-    assert [(found.lima_name, found.state) for found in left] == [(entry.lima_name, "ready")]  # not taken
-    for vm in (run_vm, ci_vm):
-        assert (vm.cpus, vm.disk_gib) == (4, cap_gib)  # an assigned entry would book the pool's 60 GiB
-        assert vm.lima_name != entry.lima_name
-        assert f'.disk="{cap_gib}GiB"' in world.sets[vm.lima_name]  # a fresh clone at the cap
-    assert not any("pooled=1" in line for line in world.logs)
+    entry, ci_vm, left, pooled_before, run_vm = world.run(body)
+    assert [(found.lima_name, found.state) for found in left] == [(entry.lima_name, "ready")]  # not taken by the CI VM
+    assert (ci_vm.cpus, ci_vm.disk_gib) == (4, cap_gib)  # an assigned entry would book the pool's 60 GiB
+    assert ci_vm.lima_name != entry.lima_name
+    assert f'.disk="{cap_gib}GiB"' in world.sets[ci_vm.lima_name]  # a fresh clone at the cap
+    assert pooled_before == 0
+    assert (run_vm.cpus, run_vm.disk_gib, run_vm.lima_name) == (4, cores_gib, entry.lima_name)  # the entry, uncapped
+    assert sum("pooled=1" in line for line in world.logs) == 1
 
 
 def test_a_base_over_the_cap_books_its_disk_and_is_reported_once(world: World) -> None:
-    """ADR-1085 addendum of 2026-12-22 (`_clone_gib`): a base of 50 GiB is larger than the 15 GiB cap of a test or CI
-    VM; Lima never shrinks a clone, so the VM's row books the base's 50 GiB, and the runner reports it as
+    """ADR-1085 addendum of 2026-12-22 (`_clone_gib`): a base of 50 GiB is larger than the 15 GiB cap of a CI VM; Lima
+    never shrinks a clone, so the VM's row books the base's 50 GiB, and the runner reports it as
     `runner.alert workvm_disk_over_cap` once per base and cap - not again at the second start."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 3})
     assert world.image is not None
@@ -3340,14 +3349,29 @@ def test_a_base_over_the_cap_books_its_disk_and_is_reported_once(world: World) -
     cap_gib = vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
 
     async def body(vms: WorkVms) -> list[Any]:
-        first = await vms.obtain(session(), scope=manager_module.RUN_SCOPE, cpus=4)
+        first = await vms.obtain(session(), scope=manager_module.CI_SCOPE, cpus=4, kind="ci")
         second = await vms.obtain(session(CHILD, task_id=TASK_B), scope=manager_module.CI_SCOPE, cpus=4, kind="ci")
         return [await records.get(vms.deps.db, vm.id) for vm in (first, second)]
 
     booked = world.run(body)
     assert [row.disk_gib for row in booked] == [50, 50]  # the base's disk, not the 15 GiB cap
     alerts = [line for line in world.logs if "workvm_disk_over_cap" in line]
-    assert alerts == [f"runner.alert workvm_disk_over_cap scope=run cap_gib={cap_gib} base_gib=50"]
+    assert alerts == [f"runner.alert workvm_disk_over_cap scope=ci cap_gib={cap_gib} base_gib=50"]
+
+
+def test_a_test_run_over_a_large_base_keeps_the_disk_of_its_cores_and_raises_no_cap_alert(world: World) -> None:
+    """The cap applies to the VM of a CI check only (ADR-1085 addendum of 2026-12-22): a test run's VM of 4 cores on a
+    base of 50 GiB is cloned at the 60 GiB of its cores, the larger, and reports no `workvm_disk_over_cap`."""
+    assert world.image is not None
+    world.bases[world.image] = world.known_bases[world.image] = 50  # `Deps.base_disk_gib`
+
+    async def body(vms: WorkVms) -> Any:
+        vm = await vms.obtain(session(), scope=manager_module.RUN_SCOPE, cpus=4)
+        return await records.get(vms.deps.db, vm.id)
+
+    booked = world.run(body)
+    assert booked.disk_gib == vm_size.CLASSES[vm_size.DEFAULT_CLASS].size(4).disk_gib == 60  # type: ignore[union-attr]
+    assert not any("workvm_disk_over_cap" in line for line in world.logs)
 
 
 def test_central_wait_cancelled_during_poll_closes_ticket(world: World) -> None:

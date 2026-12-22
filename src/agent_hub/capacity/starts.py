@@ -125,8 +125,9 @@ class Request(BaseModel):
     kind: Literal["work", "ci"]
     action: Literal["poll", "refuse", "close"]
     purpose: Literal["work", "test_run", "ci"] | None = None
-    """What the VM is for (ADR-1836's purposes): a `test_run` or `ci` VM needs the class's `run_disk_gib` whatever its
-    cores (`disk.need_mib`, ADR-1085 addendum of 2026-12-22); absent: `work` for every kind."""
+    """What the VM is for (ADR-1836's purposes): the VM of a CI check (`ci`) needs the class's `run_disk_gib` whatever
+    its cores (`disk.need_mib`, ADR-1085 addendum of 2026-12-22), a `test_run` or `work` VM the disk of its cores;
+    absent: `work` for every kind."""
 
     @property
     def disk_purpose(self) -> str:

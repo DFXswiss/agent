@@ -35,7 +35,7 @@ def test_the_catalogue_names_the_size_table_of_each_class() -> None:
             {"cpus": 8, "memory_mib": 16384, "disk_gib": 120},
             {"cpus": 12, "memory_mib": "device_budget", "disk_gib": 180},
         ],
-        # ADR-1085 addendum of 2026-12-22: every test and CI VM has this disk, whatever its cores
+        # ADR-1085 addendum of 2026-12-22: the VM of every CI check has this disk, whatever its cores
         "run_disk_gib": 15,
         "legacy_names": {"standard": 4, "large": 8, "xlarge": 12},
     }

@@ -153,10 +153,10 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_tail_and_the_vm_goes(world: Wor
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
 
 
-def test_a_run_on_a_full_disk_names_it_and_its_vm_has_the_capped_disk_whatever_its_cores(world: World) -> None:
-    """ADR-1085 addendum of 2026-12-22: the VM of a test run of 8 cores is cloned at the class's `run_disk_gib`
-    (15 GiB), not at the 120 GiB of its cores, and a run that failed with no block left on its VM ends with the reason
-    `disk_full` - in the result, the row and the event."""
+def test_a_run_on_a_full_disk_names_it_and_its_vm_keeps_the_disk_of_its_cores(world: World) -> None:
+    """ADR-1085 addendum of 2026-12-22: the cap applies to the VM of a CI check only, so the VM of a test run of 8
+    cores is cloned at the 120 GiB of its cores, not at the class's `run_disk_gib` (15 GiB); a run that failed with no
+    block left on its VM still ends with the reason `disk_full` - in the result, the row and the event."""
     world.scripts["pytest -q"] = (b"OSError: [Errno 28] No space left on device\n", "exited", 1)
     world.df_answer = ShellResult(0, b"Avail\n1024\n0\n", False)
 
@@ -170,7 +170,9 @@ def test_a_run_on_a_full_disk_names_it_and_its_vm_has_the_capped_disk_whatever_i
     assert world.df_calls == 1
     with psycopg.connect(world.dsn, autocommit=True, row_factory=dict_row) as conn:
         (vm,) = conn.execute("SELECT cpus, disk_gib FROM runner.workvm").fetchall()
-    assert (vm["cpus"], vm["disk_gib"]) == (8, vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)) == (8, 15)
+    cores_gib = vm_size.CLASSES[vm_size.DEFAULT_CLASS].size(8).disk_gib  # type: ignore[union-attr]
+    assert (vm["cpus"], vm["disk_gib"]) == (8, cores_gib) == (8, 120)
+    assert cores_gib > vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
     (row,) = run_rows(world)
     assert row["result"]["reason"] == "disk_full"
     _running, final = events(world)

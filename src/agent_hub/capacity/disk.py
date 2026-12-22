@@ -1,7 +1,7 @@
 """The disk of a work start as the hub judges it (WORK-START, contracts/changes/WORK-DISK.md; ADR-1085 D3).
 
-A work VM of `N` cores gets the disk of its row of the device's class (`agent_hub.vm_size.disk_gib`); a test or CI VM
-gets the class's `run_disk_gib` whatever its cores, a real cap of its disk (`need_mib`, ADR-1085 addendum of
+A work VM of `N` cores gets the disk of its row of the device's class (`agent_hub.vm_size.disk_gib`); the VM of a CI
+check gets the class's `run_disk_gib` whatever its cores, a real cap of its disk (`need_mib`, ADR-1085 addendum of
 2026-12-22), and a device of every class never promises more disk than it measured free (ADR-1085 addendum of
 2026-12-19: no class exception of M5). The runner measures and
 reports five figures in its heartbeat's capacity; the hub alone decides with them (rule E-76):
@@ -138,9 +138,10 @@ def judge_measured(
 
 
 def need_mib(cpus: int, vm_class: str, purpose: str = WORK) -> int:
-    """The disk of a work VM of `cpus` cores of the class for `purpose` in MiB (`agent_hub.vm_size.work_disk_gib`): a
-    test or CI VM gets the class's `run_disk_gib` whatever its cores, the cap its clone gets on the device (ADR-1085
-    addendum of 2026-12-22), so the hub's need and the runner's clone agree."""
+    """The disk of a work VM of `cpus` cores of the class for `purpose` in MiB (`agent_hub.vm_size.work_disk_gib`): the
+    VM of a CI check gets the class's `run_disk_gib` whatever its cores, the cap its clone gets on the device (ADR-1085
+    addendum of 2026-12-22), every other - also a test run - the disk of its cores, so the hub's need and the runner's
+    clone agree."""
     return work_disk_gib(cpus, vm_class, purpose) * 1024
 
 

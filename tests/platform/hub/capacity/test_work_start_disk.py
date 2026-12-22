@@ -241,6 +241,21 @@ def test_a_ci_check_of_an_older_runner_without_purpose_needs_the_disk_of_its_cor
     assert ticket(scene, session) == [(None, "disk", 120 * GIB, True)]
 
 
+def test_a_test_run_needs_the_disk_of_its_cores_and_a_ci_check_of_the_same_cores_the_cap(scene: Moves) -> None:
+    """The cap is the exception of the VM of a CI check only (ADR-1085 addendum of 2026-12-22): a test run's work start
+    names `purpose` `test_run` and needs the 120 GiB of its 8 cores, which no new mini (60 GiB at most) can ever hold,
+    while a CI check of the same 8 cores needs the class's `run_disk_gib` (15 GiB) and gets its grant there."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, NEW_MINI)
+    scene.desk.online(scene.room, NEW_MINI)
+    answer = scene.fleet.client(scene.short).post(PATH, json=sized(session, 1, 8, purpose="test_run")).json()
+    assert (answer["state"], answer["need_mib"], answer["max_mib"]) == ("impossible", 120 * GIB, 60 * GIB)
+    check = ci_session(scene)
+    assert scene.fleet.client(scene.room).post(PATH, json=sized(check, 1, 8, kind="ci", purpose="ci")).json() == {
+        "state": "grant"
+    }
+
+
 def test_an_early_poll_and_the_held_backstop_of_a_ci_check_keep_its_capped_disk(scene: Moves) -> None:
     """Review 2 of b29b502: a poll before the retry time is answered without the placement lock (`_unjudged`); it
     writes the ticket's disk again and a held ticket's backstop names it, so both size a `ci` check of 8 cores by the

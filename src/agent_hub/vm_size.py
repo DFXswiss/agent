@@ -13,9 +13,9 @@ equal). Today the catalogue holds:
   before the packages (`overcommit`): 1, 2, 4, 8 and 16 cores (16 with 48 GiB RAM), disk 15 GiB per core, 15 to
   240 GiB (ADR-1085 addendum of 2026-12-19);
 - `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the tuples `(N, memory_mib, disk_gib)` of the
-  sizes of a class; `work_disk_gib(N, class, purpose)` the disk of a work VM, the class's `run_disk_gib` for a test or
-  CI VM whatever its cores (ADR-1085 addendum of 2026-12-22); `SIZES` are the sizes of the class sold, the offer of
-  every organization (ADR-1085 D1);
+  sizes of a class; `work_disk_gib(N, class, purpose)` the disk of a work VM, the class's `run_disk_gib` for the VM of
+  a CI check whatever its cores, the disk of its cores for every other (ADR-1085 addendum of 2026-12-22); `SIZES`
+  are the sizes of the class sold, the offer of every organization (ADR-1085 D1);
   `ALL_SIZES` every size of any class; `next_size(n)` is the smallest size sold of at least `n` packages.
 
 The class of a device (ADR-1085 D15, D16) is stored in `hub.device.vm_class` and decided by the operator, not by the
@@ -85,8 +85,9 @@ class VmClass:
     legacy_names: Mapping[str, int]
     """The cores of the former size names in this class (the CI files of a repository during the transition)."""
     run_disk_gib: int
-    """The disk of every test and CI work VM of the class in GiB, whatever its cores (`run_disk_gib` of the catalogue,
-    ADR-1085 addendum of 2026-12-22): a real cap of the VM disk."""
+    """The disk of the VM of every CI check of the class in GiB, whatever its cores (`run_disk_gib` of the catalogue,
+    ADR-1085 addendum of 2026-12-22): a real cap of the VM disk; a test run and an image build keep the disk of their
+    cores."""
 
     @property
     def cpus(self) -> tuple[int, ...]:
@@ -226,14 +227,18 @@ def disk_gib(cpus: int, vm_class: str = SOLD) -> int:
 
 TEST_PURPOSES = frozenset({"test_run", "ci"})
 """The purposes of a work VM that make it a test VM (ADR-1836): the test VM of one `test.run`, the VM of one CI check.
-Such a VM is recorded as a test VM (`agent_hub.outbox.handlers_metrics`, `hub.test_vm`), and its disk is the class's
-`run_disk_gib` instead of the disk of its cores (`work_disk_gib`, ADR-1085 addendum of 2026-12-22)."""
+Such a VM is recorded as a test VM (`agent_hub.outbox.handlers_metrics`, `hub.test_vm`); only the VM of a CI check has
+a capped disk (`CAPPED_PURPOSES`), the test VM of a `test.run` keeps the disk of its cores."""
+CAPPED_PURPOSES = frozenset({"ci"})
+"""The purposes whose disk is the class's `run_disk_gib` instead of the disk of its cores (`work_disk_gib`, ADR-1085
+addendum of 2026-12-22): only the VM of a CI check; a test run and an image build keep the disk of their cores."""
 
 
 def work_disk_gib(cpus: int, vm_class: str, purpose: str) -> int:
-    """The disk of a work VM of `cpus` cores of the class for `purpose` in GiB: a test or CI VM (`TEST_PURPOSES`) gets
-    the class's `run_disk_gib` whatever its cores, every other work VM the disk of its cores (`disk_gib`)."""
-    return CLASSES[vm_class].run_disk_gib if purpose in TEST_PURPOSES else disk_gib(cpus, vm_class)
+    """The disk of a work VM of `cpus` cores of the class for `purpose` in GiB: the VM of a CI check
+    (`CAPPED_PURPOSES`) gets the class's `run_disk_gib` whatever its cores, every other work VM - also the test VM of a
+    `test.run` - the disk of its cores (`disk_gib`)."""
+    return CLASSES[vm_class].run_disk_gib if purpose in CAPPED_PURPOSES else disk_gib(cpus, vm_class)
 
 
 def catalogue(vm_class: str = SOLD) -> tuple[tuple[int, int, int], ...]:

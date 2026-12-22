@@ -434,20 +434,21 @@ disk of its cores, since a rule's `max_bytes` may reach 64 GiB (ADR-1085 addendu
 
 def start_purpose(scope: str) -> str | None:
     """The purpose a work start of `scope` names to the hub (`purpose` of WORK-START, ADR-1836's purposes by
-    `work_cap.purpose`): `test_run` or `ci`, whose disk is the class's cap (ADR-1085 addendum of 2026-12-22); None for
-    every other scope, whose start names none."""
+    `work_cap.purpose`): `test_run` (the disk of its cores) or `ci` (the class's cap, `run_cap_gib`, ADR-1085 addendum
+    of 2026-12-22); None for every other scope, whose start names none."""
     found = work_cap.purpose(scope)
     return None if found == work_cap.WORK else found
 
 
 def run_cap_gib(scope: str, vm_class: str) -> int | None:
-    """The disk cap of a VM of `scope` on a device of `vm_class` in GiB (`vm_size.run_disk_gib`): a test or CI VM
-    (`start_purpose`); None for a scope without one."""
-    return vm_size.run_disk_gib(vm_class) if start_purpose(scope) is not None else None
+    """The disk cap of a VM of `scope` on a device of `vm_class` in GiB (`vm_size.run_disk_gib`): only the VM of a CI
+    check (`CI_SCOPE`); None for every other scope - also a test run and an image build -, which gets the disk of its
+    cores."""
+    return vm_size.run_disk_gib(vm_class) if scope == CI_SCOPE else None
 
 
 def clone_gib(cores_gib: int, base_gib: int, cap_gib: int | None) -> int:
-    """The disk of a clone of a base of `base_gib`: the cap `cap_gib` of a test or CI VM, else the disk of its cores
+    """The disk of a clone of a base of `base_gib`: the cap `cap_gib` of a CI VM, else the disk of its cores
     `cores_gib` - never less than the base, since Lima never shrinks the disk of a clone (`WorkVms._clone_disk`)."""
     return max(cores_gib if cap_gib is None else cap_gib, base_gib)
 
@@ -545,8 +546,8 @@ class Waiter:
     kind: str = WORK
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
     purpose: str | None = None
-    """What its VM is for when its disk is the cap of a test or CI VM (`start_purpose`): named in the hub's work start
-    (`purpose`), so the hub's need is the disk its clone gets; None for every other VM."""
+    """What its VM is for (`start_purpose`): `test_run` or `ci`, named in the hub's work start (`purpose`), so the
+    hub's need is the disk its clone gets (the cap only for `ci`); None for every other VM."""
     task_id: str | None = None
     """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
     session_id: str | None = None
@@ -1117,7 +1118,7 @@ class WorkVms:
         self.base_gib = 0
         """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
         self.over_cap: set[tuple[int, int]] = set()
-        """`(base GiB, cap GiB)` already alarmed: a base larger than the disk cap of test and CI VMs
+        """`(base GiB, cap GiB)` already alarmed: a base larger than the disk cap of CI VMs
         (`_clone_gib`, log line `runner.alert workvm_disk_over_cap`, once per base and cap)."""
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
@@ -1969,7 +1970,7 @@ class WorkVms:
             "ticket": waiter.ticket,
             "cpus": waiter.cpus,
             "kind": waiter.kind,
-            # the disk of a test or CI VM is the class's cap, whatever its cores: the hub's need follows it
+            # the purpose sizes the hub's need: a CI VM has the class's cap whatever its cores, a test run its cores'
             **({"purpose": waiter.purpose} if waiter.purpose is not None else {}),
         }
         self.hub_calls[waiter.ticket] = waiter
@@ -2516,8 +2517,9 @@ class WorkVms:
 
     def _clone_gib(self, cpus: int, base_gib: int, scope: str = "task") -> int:
         """The disk a new VM of `cpus` cores of `scope` gets as a clone of a base of `base_gib` (`Deps.base_disk_gib`,
-        asked before `slot_lock`; `clone_gib`): a test or CI VM the class's cap (`run_cap_gib`), every other VM the disk
-        of its cores - or the base's disk when that is larger (Lima never shrinks the disk of a clone, `_clone_disk`).
+        asked before `slot_lock`; `clone_gib`): a CI VM the class's cap (`run_cap_gib`), every other VM (also a test
+        run) the disk of its cores - or the base's disk when that is larger (Lima never shrinks the disk of a clone,
+        `_clone_disk`).
         A base larger than the cap is reported once per base (`runner.alert workvm_disk_over_cap`), never silently: such
         a clone holds the base's disk, which its row books and the measured growth counts. The disk checks reserve it
         and the row records it."""
@@ -2627,9 +2629,9 @@ class WorkVms:
         is unhealthy (then the request continues on the cold path). `requested`: when the request came
         (`self.requested`). None as well while the pool keeps no entry (`pool_target` 0: the hub names no warm reserve
         VMs, ADR-1824): the VM is cloned on demand, and an entry left from before goes with the next `pool_pass`. None
-        for a test or CI VM (`start_purpose`): a pool entry holds the disk of the pool's cores, more than their cap; an
-        image build's VM, of scope `ci` as well, is cloned fresh too."""
-        if self.pool_target() == 0 or cpus != POOL_CPUS or start_purpose(scope) is not None:
+        for a CI VM (`CI_SCOPE`): a pool entry holds the disk of the pool's cores, more than its cap; an image build's
+        VM, of scope `ci` as well, is cloned fresh too. A test run's VM has the disk of its cores and may take one."""
+        if self.pool_target() == 0 or cpus != POOL_CPUS or scope == CI_SCOPE:
             return None
         disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
 

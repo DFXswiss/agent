@@ -295,13 +295,14 @@ def parse_list(result: ShellResult) -> list[dict[str, Any]]:
 # -- a job that ended on a full disk (ADR-1085 addendum of 2026-12-22, contracts/changes/ADR-1085-run-disk.md) ---------
 
 DISK_FULL = "disk_full"
-"""The reason of a test run or CI check that ended on its VM's full disk. The disk of a test or CI VM is a real cap
-(`vm_size.run_disk_gib`, `manager.clone_gib`): a job that writes more than it holds fails, and such an end is never
-silent - once a job ended `failed` or `timed_out` without a reason, its runner asks the VM before the VM goes whether a
-file system the job writes to has no block left (`DF_ARGV`); if one has none, the end gets this reason on the check's
-status, its `ci.check` event, the `ci.job` audit row and the `test.run` result. The VM measures and the runner only
-reads the answer (rule E-76): full is exactly no available byte, as `df` reports it. A VM that does not answer, or an
-answer that is no list of numbers, gives no reason."""
+"""The reason of a test run or CI check that ended on its VM's full disk. The disk of every VM is finite - the disk of
+its cores, or for the VM of a CI check the class's cap (`vm_size.run_disk_gib`, `manager.clone_gib`): a job that
+writes more than it holds fails, and such an end is never silent - once a job ended `failed` or `timed_out` without
+a reason, its runner asks the VM before the VM goes whether a file system the job writes to has no block left
+(`DF_ARGV`); if one has none, the end gets this reason on the check's status, its `ci.check` event, the `ci.job`
+audit row and the `test.run` result. The VM measures and the runner only reads the answer (rule E-76): full is exactly
+no available byte, as `df` reports it. A VM that does not answer, or an answer that is no list of numbers, gives no
+reason."""
 DISK_FULL_ENDS = frozenset({"failed", "timed_out"})
 """The ends of a job its VM's full disk may have caused: a command that failed, or one that hung on a write until its
 limit. A passed job, a cancelled one and an end the platform already named (a reason) are left as they are."""
