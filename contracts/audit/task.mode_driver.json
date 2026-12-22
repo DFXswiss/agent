@@ -67,7 +67,8 @@
         "rerun",
         "conflict",
         "closing",
-        "ask"
+        "ask",
+        "write_back"
       ]
     },
     "head": {

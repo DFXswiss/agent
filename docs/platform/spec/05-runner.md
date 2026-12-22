@@ -2397,8 +2397,12 @@ wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a
 held prompt whose session stays suspended loses its unused registration without a refusal, and like a held prompt
 after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
-A held `typed` row is
-sent again only after the session has been `idle` for `TYPED_RETRY_S`, not at every turn end.
+A `typed` row of a `resuming` session is the one its resume has just handed over and is not handed over again at
+once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
+database clock, its `updated_at`) it goes back to `registered`, and the runner resumes the session and hands the
+prompt over again with the same prompt ID, which the guest takes only once.
+A held `typed` row of an `idle` session is sent again only after the session has been `idle` for `TYPED_RETRY_S`, not
+at every turn end.
 Subagent sessions are
 never told.
 

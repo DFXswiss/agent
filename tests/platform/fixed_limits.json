@@ -537,6 +537,9 @@
    "FILES_MAX": "size",
    "FINDINGS_MAX": "answer"
   },
+  "src/agent_hub/coordinator/writes.py": {
+   "LIMIT": "page"
+  },
   "src/agent_hub/costs/periods.py": {
    "HOUR_SPAN_MAX": "time",
    "SPAN_MAX": "time"
@@ -2568,6 +2571,9 @@
   },
   "src/agent_hub/auth/ceremonies.py": {
    "hashlib.sha256(credential_id).hexdigest()[:32]": "size"
+  },
+  "src/agent_hub/coordinator/writes.py": {
+   "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },
   "src/agent_hub/crypto/keys.py": {
    "public_key[:31]": "size"
