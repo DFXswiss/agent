@@ -9,7 +9,7 @@ The parts with one line per call site:
 - [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-96).
 - [runner-operations.md](github-request-inventory/runner-operations.md): the runner's client and the session operations `github.*` (rows R-001 to R-136).
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-092).
-- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 and following).
+- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-232).
 - [webhook-facts.md](github-request-inventory/webhook-facts.md): which delivery carries which fact, checked against GitHub's documentation and schemas, with every cap and omission.
 
 ## 0. The baseline
@@ -319,7 +319,7 @@ M is the pushes to base branches per hour, H the pushes to heads per hour, P the
 | Keeper and watch batches, both identities | B-001 and following | 5 119 `graphql`, background (measured lane) | 0 |
 | Keeper, watch, moved target, outcomes, auto-merge facts in REST | B-003 to B-035 | 4 499 `core`, background (measured lane) | F1: the merge preparation of a keeper merge only |
 | CI controller poll | B-054 to B-078 | about 1 700 `core`, read (derived, F2) | about 5 per push that names a rule file |
-| Fact reads inside writing operations | R-033 to R-105 | about 1 100 of 1 773 `core`, write (derived, F3) | about 250 content reads |
+| Reads inside writing operations | R-033 to R-105 | about 1 120 of 1 773 `core`, write, of them about 870 fact reads (derived, F3) | about 250 content reads |
 | Session reads of facts | R-026 to R-032, R-068 to R-074, R-106 to R-124 | about 350 `core` and 186 `graphql`, read (derived, F3) | fallback reads only, below 5 % |
 | Session content reads: checkout, bundle, logs | R-079 to R-082, R-118 to R-124 | about 300 `core`, read (derived, F3) | unchanged |
 | Write methods of sessions and of the CI controller | the `write` rows | about 650 `core`, write (derived, F3) | unchanged |
@@ -340,9 +340,9 @@ The device-counted lanes of the measured hour, both identities together, and wha
 | Resource and class | Today | After | Change |
 |---|---|---|---|
 | `core`, write | 1 773 | about 900 | about -50 % |
-| `core`, read | 2 348 | about 700 | about -70 % |
+| `core`, read | 2 348 | about 500 | about -80 % |
 | `core`, background | 4 499 | F1, the keeper's merge preparation | about -90 % at the design value |
-| `core`, all | 8 620 | about 1 600 + F1 | about -80 % |
+| `core`, all | 8 620 | about 1 400 + F1 | about -80 % |
 | `graphql`, write | 11 | 11 | 0 |
 | `graphql`, read | 186 | about 10 | about -95 % |
 | `graphql`, background | 5 119 | 0 | -100 % |
@@ -365,7 +365,7 @@ The hub's own requests, which no counter holds today:
 2. The background rounds in REST: 4 499 `core` requests an hour fall to the merge preparation of real merges.
 3. The CI controller's poll: about 1 700 `core` requests an hour end.
 4. The hub's reconciliation and its reads after deliveries: about 3 000 points an hour fall to a few hundred.
-5. The fact reads inside writing operations: about 850 `core` requests an hour end, and with them the waits of comments and Ready steps for a budget.
+5. The fact reads inside writing operations: about 870 `core` requests an hour end, and with them the waits of comments and Ready steps for a budget.
 
 ## 7. What must arrive that does not arrive today
 

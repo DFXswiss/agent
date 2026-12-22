@@ -32,9 +32,9 @@ Its parts list every call site with file and function, so each line can be check
 | Part | Rows | File |
 |---|---|---|
 | The hub, the CLI of the platform and the legacy hub | H-01 to H-96 | [hub.md](../github-request-inventory/hub.md) |
-| The runner's client and its session operations | R-001 and following | [runner-operations.md](../github-request-inventory/runner-operations.md) |
-| The runner's background work and the CI controller | B-001 and following | [runner-background.md](../github-request-inventory/runner-background.md) |
-| Every other component | X-001 and following | [other-components.md](../github-request-inventory/other-components.md) |
+| The runner's client and its session operations | R-001 to R-136 | [runner-operations.md](../github-request-inventory/runner-operations.md) |
+| The runner's background work and the CI controller | B-001 to B-092 | [runner-background.md](../github-request-inventory/runner-background.md) |
+| Every other component | X-001 to X-232 | [other-components.md](../github-request-inventory/other-components.md) |
 | Which delivery carries which fact | tables A to I | [webhook-facts.md](../github-request-inventory/webhook-facts.md) |
 
 Completeness is shown by the exit functions: every request leaves through one of the functions the plan's section 1 names, and each part lists every caller of them.
