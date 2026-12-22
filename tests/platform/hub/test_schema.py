@@ -220,6 +220,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("vm_class", T),
         # migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)
         ("runner_version", INT),
+        # migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)
+        ("runner_below_since", TS),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)

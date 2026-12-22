@@ -878,8 +878,9 @@ def _review_decision(
     held: combinations.Combination | None,
     features: Switches,
 ) -> combinations.Combination | review_child.Refused | None:
-    """H4b, ADR-1882 (`agent_hub.agents.review_child.decide`): the own combination of a review subagent of the accepted
-    second program for a first-program task, its refusal, or None for every other request."""
+    """H4b, ADR-1882 (`agent_hub.agents.review_child.decide`): the own combination of a review subagent of the second
+    program for a first-program task while its preferred model is in effect (`policy.in_effect`, ADR-1932 section 2),
+    its refusal, or None for every other request."""
     if request.type != SUBAGENT_REQUEST:
         return None
     # decided once per registration (`_REVIEWED`): the check H4b, the child's placement and its creation reuse it
