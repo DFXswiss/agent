@@ -2368,15 +2368,16 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 replaces the admission's check of the task's sessions with one statement that also tells an access not reported yet from one really outside (`agent_hub.loki.service.OUTSIDE_KIND`).
 - Its first `EXISTS` is the old check and stops at the first row; its second, which looks for a session really outside, runs only when the first found one.
 - The check before a result is relayed runs that first part alone (`_OUTSIDE_ROW` with `LIMIT 1`), the same scan as the old check, so the withholding path does the base's work.
-- On a refusal for an access not reported yet the admission also reaches its keyed lookup of the attempt in `hub.log_query`, which the admitted path always ran.
+- On a refusal for an access not reported yet the admission also reaches its keyed lookup of the attempt in `hub.log_query` and its count of the bounds, which the admitted path always ran: the retryable answer comes only after every step no report can change.
 - Volume: 200,030 rows of `hub.session` (40,030 not ended) over 20,001 tasks, the queried task with 30 sessions that have not ended; analyzed before the first timed request.
 - Measured: 2026-12-22 by #2049 at the hub with `HubTime` of `tests/platform/hub/scheduler/test_runner_version_timing.py` (from the request handed to the application to the last byte of its answer), 200 requests per path after 20 warm ones, on one 1-core work VM with PostgreSQL 16.
 - The measurement was copied into the clone and not committed; the log store is the suite's double (`tests/platform/hub/loki/support.LogStore`), so the store's own time is not in the figures.
 - Sides: before is `develop` (its check `OUTSIDE`, a `SELECT 1 ... LIMIT 1`, at the admission and before a result is relayed), after is the head of #2049, in three rounds that alternate the two sides; median, p99 and slowest in ms per round.
-- Admitted, every access known: before 4.54, 5.66, 5.82; 4.44, 5.61, 6.05; 4.13, 5.97, 6.47; after 3.92, 9.62, 10.32; 3.51, 5.11, 5.14; 3.49, 8.72, 10.69.
-- Refused, one session's access not reported yet: before (final) 2.95, 4.56, 18.25; 2.59, 3.37, 3.42; 2.20, 2.73, 3.03; after (retryable) 2.32, 3.23, 3.40; 2.29, 3.17, 3.62; 2.40, 3.83, 5.96.
-- Five of the six medians after are lower than the same round's before; the refusal path's third round is higher by 0.20 ms at the median (2.40 against 2.20 ms).
-- The slowest requests of both sides reach above the other's in some round (18.25 ms before, 10.69 ms after), the spread of the 1-core VM.
+- Admitted, every access known: before 2.29, 2.70, 2.94; 2.34, 2.84, 2.87; 2.33, 2.75, 4.57; after 2.35, 3.22, 4.30; 2.39, 3.22, 5.17; 2.37, 3.05, 3.27.
+- Refused, one session's access not reported yet: before (final) 1.39, 1.57, 2.35; 1.41, 1.62, 1.78; 1.41, 1.57, 1.76; after (retryable) 1.48, 1.86, 2.08; 1.50, 1.88, 2.39; 1.51, 1.70, 2.19.
+- Measured again on the head that answers the retryable refusal only after the bounds; the figures of the earlier heads are replaced.
+- The refusal path is slower in every round, by 0.09 to 0.10 ms at the median and up to 0.29 ms at the p99: the attempt lookup, the count of the bounds and the second `EXISTS`, which the retryable answer needs because no report can change those steps.
+- On the admitted path every median after is higher by 0.03 to 0.06 ms, the slowest requests of both sides reach above the other's in some round (4.57 ms before, 5.17 ms after).
 - On the admitted path the statement runs the same index scan as the old check and its second `EXISTS` never runs, so that path does no more work than before.
 - `EXPLAIN (ANALYZE, BUFFERS)` on the same volume, refused for one access not reported yet: `OUTSIDE` an index scan on `session_task_agent_path`, 4 buffers, stops at the first row; `OUTSIDE_KIND` the same scan with 4 buffers and then a second index scan on the same index with 5 buffers that finds no session really outside, 0.028 ms in all.
 - That second scan is what the retryable answer needs: it must see that no session of the task is really outside.
