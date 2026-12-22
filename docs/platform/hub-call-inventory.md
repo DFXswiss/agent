@@ -2035,7 +2035,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   The migration fills the table from the feed in steps of 100,000 `seq`, one statement each, while the hub is stopped for `agent-hub migrate`; at this volume every step 10.7 to 23.6 ms.
 - After, on #2114 (head 71ff8f3f), the same scene in `tests/platform/hub/monitoring/test_github_hooks_list_timing.py`: 50 requests after 10 warm ones, slowest 2.6 ms, median 1.7 ms; the list's plan 0.18 ms, a hash join of the 450 hooks with their 450 kept rows, no row of the feed read (the test asserts the plan).
 - The feed's write: 13.1 statements per relayed delivery before (develop 17d7b1eb, #2092's measurement) and after (the same test), the feed's insert replaced by `store.RECORD`; no statement of the relay at 10 ms.
-- Measured: 2026-12-22 by #2114 on a work VM with 1 core and PostgreSQL 16. The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- Measured: 2026-12-22 by #2114 on a work VM with 1 core and PostgreSQL 16.
+- The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
 ### V61
 

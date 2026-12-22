@@ -41,9 +41,7 @@ FEED_ROWS = 975_000
 CALLS = 50
 WARM = 10
 RELAYED = 100
-MIGRATION = (
-    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261222203238_github_hook_delivered.sql"
-)
+MIGRATION = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261222203238_github_hook_delivered.sql"
 STEP = re.search(r"(INSERT INTO hub\.github_hook_delivered AS k .*?);", MIGRATION.read_text(), re.S)
 """The migration's fill step: one statement per `seq` range of the feed."""
 STEP_ROWS = 100_000
@@ -82,8 +80,10 @@ def test_the_hook_list_reads_each_hook_s_figures_by_key_at_a_long_feed(
     steps = []
     for low in range(0, FEED_ROWS, STEP_ROWS):
         started = time.perf_counter()
-        owner.execute(STEP.group(1).replace("low + step", "%(high)s").replace("low", "%(low)s"),
-                      {"low": low, "high": low + STEP_ROWS})
+        owner.execute(
+            STEP.group(1).replace("low + step", "%(high)s").replace("low", "%(low)s"),
+            {"low": low, "high": low + STEP_ROWS},
+        )
         steps.append(time.perf_counter() - started)
     print("fill steps ms", [round(value * 1000, 1) for value in steps])
     assert max(steps) < BOUND_SECONDS
