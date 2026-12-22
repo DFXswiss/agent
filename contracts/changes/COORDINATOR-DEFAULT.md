@@ -20,6 +20,15 @@ While the switch is off the web client and the agent tool behave exactly as befo
 
 - The web client reads the switch from `GET /v1/config` (`coordinatorDefaultOn`, `web/src/core/work/features.ts`).
 - On, the field "Working modes" of the composer starts with `coordinator` ticked while the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`); the person may untick it, and the first change makes the field the person's own.
+- What is ticked is what is sent (`Composer.fieldModes`: the person's pick, else the modes of a request kept after a failure that may pass, else the default); every path of the composer with the modes it sends, each a test of `web/tests/ui/modes.test.tsx`:
+  1. First send with the catalogue read: `coordinator` ticked and sent.
+  2. First send before the catalogue was read: no field, no `modes`.
+  3. Retry after a lost answer (a failure that may pass), field untouched: the same request (its `task_id`), `coordinator` still ticked and sent.
+  4. The same retry when the first send went before the catalogue was read: the field shows the kept request's modes (none), not the default, and the same request without `modes` is repeated - never a second task.
+  5. Retry after the person changed the field: a new request with what is ticked.
+  6. After a failure that cannot pass: the request is dropped, the field shows the default again, and a new request sends it.
+  7. Mode unticked: no `modes`, and the pick stays the person's.
+  8. Switch off, or no `coordinator` in the catalogue: nothing ticked, no `modes`.
 - The agent tool asks the switch at `task create` (`src/agent_platform/coordinatordefault.py`); on, it names `coordinator` with the task unless `--no-coordinator` is given, which asks the hub nothing.
 - The default never makes a `task create` fail that succeeds without it (`coordinatordefault.create`): on the hub's `mode_needs_instruction` for an agent that acts as a session, the tool creates the task once more without the `coordinator` only the default named; a `coordinator` the person named stays refused.
 - Off, or on a hub before the switch (no `features.coordinator_default`), the field starts empty and the tool names only the modes given.

@@ -16,7 +16,9 @@
 // The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer - or, while the hub has
 // `coordinator_default` on and offers the mode, with `coordinator` ticked (ADR-1417 addendum "The chosen default"): the
 // person sees it and may untick it, and the first change makes the field the person's own; the ticked modes go with
-// the task as `modes` (left out when none is ticked), as the person's choice.
+// the task as `modes` (left out when none is ticked), as the person's choice. What is ticked is what is sent
+// (`fieldModes`): after a failed send that may pass, the field shows the kept request's modes until the person
+// changes it, and the request is repeated as it is.
 // The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
 // /v1/orgs/{org}/models`), its default entry first (`useDefaultModel`: what applies without a chosen model); a chosen
 // model goes with the task as `model_id`. While the list
@@ -102,6 +104,18 @@ export function defaultModes(on: boolean, catalogue: readonly { readonly name: s
   return on && catalogue.some((entry) => entry.name === COORDINATOR) ? [COORDINATOR] : [];
 }
 
+/** The ticked modes of the field "Working modes", which are what the next send sends (ADR-1417 addendum "The chosen
+ *  default"): the person's pick once the person changed the field (`picked`); else, while a request is kept after a
+ *  failure that may pass, that request's modes (`kept`) - it is repeated as it is, never as a second task; else the
+ *  default (`defaults`, `defaultModes`). The paths are tested one by one in `web/tests/ui/modes.test.tsx`. */
+export function fieldModes(
+  picked: readonly string[] | undefined,
+  kept: readonly string[] | undefined,
+  defaults: readonly string[],
+): readonly string[] {
+  return picked ?? kept ?? defaults;
+}
+
 /** The prepared request names the same agent as the composer (both none, or the same triple). */
 export function sameAgent(known: PreparedTask, agent: AgentTriple | null): boolean {
   const sent = tripleOf(known.body);
@@ -136,11 +150,14 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
-  // the person's own pick of the working modes: undefined while the field is untouched, which then shows the default
+  // what is ticked is what is sent (`fieldModes`): the person's own pick of the working modes (undefined while the
+  // field is untouched), else the modes of a request kept after a failure that may pass (it is repeated as it is),
+  // else the default
   const [pickedModes, setModes] = useState<readonly string[] | undefined>(undefined);
+  const [keptModes, setKeptModes] = useState<readonly string[] | undefined>(undefined);
   const coordinatorDefault = useStore(coordinatorDefaultOn, app.store);
   const { catalogue: modeCatalogue } = useModeCatalogue(true, true);
-  const modes = pickedModes ?? defaultModes(coordinatorDefault, modeCatalogue);
+  const modes = fieldModes(pickedModes, keptModes, defaultModes(coordinatorDefault, modeCatalogue));
   // the agent (ADR-1027, `AgentChoice`): only while the hub has `multi_agent` on. The pick: undefined while the person
   // left the field untouched (it stands on the workgroup's default as the hub lists it), null for "your current
   // access" (the migrated default: no combination is sent), else a row the hub lets be chosen
@@ -279,9 +296,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             known.prompt === text &&
             sameObjects(known.attachments, refs) &&
             (known.body.github_identity ?? AUTOMATIC) === identity &&
-            // the modes of an untouched field follow the read catalogue (`defaultModes`): a request sent before the
-            // preselection was read stays that request; only a pick of the person makes a new one
-            (pickedModes === undefined || sameModes(known.body.modes ?? [], modes)) &&
+            // an untouched field shows the kept request's modes (`fieldModes`), so only a pick of the person differs
+            sameModes(known.body.modes ?? [], modes) &&
             (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
             sameAgent(known, agent) &&
             // a request without `handling` (the hub applied the preselection) stays the same request once the
@@ -300,10 +316,12 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               ...(agent !== null && { agent }),
             });
       prepared.current = task;
+      setKeptModes(task.body.modes ?? []);
       const sent = await sendTask(app.tasks, task, {
         onAssigning: () => setStatus({ kind: 'sending', startedAt, assigning: true }),
       });
       prepared.current = null;
+      setKeptModes(undefined);
       attachments.clear();
       // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details"); a
       // task of another agent program has no terminal and opens on the shared chat (ADR-1027)
@@ -312,7 +330,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     } catch (failure) {
       const code = sendErrorCode(failure);
       // only a retry that can succeed re-uses the request; anything else is prepared anew (e.g. after a rotation)
-      if (!RETRYABLE.has(code)) prepared.current = null;
+      if (!RETRYABLE.has(code)) {
+        prepared.current = null;
+        setKeptModes(undefined);
+      }
       setStatus({ kind: 'error', code, detail: sendErrorDetail(failure) });
     }
   };
