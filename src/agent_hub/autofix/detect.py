@@ -28,6 +28,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.audit.chain import AuditHeld
 from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.sessions.effects import Effects
@@ -145,9 +146,9 @@ def sweep_pass(pool: Pool, *, switches: Switches, now: datetime, online_seconds:
     no lock a request needs is held longer than one pull request's decision (ADR-1191 section 3). A step holds its audit
     rows (`store.Decision.held`) and appends them last, so it takes the global audit lock only from its append to its
     commit; a wake takes it right before the new session is created and audited (`wake.wake`), after its reads. The
-    audit lock is only tried (`store.try_audit_lock`): when another transaction holds it, the step's transaction is
-    rolled back, the pass ends at once and the next one, a minute later, goes on (the oldest first, so nothing starves).
-    Each step sends its effects after its commit."""
+    audit lock is only tried (`audit.chain.try_audit_lock`): when another transaction holds it, the step's transaction
+    is rolled back, the pass ends at once and the next one, a minute later, goes on (the oldest first, so nothing
+    starves). Each step sends its effects after its commit."""
     found = port.bound() if store.enabled(switches) else None
     events: list[str] = []
     if found is None:
@@ -165,7 +166,7 @@ def sweep_pass(pool: Pool, *, switches: Switches, now: datetime, online_seconds:
                     decision = store.Decision(connection, now, switches, effects, held=[], try_lock=True)
                     step(decision, item)
                     decision.flush()
-            except store.AuditHeld:
+            except AuditHeld:
                 return False  # rolled back: nothing of the step is kept, the next pass takes it again
             for event in decision.events:
                 store.count(event)

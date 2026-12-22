@@ -34,6 +34,8 @@ from .test_controller import (
     DEFINITION,
     HEAVY_DEFINITION,
     NEW,
+    ROOM_4,
+    SINCE,
     VERSION,
     FakeGitHub,
     FakeLink,
@@ -821,6 +823,48 @@ def test_a_check_waiting_out_the_hubs_backoff_does_not_wait_for_room(tmp_path: P
     assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
     assert _room_wait(control, clock[0] + 59.0) == 0.0
     assert _room_wait(control, clock[0] + 90.0) == pytest.approx(30.0)
+
+
+def test_a_check_refused_after_it_waited_for_room_drops_the_stale_reason_during_its_backoff(tmp_path: Path) -> None:
+    """Review 1 of #2009: `unit` waited for room (since 13:46 UTC), then got room, but the runner refused its start
+    (`workvm_unavailable`), and the hub's schedule queued it again. While it waits out its backoff it names no stale
+    reason - neither its own status nor the aggregate says "no room ... since 13:46 UTC", and
+    `agent_ci_checks_waiting_by_reason{reason="room"}` does not count it - and when it waits for room again after the
+    backoff, its "since" is the time of that new wait (`Controller._ended` forgets the wait, `_unwait`)."""
+    control, link, github, clock, _logs = _scene(tmp_path)
+    wall = [1_000_000.0]
+    control.wall = lambda: wall[0]
+    link.fits[4] = False  # `unit` finds no room; `lint` (8 cores) starts
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} since {SINCE}")
+    unit = next(run for run in control.heads[(REPO, 7)].runs if run.check.name == "unit")
+    link.finish("ck-000000000001")  # `lint` passed
+    link.fits[4] = True  # room is free, but the runner refuses the start
+    link.fail["check"] = [LinkRefused("workvm_unavailable")]
+    wall[0] += 1_800.0
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/3 after workvm_unavailable")
+    assert unit.state == "queued"
+    assert unit.not_before is not None  # it waits out the hub's backoff
+    assert unit.waiting is None
+    assert unit.wait_since is None
+    assert _statuses(github, "agent/ci")[-1] == ("pending", "0 of 2 running, 1 queued, 1 passed")  # no stale reason
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="room"} 0' in text
+    link.fits[4] = False  # after the backoff it finds no room again
+    wall[0] += 1_800.0  # 14:46:40 UTC
+    clock[0] += 61.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} since 14:46 UTC")
+    assert _statuses(github, "agent/ci")[-1] == (
+        "pending",
+        f"0 of 2 running, 1 queued, 1 passed: {ROOM_4} since 14:46 UTC",
+    )
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="room"} 1' in text
 
 
 def test_a_restart_restores_the_final_status_github_refused(tmp_path: Path) -> None:

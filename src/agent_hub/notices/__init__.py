@@ -29,5 +29,6 @@ The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
   `agent_hub.supervision.store`), one prompt per wake.
 - `moved_target` (`moved_target`): the answers of the moved-target check to a main session that ended its turn with a
   moved target branch as its reason (ADR-497, ADR-1316 P9b decision D-5, stored in `hub.moved_target_event` by
-  `agent_hub.movedtarget.store`), one prompt per case; listed only to a runner of version 11 or later.
+  `agent_hub.movedtarget.store`), one prompt per case; listed only to a runner of
+  `moved_target.MOVED_TARGET_RUNNER` (12) or later.
 """

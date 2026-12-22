@@ -3,13 +3,14 @@
 
 The guest of a main session reports a turn end whose final text matched the hub's rule (`session.target_moved`); the
 hub decides it from its own state - the session, its operations and the task's pull requests in the hub's pull request
-state - and answers through its notices, only to a runner of version 11 or later. Red on the old state: the hub knew
-nothing of such a turn end, and the runner read the text and GitHub itself.
+state - and answers through its notices, only to a runner of `MOVED_TARGET_RUNNER` (12) or later. Red on the old
+state: the hub knew nothing of such a turn end, and the runner read the text and GitHub itself.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -40,6 +41,8 @@ def _first_pass() -> None:
 
 HEAD = "c" * 40
 NUMBER = 41
+RAISE_FILE = Path(__file__).resolve().parents[4] / "src" / "agent_hub" / runner_version.RAISES_DIR / "PR-1970.json"
+"""The raise file of this change (ADR-1299, amendment of 2026-12-22), which gives `MOVED_TARGET_RUNNER`."""
 REPO = "invented-org/invented-core"
 SEQ = [0]
 
@@ -254,15 +257,18 @@ def test_an_outcome_that_changes_nothing_writes_nothing(ops: Ops) -> None:
 
 
 def test_an_older_runner_is_listed_no_answer(ops: Ops) -> None:
-    """ADR-1932: an older runner still checks its own sessions; the hub's answer goes only to version 11 or later,
-    and the minimum runner version does not rise for it."""
+    """ADR-1932: an older runner still checks its own sessions; the hub's answer goes only to `MOVED_TARGET_RUNNER`
+    (12) or later, the version of the raise file `PR-1970.json`, and the minimum runner version does not rise for it."""
     _runner(ops, moved_target.MOVED_TARGET_RUNNER - 1)
     _case(ops)
     assert _decide(ops, _now(ops)) == {"ordered": 1}
     assert _notices(ops) == []
     _runner(ops)
     assert len(_notices(ops)) == 1
-    assert runner_version.RAISES[moved_target.MOVED_TARGET_RUNNER].kind == runner_version.RULE
+    assert "PR-1970.json" in runner_version.raise_files()
+    assert runner_version.read_raise(RAISE_FILE).kind == runner_version.RULE
+    assert runner_version.FROZEN_VERSION < moved_target.MOVED_TARGET_RUNNER <= runner_version.RELEASE_VERSION
+    assert moved_target.MOVED_TARGET_RUNNER not in runner_version.RAISES
     assert runner_version.MINIMUM < moved_target.MOVED_TARGET_RUNNER
 
 
