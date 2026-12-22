@@ -206,10 +206,12 @@ class HubContexts:
     without_aliases: bool = False
     """A hub from before PR-LINK-SAME: it refuses a registration that carries `aliases` as the real hub refuses an
     unknown top-level field, `request_invalid` at the body's own pointer `""` (`agent_hub.http.handlers.pointers`)."""
+    aliases_pointer: str = ""
+    """The pointer of that refusal (`/aliases`, or another one the runner must not take for it)."""
 
     def _older(self, body: Any) -> tuple[int, dict[str, Any]] | None:
         if self.without_aliases and "aliases" in body:
-            return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
+            return 400, {"error": "request_invalid", "detail": {"pointers": [self.aliases_pointer]}}
         return None
 
     def install(self) -> HubContexts:

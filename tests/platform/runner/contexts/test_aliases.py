@@ -100,3 +100,34 @@ def test_an_older_hub_gets_the_registration_without_the_aliases(rig: Rig) -> Non
         )
 
     run(rig, body)
+
+
+def test_a_refusal_at_the_aliases_pointer_is_sent_again_without_them(rig: Rig) -> None:
+    """A hub that names `/aliases` itself in its refusal gets the registration once more without them, as for `""`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await rotated(ck, 2)
+        ck.store.without_aliases, ck.store.aliases_pointer = True, "/aliases"
+        await succeeded_pull(env)
+        assert await prlinks.round(ck.contexts) == 1
+        assert [sorted(link) for link in ck.store.links] == [["epoch", "sealed", "session_id", "tag"]]
+        assert any("pr_link_registered" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_refusal_at_another_pointer_is_not_sent_again(rig: Rig) -> None:
+    """A refusal of a registration with `aliases` at any other pointer is no older hub's: nothing is sent again without
+    them, and the link is refused as before."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await rotated(ck, 2)
+        ck.store.without_aliases, ck.store.aliases_pointer = True, "/epoch"
+        await succeeded_pull(env)
+        await prlinks.round(ck.contexts)
+        assert ck.store.links == []
+        assert any("pr_link_refused code=request_invalid" in line for line in ck.lines)
+
+    run(rig, body)
