@@ -21,6 +21,8 @@ ADR-608").
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4);
 devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P9; ADR-538 §4b point 7, pull request #1320): the keeper's round, its timing and its reads run on the hub, not on the runner or the central executor; who writes the merge commit is ADR-1316 D-4.
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone - no platform component writes a commit on a task branch any more, neither the keeper's merge of a moved base nor its renumbering merge;
+the conflict watch of ADR-608 (`agent_runner.github.watch`, hub side `agent_hub.contexts.watch`) tells the sessions of a conflict and the hub's auto-fix of ADR-1088 orders its fix, the session makes every commit itself; the migration note is now the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused (`header_invalid`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

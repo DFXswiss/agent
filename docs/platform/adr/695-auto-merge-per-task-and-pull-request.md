@@ -8,6 +8,7 @@ Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) 
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the review rule and the light-check rule of `github.merge` (the addenda of 2026-12-14 and 2026-12-15) are no check of the runner's pre-check any more; the hub's merge executor judges them on exactly the pinned head and refuses with its own reasons (`review1`, `review2`, `checks`, ...).
 The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`, ...) and `checks_rule=<code>` remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
+Amended on 2026-12-22 by pull request #2083 (§10 point 9): the hub also decides a finished link itself, without a device's report.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -82,6 +83,13 @@ What exists and what this concept builds on:
   over the task.
   A person sets it in the task's "Pull requests" tab, in the workgroup's pull request view or with the
   agent tool (`pr auto-merge --task <t> --pr <n> on|off|inherit`); a session may only set `off` (the hosted orchestrator sets it for its user, ADR-1528).
+  Amendment of 2026-12-22 (incident: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest session's link was `off`): an `off` holds for the pull request.
+  The hub keeps one link per session's key epoch, so one pull request of one task may have several links, and links of other tasks as well.
+  When any link of a core pull request is set `off`, every link of that pull request counts as `off`: of every session and task, also a link a later session creates (`agent_hub.automerge.store.PULL_OFF`).
+  The strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right before its write and refuses the hub's request with `opt_out` (ADR-1660 section 4, `agent_hub.merging.requests.PULL_OFF`).
+  A person's `on` or `inherit` of one link takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's setting, so `pr auto-merge ... inherit` on the task's newest link frees the pull request again.
+  An `off` of a link of another workgroup stays and keeps holding the pull request.
+  The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the
@@ -368,6 +376,16 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The
    sentence "A human merges; claim completion only after that merge is verified." of `AGENTS.md` was removed by the
    owner's decision of 2026-12-11; `CONTRIBUTING.md` carries the merge rule.
+9. **The hub decides a finished link itself (amendment of 2026-12-22, pull request #2083).**
+   The owner's words of 2026-12-22: „ich will das agent die offenen pr selber merged“.
+   Until then the decision ran only inside a device's report (point 4), once per tick of the keeper of the task's newest main session (two minutes), and never without such a device.
+   The hub now also decides a link whose pull request its own records show finished: no draft, Review 1 and Review 2 of exactly the head without a defect, no failed check, kept facts of that head without a failure and newer than the reader's newest change.
+   It decides right after a facts build that finds it finished, and in a sweep every few seconds (`agent_hub.automerge.hubdecide`, job `automerge.hub_decide`), only while the hub hands attempts to its merge executor (`merging.policy.hands_over`).
+   It is the report's decision (`store.decide`) with the report's locks in the report's order, so every condition, setting, opt-out (section 1, an `off` of any link of the pull request), class, merge order, workgroup switch and freeze holds alike, and the workgroup's default rules and a person's merge orders stay two separate levels.
+   The audit lock serializes it with every report, and `decide` orders nothing for a link in `merging`, so one head never gets two orders.
+   The hub keeps the decision only when it handed an attempt to the executor and nothing is left for a device to carry out or say (no Ready, no start of the light checks, no notice); any other decision is rolled back and left to the next report.
+   The Ready of a draft stays with the report until WP-29b ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), #1939) moves it to the hub.
+   A report tries at most `store.HAND_OVERS_PER_REPORT` hand-overs; the hub's own pass has its own bound (`hubdecide.HAND_OVERS_PER_PASS`, with `SCAN_LIMIT` pull requests and links read, of each pull request its `ROWS_PER_PULL` newest task links, and `DECIDE_PER_PASS` decided per pass), and its audit rows name the actor `hub`.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
