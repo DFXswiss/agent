@@ -9,12 +9,13 @@ and 200 deploy records of the measured reader.
 
 Measured around the hub app's whole ASGI stack (`Timer` of `tests/platform/hub/auth/test_approval_passkeys_timing.py`,
 ADR-1191 section 2), `CALLS` calls each after the warm ones: `GET /v1/orgs/{org}/deploy-attention` (the first page and a
-later one), `GET /v1/orgs/{org}/attention/summary` (with the count of the deploy records), and the two device writes
-that derive a target's records (`POST .../proposals`, `PUT .../status`). The job `deploy.attention` is held to the same
-bound per statement: the three statements of its look for due targets (`attention.due`: `_EXPIRED`, `_OPEN` and one
-page of `_LOST_PAGE`) and the derivation of one target whose ten records stand (`attention.refresh`), each timed
-`CALLS` times in a transaction rolled back. Every one of them stays below
-100 ms, and the suite's statement guard holds every statement to the same bound.
+later one), `GET /v1/orgs/{org}/attention/summary` (with the count of the deploy records), the two device writes that
+derive a target's records (`POST .../proposals`, `PUT .../status`), and the two member writes that derive them since
+#1925 (`PUT .../ask` and `POST .../retire` of a target with an open request). The job `deploy.attention` is held to
+the same bound per statement: the three statements of its look for due targets (`attention.due`: `_EXPIRED`, `_OPEN`
+and one page of `_LOST_PAGE`) and the derivation of one target whose ten records stand (`attention.refresh`), each
+timed `CALLS` times in a transaction rolled back. Every one of them stays below 100 ms, and the suite's statement
+guard holds every statement to the same bound.
 """
 
 from __future__ import annotations
@@ -118,6 +119,38 @@ def timed_statement(connection: psycopg.Connection[Any], run: Any) -> list[float
     return found
 
 
+def member_writes(bench: Desk, target: str, state: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """The two member writes that derive a target's records: the ask call, the retire call and the retire reset."""
+    scene = bench.desk.scene
+    people = ([scene.reader.id, scene.writer.id], [scene.reader.id])
+    state["version"] = 1
+
+    def ask() -> Any:
+        """A change of the people to ask of the target with its open request: each call drops or adds one person, so
+        every call deletes or inserts a record (an added person was told before and is not told again)."""
+        answer = ok(
+            scene.writer.browser.put(
+                f"/v1/deploy-targets/{target}/ask",
+                json={"ask": people[state["version"] % 2], "expected_version": state["version"]},
+            )
+        )
+        state["version"] = answer["version"]
+        return answer
+
+    def retire() -> Any:
+        return ok(scene.writer.browser.post(f"/v1/deploy-targets/{state['retire']}/retire", json={}))
+
+    def retire_reset() -> None:
+        """A fresh target of the scene with an open request and two records, which the measured call retires."""
+        fresh, its_device = bench.created(scene.writer, ask=[scene.reader.id, scene.writer.id])
+        proposal, _ = bench.proposal(fresh, its_device)
+        ok(bench.post_entry("proposal", its_device, fresh, proposal), 201)
+        state["retire"] = fresh
+        state["retired"] = state.get("retired", 0) + 1
+
+    return ask, retire, retire_reset
+
+
 @pytest.mark.timing
 def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
     bench: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
@@ -163,6 +196,7 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
 
         return reset
 
+    ask, retire, retire_reset = member_writes(bench, target, state)
     timed.routes = {
         "GET /v1/orgs/{org}/deploy-attention": lambda: ok(
             scene.reader.browser.get(f"/v1/orgs/{org}/deploy-attention", params={"limit": "100"})
@@ -181,11 +215,14 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
         "PUT /v1/deploy-targets/{id}/status": lambda: ok(
             bench.post_entry("status", device, target, state["status"]), 201
         ),
+        "PUT /v1/deploy-targets/{id}/ask": ask,
+        "POST /v1/deploy-targets/{id}/retire": retire,
     }
     timed.resets = {
         "GET /v1/orgs/{org}/deploy-attention (a later page)": later_page,
         "POST /v1/deploy-targets/{id}/proposals": entry_reset("proposal"),
         "PUT /v1/deploy-targets/{id}/status": entry_reset("status"),
+        "POST /v1/deploy-targets/{id}/retire": retire_reset,
     }
     measured = {name: timed.measure(name, calls=CALLS) for name in timed.routes}
     # the job `deploy.attention`: its look for due targets, and one target whose ten records stand
@@ -202,7 +239,9 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
         started = time.perf_counter()
         found = attention.due(connection, hub.clock())
         print("ms the whole look of one pass (every page, not one statement)", (time.perf_counter() - started) * 1000)
-        assert len(found) == OPEN + 1  # the open targets and the scene's own, none of them to end
+        # the open targets, the scene's own and the retired ones of the retire call (whose proposals `_OPEN` still
+        # names; their derivation finds no open request), none of them to end
+        assert len(found) == OPEN + 1 + state["retired"]
         now = {"now": hub.clock()}
         measured["job deploy.attention: the expired records (_EXPIRED)"] = timed_statement(
             connection, lambda c: c.execute(attention._EXPIRED, now).fetchall()
