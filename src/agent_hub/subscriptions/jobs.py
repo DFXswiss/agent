@@ -19,10 +19,11 @@ def prune_history(context: Any) -> int:
 
 
 def prepare_courses(context: Any) -> int:
-    """One pass of `agent_hub.subscriptions.prepared.prepare_courses`; the number of users prepared."""
+    """One pass of `agent_hub.subscriptions.prepared.prepare_courses`; the number of series it prepared."""
     from agent_hub.subscriptions import prepared  # noqa: PLC0415 - the summary's imports reach this area's jobs
 
-    return prepared.prepare_courses(context)
+    done = prepared.prepare_courses(context)
+    return done.advanced + done.filled
 
 
 JOBS = (

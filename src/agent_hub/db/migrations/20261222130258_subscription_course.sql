@@ -1,28 +1,52 @@
--- 20261222130258_subscription_course: Each user's course of net free for the four steps of the web, prepared by a job and read by the summary
+-- 20261222130258_subscription_course: Each record's and token file's part in the course of net free per step of the web, prepared by a job and read by the summary
 -- requires: 0062_subscription_history
 --
 -- ADR-1191 section 4 (a result prepared in the background and stored, which the call only reads): at 200 subscriptions
 -- over 90 days the course of `GET /v1/me/subscriptions/summary` took 2.5 to 3.5 s per request on one core, its read of
 -- the 72,200 samples alone about 1 s. The job `subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`)
--- now computes each user's course for the four steps of the web (300 s for 1, 5 and 24 hours, 1800 s for 7 days, 7200 s
--- for 30 days, 21600 s for 90 days; each over the longest range of its step and its lead step, on the grid that ends
--- with the step holding the job's now) and stores it here; the request reads one row and answers the steps it asks for,
--- with the time of the preparation (`prepared_at`).
+-- now keeps, per series and step of the web, each step's part of the series in its line's total
+-- (`agent_hub.subscriptions.summary.series_steps`); the request reads the series of its rows and computes the lines
+-- (`agent_hub.subscriptions.courses`).
 --
--- One row per user and step, replaced by the next pass: a figure derived from the samples, which stay in
--- `hub.subscription_sample` (rule E-66: `agent_hub.storage.history.EXEMPT`, class 3c, as `task_attention`). `charts`
--- holds the course of both variants of the switch "Fable" as `agent_hub.subscriptions.summary.course_charts` answers
--- it (`general` and `fable`). No foreign key: the user's ID only, as the other derived tables.
+-- `subscription_course_series`: one row per series - a record (`r:<record>`) or a token file as an operator is shown it
+-- (`f:<user>:<label>`) - and step (300, 1800, 7200 or 21600 s), over the longest range of the step and its lead step:
+-- `since` the start of its first step, `prepared_at` the time of its last preparation, and per step one byte `codes`
+-- (0 no sample, 1 a sample, 2 a fresh measurement) and one double per variant in `general` and `fable` (NaN: no
+-- figure). Replaced by the next pass, derived from the samples, which stay (rule E-66: `agent_hub.storage.history.EXEMPT`,
+-- class 3c, as `task_attention`); in no export.
+--
+-- `subscription_course_pass`: one row: the hub's time of the last pass, the database's time it began (`seen_at`, the
+-- clock of `stored_at`) and whether every series with samples was prepared.
+--
+-- `stored_at` of `subscription_sample` and `operator_sample`: when a sample was stored (the database's clock), so a pass
+-- reads only what was stored since the last one. The existing rows read `-infinity` (a constant default, no rewrite of
+-- the table): the first pass prepares every series anyway, and a pass never reads them as new. Additive: an older hub
+-- never writes or reads it, and its insert takes the default `now()`.
 
-CREATE TABLE hub.subscription_course (
-  user_id      uuid        NOT NULL,
+CREATE TABLE hub.subscription_course_series (
+  series       text        NOT NULL CHECK (series ~ '^(r|f):'),
   step         integer     NOT NULL CHECK (step IN (300, 1800, 7200, 21600)),
   since        timestamptz NOT NULL,
-  until        timestamptz NOT NULL CHECK (until > since),
   prepared_at  timestamptz NOT NULL,
-  charts       jsonb       NOT NULL CHECK (jsonb_typeof(charts) = 'object'),
-  PRIMARY KEY (user_id, step)
+  codes        bytea       NOT NULL,
+  general      bytea       NOT NULL CHECK (octet_length(general) = 8 * octet_length(codes)),
+  fable        bytea       NOT NULL CHECK (octet_length(fable) = 8 * octet_length(codes)),
+  PRIMARY KEY (series, step)
 );
 
-REVOKE ALL ON hub.subscription_course FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON hub.subscription_course TO {writer};
+CREATE TABLE hub.subscription_course_pass (
+  id           integer     PRIMARY KEY CHECK (id = 1),
+  prepared_at  timestamptz NOT NULL,
+  seen_at      timestamptz NOT NULL,
+  discovered   boolean     NOT NULL
+);
+
+ALTER TABLE hub.subscription_sample ADD COLUMN stored_at timestamptz NOT NULL DEFAULT '-infinity';
+ALTER TABLE hub.subscription_sample ALTER COLUMN stored_at SET DEFAULT now();
+ALTER TABLE hub.operator_sample ADD COLUMN stored_at timestamptz NOT NULL DEFAULT '-infinity';
+ALTER TABLE hub.operator_sample ALTER COLUMN stored_at SET DEFAULT now();
+CREATE INDEX subscription_sample_stored ON hub.subscription_sample (stored_at);
+CREATE INDEX operator_sample_stored ON hub.operator_sample (stored_at);
+
+REVOKE ALL ON hub.subscription_course_series, hub.subscription_course_pass FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.subscription_course_series, hub.subscription_course_pass TO {writer};

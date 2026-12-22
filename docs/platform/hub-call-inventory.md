@@ -471,14 +471,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - There `history.own_rows` took 927 to 1354 ms, building the samples 878 to 1416 ms and `course_charts` 373 to 699 ms, so 2.5 to 3.5 s per request.
 - The keys and times of the 72,200 samples alone took 95 to 129 ms, so no request that reads the samples holds 100 ms.
 - In the release suites of staging 5067207e (run 51039713383, shard 65) the statement `history.own_rows` took 640.0 ms.
-- Repair by #2028 (ADR-1191 section 4, a result prepared in the background): the job `subscriptions.prepare_courses` computes each user's course for the four steps of the web and stores it (`hub.subscription_course`, migration `20261222130258_subscription_course`).
-- The request reads one row and cuts the steps it asks for, with `prepared_at` (`agent_hub.subscriptions.courses`).
-- After #2028, the same VM and scene: the request's read of the course is one statement of 0.2 to 1.9 ms (read and cut 0.4 to 2.1 ms).
-- The job reads the samples one record at a time (`history.own_rows_by_record`): 202 statements, the slowest 21.9 ms (the records with samples in the span), about 1.2 s in all.
-- It computes for about 0.8 s outside any transaction and stores in 2.8 ms.
-- The course cut to the request's span equals the one computed before (SHA-256 prefix `b629a0f0135766bc` of both variants).
-- The course of an answer now holds the figures as of the job's last pass (`prepared_at`, every 300 s), not of the request's now.
-- A step other than 300, 1800, 7200 and 21600 s is `400 request_invalid`, and the course is null while none is prepared yet (option A, decided for #2028 on 2026-12-22).
+- Repair by #2028 (ADR-1191 section 4, a result prepared in the background): the job `subscriptions.prepare_courses` keeps each record's and token file's part of every step of the web (`hub.subscription_course_series`, migration `20261222130258_subscription_course`).
+- The request reads the parts of its rows and computes the lines from them (`agent_hub.subscriptions.courses`, `summary.course_values`), folding a record named like a token file at the request as before, with `prepared_at`.
+- The job is incremental: a pass advances each series from its last preparation, and from earlier only where a sample was stored since (`stored_at`); a new series is filled in pieces of a week, at most 4 records per statement, and fills stop after 20 s of a pass and go on in the next.
+- After #2028, one-core work VM, 25 records with one sample per 5 minutes over 90 days (649,500 samples; the disk of the VM held no more): the first fill 3.1 s, 896 statements, the slowest 31.0 ms; a pass after it under 0.05 s, 73 statements, the slowest 1.1 ms.
+- Each statement of the job reads at most a week of 4 records or a few minutes of 50, so its time does not grow with the number of records; 200 records at that density take about 8 times the statements of the first fill, about 25 s over two passes.
+- The request at 200 records (one sample per 6 hours, the scene of the test above): its course 7.1 to 11.4 ms median and 23.3 ms at most per step of the web, its read of the parts 3.8 to 5.6 ms median, the slowest statement 3.4 ms.
+- The request's course while a first fill runs in another thread of the same process (25 records, 1,908 requests): median 2.5 ms, slowest 37.2 ms; without it 2.0 and 2.4 ms.
+- The course equals the one the request computed from every sample, for every step of the web, at the time of the preparation (also the shared fixture `fixed-readings.json`, whose named record takes a token file's samples).
+- The course of an answer holds the figures as of the job's last pass (`prepared_at`, the oldest of the parts used, a pass every 300 s), not of the request's now.
+- A step other than 300, 1800, 7200 and 21600 s is `400 request_invalid` (`/step`), a span off the step's grid too (`/since`); before the first pass every value is null (option A, decided for #2028 on 2026-12-22).
 - #1403 measured the route end to end for a caller with two own subscriptions at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py`, the slowest of 20 single requests per run, work VM with 4 cores and 8 GiB.
 - That volume: 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations, 100,000 records of other owners with their readings, 2.88 million samples of 1,000 of them, the caller's records with 90 days of samples.
 - On the base of #1403 (f0949e4, three runs): 51.3, 22.8 and 23.3 ms without a course, 46.0, 33.8 and 36.0 ms with the page's course of 24 hours; its read of the caller's samples (`history.own_rows`, 24 hours) 4.0, 3.2 and 2.8 ms.

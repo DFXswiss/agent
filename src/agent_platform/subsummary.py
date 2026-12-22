@@ -516,10 +516,19 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     entries = _listed(account)
     variant = _variant(read(account, entries, span), fable)
     course = variant.get("history")
-    if not isinstance(course, dict):
+    result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable}
+    if course is None:
+        # the hub prepares the course in the background (ADR-1191 section 4): none yet for this account, e.g. right
+        # after the hub's release; every other figure stays
+        result.update(lines=[], course="not_prepared")
+    elif isinstance(course, dict):
+        lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
+        result["lines"] = lines
+        if "prepared_at" in course:
+            # the time of the course's figures: the hub's job computed them then
+            result["prepared_at"] = course["prepared_at"]
+    else:
         raise unverified("response_invalid")
-    lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
-    result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
     if ahead:
         items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _named(entries)
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart

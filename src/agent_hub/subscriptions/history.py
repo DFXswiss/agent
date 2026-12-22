@@ -87,12 +87,15 @@ UPSERT_SAMPLE = (
     " SELECT c.id, c.owner_id, %(bucket)s, %(at)s, %(reading)s, %(state)s, %(fable)s FROM hub.credential c"
     " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary = %(primary)s"
     " ON CONFLICT (credential_id, bucket) DO UPDATE SET at = EXCLUDED.at, reading = EXCLUDED.reading,"
-    " state = EXCLUDED.state, fable_state = EXCLUDED.fable_state WHERE hub.subscription_sample.at <= EXCLUDED.at"
+    " state = EXCLUDED.state, fable_state = EXCLUDED.fable_state, stored_at = now()"
+    " WHERE hub.subscription_sample.at <= EXCLUDED.at"
 )
+"""`stored_at` (its default on an insert) tells the job that prepares the course which samples it has not seen
+(`agent_hub.subscriptions.prepared`)."""
 UPSERT_OPERATOR = (
     "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry) VALUES (%s, %s, %s, %s, %s)"
-    " ON CONFLICT (device_id, label, bucket) DO UPDATE SET at = EXCLUDED.at, entry = EXCLUDED.entry"
-    " WHERE hub.operator_sample.at <= EXCLUDED.at"
+    " ON CONFLICT (device_id, label, bucket) DO UPDATE SET at = EXCLUDED.at, entry = EXCLUDED.entry,"
+    " stored_at = now() WHERE hub.operator_sample.at <= EXCLUDED.at"
 )
 STEP_OF = "floor(extract(epoch FROM {table}.at - %(since)s) / %(step)s)"
 IN_SPAN = (
@@ -110,16 +113,9 @@ row per bucket, so the newest bucket of a step holds its newest measurement; cho
 joined through the primary key."""
 OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.owner_id = %(user)s")
 SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
-SAMPLED_RECORDS = (
-    "SELECT DISTINCT p.credential_id FROM hub.subscription_sample p WHERE {which}"
-    f" AND{IN_SPAN.format(table='p')} ORDER BY 1"
-)
-"""The records of `which` with a sample in the span, in the order `RECORD_SAMPLES` gives their rows: the records whose
-samples `own_rows_by_record` and `shared_rows_by_record` read one record at a time."""
-OWN_SAMPLED = SAMPLED_RECORDS.replace("{which}", "p.owner_id = %(user)s")
-SHARED_SAMPLED = SAMPLED_RECORDS.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
-ONE_OWN_RECORD = RECORD_SAMPLES.replace("{which}", "p.credential_id = %(id)s AND p.owner_id = %(user)s")
-ONE_RECORD = RECORD_SAMPLES.replace("{which}", "p.credential_id = %(id)s")
+PIECE_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
+"""The samples of the records `ids` of every kind (the job that prepares the course reads a piece of a span with it,
+`record_rows`)."""
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -177,6 +173,8 @@ OWN_BEFORE_FAMILIES = RECORD_BEFORE.replace(
 """The same with the owner's own subscription logins of the further programs' families: each branch on its own partial
 index, never a read of the whole table."""
 SHARED_BEFORE = RECORD_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which}", "r.id = ANY(%(ids)s::uuid[])"))
+PIECE_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id")
+"""Per record of `ids`, of any kind, its newest sample before the span (`record_rows`)."""
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -348,27 +346,13 @@ def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[t
     return [row for statement in (SHARED_BEFORE, SHARED_SAMPLES) for row in connection.execute(statement, params)]
 
 
-def own_rows_by_record(
-    connection: Connection, user: UUID, query: Query, *, families: bool = False
-) -> list[tuple[Any, ...]]:
-    """The rows of `own_rows`, in the same order, read one record at a time (`OWN_SAMPLED`, `ONE_OWN_RECORD`): every
-    statement reads the samples of one record, so each stays within 100 ms at 200 subscriptions over 90 days, where
-    the read of all of them at once took about 1 s (ADR-1191). For the job that prepares the course
-    (`agent_hub.subscriptions.prepared`), never for a request."""
-    params = _params(query, user=user)
-    rows = list(connection.execute(OWN_BEFORE_FAMILIES if families else OWN_BEFORE, params))
-    for (record,) in connection.execute(OWN_SAMPLED, params).fetchall():
-        rows.extend(connection.execute(ONE_OWN_RECORD, {**params, "id": record}))
-    return rows
-
-
-def shared_rows_by_record(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:
-    """The rows of `shared_rows`, in the same order, read one record at a time (as `own_rows_by_record`)."""
+def record_rows(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:
+    """The rows of the records `ids` of any kind in the span (`(record, at, reading, state, fable_state)`, the newest
+    sample of each before the span first, then the newest of each step, oldest first), as `own_rows` and `shared_rows`
+    give them: the read of one piece of a span of the job that prepares the course (`agent_hub.subscriptions.prepared`,
+    which keeps the pieces and the number of records small enough for 100 ms per statement), never of a request."""
     params = _params(query, ids=ids)
-    rows = list(connection.execute(SHARED_BEFORE, params))
-    for (record,) in connection.execute(SHARED_SAMPLED, params).fetchall():
-        rows.extend(connection.execute(ONE_RECORD, {**params, "id": record}))
-    return rows
+    return [row for statement in (PIECE_BEFORE, PIECE_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:

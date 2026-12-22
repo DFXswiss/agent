@@ -2693,17 +2693,27 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reading", J),
         ("state", J),
         ("fable_state", J),
+        ("stored_at", TS),  # migration 20261222130258_subscription_course
     ],
-    # ADR-1191 section 4 (migration 20261222130258_subscription_course): each user's prepared course per step of the web
-    "subscription_course": [
-        ("user_id", U),
+    # ADR-1191 section 4 (migration 20261222130258_subscription_course): the prepared parts of the course of net free
+    "subscription_course_series": [
+        ("series", T),
         ("step", INT),
         ("since", TS),
-        ("until", TS),
         ("prepared_at", TS),
-        ("charts", J),
+        ("codes", B),
+        ("general", B),
+        ("fable", B),
     ],
-    "operator_sample": [("device_id", U), ("label", T), ("bucket", TS), ("at", TS), ("entry", J)],
+    "subscription_course_pass": [("id", INT), ("prepared_at", TS), ("seen_at", TS), ("discovered", BOOL)],
+    "operator_sample": [
+        ("device_id", U),
+        ("label", T),
+        ("bucket", TS),
+        ("at", TS),
+        ("entry", J),
+        ("stored_at", TS),  # migration 20261222130258_subscription_course
+    ],
     "dfx_issuer": [("device_id", U), ("announced_at", TS)],
     "dfx_key": [
         ("request_id", U),
@@ -3452,7 +3462,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
     "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
     "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0062_subscription_history
-    "subscription_course": ("user_id", "step"),  # ADR-1191 section 4, migration 20261222130258_subscription_course
+    "subscription_course_series": ("series", "step"),  # ADR-1191 section 4, 20261222130258_subscription_course
     "operator_sample": ("device_id", "label", "bucket"),
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
@@ -3918,6 +3928,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),
         ("operator_sample", "(bucket)"),
+        # what a pass of the job subscriptions.prepare_courses has not seen (20261222130258_subscription_course)
+        ("subscription_sample", "(stored_at)"),
+        ("operator_sample", "(stored_at)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
         # the held sends of a user, both subjects (ADR-904 decision 8, migration 20261212090949_hold_subjects)
@@ -4439,7 +4452,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "cost_hour",
             "unheld_cost_hour",
             "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
-            "subscription_course",  # derived, overwritten, never deleted (migration 20261222130258_subscription_course)
+            "subscription_course_series",  # derived, overwritten, never deleted (20261222130258_subscription_course)
+            "subscription_course_pass",  # one row, overwritten, never deleted (20261222130258_subscription_course)
             "metric_latest",  # overwritten, never deleted (E-66, migration 20261219175412_metric_latest)
             "device_capacity_step",  # derived, never deleted (E-66, migration 20261214230136_device_capacity_step)
             "runner_usage_entity",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)

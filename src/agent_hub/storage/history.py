@@ -757,10 +757,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
-        "subscription_course": (
+        "subscription_course_series": (
             "3c",
-            "derived from the samples of hub.subscription_sample, which stay; replaced by the next pass of the job"
-            " subscriptions.prepare_courses (ADR-1191 section 4, migration 20261222130258_subscription_course)",
+            "derived from the samples of hub.subscription_sample and hub.operator_sample, which stay; replaced by the"
+            " next pass of the job subscriptions.prepare_courses (ADR-1191 section 4, migration"
+            " 20261222130258_subscription_course)",
+        ),
+        "subscription_course_pass": (
+            "cursor",
+            "the time of the last pass of the job subscriptions.prepare_courses (migration"
+            " 20261222130258_subscription_course)",
         ),
         "metric_latest": (
             "3c",

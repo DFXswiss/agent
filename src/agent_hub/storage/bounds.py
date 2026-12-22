@@ -278,7 +278,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
-        "subscription_course": ("latest", "one row per user and step of the web: the prepared course of net free"),
+        "subscription_course_series": (
+            "latest",
+            "one row per record or token file and step of the web: its prepared part in the course of net free",
+        ),
+        "subscription_course_pass": ("latest", "one row: the last pass of the job subscriptions.prepare_courses"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
         "monitor": ("latest", "one row per task that had the mode monitor: its newest state and settings (ADR-940)"),
         "quota_snapshot": ("latest", "the newest quota reading per owner"),

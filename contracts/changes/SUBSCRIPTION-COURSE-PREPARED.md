@@ -1,18 +1,21 @@
 # SUBSCRIPTION-COURSE-PREPARED: the course of "net free" is prepared, the summary reads it
 
 At 200 subscriptions over 90 days the course of `GET /v1/me/subscriptions/summary` took 2.5 to 3.5 s per request (ADR-1191, call inventory V11).
-The hub's job `subscriptions.prepare_courses` now computes each user's course for the four steps of the web and stores it; the request reads it.
+The hub's job `subscriptions.prepare_courses` now keeps each record's and token file's part of the course per step, and the request computes the lines from these parts.
 
 ## Summary answer
 
-- `api/subscriptions-summary.response.json`, `history` of `general` and `fable`: the optional `prepared_at` (a time), when the hub computed the course.
-  Its figures are those of then: the step that held that time ends there, and a later step of the request is not in the answer (`until` says where the course ends).
-  Absent from older hubs.
-- The course holds the steps of the request's span on the grid of the prepared course (the grid that ends with the step holding the preparation's time).
-- A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`: the hub prepares no course for it.
-  The web and the agent tool ask only these steps.
-- While no course of the caller is prepared yet (a new user, right after the release) `history` is null.
+- `api/subscriptions-summary.response.json`, `history` of `general` and `fable`: the optional `prepared_at` (a time), the oldest preparation of the parts the course used.
+  The course's figures are those of then: a step after it has no value yet.
+  Absent from older hubs, and absent while no part of the caller's course is prepared yet (right after the release): then every value is null.
+- The course is the one the request computed before, also for a record named like a token file (`names`): the request folds the file's part into the record's where the record has no sample of its own.
+- A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`, one whose `since` is not on the step's grid (a multiple of the step since the epoch) is `400 request_invalid` with the pointer `/since`: the hub prepares no course for them.
+  The web and the agent tool ask only these.
+
+## Agent tool
+
+- `agent-platform subscriptions history` names `prepared_at` of the course, and `course: not_prepared` with no line where an older or a fresh hub answers the course null; before, that was the refusal `response_invalid`.
 
 ## Data
 
-- Hub migration `20261222130258_subscription_course`: `hub.subscription_course`, one row per user and step, replaced by the next pass of the job; derived from the samples, in no export.
+- Hub migration `20261222130258_subscription_course`: `hub.subscription_course_series` (one row per record or token file and step, replaced by the next pass; derived from the samples, in no export), `hub.subscription_course_pass` (the job's position), and `stored_at` of `hub.subscription_sample` and `hub.operator_sample` (when a sample was stored; the existing rows read `-infinity`).

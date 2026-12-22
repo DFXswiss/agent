@@ -66,11 +66,12 @@ milestones keep the 7 days.
 (now for the step that holds now) with their newest measurement then (`sources`: each row's samples looked up by
 bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
 where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
-in the step or at most `STALE_MS` before its end and for a step that starts after now. The course is prepared by the
-job `subscriptions.prepare_courses` (`course_for`, `agent_hub.subscriptions.prepared`) for the four steps of the web and
-read by the request (`agent_hub.subscriptions.courses`: the steps of its span, `prepared_at` the time it was computed,
-null while none is prepared, `400` for another step), ADR-1191 section 4. The route reads in its transaction (`read`)
-and computes afterwards (`compute`).
+in the step or at most `STALE_MS` before its end and for a step that starts after now. Each row's part of a step
+depends only on the row's samples (`series_steps`), so the job `subscriptions.prepare_courses`
+(`agent_hub.subscriptions.prepared`) keeps it per record and token file and step of the web, and the request reads the
+parts of its rows (`agent_hub.subscriptions.courses`, `prepared_steps`: a record named like a token file folded as
+`sources` folds it) and computes the lines from them (`course_values`), with `prepared_at`, the oldest preparation it
+used (ADR-1191 section 4). The route reads in its transaction (`read`) and computes afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -101,6 +102,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from math import isnan, nan
 from typing import Any
 from uuid import UUID
 
@@ -1132,37 +1134,91 @@ def course_charts(
     Every row's measurement of a step is looked up once (by bisection) and serves both; a line's total is the mean of
     its rows' figures in the order of the rows, as `totals` sums it (`_Figures`). A step that starts after now has no
     value."""
+    return course_values(rows, lines, series_steps(course, rows, span, now, variants=variants), span, variants=variants)
+
+
+NO_SAMPLE, SAMPLED, FRESH = 0, 1, 2
+"""What a row's source holds at a step's end (`Columns.codes`): no sample before it (or the step starts after now), a
+sample that is no fresh measurement, a fresh measurement (`fresh` of `_measurement`)."""
+
+
+@dataclass(frozen=True)
+class Columns:
+    """One row's parts of the steps of a course, one entry per step: `codes` and the figure per variant (NaN: no
+    figure)."""
+
+    codes: bytes
+    general: Sequence[float]
+    fable: Sequence[float]
+
+
+def series_steps(
+    course: Course, rows: Sequence[Row], span: history.Query, now: int, *, variants: tuple[bool, ...] = (False, True)
+) -> list[Columns]:
+    """Per row (`sources`) its `Columns` over the steps of `span`, each at the step's end (now for the step that holds
+    now): the part of the row in its line's total, which depends only on the row's samples (`_free` reads no other
+    field of the row than its verdict, and the rows of the course are the ones that verify). A step that starts after
+    now has none."""
     found = sources(course, rows)
     figures = _Figures(rows, variants)
+    until, step = ms_of(span.until), span.step * 1000
+    codes: list[list[int]] = [[] for _ in rows]
+    general: list[list[float]] = [[] for _ in rows]
+    fable: list[list[float]] = [[] for _ in rows]
+    start = ms_of(span.since)
+    while start < until:
+        at = min(start + step, now)
+        for index, source in enumerate(found):
+            sample = None if start > now else source.before(at)
+            if sample is None:
+                codes[index].append(NO_SAMPLE)
+                general[index].append(nan)
+                fable[index].append(nan)
+                continue
+            codes[index].append(FRESH if fresh(_measurement(sample), start, at) else SAMPLED)
+            for variant, made in ((False, general[index]), (True, fable[index])):
+                value = figures.at(index, sample, at, variant) if variant in variants else None
+                made.append(nan if value is None else value)
+        start += step
+    return [Columns(bytes(codes[index]), general[index], fable[index]) for index in range(len(rows))]
+
+
+def course_values(
+    rows: Sequence[Row],
+    lines: Sequence[tuple[str, str]],
+    columns: Sequence[Columns],
+    span: history.Query,
+    *,
+    variants: tuple[bool, ...] = (False, True),
+) -> dict[bool, dict[str, Any]]:
+    """The course of `course_charts` from each row's `Columns` (`series_steps`, or the prepared series of
+    `agent_hub.subscriptions.courses`): per line and step the mean of its rows' figures in the order of the rows (the
+    same sum in the same order, so the same value), null for a step in which no row of the line has a fresh
+    measurement. Per line the steps are read across its rows at once (`zip`), not row by row."""
     members: dict[tuple[str, str], list[int]] = {}
     for index, row in enumerate(rows):
         members.setdefault((row.category, row.provider), []).append(index)
     until, step = ms_of(span.until), span.step * 1000
     x: list[str | None] = []
-    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
     start = ms_of(span.since)
     while start < until:
-        at = min(start + step, now)
-        samples = [source.before(at) for source in found]
-        measuring = (
-            set()
-            if start > now
-            else {
-                (row.category, row.provider)
-                for row, sample in zip(rows, samples, strict=True)
-                if fresh(_measurement(sample), start, at)
-            }
-        )
         x.append(when(start))
-        for fable, made in values.items():
-            for index, line in enumerate(lines):
-                if line not in measuring:
-                    made[index].append(None)
-                    continue
-                parts = (figures.at(member, samples[member], at, fable) for member in members.get(line, ()))
-                counted = [part for part in parts if part is not None]
-                made[index].append(sum(counted) / len(counted) if counted else None)
         start += step
+    values: dict[bool, list[list[float | None]]] = {fable: [] for fable in variants}
+    for line in lines:
+        found = [columns[member] for member in members.get(line, ())]
+        if not found:
+            for made in values.values():
+                made.append([None] * len(x))
+            continue
+        measuring = [FRESH in codes for codes in zip(*(column.codes for column in found), strict=True)]
+        for fable, made in values.items():
+            per_step = zip(*(column.fable if fable else column.general for column in found), strict=True)
+            line_values: list[float | None] = []
+            for measured, parts in zip(measuring, per_step, strict=True):
+                counted = [part for part in parts if not isnan(part)] if measured else []  # NaN: no figure
+                line_values.append(sum(counted) / len(counted) if counted else None)
+            made.append(line_values)
     return {
         fable: {
             "since": format_time(span.since),
@@ -1512,18 +1568,83 @@ def variant(
 
 
 @dataclass(frozen=True)
+class PreparedCourse:
+    """The prepared series of a request's course (`agent_hub.subscriptions.courses.read`) and the key of the series of
+    each row that verifies, in the order of the rows (`series_key`)."""
+
+    found: courses.Prepared
+    keys: list[str]
+
+
+@dataclass(frozen=True)
 class Inputs:
     """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the prepared
-    course of the span (`prepared`, per variant, `agent_hub.subscriptions.courses.read`: None while none is prepared).
-    The job that prepares the course (`agent_hub.subscriptions.prepared`) gives instead the database's rows of the
-    samples (`own`: `history.own_rows_by_record` and, of the subscriptions of other owners,
-    `history.shared_rows_by_record`; `files`: per organization `history.operator_rows`), which `course_for` turns into
-    samples outside the transaction."""
+    series of its course (`prepared`, `agent_hub.subscriptions.courses`). The job that prepares the series
+    (`agent_hub.subscriptions.prepared`) gives instead the database's rows of the samples (`own`: per record, `files`:
+    per organization `history.operator_rows`), which `course_of` turns into samples."""
 
     rows: list[Row]
     own: list[tuple[Any, ...]] | None = None
     files: list[list[tuple[Any, ...]]] | None = None
-    prepared: dict[bool, dict[str, Any] | None] | None = None
+    prepared: PreparedCourse | None = None
+
+
+def series_key(row: Row, user: UUID | str) -> str:
+    """The prepared series of a row (`agent_hub.subscriptions.courses`): a token file's as `user` is shown it, else the
+    record's."""
+    if row.source == "operator":
+        return courses.file_series(user, row.key.removeprefix("operator:"))
+    return courses.record_series(row.key)
+
+
+def prepared_columns(series: courses.Series | None, span: history.Query, count: int) -> Columns:
+    """A prepared series' parts of the `count` steps of `span`: those it holds, no sample for the others."""
+    if series is None:
+        return Columns(bytes(count), [nan] * count, [nan] * count)
+    first = int((span.since - series.since).total_seconds()) // span.step
+    held = len(series.codes)
+    low, high = max(first, 0), min(first + count, held)
+    before, after = max(0, -first), max(0, count - max(0, -first) - max(0, high - low))
+    if high <= low:
+        return Columns(bytes(count), [nan] * count, [nan] * count)
+    return Columns(
+        bytes(before) + series.codes[low:high] + bytes(after),
+        [nan] * before + series.general[low:high].tolist() + [nan] * after,
+        [nan] * before + series.fable[low:high].tolist() + [nan] * after,
+    )
+
+
+def _folded(own: Columns, named: Columns) -> Columns:
+    """A record named like a token file (`sources`): the file's part in each step without a sample of the record."""
+    use = [code == NO_SAMPLE for code in own.codes]
+    return Columns(
+        bytes(theirs if take else mine for take, mine, theirs in zip(use, own.codes, named.codes, strict=True)),
+        [theirs if take else mine for take, mine, theirs in zip(use, own.general, named.general, strict=True)],
+        [theirs if take else mine for take, mine, theirs in zip(use, own.fable, named.fable, strict=True)],
+    )
+
+
+def prepared_steps(
+    rows: Sequence[Row], prepared: PreparedCourse, span: history.Query
+) -> tuple[list[Columns], datetime | None]:
+    """Each row's `Columns` over the steps of `span` from its prepared series, as `sources` takes them (a record named
+    like a token file takes the file's part where it has no sample of its own; a step a series does not hold has no
+    sample), and the oldest preparation of the series used (None without one)."""
+    series = prepared.found.series
+    count = -(-int((span.until - span.since).total_seconds()) // span.step)
+    found: list[Columns] = []
+    times: list[datetime] = []
+    for row, key in zip(rows, prepared.keys, strict=True):
+        own = series.get(key)
+        named = None
+        if row.source != "operator" and row.name is not None and row.name in prepared.found.files:
+            named = series.get(prepared.found.files[row.name])
+        times.extend(source.prepared_at for source in (own, named) if source is not None)
+        columns = prepared_columns(own, span, count)
+        if named is not None:
+            columns = _folded(columns, prepared_columns(named, span, count))
+        found.append(columns)
+    return found, min(times, default=None)
 
 
 @dataclass(frozen=True)
@@ -1534,6 +1655,18 @@ class CourseRows:
     rows: list[Row]
     orgs: list[UUID]
     usable: list[Shared]
+
+
+def operator_file_rows(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> CourseRows:
+    """The token files `user` is shown (`_files` of the granted organizations, `file_row`) with those organizations;
+    none without the platform role `operator` (the job that prepares the course, `agent_hub.subscriptions.prepared`)."""
+    orgs = _granted(connection, user, platform)
+    return CourseRows([file_row(entry) for entry in _files(connection, orgs, now)], list(orgs), [])
+
+
+def operators(platform: PlatformState | None) -> list[str]:
+    """The users with the platform role `operator`: the only ones shown token files (`_granted`)."""
+    return [] if platform is None else sorted(user for user, role in platform.roles if role == OPERATOR_ROLE)
 
 
 def course_rows(
@@ -1574,18 +1707,8 @@ def read(
     rows = course_rows(connection, user, query, platform, now, programs=programs).rows
     if query.span is None:
         return Inputs(rows)
-    return Inputs(rows, prepared=courses.read(connection, user, query.span))
-
-
-def course_for(inputs: Inputs, span: history.Query, now: datetime) -> dict[bool, dict[str, Any]]:
-    """The course of `span` at `now` of both variants from the rows of the samples (`Inputs.own` and `Inputs.files`),
-    computed as the request computed it before it was prepared (`course_charts` over the rows that verify, the lines of
-    `lines_of`): for the job that prepares it (`agent_hub.subscriptions.prepared`), never in a request."""
-    with _PAUSE:
-        course = course_of(inputs, span) or Course({}, {})
-        at = ms_of(now)
-        countable = [row for row in inputs.rows if not unverifiable(row)]
-        return course_charts(course, countable, lines_of(inputs.rows, at), span, at)
+    keys = [series_key(row, user) for row in rows if not unverifiable(row)]
+    return Inputs(rows, prepared=PreparedCourse(courses.read(connection, user, keys, query.span), keys))
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1722,9 +1845,15 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
 def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
-    if inputs.prepared is not None:
-        # the prepared course (`agent_hub.subscriptions.courses`), never computed in the request
-        charts = {**charts, **inputs.prepared}
+    if inputs.prepared is not None and query.span is not None:
+        # the course from the prepared series (`agent_hub.subscriptions.courses`): no sample is read in the request
+        countable = [row for row in rows if not unverifiable(row)]
+        steps, prepared_at = prepared_steps(countable, inputs.prepared, query.span)
+        made = course_values(countable, lines_of(rows, at), steps, query.span, variants=query.variants)
+        if prepared_at is not None:
+            for chart in made.values():
+                chart["prepared_at"] = format_time(prepared_at)
+        charts = {**charts, **made}
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
     return {

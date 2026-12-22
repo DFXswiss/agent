@@ -677,9 +677,24 @@ def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
 def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub: HubFake, account: User) -> None:
     code, found = tool.run("subscriptions", "history", "--range", "2d")
     assert (code != 0, found["error"], found.get("reason")) == (True, "invalid_argument", "range")
-    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": None}}
+    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": "x"}}
     code, found = tool.run("subscriptions", "history")
     assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
+
+
+def test_a_course_the_hub_has_not_prepared_yet(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub prepares the course in the background (ADR-1191 section 4): until its first pass the course is null,
+    which the tool names, with no line; a prepared course names the time of its figures."""
+    seed(hub, account)
+    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": None}}
+    code, found = tool.run("subscriptions", "history", "--range", "1h")
+    assert code == 0, found
+    assert (found["lines"], found["course"], "prepared_at" in found) == ([], "not_prepared", False)
+    prepared = {**ANSWER["general"]["history"], "prepared_at": "2026-11-21T12:00:00.123Z"}
+    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": prepared}}
+    code, found = tool.run("subscriptions", "history", "--range", "1h")
+    assert code == 0, found
+    assert (found["prepared_at"], "course" in found) == ("2026-11-21T12:00:00.123Z", False)
 
 
 def test_a_share_as_the_page_writes_it() -> None:

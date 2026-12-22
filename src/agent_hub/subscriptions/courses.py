@@ -1,36 +1,43 @@
 """The prepared course of "net free" (ADR-1191 section 4, migration `20261222130258_subscription_course`): what the
-request of `GET /v1/me/subscriptions/summary` reads instead of computing the course itself.
+request of `GET /v1/me/subscriptions/summary` reads instead of reading the samples and computing the course.
 
 At 200 subscriptions over 90 days the course took 2.5 to 3.5 s per request on one core (the read of its 72,200
-samples alone about 1 s, and even their keys and times alone 95 to 129 ms), so no request that reads the samples holds
-100 ms. The job `subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`) computes each user's course with
-the code the request used (`agent_hub.subscriptions.summary.course_for`) and stores it here; the request reads one
-row.
+samples alone about 1 s, their keys and times alone 95 to 129 ms), so no request that reads the samples holds 100 ms.
 
-**The steps** (`STEPS`): the four steps of the ranges of the web (`HISTORY_RANGES` of
-`web/src/core/subscriptions/summary.ts`, the same in `agent_platform.subsummary.RANGES`): 300 s for 1, 5 and 24 hours,
-1800 s for 7 days, 7200 s for 30 days and 21600 s for 90 days. Per step one course over the longest range of that step
-and its lead step (`leadRange` of the web), on the grid that ends with the step holding the job's now (`window`, as
-`historyWindow` of the web): every range of the web and of the agent tool lies within it.
+**What is prepared** (`hub.subscription_course_series`): per series - a subscription record (`record_series`) or a
+token file as an operator is shown it (`file_series`: per user, as the granted organizations of the user merge their
+files) - and per step of `STEPS` the part of the series in its line's total at the end of every step
+(`agent_hub.subscriptions.summary.series_steps`: whether a sample was there, whether it was a fresh measurement, and
+the figure per variant). Such a part depends only on the series' own samples (`_free` reads no other field of a row
+than its verdict), so it is the same for every caller whose row shows the series. The job
+`subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`) keeps them up to date.
 
-**What a request gets** (`read`): the steps of its span on the grid of the prepared course - each step that starts in
-`[since, until)` of the request and lies in the prepared course - with the course's own `since`, `until` and `step` for
-them and `prepared_at`, the time the job computed it: its figures are those of then (the step that held that time ends
-there, a later step has no value yet). A span whose step is none of `STEPS` is `400 request_invalid` (`/step`): the hub
-prepares no course for it. While no course of the user and step is prepared yet (a new user, right after the release)
-the course is null.
+**What a request computes** (`read`, then `summary.course_values` in `summary.compute`): the caller's rows as before,
+each row's parts from its series - a record named like a token file (`names` of the request) takes the file's part in a
+step in which the record has no sample of its own, as `summary.sources` does - and per line the mean of its rows'
+figures in the order of the rows, as the request computed it before. A step the series does not hold yet has no
+sample. `prepared_at` of the answer is the oldest preparation of the series it used: steps after it are those of
+then.
+
+**The grid** (`STEPS`, `window`): the four steps of the ranges of the web (`HISTORY_RANGES` of
+`web/src/core/subscriptions/summary.ts`, the same in `agent_platform.subsummary.RANGES`), each prepared over the longest
+range of its step and its lead step, ending with the step that holds the job's now (as `historyWindow` of the web). A
+span with another step is `400 request_invalid` (`/step`), one whose start is not on the step's grid (a multiple of the
+step since the epoch) is `400 request_invalid` (`/since`): the hub prepares no course for them. The web and the agent
+tool ask only these.
 """
 
 from __future__ import annotations
 
+from array import array
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
-from psycopg.types.json import Jsonb
 
-from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import history
 
@@ -38,18 +45,26 @@ Connection = psycopg.Connection[Any]
 
 STEPS: dict[int, int] = {300: 86_400, 1800: 604_800, 7200: 2_592_000, 21_600: 7_776_000}
 """Per step of the web the length in seconds of its longest range (`HISTORY_RANGES` of the web)."""
-VARIANTS = {False: "general", True: "fable"}
-"""The key of each variant of the switch "Fable" in the stored `charts`."""
 
-READ = "SELECT since, until, prepared_at, charts FROM hub.subscription_course WHERE user_id = %s AND step = %s"
-STORE = (
-    "INSERT INTO hub.subscription_course (user_id, step, since, until, prepared_at, charts)"
-    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (user_id, step) DO UPDATE SET since = EXCLUDED.since,"
-    " until = EXCLUDED.until, prepared_at = EXCLUDED.prepared_at, charts = EXCLUDED.charts"
-    " WHERE hub.subscription_course.prepared_at <= EXCLUDED.prepared_at"
+READ = (
+    "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
+    " WHERE step = %s AND series = ANY(%s)"
 )
-"""One user's course of one step, replaced by a newer one only (a pass that took longer never overwrites a later
-one)."""
+FILES = (
+    "SELECT series FROM hub.subscription_course_series WHERE step = %(step)s AND starts_with(series, %(prefix)s)"
+    " ORDER BY series"
+)
+"""The token files prepared for a user (`file_series`)."""
+
+
+def record_series(record: str) -> str:
+    """The series of a subscription record: its samples, whoever is shown them."""
+    return f"r:{record}"
+
+
+def file_series(user: UUID | str, label: str) -> str:
+    """The series of a token file as `user` is shown it (the newest read of the user's granted organizations)."""
+    return f"f:{user}:{label}"
 
 
 def window(step: int, now: datetime) -> history.Query:
@@ -60,39 +75,56 @@ def window(step: int, now: datetime) -> history.Query:
     return history.Query(until - timedelta(seconds=STEPS[step] + step), until, step)
 
 
-def store(
-    connection: Connection, user: UUID, span: history.Query, prepared_at: datetime, charts: dict[bool, Any]
-) -> None:
-    """Keep the course of both variants (`agent_hub.subscriptions.summary.course_for`) of `user` for `span`."""
-    value = {VARIANTS[fable]: charts[fable] for fable in VARIANTS}
-    connection.execute(STORE, (user, span.step, span.since, span.until, prepared_at, Jsonb(value)))
+def on_grid(moment: datetime, step: int) -> bool:
+    """`moment` starts a step of the grid of `step`."""
+    return moment.timestamp() % step == 0
 
 
-def read(connection: Connection, user: UUID, span: history.Query) -> dict[bool, dict[str, Any] | None]:
-    """The course of `span` per variant from the prepared one (module docstring), None while none is prepared."""
+def encode(codes: bytes, general: Sequence[float], fable: Sequence[float]) -> tuple[bytes, bytes, bytes]:
+    """The stored form of a series' steps: one byte per code, one double per figure (NaN: none)."""
+    return bytes(codes), array("d", general).tobytes(), array("d", fable).tobytes()
+
+
+@dataclass(frozen=True)
+class Series:
+    """A prepared series of one step: the start of its first step, its preparation and its stored steps."""
+
+    since: datetime
+    prepared_at: datetime
+    codes: bytes
+    general: array[float]
+    fable: array[float]
+    """Per step from `since` on: its code (`summary.NO_SAMPLE`, `SAMPLED`, `FRESH`) and its figures (NaN: none)."""
+
+
+def decoded(row: tuple[Any, ...]) -> tuple[str, Series]:
+    """A stored series (`READ`) by its key."""
+    series, since, prepared_at, codes, general, fable = row
+    return str(series), Series(since, prepared_at, bytes(codes), array("d", bytes(general)), array("d", bytes(fable)))
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What `read` found for a request: the series by their key and the user's prepared token files."""
+
+    series: dict[str, Series]
+    files: dict[str, str]
+    """`name_key` of a label -> the key of its file series (the request's `names` fold a record into it)."""
+
+
+def read(connection: Connection, user: UUID, keys: list[str], span: history.Query) -> Prepared:
+    """The prepared series of `keys` and of the user's token files for the step of `span` (module docstring)."""
     if span.step not in STEPS:
         raise HubError("request_invalid", detail={"pointers": ["/step"]})
-    row = connection.execute(READ, (user, span.step)).fetchone()
-    if row is None:
-        return dict.fromkeys(VARIANTS)
-    since, until, prepared_at, charts = row
-    return {fable: cut(charts[key], since, until, prepared_at, span) for fable, key in VARIANTS.items()}
+    if not on_grid(span.since, span.step):
+        raise HubError("request_invalid", detail={"pointers": ["/since"]})
+    prefix = file_series(user, "")
+    found = connection.execute(FILES, {"step": span.step, "prefix": prefix}).fetchall()
+    files = [str(row[0]) for row in found]
+    rows = connection.execute(READ, (span.step, sorted({*keys, *files}))).fetchall()
+    from agent_hub.subscriptions.summary import name_key  # noqa: PLC0415 - the summary imports this module
 
-
-def cut(
-    chart: dict[str, Any], since: datetime, until: datetime, prepared_at: datetime, span: history.Query
-) -> dict[str, Any]:
-    """The steps of `span` of a prepared chart (`since` to `until` in steps of `span.step`): those that start in
-    `[span.since, span.until)`, with their `since`, `until` and `prepared_at`."""
-    step = timedelta(seconds=span.step)
-    count = len(chart["x"])
-    first = max(0, -(-(span.since - since) // step))
-    end = min(count, max(first, -(-(span.until - since) // step)))
-    return {
-        "since": format_time(since + first * step),
-        "until": format_time(since + end * step),
-        "step": span.step,
-        "x": chart["x"][first:end],
-        "lines": [{**line, "values": line["values"][first:end]} for line in chart["lines"]],
-        "prepared_at": format_time(prepared_at),
-    }
+    by_key: dict[str, str] = {}
+    for series in files:
+        by_key.setdefault(name_key(series[len(prefix) :]), series)
+    return Prepared(dict(decoded(row) for row in rows), by_key)

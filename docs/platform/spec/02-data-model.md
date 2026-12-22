@@ -1570,9 +1570,13 @@ board).
   - Notes: the course of the readings of every Claude subscription record, primary and further (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
     read for 90 days (job `subscriptions.prune_history`, which since E-66 keeps the older samples in `row_history`, §2.10; the newest sample of each record stays whatever its age); the hub computes the chart "net free" of `GET /v1/me/subscriptions/summary` from it (ADR-091 §3e)
   - Notes: also the samples of an owner's own `openai_subscription` login, under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
-- Table: `subscription_course`
-  - Columns: (`user_id`, `step` CHECK in 300, 1800, 7200, 21600) PK, `since`, `until` (`until > since`), `prepared_at`, `charts` jsonb (object: `general`, `fable`)
-  - Notes: each user's course of "net free" per step of the web, prepared by the job `subscriptions.prepare_courses` from `subscription_sample` and `operator_sample` and read by `GET /v1/me/subscriptions/summary` (ADR-1191 §4, hub migration 20261222130258_subscription_course); replaced by the next pass without a copy (derived, `agent_hub.storage.history.EXEMPT` class 3c) and in no export
+- Table: `subscription_course_series`
+  - Columns: (`series` `r:<record>` or `f:<user>:<label>`, `step` CHECK in 300, 1800, 7200, 21600) PK, `since`, `prepared_at`, `codes` bytea (one byte per step: 0 no sample, 1 a sample, 2 a fresh measurement), `general` and `fable` bytea (one double per step, NaN: no figure)
+  - Notes: each record's and token file's part in the course of "net free" per step of the web, kept by the job `subscriptions.prepare_courses` from `subscription_sample` and `operator_sample` (ADR-1191 §4, hub migration 20261222130258_subscription_course);
+    `GET /v1/me/subscriptions/summary` computes the lines from the parts of its rows; replaced by the next pass without a copy (derived, `agent_hub.storage.history.EXEMPT` class 3c) and in no export
+- Table: `subscription_course_pass`
+  - Columns: `id` PK (= 1), `prepared_at`, `seen_at` (the database's time the pass began), `discovered` bool
+  - Notes: the position of the job `subscriptions.prepare_courses`; with `stored_at` of `subscription_sample` and `operator_sample` (the existing rows `-infinity`) a pass reads only the samples stored since
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);

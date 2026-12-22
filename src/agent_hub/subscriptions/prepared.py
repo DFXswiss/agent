@@ -1,65 +1,336 @@
-"""The job `subscriptions.prepare_courses` (ADR-1191 section 4; `agent_hub.subscriptions.courses`): each user's course
-of "net free" for the four steps of the web, computed outside any request and stored, so `GET
-/v1/me/subscriptions/summary` only reads it.
+"""The job `subscriptions.prepare_courses` (ADR-1191 section 4; `agent_hub.subscriptions.courses`): the prepared series
+of the course of "net free", kept up to date outside any request, so `GET /v1/me/subscriptions/summary` reads no
+sample.
 
-A pass (every `PASS_SECONDS`, the step of the samples) prepares every active user, one after the other; per user and
-step one transaction of `REPEATABLE READ` reads the rows and the samples of the course as the request read them
-(`agent_hub.subscriptions.summary.course_rows`, `history.operator_rows`), the samples one record at a time
-(`history.own_rows_by_record`, `history.shared_rows_by_record`), so every statement stays within 100 ms at 200
-subscriptions over 90 days. The course is computed after that transaction with the request's former code
-(`agent_hub.subscriptions.summary.course_for`) and stored in a short transaction of its own (`courses.store`). The
-sealed names of the records (`names` of the request) never reach the hub's storage, so the course is computed without
-them: a record takes the samples of a token file named like it in the request's other figures, not in its course. A
-user whose course fails is logged and skipped; the pass goes on with the next one.
+**Incremental.** A pass (every `history.SAMPLE_SECONDS`) advances every prepared series of every step of
+`courses.STEPS` from the step that held its last preparation to the step that holds now, and from earlier where a
+sample was stored since the last pass for an earlier step (`stored_at` of `hub.subscription_sample` and
+`hub.operator_sample`, read back `LATE_SECONDS` further than the last pass, so a transaction that committed late is not
+missed): the steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
+
+**First fill.** A series without a preparation (a record whose first sample came, every record with samples at the
+first pass after the release, `RECORDS` and `SAMPLED`) is computed over the whole span of its step in pieces of at most
+`PIECE_SECONDS`, on the grid of the step, so every statement reads at most a week of samples of at most `BATCH`
+records. Fills run after the advance and stop starting once the pass has run `BUDGET_SECONDS`; what is left is filled
+by the next passes (`discovered` of the pass row stays false until every series is filled), and its course has no
+sample until then.
+
+**The parts** are those of the request before (`agent_hub.subscriptions.summary.series_steps` over the samples as
+`history.record_rows` and `history.operator_rows` give them): a record's series from its samples, whoever owns it;
+the token files per operator from the granted organizations (`summary.operator_file_rows`). Reads run in a transaction
+of their own per piece, the computation after it, and each batch of series is written in a short transaction.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import MULTI_AGENT
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import courses, history, summary
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 
-USERS = "SELECT id FROM hub.principal WHERE kind = 'user' AND disabled_at IS NULL ORDER BY id"
-"""The users whose course a pass prepares: every active user (one row each, through the primary key's order)."""
+BUDGET_SECONDS = 20.0
+"""After this a pass starts no further first fill (the advance of the prepared series always runs whole)."""
+PIECE_SECONDS = 7 * 86_400
+"""The longest piece of a span one statement reads (a week: 2,016 samples of a record at one per 5 minutes)."""
+BATCH = 50
+"""The most records one statement of an advance reads (the samples of a few minutes each)."""
+FILL_BATCH = 4
+"""The most records one statement of a first fill reads (a week of samples each, `PIECE_SECONDS`)."""
+WRITE_BATCH = 20
+"""The most series one statement writes."""
+LATE_SECONDS = 2 * history.SAMPLE_SECONDS
+"""How much further back than the last pass a pass looks for samples stored since (a transaction that began before
+that pass and committed after it)."""
+
+PASS = "SELECT seen_at, discovered FROM hub.subscription_course_pass WHERE id = 1"
+"""The database's time the last pass began (`stored_at` is on that clock) and whether it left no series unfilled."""
+PASSED = (
+    "INSERT INTO hub.subscription_course_pass (id, prepared_at, seen_at, discovered) VALUES (1, %s, %s, %s)"
+    " ON CONFLICT (id) DO UPDATE SET prepared_at = EXCLUDED.prepared_at, seen_at = EXCLUDED.seen_at,"
+    " discovered = EXCLUDED.discovered"
+)
+KNOWN = "SELECT series, step, since, prepared_at FROM hub.subscription_course_series"
+DIRTY_RECORDS = (
+    "SELECT credential_id, min(bucket) FROM hub.subscription_sample WHERE stored_at >= %s GROUP BY credential_id"
+)
+"""Per record the earliest bucket stored since a time (index `subscription_sample_stored`)."""
+DIRTY_FILES = "SELECT min(bucket) FROM hub.operator_sample WHERE stored_at >= %s"
+RECORDS = (
+    "SELECT r.id FROM hub.credential r WHERE (r.kind = 'claude_subscription' OR (r.kind = ANY(%(kinds)s)"
+    " AND r.is_primary)) AND r.id > %(after)s ORDER BY r.id LIMIT %(page)s"
+)
+"""One page of the records that can have samples (`history.UPSERT_SAMPLE`, `history.record_family_reading`)."""
+SAMPLED = (
+    "SELECT c.id FROM unnest(%s::uuid[]) c(id) WHERE EXISTS"
+    " (SELECT 1 FROM hub.subscription_sample s WHERE s.credential_id = c.id) ORDER BY c.id"
+)
+"""Those of a page that have a sample: through the primary key, one probe each."""
+PAGE = 2000
+SERIES = (
+    "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
+    " WHERE step = %s AND series = ANY(%s)"
+)
+STORE = (
+    "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
+    " prepared_at = EXCLUDED.prepared_at, codes = EXCLUDED.codes, general = EXCLUDED.general,"
+    " fable = EXCLUDED.fable WHERE hub.subscription_course_series.prepared_at <= EXCLUDED.prepared_at"
+)
+"""A series replaced by a newer preparation only (a pass that took longer never overwrites a later one)."""
+ZERO = UUID(int=0)
 
 
-def prepare_user(context: Any, user: UUID, now: datetime) -> None:
-    """Prepare and store the course of `user` at `now` for every step of `courses.STEPS`."""
-    programs = context.config.features.enabled(MULTI_AGENT)
-    for step in courses.STEPS:
-        span = courses.window(step, now)
+@dataclass
+class Pass:
+    """What one pass did: series advanced, series filled first, fills left for the next pass, seconds."""
+
+    advanced: int = 0
+    filled: int = 0
+    left: int = 0
+    seconds: float = 0.0
+
+
+def _step_start(moment: datetime, step: int) -> datetime:
+    return datetime.fromtimestamp(int(moment.timestamp()) // step * step, UTC)
+
+
+def pieces(start: datetime, until: datetime, step: int) -> Iterator[history.Query]:
+    """`[start, until)` in pieces of at most `PIECE_SECONDS` (at least one step), on the grid of `step`."""
+    length = timedelta(seconds=max(step, PIECE_SECONDS // step * step))
+    while start < until:
+        end = min(start + length, until)
+        yield history.Query(start, end, step)
+        start = end
+
+
+def _plain(record: str) -> summary.Row:
+    """A record's row as its series computes it: only its samples count (`summary.series_steps`)."""
+    return summary.Row(
+        key=record,
+        source="record",
+        category=summary.VIEW,
+        verdict=summary.VERIFIED,
+        reading=None,
+        usage=None,
+        fable_usage=None,
+        fable_windows=None,
+        name=None,
+        entry=None,
+    )
+
+
+@dataclass
+class _Parts:
+    """A series' parts of consecutive steps, piece after piece (`summary.Columns` joined)."""
+
+    codes: bytearray
+    general: list[float]
+    fable: list[float]
+
+    def add(self, columns: summary.Columns) -> None:
+        self.codes += columns.codes
+        self.general.extend(columns.general)
+        self.fable.extend(columns.fable)
+
+
+def _parts() -> _Parts:
+    return _Parts(bytearray(), [], [])
+
+
+def _record_steps(context: Any, ids: list[str], span: history.Query, now: int) -> dict[str, _Parts]:
+    """The parts of the records `ids` in `span`, piece by piece."""
+    found = {record: _parts() for record in ids}
+    rows = [_plain(record) for record in ids]
+    for piece in pieces(span.since, span.until, span.step):
         with transaction(context.pool) as connection:
-            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            platform = platform_state(connection, context.config.platform_root_key)
-            found = summary.course_rows(connection, user, summary.Query({}, None), platform, now, programs=programs)
-            files = [history.operator_rows(connection, org, span) for org in found.orgs]
-            own = history.own_rows_by_record(connection, user, span, families=programs)
-            if found.usable:
-                own += history.shared_rows_by_record(connection, [shared.id for shared in found.usable], span)
-        charts = summary.course_for(summary.Inputs(found.rows, own, files), span, now)
+            read = history.record_rows(connection, [UUID(record) for record in ids], piece)
+        course = summary.course_of(summary.Inputs(rows, read, []), piece) or summary.Course({}, {})
+        for record, columns in zip(ids, summary.series_steps(course, rows, piece, now), strict=True):
+            found[record].add(columns)
+    return found
+
+
+def _file_steps(context: Any, files: summary.CourseRows, span: history.Query, now: int) -> dict[str, _Parts]:
+    """The parts of an operator's token files (`files`) in `span`, piece by piece, by label."""
+    labels = [row.key.removeprefix("operator:") for row in files.rows]
+    found = {label: _parts() for label in labels}
+    for piece in pieces(span.since, span.until, span.step):
         with transaction(context.pool) as connection:
-            courses.store(connection, user, span, now, charts)
+            per_org = [history.operator_rows(connection, org, piece) for org in files.orgs]
+        course = summary.course_of(summary.Inputs(files.rows, [], per_org), piece) or summary.Course({}, {})
+        for label, columns in zip(labels, summary.series_steps(course, files.rows, piece, now), strict=True):
+            found[label].add(columns)
+    return found
 
 
-def prepare_courses(context: Any) -> int:
-    """One pass on the hub clock (module docstring); the number of users prepared."""
-    now = context.clock()
+def _merged(
+    old: courses.Series | None, start: datetime, parts: _Parts, window: history.Query
+) -> tuple[bytes, bytes, bytes]:
+    """The stored form of a series over `window`: the steps before `start` as they were prepared, the rest `parts`."""
+    kept = int((start - window.since).total_seconds()) // window.step
+    before = summary.prepared_columns(old, history.Query(window.since, start, window.step), kept)
+    return courses.encode(
+        before.codes + bytes(parts.codes), [*before.general, *parts.general], [*before.fable, *parts.fable]
+    )
+
+
+def _write(
+    context: Any,
+    window: history.Query,
+    now: datetime,
+    computed: dict[str, tuple[datetime, _Parts]],
+) -> None:
+    """Store the series `computed` (`key -> (start, steps from start)`) of `window`, merged with what they held."""
+    keys = sorted(computed)
+    for first in range(0, len(keys), WRITE_BATCH):
+        batch = keys[first : first + WRITE_BATCH]
+        with transaction(context.pool) as connection:
+            old = dict(courses.decoded(row) for row in connection.execute(SERIES, (window.step, batch)).fetchall())
+            values = []
+            for key in batch:
+                start, parts = computed[key]
+                codes, general, fable = _merged(old.get(key), start, parts, window)
+                values.append((key, window.step, window.since, now, codes, general, fable))
+            with connection.cursor() as cursor:
+                cursor.executemany(STORE, values)
+
+
+def _start(known: tuple[datetime, datetime] | None, dirty: datetime | None, window: history.Query) -> datetime:
+    """Where a series is computed again: the window's start without a preparation inside it, else the step that held
+    its last preparation or, earlier, the step of a sample stored since."""
+    if known is None or known[1] < window.since:
+        return window.since
+    start = _step_start(known[1], window.step)
+    if dirty is not None:
+        start = min(start, _step_start(dirty, window.step))
+    return max(start, window.since)
+
+
+def _discovered(context: Any) -> list[str]:
+    """Every record with a sample, page by page (`RECORDS`, `SAMPLED`)."""
+    found: list[str] = []
+    after = ZERO
+    while True:
+        with transaction(context.pool) as connection:
+            page = [
+                row[0]
+                for row in connection.execute(
+                    RECORDS, {"kinds": history.FAMILY_KIND_LIST, "after": after, "page": PAGE}
+                ).fetchall()
+            ]
+            if not page:
+                return found
+            found.extend(str(row[0]) for row in connection.execute(SAMPLED, (page,)).fetchall())
+        after = page[-1]
+
+
+@dataclass(frozen=True)
+class _Scope:
+    """What every part of one pass shares: its start (for the budget), its now, the prepared series and its counts."""
+
+    began: float
+    now: datetime
+    known: dict[tuple[str, int], tuple[datetime, datetime]]
+    done: Pass
+
+
+def _advance_records(context: Any, scope: _Scope, records: dict[str, datetime | None], window: history.Query) -> None:
+    """The records' series of one step (`records`: each with the earliest bucket stored since the last pass): the
+    advance first, by the start they share, then the first fills while the budget lasts."""
+    at = summary.ms_of(scope.now)
+    by_start: dict[datetime, list[str]] = {}
+    for record in sorted(records):
+        known = scope.known.get((courses.record_series(record), window.step))
+        by_start.setdefault(_start(known, records[record], window), []).append(record)
+    for start in sorted(by_start, key=lambda moment: (moment == window.since, -moment.timestamp())):
+        group = by_start[start]
+        fill = start == window.since
+        size = FILL_BATCH if fill else BATCH
+        for first in range(0, len(group), size):
+            if fill and time.monotonic() - scope.began > BUDGET_SECONDS:
+                scope.done.left += len(group) - first
+                break
+            batch = group[first : first + size]
+            span = history.Query(start, window.until, window.step)
+            computed = {
+                courses.record_series(record): (start, parts)
+                for record, parts in _record_steps(context, batch, span, at).items()
+            }
+            _write(context, window, scope.now, computed)
+            if fill:
+                scope.done.filled += len(batch)
+            else:
+                scope.done.advanced += len(batch)
+
+
+def _advance_files(
+    context: Any,
+    scope: _Scope,
+    user: UUID,
+    rows: summary.CourseRows,
+    *,
+    dirty: datetime | None,
+    window: history.Query,
+) -> None:
+    """An operator's token files of one step, from the earliest start of any of them."""
+    if not rows.rows:
+        return
+    labels = [row.key.removeprefix("operator:") for row in rows.rows]
+    start = min(
+        _start(scope.known.get((courses.file_series(user, label), window.step)), dirty, window) for label in labels
+    )
+    span = history.Query(start, window.until, window.step)
+    computed = {
+        courses.file_series(user, label): (start, parts)
+        for label, parts in _file_steps(context, rows, span, summary.ms_of(scope.now)).items()
+    }
+    _write(context, window, scope.now, computed)
+    scope.done.advanced += len(computed)
+
+
+def prepare_courses(context: Any) -> Pass:
+    """One pass on the hub clock (module docstring)."""
+    began, now = time.monotonic(), context.clock()
+    done = Pass()
     with transaction(context.pool) as connection:
-        users = [row[0] for row in connection.execute(USERS).fetchall()]
-    done = 0
-    for user in users:
-        try:
-            prepare_user(context, user, now)
-        except Exception as failure:  # one user's failure never stops the others' courses
-            LOG.warning("subscriptions.prepare_courses user_id=%s failed: %s", user, type(failure).__name__)
-            continue
-        done += 1
+        # the database's time: the clock of `stored_at`, which the next pass reads back from
+        seen = connection.execute("SELECT now()").fetchone()
+        found = connection.execute(PASS).fetchone()
+        last, discovered = (found[0], bool(found[1])) if found is not None else (None, False)
+        known = {(str(row[0]), int(row[1])): (row[2], row[3]) for row in connection.execute(KNOWN).fetchall()}
+        since = None if last is None else last - timedelta(seconds=LATE_SECONDS)
+        dirty = {} if since is None else {str(r): b for r, b in connection.execute(DIRTY_RECORDS, (since,)).fetchall()}
+        earliest = None if since is None else connection.execute(DIRTY_FILES, (since,)).fetchone()
+        dirty_files = None if earliest is None else earliest[0]
+        platform = platform_state(connection, context.config.platform_root_key)
+        operators = [UUID(user) for user in summary.operators(platform)]
+        files = {user: summary.operator_file_rows(connection, user, platform, now) for user in operators}
+    records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
+    if not discovered:
+        records |= set(_discovered(context))
+    scope = _Scope(began, now, known, done)
+    for step in courses.STEPS:
+        window = courses.window(step, now)
+        _advance_records(context, scope, {record: dirty.get(record) for record in records}, window)
+        for user, rows in files.items():
+            _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
+    with transaction(context.pool) as connection:
+        connection.execute(PASSED, (now, seen[0] if seen is not None else now, done.left == 0))
+    done.seconds = time.monotonic() - began
+    LOG.info(
+        "subscriptions.prepare_courses advanced=%d filled=%d left=%d seconds=%.1f",
+        done.advanced,
+        done.filled,
+        done.left,
+        done.seconds,
+    )
     return done
