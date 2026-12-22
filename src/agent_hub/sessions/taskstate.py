@@ -270,12 +270,19 @@ def _main_session(connection: Connection, task_id: UUID) -> MainSession | None:
         state_reason=reason,
         placed=bool(row[2]),
         interrupted=bool(row[3]),
-        rests=state == FAILED and reason == RESTS and _rests(connection, task_id, row[4]),
+        rests=state == FAILED and reason in RESTING_FAILURES and _rests(connection, task_id, row[4]),
     )
 
 
+RESTING_FAILURES = (RESTS, "stalled")
+"""Failure reasons of a main session that may only rest (`agent_hub.sessions.recovery.rests`): its agent exited after
+its turn (`agent_exited`), or the hub's watchdog ended a resume that began after its turn (`stalled`,
+`recovery.resume_stalled`)."""
+
+
 def _rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
-    """`agent_hub.sessions.recovery.rests`, read only for a main session that failed `agent_exited`."""
+    """`agent_hub.sessions.recovery.rests`, read only for a main session that failed with a reason of
+    `RESTING_FAILURES`."""
     from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery builds on this module
 
     return recovery.rests(connection, task_id, session_id)
@@ -346,6 +353,13 @@ def close_tasks(
     caller stops their sessions. `refresh` False leaves their attention records to the caller, which refreshes them
     once after it stopped their sessions (`completion._close_all`), instead of once here and again after the stop."""
     closed = _write_states(connection, tasks, CLOSED, None, now, actor=actor, effects=effects, activity=True)
+    # a closed task ends the parked orchestrator of its ended main session as well: a reopen never takes it over
+    # (ADR-940 section 7, the owner's decision of 2026-12-22)
+    from agent_hub.agents import orchestrator  # noqa: PLC0415 - the agents modules import the session modules
+    from agent_hub.agents.keys import key_id_of  # noqa: PLC0415 - as above
+
+    for user, agent in orchestrator.drop_parked_of_tasks(connection, [task.id for task in tasks], now):
+        effects.close_keys(user, [key_id_of(agent)])
     if refresh:
         attention.refresh_all(connection, [task.id for task in tasks], now, effects)
     return closed
