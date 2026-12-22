@@ -56,6 +56,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.capacity import marks, rebalance, room
+from agent_hub.capacity.steps import Steps
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load, occupancy
 from agent_hub.sessions.effects import Effects
@@ -236,10 +237,12 @@ def consider(
     return False
 
 
-def run(context: Any) -> int:
+def run(context: Any, steps: Steps | None = None) -> int:
     """One balancing step of the job `capacity.rebalance` (module docstring); the number of releases asked. The most
-    occupied devices are judged first."""
+    occupied devices are judged first, each session a step of its own (`steps`, a round of its own without it:
+    `Steps`, retried while the audit lock is held, else skipped and judged again next round)."""
     online = context.config.device_online_seconds
+    found_steps = steps or Steps.round(context.pool)
     with transaction(context.pool) as connection:
         now = context.clock()
         devices = room.devices(connection, now, online)
@@ -260,14 +263,14 @@ def run(context: Any) -> int:
         for pair in listed.get(source.device_id, []):
             if count >= BALANCE_PER_ROUND:
                 break
-            effects = Effects()
-            try:
-                with transaction(context.pool) as connection:
-                    count += consider(
-                        connection, devices, source, pair, context.clock(), online=online, effects=effects
-                    )
-            except marks.AuditHeld:  # the audit lock is held (`rebalance._locked`): the step ends, the next round tries
-                return asked + count
-            effects.flush()
+            def step(
+                connection: Connection,
+                effects: Effects,
+                source: room.Device = source,
+                pair: tuple[UUID, UUID] = pair,
+            ) -> bool:
+                return consider(connection, devices, source, pair, context.clock(), online=online, effects=effects)
+
+            count += found_steps.run("balance", step, False)
         asked += count
     return asked

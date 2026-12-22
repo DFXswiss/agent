@@ -73,7 +73,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents import hosted
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
@@ -124,25 +124,6 @@ ENDING_HELD_SQL = f"({STOPPING_SHORT_SQL} AND NOT {PERSON_STOP_SQL})"
 creates the next session (module docstring)."""
 HELD_SQL = f"({OPEN_HELD_SQL} OR {ENDING_HELD_SQL})"
 """SQL over `hub.session s`: the hub holds back the session's prompts and its task's operations (module docstring)."""
-TRY_AUDIT_LOCK = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
-"""The global audit lock without waiting (`audit_lock`): answers at once, also while another transaction holds it."""
-
-
-class AuditHeld(Exception):
-    """Another transaction holds the global audit lock (`audit_lock`): the step of the job `capacity.rebalance` that
-    needed it is rolled back and its pass ends; the next round, `rebalance.INTERVAL_SECONDS` later, tries again."""
-
-
-def audit_lock(connection: Connection) -> None:
-    """Take the global audit lock (`AUDIT_LOCK`) for the transaction without waiting, else raise `AuditHeld` (ADR-1191:
-    the job waits for no lock another transaction holds; every writer of the chain holds it until its commit, so a
-    wait for it lasts as long as the slowest of them - 150 ms to 2.1 s in production on 2026-12-22). A transaction
-    that holds it already gets it again at once."""
-    taken = connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone()
-    if not cast(tuple[bool], taken)[0]:
-        raise AuditHeld
-
-
 @dataclass(frozen=True)
 class Mark:
     """The release mark of a session (`release_*` columns)."""
@@ -330,8 +311,8 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
 def expire(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> bool:
     """Clear an unanswered mark after `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW` (section 3 step 5): its held-back
     prompts are listed to the device again and the task stays. Lock order of `failover.sweep` with `SKIP LOCKED`, the
-    audit lock without waiting (`audit_lock`, `AuditHeld`); whether it cleared the mark."""
-    audit_lock(connection)
+    audit lock without waiting (`audit.chain.try_audit_lock`, `AuditHeld`); whether it cleared the mark."""
+    try_audit_lock(connection)
     found = connection.execute(
         "SELECT t.id, s.device_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
         (session_id,),

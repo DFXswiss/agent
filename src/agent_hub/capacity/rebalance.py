@@ -44,12 +44,14 @@
   decision 6): a move of ADR-631 goes only from and to devices whose runner announced `capacity.move`
   (`room.for_moves`); a device without it is never asked to release by this module, as before.
 - **No wait for the audit lock** (ADR-1191, rule E-87; ML-14 of ADR-2020): every step of the job takes the global
-  audit lock only with a try that answers at once (`marks.audit_lock`) - `_locked` (the releases of ADR-631, ADR-953
-  and the balancing moves), `marks.expire` and the once-per-cooldown read of `stuck.record`. Every audited write of the
-  hub holds that lock until its commit, so a waiting take lasted as long as the slowest holder (150 ms to 2.1 s in
-  production on 2026-12-22). While another transaction holds it, the step is rolled back (`marks.AuditHeld`) and the
-  pass of that step ends; the job runs again `INTERVAL_SECONDS` later and asks then. The prompt path and the end of
-  a turn are unchanged: they hold the lock as writers of the chain anyway.
+  audit lock only with a try that answers at once (`audit.chain.try_audit_lock`) - `_locked` (the releases of
+  ADR-631, ADR-953 and the balancing moves), `marks.expire`, the clearing of a stale flag (`stuck.clear_stale`) and the
+  once-per-cooldown read of `stuck.record` - and every task and session row `SKIP LOCKED` after it. Every audited write
+  of the hub holds that lock until its commit, so a waiting take lasted as long as the slowest holder (150 ms to 2.1 s
+  in production on 2026-12-22). While another transaction holds it, the step is rolled back (`AuditHeld`) and tried
+  again in a new transaction within the round's retry time, else skipped and counted; the round goes on with the next
+  item (`agent_hub.capacity.steps`). The prompt path and the end of a turn are unchanged: they hold the lock as writers
+  of the chain anyway.
 """
 
 from __future__ import annotations
@@ -61,7 +63,9 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import try_audit_lock
 from agent_hub.capacity import marks, room
+from agent_hub.capacity.steps import Steps
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import ROW_LOCK, TaskRow
@@ -113,10 +117,10 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     between turns - it did not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
     the end of that turn asks without the cooldown, and so does the round that finds it between turns - but not a flag
     the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves it); None otherwise. The audit
-    lock is taken without waiting: `marks.AuditHeld` while another transaction holds it (module docstring, "No wait
-    for the audit lock")."""
+    lock is taken without waiting: `AuditHeld` while another transaction holds it (module docstring, "No wait for the
+    audit lock")."""
     task_id, session_id = pair
-    marks.audit_lock(connection)
+    try_audit_lock(connection)
     task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
         f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"
@@ -219,24 +223,25 @@ def consider(
     return True
 
 
-def expire_overdue(context: Any) -> None:
-    """The first step of every round: clear the marks nobody answered in time (`marks.overdue`, `marks.expire`). The
-    step ends while another transaction holds the audit lock (`marks.AuditHeld`); the next round clears the rest."""
+def expire_overdue(context: Any, steps: Steps | None = None) -> None:
+    """The first step of every round: clear the marks nobody answered in time (`marks.overdue`, `marks.expire`), each
+    a step of its own (`steps`, a round of its own without it: `Steps`, retried while the audit lock is held)."""
+    found = steps or Steps.round(context.pool)
     with transaction(context.pool) as connection:
         stale = marks.overdue(connection, context.clock())
     for session_id in stale:
-        effects = Effects()
-        try:
-            with transaction(context.pool) as connection:
-                marks.expire(connection, session_id, context.clock(), effects)
-        except marks.AuditHeld:
-            return
-        effects.flush()
+
+        def expire(connection: Connection, effects: Effects, session_id: UUID = session_id) -> bool:
+            return marks.expire(connection, session_id, context.clock(), effects)
+
+        found.run("expire", expire, False)
 
 
-def _ask_short(context: Any, short: list[room.Device], listed: dict[str, list[tuple[UUID, UUID]]]) -> int:
-    """The releases of ADR-631 on the short devices (module docstring, the job); the number asked. The pass ends at
-    the first step that finds the audit lock held (`marks.AuditHeld`: that step is rolled back and asks nothing)."""
+def _ask_short(
+    context: Any, steps: Steps, short: list[room.Device], listed: dict[str, list[tuple[UUID, UUID]]]
+) -> int:
+    """The releases of ADR-631 on the short devices (module docstring, the job), each a step of its own (`Steps`: a
+    step skipped while the audit lock is held asks nothing, and the next one is tried); the number asked."""
     online = context.config.device_online_seconds
     asked = 0
     for device in short:
@@ -244,35 +249,39 @@ def _ask_short(context: Any, short: list[room.Device], listed: dict[str, list[tu
         for pair in listed[device.device_id]:
             if count >= REBALANCE_PER_ROUND:
                 break
-            effects = Effects()
-            try:
-                with transaction(context.pool) as connection:
-                    count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
-            except marks.AuditHeld:
-                return asked + count
-            effects.flush()
+            def release(
+                connection: Connection,
+                effects: Effects,
+                device: room.Device = device,
+                pair: tuple[UUID, UUID] = pair,
+            ) -> bool:
+                return consider(connection, device, pair, context.clock(), online=online, effects=effects)
+
+            count += steps.run("release", release, False)
         asked += count
     return asked
 
 
 def run(context: Any) -> int:
     """One round of the job (module docstring); the number of releases asked: the marks nobody answered are cleared,
-    the queue rule of ADR-953 (`stuck.run`) runs first, then the short devices are asked."""
+    the queue rule of ADR-953 (`stuck.run`) runs first, then the short devices are asked. Every step shares the round's
+    retry time (`Steps`, module docstring "No wait for the audit lock")."""
     online = context.config.device_online_seconds
-    expire_overdue(context)
+    steps = Steps.round(context.pool)
+    expire_overdue(context, steps)
     # ADR-953, ADR-1284: a work VM start that is stuck moves its task
     from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
 
-    moved = stuck.run(context)
+    moved = stuck.run(context, steps)
     with transaction(context.pool) as connection:
         now = context.clock()
         short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
         listed = {item.device_id: candidates(connection, item.device_id) for item in short}
-    asked = _ask_short(context, short, listed)
+    asked = _ask_short(context, steps, short, listed)
     # ADR-1452: then the balancing moves of idle work, after every move for room (`agent_hub.capacity.balance`)
     from agent_hub.capacity import balance  # noqa: PLC0415 - balance builds on this module's locks and checks
 
-    return moved + asked + balance.run(context)
+    return moved + asked + balance.run(context, steps)
 
 
 @dataclass(frozen=True)
