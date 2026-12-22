@@ -151,6 +151,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
   the requests per outcome with `saved` (everything but `counted`) and its share, the top endpoints and callers by counted requests, the top tasks, the counted requests of no task (`untasked`), and the share of the background lane among the counted requests.
 - Each statement reads one identity and resource through the primary key's prefix and ranks in the database, so the answer holds at most `top` rows per list and hour (ADR-1191).
 - The breakdown covers at most 24 hours: over 168 hours at 300 labels an hour the first, cold read took 271 ms on a work VM, so the week's trend stays with the capacity view.
+  That overrun of earlier code makes the route the violation V61 of `hub-call-inventory.md`, although every request of the 24-hour cap stays within 100 ms on the work VM; it stays one until a run of CI measures it within the bound.
 
 ### Gaps of the addendum
 

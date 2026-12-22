@@ -28,7 +28,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Routes: 581 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 132 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
-- Since #1914: the new routes `GET /v1/platform/github-capacity` and `GET /v1/platform/github-capacity/breakdown` hold as [M66](#m66), and the changed `POST /v1/device/github-budgets`, until then not measured, is with its job `github_budgets.fold` the violation [V60](#v60); the counts above leave the three rows out.
+- Since #1914: the new route `GET /v1/platform/github-capacity` holds as [M66](#m66), the new route `GET /v1/platform/github-capacity/breakdown` is the violation [V61](#v61) (its earlier code went over 100 ms), and the changed `POST /v1/device/github-budgets`, until then not measured, is with its job `github_budgets.fold` the violation [V60](#v60); the counts above leave the three rows out.
 - #1914 named its entry M65 until it took `develop` (#1948 had taken M65 first); the ID is M66.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
@@ -1841,6 +1841,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: none; no bound was raised.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
+### V61
+
+- Call: `GET /v1/platform/github-capacity/breakdown` (ADR-1914 addendum, new with #1914), the requests of one GitHub credential per hour by outcome, endpoint, caller and task.
+- Cells over 100 ms: on #1914's code before 7aad3acb, whose breakdown read up to 168 hours (never pushed, so no head of the branch holds it; 7aad3acb, the breakdown's first commit, records the figure), the first, cold statement over 168 hours took 271.2 ms (the outcomes over 50,400 rows of `hub.github_call_hour`), on a work VM with 1 core; its other figures were not recorded.
+- Measured: today's code reads at most 24 hours (`breakdown.MAX_HOURS`), at the volume of [M66](#m66) (20 budgets with 300 labels in each of 720 hours, 4,320,000 rows; 288,000 task rows) on a work VM with 1 core and PostgreSQL 16.
+  100 requests a run, median / p99 / slowest in ms, none over 100 ms: on cd7eda0 42.29 / 51.58 / 59.31, 42.62 / 48.49 / 68.54, 43.34 / 67.15 / 67.95, 42.17 / 57.64 / 60.75; on 12a0c96 serially under coverage (`tests/platform/hub/monitoring/test_github_breakdown_read_timing.py`) 48.46 / 65.93 / 86.79, 43.58 / 48.13 / 65.78.
+- Repair: the cap of the window to 24 hours (`breakdown.MAX_HOURS`, the request's `hours` 1 to 24), in 7aad3acb; no run on CI yet.
+  The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1953,7 +1962,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M66
 
-- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25) and every pass of the job `github_budgets.hub_meter`.
+- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168` and every pass of the job `github_budgets.hub_meter`.
+- `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), measured with them, is the violation [V61](#v61): its earlier code went over 100 ms; its figures below share this entry's scene.
 - `POST /v1/device/github-budgets` and its job `github_budgets.fold`, which folds the reports the route keeps, are the violation [V60](#v60): the route's earlier code went over 100 ms (below) and the fold's `COMMIT` did; the figures of the report below share this entry's scene, and V60 lists every one over 100 ms.
 - The report at its maximum, two forms, each run 100 times: 64 budgets, each with holds in every lane (192 audit and counter rows) and 200 sessions of the window, and a breakdown of 400 labels and 200 session counts in the whole report (the hub's bound per report) - spread over every budget, or in one budget (about 580 KB each, below the body bound of 1 MiB).
 - Its request writes the words, the minutes, the windows and the kept report (`store.record`); the job `github_budgets.fold` deletes the reports it takes and writes the hours, the changes of the limit, the breakdown and the defects in one transaction, run in the test after each report until no report is left (ADR-1914 section 2b and gap G6).
@@ -2905,7 +2915,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
 | GET | `/v1/platform/github-capacity` | browser | plain | holds [M66](#m66) |
-| GET | `/v1/platform/github-capacity/breakdown` | browser | plain | holds [M66](#m66) |
+| GET | `/v1/platform/github-capacity/breakdown` | browser | plain | violation [V61](#v61) |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks/{id}/retire` | browser | plain | not measured |
