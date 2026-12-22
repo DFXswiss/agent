@@ -5,6 +5,9 @@ Amends
 [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) §1: the refusal at the merge that §1 decided is now
 also made by `github.merge`, not only by a required status.
 Section 3's decision D-855-1 is answered by the owner's order of 2026-12-21 (ADR-1921 correction): `agent/migrations` is no required check of `develop`.
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so section 1's refusal text is no longer the keeper's note - it is `github.migration_note.merge_refusal` (the former `keeper_migrations.note` and `merge_refusal`);
+no platform commit renames a migration on a task branch, the session learns of a collision only from the status `agent/migrations` and the refusal of `github.merge` (`github.migration_note.merge_refusal`), which now carries the keeper's note;
+the keeper's notice to an idle or suspended session has no counterpart yet (open, status of P9a in ADR-1316); and the transfer kinds `keeper_export` and `keeper_import` are refused.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
