@@ -153,6 +153,7 @@ an agent could merge a change that switches its own gate off (decision D2).
 ### 5. Who merges
 
 (Built as §10 says: the hub decides and the watching device carries the merge out; no driver of the runner decides.)
+Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries the merge out any more; the hub decides and its merge executor merges (status at the end of §10).
 A driver of the runner (`src/agent_runner/modes/drivers.py`) runs for a task with the mode and for a pull request set
 `on`.
 It wakes on the guard's status, on check events and on pushes (the CI controller already reads them); no model

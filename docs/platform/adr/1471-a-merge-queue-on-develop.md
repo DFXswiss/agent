@@ -67,6 +67,7 @@ Since the owner's order of 2026-12-21 (ADR-1921 correction) no merge queue of `d
 - `github.merge` of a session calls the same merge call on the device; GitHub refuses it on such a base, and the operation reports GitHub's refusal.
 - The hub enqueues by itself (`enqueuePullRequest` with `expectedHeadOid`) once it carries out merges itself (P6 of ADR-1316, D-1 decided on 2026-12-18; the executor of ADR-1660 section 4).
   Building it on the device now would add coordination to the device, which E-88 forbids.
+- Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device makes a merge call any more; the hub's merge executor writes every merge, `github.merge` of a session included (ADR-1905), so the points above about the device's call read for the executor's direct merge call.
 
 ### 4. What stays
 

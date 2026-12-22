@@ -9,12 +9,12 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
   (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
   through the Agent API). No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing, E-78): a
-  workgroup no person published has no kept row, so the hub never hands its merges over and they keep the device's
-  way (fail-safe). A workgroup without any settings event publishes `scope_seq` 0 without an event: the defaults. The
-  hub accepts a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope
-  the hub holds (`newest`), else `409 conflict` with the reason `settings_stale`. The clear copy is bound to the sealed
-  settings by their author (`hub.event.author_kind` and `author_id` of that event, which the hub verified when it took
-  the event):
+  workgroup no person published has no kept row, so the hub never hands its merges over and its finished links wait
+  `constraints_unjudged` (fail-safe; WP-29a: no device merges). A workgroup without any settings event publishes
+  `scope_seq` 0 without an event: the defaults. The hub accepts a publication only when it names exactly the newest
+  `settings.workgroup` event of the workgroup scope the hub holds (`newest`), else `409 conflict` with the reason
+  `settings_stale`. The clear copy is bound to the sealed settings by their author (`hub.event.author_kind` and
+  `author_id` of that event, which the hub verified when it took the event):
   - a person sets the row of an event only when the event's author is that person (`author_kind` `user`); any other
     person's publication only confirms the kept row, and without one it is `409 conflict` `not_settings_author`;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row

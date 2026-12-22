@@ -1771,6 +1771,7 @@ covers that.
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/github/merge.py` `serialised` (529), `lock_key` (509), `LOCK_WAIT_S` (497), `LOCK_POLL_S` (499), `BUSY` (500); the device's merge call (`merge`, `RETARGETED`) is retired by ADR-1905, and the hub's executor writes the merge
   - Decides: that on a base that declares migration series this device merges one pull request at a time per repository and base, under an in-process lock and an advisory lock of its own store; that a merge waits at most 120 s for the one before it and then fails `timeout`, retryable; and that a base that changed while the merge waited is refused `merge_outdated`.
+    Since ADR-1905 and WP-29a (RG-04) no device merges: `serialised` and `lock_key` have no production caller left and stay only for the parity copy `tests/platform/hub/automerge/rules/device_original.py`.
   - Package: WP-29
 - ID: EA-01
   - Risk: medium
