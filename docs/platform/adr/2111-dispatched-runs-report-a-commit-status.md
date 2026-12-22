@@ -1,0 +1,80 @@
+# ADR-2111: Dispatched runs report a commit status
+
+Status: Proposed (2026-12-22).
+It amends [ADR-902](902-no-ci-before-review-1.md) (the gate posts a status before each dispatch; the last step of each light job runs after a failure, pinned whole).
+It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (the jobs of the release suites show in no pull request's checks; each suite shows as a commit status).
+
+- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
+- Deviates from DESIGN.md: no
+- Summary: Every run started with `workflow_dispatch` - the light checks the gate dispatches after Review 1 and the heavy suites a person starts - posts a commit status on its head, `pending` at its start and its result at its end.
+  GitHub lists no check run of a dispatched run in a pull request's checks section, while a commit status always shows there.
+  No job is added, so the default CI budget stays unchanged.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- GitHub documents in "Troubleshooting required status checks", section "Checks from some workflow jobs are not evaluated" (docs.github.com), that check runs of workflow jobs appear in a pull request's checks section only for runs triggered by `push`, `pull_request`, `pull_request_review`, `pull_request_target`, `deployment` or `deployment_status`.
+- The same section says: "if a workflow is triggered by workflow_dispatch on a pull request's head branch, checks reported by its jobs do not appear in the pull request's checks section".
+- The same page says that a check run created with the workflow token through the REST API is added to some existing check suite of GitHub Actions on the commit, so a check run written by the workflow itself does not solve it.
+- The gate `ci-after-review-1.yml` starts `platform-pr-check.yml` (job `check`) and `platform-static.yml` (job `static`) with `gh workflow run --ref <branch>`, an event `workflow_dispatch`.
+- The heavy suites run only by a manual `workflow_dispatch`, on `staging` as called workflows of `platform-release-suites.yml`, itself a dispatched run.
+- Measured on head `6bb3b831244bc862b1c99fff67222c35fb325bf7` of #1965: the commit's check runs held `check` and `static` and the twelve skipped canceller jobs.
+- The pull request page of #1965 showed only the skipped canceller jobs of the push, whose events are eligible, and not the dispatched `check` and `static`.
+- The commit had no status.
+- A commit status (`POST /repos/{owner}/{repo}/statuses/{sha}`) belongs to no check suite and always shows in the pull request's checks section.
+
+## Decision
+
+1. Each job of a light workflow, `check` of `platform-pr-check.yml` and `static` of `platform-static.yml`, posts a commit status only for a run whose event is `workflow_dispatch`.
+   Its context is `platform-pr-check / check (workflow_dispatch)` or `platform-static / static (workflow_dispatch)`.
+   Its second step, right after the fail-closed head check of ADR-902 and before the checkout, posts `pending`.
+   Its last step, with `if: always() && github.event_name == 'workflow_dispatch'`, posts the job's result: `success`, `failure`, or `error` for a cancelled job.
+   The head check stays the first step, as ADR-902 requires, so a step before it was not allowed.
+   A dispatch whose head moved fails in the head check, and the last step then posts `failure` on the head the gate named.
+2. The status is posted on the input `head` when it is exactly 40 lower-case hexadecimal characters, checked in bash, and else on the run's commit.
+   Every value of the event reaches the script through `env`; the script holds no expression.
+   The description is a fixed word (`running`, `passed`, `failed`, `cancelled`), and the link is the run (`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`).
+   A post is tried three times, two seconds apart.
+   A `pending` that is not posted only warns; a result that is not posted fails the step, so no stuck `pending` hides a result.
+3. The gate posts `pending` with the light job's context on the head right before each `gh workflow run`, linking the gate's run, with the description `dispatched after Review 1; waiting for the run`.
+   When GitHub refuses the dispatch, the gate posts `error` (`the gate's dispatch failed`) and fails as before.
+   A failed post fails the gate, like every other error of the gate.
+   A workflow the gate finds already dispatched gets no status from it.
+   The gate posts both only when the head's copy of the workflow, which it reads anyway for the input `head`, holds a line that is exactly `CONTEXT: <that context>`, so the run resolves the status; it dispatches any other copy without a status and prints so.
+4. Each heavy suite posts one status per suite without a new job.
+   `test.yml` (`test (workflow_dispatch)`), `platform-runner.yml` (`platform-runner (workflow_dispatch)`) and `platform-web-e2e.yml` (`platform-web-e2e (workflow_dispatch)`) each have an aggregator that runs unless the run was cancelled and fails when a job before it did not pass (`pytest`, `combine`, `merge`).
+   In these suites the jobs without `needs` post `pending` first, every job before the aggregator posts `error` in a last step when the run is cancelled, and the aggregator posts the result last.
+   `platform-guest-linux.yml` has one job and the context `platform-guest-linux / guest-linux (workflow_dispatch)`.
+   `platform-web.yml` has three independent jobs and no aggregator, so each has its own context `platform-web / <job> (workflow_dispatch)`.
+5. Every job that posts holds `statuses: write` besides `contents: read`.
+   A called workflow gets no more rights than its calling job (GitHub's reusable workflows), so each call of a suite in `platform-release-suites.yml` and the call of `platform-guest-linux.yml` in `platform-runner.yml` grant both; the workflow-level `contents: read` stays.
+6. No context is the name of a check run, a required check or a release gate status, and none starts with a required check's name and ` / `, which the hub would count for that check.
+   A push or merge queue run posts no status: its check runs already show on the pull request.
+7. `tests/platform/dispatch_status.py` pins every status step, and `tests/platform/test_dispatch_status.py` checks the steps, their order, conditions, rights and contexts and runs the script with a fake `gh`.
+   `tests/platform/test_ci_start_rule.py` pins the gate's new script and lets the last step of a light job run after a failure only exactly as pinned.
+
+## Alternatives
+
+- A check run written by the workflow: GitHub adds a check run created with the workflow token to some existing check suite of GitHub Actions on the commit, which the pull request does not show for a dispatched run either.
+- A `workflow_run` mirror that copies each result: it needs a job of its own on a runner for every light and heavy run, beyond the default CI budget of `CONTRIBUTING.md`.
+- A light check started by `pull_request`: ADR-902 forbids every run before Review 1, and ADR-957 takes the release pull requests' results from their push runs.
+
+## Consequences
+
+- The pull request page shows the dispatched light checks and each heavy suite with its state and a link to its run.
+- The hub and auto-merge already count statuses: a `pending` status keeps a head pending, a `failure` or `error` fails it, the same as the check run of that run.
+- A run that never starts after the gate's dispatch leaves the gate's `pending`, which keeps the head pending (fail closed) and links the gate's run.
+- A heavy suite cancelled before any job ran, or after its jobs ended but before its aggregator ran, can stay `pending` on that head until a new run of the suite posts again.
+- The release pull requests `develop` -> `staging` and `staging` -> `main` keep showing the light checks of their head's push run.
+- Until now the heavy suites of the release suites showed on the release pull request only through the status `release gate`; now each suite also shows its own status.
+- Until now only the release gate held `statuses: write`; now the gate `ci-after-review-1.yml` and every job that posts a status of this decision hold it too, each job with exactly `contents: read` and `statuses: write`, and `tests/platform/test_release_gate.py` allows no other.
+- A job that runs the head's code now runs with a token that may write any status of the repository, `release gate` included.
+- That adds no actor: every account that can push a branch can already add a workflow with `statuses: write` that runs before any review, the residual the owner accepted with the choice "c" of ADR-1065 section 8.
+- The residual also covers the light checks a task in the working mode `coordinator` dispatches on push before Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md)): there the token runs next to an agent's code that no review has seen yet, which the owner decides knowingly with this ADR.
+- The transition: a branch cut after ADR-902 but before this decision declares the input `head` and posts no status, so the gate dispatches its light checks without a status, and its pull request shows them only once the branch takes `develop`.
+- The result step runs before GitHub's post-job steps (the cache save of `setup-python` and `setup-node`, the cleanup of the checkout).
+  A post step that fails after `success` was posted can fail the job with a green status on the head; this is rare, and a failed cache save only warns.
+- A manual dispatch by someone with write access whose input `head` names another 40-hex commit fails its head check and posts `failure` on that commit, never `success`.
+- Two runs of one workflow or suite on the same head share one context, and the last writer wins, so an older run that ends later can overwrite the state of a newer run.
+  No gate takes these statuses as its verdict: the release gate judges the runs, and the hub counts the check runs as well.
