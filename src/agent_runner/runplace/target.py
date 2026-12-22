@@ -54,6 +54,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
 from agent_runner.runplace.source import Keys
 from agent_runner.sessions.records import LocalSession
+from agent_runner.workvm import lifetime
 
 REPORT = "/v1/device/run-placements/report"
 REPORT_SECONDS = 30.0
@@ -180,6 +181,12 @@ class Target:
 
         placement, source = str(order["placement_id"]), str(order["source"])
         holder = self._holder(order)
+        try:  # the run VM's lifetime (ADR-1849) is this device's, which holds the VM: read once, before the VM
+            policy = self.runs.workvms.run_lifetime()
+        except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran, the hub goes on
+            self.log(f"runner.runplace refused placement_id={placement} cause=decision_missing")
+            await self._report(placement, "refused", reason="decision_missing")
+            return
         begun = self.clock()
         # the lease is reported from the start, also while the VM starts (a cold start may take longer than a lease)
         alive = asyncio.ensure_future(self._alive(placement))
@@ -193,6 +200,10 @@ class Target:
             await _stop(alive)
             raise
         ready_ms = int((self.clock() - begun) * 1000)
+        got = self.runs.clock()
+        life = lifetime.lifetime_for(
+            policy, self.runs.workvms.allocated_at(vm.id), now=got, wall=self.runs.store.now()
+        )
         deleted = False
         try:
             accepted = await self._report(placement, "accepted")
@@ -211,7 +222,9 @@ class Target:
                     if not started.get("go"):
                         self.log(f"runner.runplace not_started placement_id={placement} state={started.get('state')}")
                         return
-                    result = await self._run(vm, holder, order, received, exported=exported, ready_ms=ready_ms)
+                    result = await self._run(
+                        vm, holder, order, received, exported=exported, ready_ms=ready_ms, life=life
+                    )
                     deleted = True
             finally:
                 await _stop(alive)
@@ -320,8 +333,12 @@ class Target:
         *,
         exported: Path,
         ready_ms: int,
+        life: lifetime.Lifetime | None = None,
     ) -> dict[str, Any]:
-        """The job as on the session's device (module docstring, step 4); the VM goes with `conclude`."""
+        """The job as on the session's device (module docstring, step 4); the VM goes with `conclude`. With the hub's
+        lifetime (ADR-1849) this device ends setup and job by `work_until` and finalizes within its window, as the
+        session's own device does (`TestRuns._run`): the deadline counts from the VM's allocation here, so the transfer
+        of the workspace counts as setup."""
         from agent_runner.workvm.manager import Identity  # noqa: PLC0415
         from agent_runner.workvm.testrun import Active, Items, Outcome, Run, Spool  # noqa: PLC0415
 
@@ -350,19 +367,29 @@ class Target:
         watch = asyncio.ensure_future(_watch(self.stops, placement, active, self.pause))
         outcome = Outcome(spool=Spool(exported.parent / "output", runs.spool_keep))
         vault = list(opened["vault"]) if isinstance(opened["vault"], list) else []
+        work = runs._execute_job(
+            vm,
+            holder,
+            run=run,
+            active=active,
+            exported=exported,
+            outcome=outcome,
+            vault=Items(self.vault_context, vault),
+            life=life,
+        )
         try:
-            await runs._execute_job(
-                vm,
-                holder,
-                run=run,
-                active=active,
-                exported=exported,
-                outcome=outcome,
-                vault=Items(self.vault_context, vault),
-            )
+            if life is None:
+                await work
+            else:  # the host ends setup and job by `work_until`, whatever the guest does (ADR-1849)
+                done, _ = await lifetime.bounded(work, life.work_until, runs.clock, runs.tick)
+                if not done:
+                    self.log(f"runner.runplace lifetime_reached placement_id={placement}")
+                    if outcome.state is None:
+                        outcome.end("timed_out", reason=lifetime.REASON)
+                        outcome.unanswered = True  # the guest may be stuck: its timeline is not asked for
         finally:
             watch.cancel()
-            result = await asyncio.shield(asyncio.ensure_future(runs.conclude(vm, run, outcome)))
+            result = await asyncio.shield(asyncio.ensure_future(runs.conclude(vm, run, outcome, life)))
         result.pop("run_id", None)
         self.log(f"runner.runplace ran placement_id={placement} state={result['state']}")
         return dict(result)

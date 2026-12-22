@@ -427,6 +427,8 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
+    TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -681,6 +683,15 @@ EXCLUDED: Mapping[str, str] = {
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
     ),
+    "github_delivery_raw": (
+        "every GitHub delivery of every hooked owner in the clear (ADR-1937 section 4.4): no org's export carries"
+        " another owner's texts and code, and who may read which body per organization is step 2 of E-94 (ADR-1937"
+        " section 4.9); the hub's backup of its database holds them"
+    ),
+    "github_delivery_relay": (
+        "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
+        " starts at 0 against an empty table"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
@@ -717,7 +728,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "prompt_route_start"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_delivery_raw", "prompt_route_start"})
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 

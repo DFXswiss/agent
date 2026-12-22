@@ -171,9 +171,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
     "github.merge_base": ON_BRANCH,  # the pull request's head and base (`GET /pulls/{n}`), then git objects
     "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
-    # GET and PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`); the migration check's
-    # pull request files (`merge.MIGRATION_READS`, ADR-855) need nothing more
-    "github.merge": ON_BRANCH,
+    # the pre-check's GET /pulls/{n} and contents (the pull request text rule, the migration declaration); the gates'
+    # reads come from the settings (`reading`). Since ADR-1905 the device writes no merge (`merge_answer`): read only
+    "github.merge": {**META, "contents": "read", "pull_requests": "read"},
     "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
     # labels: PATCH /issues/{n} of a pull request; a draft change also `contents: write` (`DRAFT`)
     "github.update_pull_request": {**META, "pull_requests": "write"},
@@ -198,8 +198,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # auto-merge's Ready step (ADR-695, owner decision of 2026-12-14): the pull request (`GET /pulls/{n}`) and the
     # GraphQL mutation `markPullRequestReadyForReview`, which GitHub refuses without `contents: write` (`DRAFT`)
     "github.ci_ready": {**META, "pull_requests": "write", **dict.fromkeys(DRAFT, "write")},
-    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head and the default branch
-    # (`GET /contents/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a cancel
+    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head (`GET /contents/...`), the comparisons
+    # with the default branch (`GET /compare/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a
+    # cancel
     "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,

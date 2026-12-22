@@ -1,0 +1,24 @@
+{
+  "devices": [],
+  "vms": [],
+  "orgs": [],
+  "summary": {
+    "devices": 0,
+    "online": 0,
+    "paused": 0,
+    "vms": 0,
+    "memory_alarms": 0,
+    "active_vms": 0,
+    "active_sessions": 0
+  },
+  "hardware_total": {
+    "devices": 0,
+    "cpus": null,
+    "cpus_devices": 0,
+    "memory_total_mib": null,
+    "memory_devices": 0,
+    "disk_total_bytes": 8000,
+    "disk_free_bytes": -1,
+    "disk_devices": 1
+  }
+}

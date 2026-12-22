@@ -210,12 +210,15 @@ def _connection_of(op: Operation) -> dict[str, str]:
 
 def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     """What of an accepted answer the pipeline keeps with the checks for the executor: the hub's answer of a
-    `milestone.*` (ADR-1049 section 8, the executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
+    `milestone.*` (ADR-1049 section 8, the executor returns it), its merge request of a `github.merge` (ADR-1905, the
+    executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
     tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
     carries each out."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
+    if decision.merge_request is not None and op.type == merge_release.TYPE:
+        kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:
         kept[register.MAC_BOOKING] = decision.mac_booking
     if decision.dispatch_pull is not None and op.type == dispatch_facts.TYPE:
@@ -871,8 +874,8 @@ class Pipeline:
         return bool(self._quota_until)
 
     def waiting_of(self, op: Operation) -> dict[str, Any] | None:
-        """`waiting` of a `pending` answer: why the operation waits for GitHub and when it goes on by itself (the
-        platform's sentence only); None when it does not wait for GitHub."""
+        """`waiting` of a `pending` answer: why the operation waits for GitHub and when the platform checks it again,
+        to go on by itself or hold it again (the platform's sentence only); None when it does not wait for GitHub."""
         found = self._quota_until.get(op.id)
         if found is None or op.state not in ("received", "executing"):
             return None
@@ -887,7 +890,7 @@ class Pipeline:
 
     async def _tell_waiting(self, op: Operation) -> None:
         """Answer the session's MCP call at once with `pending` and `waiting` (a guest that knows `waiting`, a call
-        that is still open): the agent learns why the operation waits and when it goes on instead of a bare
+        that is still open): the agent learns why the operation waits and when it is checked again instead of a bare
         `pending` after 20 s. The final answer then comes with `operation.finished` (`_deliver`)."""
         if op.id in self._told or self.elapsed(op) >= PENDING_AFTER_S:
             return
@@ -921,7 +924,7 @@ class Pipeline:
     async def _report_wait(self, session_id: str) -> None:
         """The outbox item `session_wait` with `cause: github_quota` when the earliest end of the GitHub quota waits
         of the session's operations changed (`null` when none waits any more), towards a hub that takes it
-        (`GITHUB_WAIT_API`): the task's overview shows "waiting for GitHub quota" with the time it goes on."""
+        (`GITHUB_WAIT_API`): the task's overview shows "waiting for GitHub quota" with the time of the next check."""
         if self.env.context is None or not policy.api(self.env.desired, GITHUB_WAIT_API):
             return
         ends = [end for reason, end, sid in self._quota_until.values() if sid == session_id and reason == QUOTA_REASON]
@@ -975,6 +978,7 @@ class Pipeline:
                         release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
+                        merge_targets=merge_release.hub_takes_target(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

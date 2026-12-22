@@ -25,6 +25,8 @@ import { selectMeta } from './tickets';
 import { loadTasks, PAGE_SIZE } from './list';
 import { type ColumnFilter, matchesColumns, searchText } from './table';
 import type { TasksContext } from './pull';
+import { matches, passedOver, type Reader, type ResolvedNode, type ResolvedOrder, sortRows } from '../query/plan';
+import { itemOf } from '../query/search';
 
 /** The workgroups of `org` whose tasks `user` can read (default first, then active, then archived; verified log). */
 export function readableWorkgroups(state: OrgState, user: string): string[] {
@@ -46,16 +48,27 @@ export interface OverviewQuery {
   readonly githubRepo?: string;
   /** Filters of sealed columns: labels, custom fields, the table's text filters (ADR-455; `table.ts`). */
   readonly columns?: readonly ColumnFilter[];
+  /** The part of a query the browser evaluates over the loaded rows (ADR-906 section 6, WM-11; `core/query/search.ts`):
+   * its condition and its order, for the reader; the hub part is in the list key (`state`). */
+  readonly query?: OverviewQueryPart | null;
+}
+
+/** The browser's part of a query of the query language. */
+export interface OverviewQueryPart {
+  readonly where: ResolvedNode | null;
+  readonly order: readonly ResolvedOrder[];
+  readonly reader: Reader;
 }
 
 /** Whether the browser-side filters of `query` are set (search, GitHub organisation or repository, columns). */
 export const clientFiltered = (
-  query: Pick<OverviewQuery, 'search' | 'githubOrg' | 'githubRepo' | 'columns'>,
+  query: Pick<OverviewQuery, 'search' | 'githubOrg' | 'githubRepo' | 'columns' | 'query'>,
 ): boolean =>
   stripped(query.search) !== '' ||
   stripped(query.githubOrg ?? '') !== '' ||
   stripped(query.githubRepo ?? '') !== '' ||
-  (query.columns ?? []).length > 0;
+  (query.columns ?? []).length > 0 ||
+  (query.query != null && query.query.where !== null);
 
 export interface Overview {
   /** `loading` while a list has not answered its first page yet. */
@@ -71,6 +84,9 @@ export interface Overview {
   /** The workgroups whose list failed, with the error code of the first one. */
   readonly failed: readonly string[];
   readonly code: string | null;
+  /** Rows of `merged` a query passed over because a field it reads is locked for the reader (`passedOver`): whether
+   * they belong to the result is unknown (ADR-906 section 6); 0 without a query. */
+  readonly locked?: number;
 }
 
 /** A list that has not answered its first page yet. */
@@ -117,7 +133,21 @@ export function overview(state: StoreState, query: OverviewQuery): Overview {
     const title = selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
     return title.status === 'verified' && searchText(title.text).includes(needle);
   });
-  return { status: 'ready', merged, rows, binding: binding?.wg ?? null, ...base };
+  const part = query.query ?? null;
+  if (part === null) return { status: 'ready', merged, rows, binding: binding?.wg ?? null, ...base };
+  // the browser's part of a query: its condition and its order over the rows, as the hub's rule says
+  const items = rows.map((row) => ({ row, item: itemOf(state, row) }));
+  const kept = items.filter(({ item }) => matches(part.where, item, part.reader));
+  const locked = items.filter(({ item }) => passedOver(part.where, item, part.reader)).length;
+  const byRow = new Map(kept.map(({ row, item }) => [item, row] as const));
+  const ordered =
+    part.order.length === 0
+      ? kept.map(({ row }) => row)
+      : sortRows(
+          kept.map(({ item }) => item),
+          part.order,
+        ).map((item) => byRow.get(item)!);
+  return { status: 'ready', merged, rows: ordered, binding: binding?.wg ?? null, locked, ...base };
 }
 
 const same = (a: readonly TaskRow[], b: readonly TaskRow[]): boolean =>
@@ -138,6 +168,7 @@ export function selectOverview(query: OverviewQuery): (state: StoreState) => Ove
       last.busy === next.busy &&
       last.code === next.code &&
       last.failed.join() === next.failed.join() &&
+      last.locked === next.locked &&
       same(last.merged, next.merged) &&
       same(last.rows, next.rows);
     if (!unchanged) last = next;

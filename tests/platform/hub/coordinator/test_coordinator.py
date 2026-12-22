@@ -22,9 +22,15 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.openpulls import store as openpulls
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.supervision.rules import DELIVERY_BOUND
+from agent_hub.tasks.service import PROMPT_LOCK
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -58,8 +64,9 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _pull(ops: Ops, task: str, **columns: Any) -> str:
-    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137)."""
+def _tied(ops: Ops, task: str) -> str:
+    """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
+    reader has not read yet (ADR-1137)."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -68,6 +75,22 @@ def _pull(ops: Ops, task: str, **columns: Any) -> str:
         ops.desk.org,
         REPO,
     )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+    )
+    return repo
+
+
+def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> str:
+    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137); in the
+    repository `repo` of `_tied` when given."""
+    repo = repo or _tied(ops, task)
     pull = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -79,15 +102,6 @@ def _pull(ops: Ops, task: str, **columns: Any) -> str:
         repo,
         NUMBER,
         HEAD,
-    )
-    ops.desk.execute(
-        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
-        " 'title', now())",
-        str(uuid7()),
-        ops.desk.org,
-        repo,
-        NUMBER,
-        task,
     )
     _set(ops, repo, **columns)
     return repo
@@ -154,6 +168,58 @@ def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: dat
     )
 
 
+def _review2(ops: Ops, repo: str, result: str, *, comment: int, at: datetime, model: str | None, read: bool) -> None:
+    """A Review 2 comment of the head as the reader keeps it with its model (`model_read`: the model was read)."""
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, model,"
+        " model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        comment,
+        HEAD,
+        result,
+        defects,
+        model,
+        read,
+        at,
+        at,
+    )
+
+
+def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_holds(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1947 on ea74672f, through `store.step` on the stored rows: where the policy names the model of
+    Review 2 for the base, a newest Review 2 row whose model was never read holds the machine (no job on unread data),
+    a newest valid one of another model makes it order Review 2 again, and one of the model counts."""
+    monkeypatch.setattr(texts, "review2_model", lambda repo, base: "model-a" if base == "develop" else None)
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    _review2(ops, repo, "no_defect", comment=502, at=now, model=None, read=False)  # written before the column
+    _sweep(ops, now)
+    held = _state(ops, task)
+    assert (held.step, held.order) == ("observe", None)  # the model is unknown: no Review 2 job yet
+    ops.desk.execute("UPDATE hub.core_review SET model = 'model-b', model_read = true WHERE comment_id = 502")
+    _sweep(ops, now + timedelta(minutes=1))
+    ordered = _state(ops, task)
+    assert ordered.order is not None
+    assert (ordered.step, ordered.order.kind, ordered.order.base) == ("review_2", "review_2", "develop")
+    assert _post(ops, str(ordered.order.id), session).status_code == 200
+    # an older Review 2 of the model does not stand in for a newer one of another model
+    _review2(ops, repo, "no_defect", comment=500, at=now - timedelta(minutes=5), model="model-a", read=True)
+    _sweep(ops, now + timedelta(minutes=2))
+    assert _state(ops, task).step == "review_2"
+    _review2(ops, repo, "no_defect", comment=503, at=now + timedelta(minutes=3), model="model-a", read=True)
+    _sweep(ops, now + timedelta(minutes=4))
+    assert _state(ops, task).step == "checks"  # the newest Review 2 is of the model: both reviews are clean
+
+
 def _state(ops: Ops, task: str) -> machine.State:
     [(value,)] = ops.desk.rows(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator'", task
@@ -182,7 +248,81 @@ def test_the_mode_is_offered_opt_in_and_does_nothing_without_a_pull_request(ops:
     assert (entry["version"], entry["drivers"], entry["test"], entry["needs_all"]) == (1, [], False, [])
     task, _session = _on(ops)
     assert _sweep(ops, _now(ops)) == 0
-    assert _state(ops, task) == machine.State()  # no pull request the hub keeps: start, nothing written
+    # no pull request the hub keeps: start, with why (the second live test of the mode, 2026-12-21)
+    assert _state(ops, task) == machine.State(start_reason="not_tied")
+    assert _sweep(ops, _now(ops)) == 0
+    reasons = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert reasons == [{"mode": "coordinator", "step": "start", "reason": "not_tied"}]  # once per reason
+
+
+def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None:
+    """The reasons of auto-merge's link without facts (`agent_hub.automerge.reads`), each audited once."""
+    task, session = _on(ops)
+    _session(ops, session, "working")
+    repo = _tied(ops, task)
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).step, _state(ops, task).start_reason) == ("start", "not_read_yet")
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("read_failed", "not_configured")
+    # throttled with a failed read (E-88): GitHub's code, status, time and the quota, never GitHub's message
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL,"
+        " reader_reset_at = '2026-12-21T08:00:00Z', read_failure = 'rate_limited', read_failure_status = 403,"
+        " read_failure_words = 'API rate limit exceeded for installation', read_failure_at = '2026-12-21T07:40:00Z',"
+        " read_failure_remaining = 0, read_failure_reset_at = '2026-12-21T07:59:00Z' WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    throttled = {
+        "read_at": "2026-12-21T07:40:00.000Z",
+        "read_remaining": 0,
+        "read_reset_at": "2026-12-21T08:00:00.000Z",  # the reader's own reset wins, as in auto-merge's reason
+        "read_status": 403,
+    }
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code) == ("read_throttled", "rate_limited")
+    assert dict(state.start_read) == throttled
+    # the same throttle with a later reset: kept on the state, no new audit row
+    ops.desk.execute("UPDATE hub.core_repo SET reader_reset_at = '2026-12-21T08:10:00Z' WHERE id = %s", repo)
+    _sweep(ops, _now(ops))
+    assert dict(_state(ops, task).start_read)["read_reset_at"] == "2026-12-21T08:10:00.000Z"
+    _sweep(ops, _now(ops))  # nothing changed: nothing written
+    # a failed read of another code: a new row
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL,"
+        " read_failure = 'unavailable', read_failure_status = 503, read_failure_at = '2026-12-21T08:20:00Z',"
+        " read_failure_remaining = 4000, read_failure_reset_at = NULL WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    failed = {"read_at": "2026-12-21T08:20:00.000Z", "read_remaining": 4000, "read_status": 503}
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code, dict(state.start_read)) == ("read_failed", "unavailable", failed)
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET read_failure = NULL, read_failure_status = NULL, read_failure_words = NULL,"
+        " read_failure_at = NULL, read_failure_remaining = NULL, coordinated = false WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code, state.start_read) == ("not_core", None, ())
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
+    _pull(ops, task, repo=repo)
+    _sweep(ops, _now(ops))
+    state = _state(ops, task)
+    assert (state.step, state.start_reason, state.start_read) == ("observe", None, ())
+    audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    start = {"mode": "coordinator", "step": "start"}
+    assert audited == [
+        {**start, "reason": "not_read_yet"},
+        {**start, "reason": "read_failed", "read_code": "not_configured"},
+        {**start, "reason": "read_throttled", "read_code": "rate_limited", **throttled},  # once, at the transition
+        {**start, "reason": "read_failed", "read_code": "unavailable", **failed},
+        {**start, "reason": "not_core"},
+        {"mode": "coordinator", "step": "observe"},
+    ]
+    assert not any("message" in str(key) for row in audited for key in row)
 
 
 def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: MemoryPublisher) -> None:
@@ -261,10 +401,327 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     _post(ops, str(closing.id), session)
     assert _sweep(ops, now + timedelta(minutes=20)) == 0
     assert _state(ops, task).step == "done"
-    steps = [(row[0], row[3]["step"]) for row in audit_rows(ops.desk, "task.mode_driver")]
+    rows = audit_rows(ops.desk, "task.mode_driver")
+    steps = [(row[0], row[3]["step"]) for row in rows if "reason" not in row[3]]  # a reason is a row of its own
     hub = [step for actor, step in steps if actor == "hub"]
     assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
+
+
+def _ended(ops: Ops, session: str, state: str, at: datetime) -> None:
+    """The session moves to `state` at `at`: its row and a transition of that time, the newest one the wake reads (as
+    the guard of ADR-1517 reads it)."""
+    _session(ops, session, state)
+    ops.desk.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) SELECT %s,"
+        " COALESCE(max(seq), 0) + 1, %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
+        session,
+        state,
+        at,
+        at,
+        session,
+    )
+
+
+def _main_sessions(ops: Ops, task: str) -> list[tuple[Any, ...]]:
+    """The task's main sessions, oldest first: ID, state and the reason of the first transition."""
+    found = ops.desk.rows(
+        "SELECT s.id::text, s.state, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id"
+        " AND t.seq = 1) FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at, s.id",
+        task,
+    )
+    return cast(list[tuple[Any, ...]], found)
+
+
+def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
+    ops: Ops, published: MemoryPublisher
+) -> None:
+    """The second live test of the mode (2026-12-21): a device handed the job and went away without reporting it, and
+    the driver waited silently. Every new job is audited with its kind and head; after `DELIVERY_BOUND` the job is
+    audited `undelivered` once and told again; once the task's newest main session ended, the hub starts one main
+    session for the job (ADR-1517's start), which takes it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.kind == "review_1"
+    jobs_audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert jobs_audited[-1] == {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD}
+    assert _sweep(ops, now + DELIVERY_BOUND) == 0  # within the wait: nothing
+    later = now + DELIVERY_BOUND + timedelta(seconds=1)
+    published.clear()
+    assert _sweep(ops, later) == 1  # overdue: told again
+    assert _hinted(published) == [str(ops.device.id)]
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.id, state.order.overdue, state.order.woken) == (order.id, True, None)
+    assert _sweep(ops, later + timedelta(minutes=1)) == 0  # once
+    undelivered = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "reason": "undelivered"}
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-1] == undelivered
+    _session(ops, session, "stopping")
+    assert _sweep(ops, later + timedelta(minutes=2)) == 0  # not ended yet: no start
+    assert len(_main_sessions(ops, task)) == 1
+    ended = later + timedelta(minutes=3)
+    _ended(ops, session, "stopped", ended)
+    # within ADR-1517's window: the platform's own restarts and the person first
+    assert _sweep(ops, ended + openpulls.GUARD_AFTER - timedelta(seconds=1)) == 0
+    assert len(_main_sessions(ops, task)) == 1
+    later = ended + openpulls.GUARD_AFTER + timedelta(seconds=1)
+    _sweep(ops, later)
+    sessions = _main_sessions(ops, task)
+    assert sessions[0][0] == session
+    assert len(sessions) == 2
+    assert sessions[1][2] == "platform_open_pull"
+    woken = _state(ops, task).order
+    assert woken is not None
+    assert (woken.id, str(woken.woken)) == (order.id, sessions[1][0])
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-1] == {**undelivered, "reason": "session_ended"}
+    _woken_takes_the_job(ops, task, repo, order, woken=sessions[1][0], later=later)
+
+
+def _woken_takes_the_job(ops: Ops, task: str, repo: str, order: machine.Order, *, woken: str, later: datetime) -> None:
+    """One start per job; the started session `woken` takes the same job, and its result counts as the delivery."""
+    _ended(ops, woken, "stopped", later)
+    _sweep(ops, later + openpulls.GUARD_AFTER * 2)
+    assert len(_main_sessions(ops, task)) == 2  # one start per job
+    _session(ops, woken, "idle")
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), woken)
+    [job] = _jobs(ops)  # the started session takes the same job
+    assert (job["id"], job["session_id"]) == (str(order.id), woken)
+    _review(ops, repo, 1, "no_defect", comment=601, at=later)
+    assert _sweep(ops, later + openpulls.GUARD_AFTER * 3) == 1  # its result counts as the delivery
+    assert _state(ops, task).order.kind == "review_2"  # type: ignore[union-attr]
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
+
+
+def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops) -> None:
+    """A review comment of the job's run posted after the job counts as its delivery: no `undelivered` row, the next
+    job follows with its own row."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    _review(ops, repo, 1, "no_defect", comment=701, at=now + timedelta(minutes=5))
+    assert _sweep(ops, now + DELIVERY_BOUND + timedelta(seconds=1)) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.kind, state.order.overdue) == ("review_2", False)
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert [row.get("reason") for row in hub] == [None, None]
+    assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
+
+
+def test_a_session_that_ended_after_its_delivered_job_gets_the_next_job_started(ops: Ops) -> None:
+    """Review 1 of #1899: a session that ended after its job was delivered ends no turn any more; once it ended at least
+    `GUARD_AFTER` ago, the machine orders the head's next job and the wake starts a session for it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task).order
+    assert first is not None
+    _post(ops, str(first.id), session)
+    _review(ops, repo, 1, "no_defect", comment=801, at=now + timedelta(minutes=1))
+    _ended(ops, session, "stopped", now + timedelta(minutes=2))
+    inside = now + timedelta(minutes=2) + openpulls.GUARD_AFTER - timedelta(seconds=1)
+    assert _sweep(ops, inside) == 0  # within the window: nothing decided, nothing started
+    kept = _state(ops, task)
+    assert kept.order is not None
+    assert (kept.step, kept.order.id) == ("review_1", first.id)  # still the delivered job, no new one
+    assert len(_main_sessions(ops, task)) == 1
+    _sweep(ops, inside + timedelta(seconds=2))
+    state = _state(ops, task)
+    assert state.order is not None
+    assert state.order.kind == "review_2"
+    sessions = _main_sessions(ops, task)
+    assert len(sessions) == 2
+    assert str(state.order.woken) == sessions[1][0]
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    review2 = {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
+    assert hub[-2:] == [review2, {**review2, "reason": "session_ended"}]
+
+
+def test_a_task_without_a_main_session_gets_its_job_and_one_start(ops: Ops) -> None:
+    """A task with the mode on and no main session (`store.gone`): the head's job is ordered at once and one main
+    session is started for it; a second pass starts no second one."""
+    now = _now(ops)
+    task, session = _on(ops)
+    other, _other_session = ops.session()
+    ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE id = %s", other, session)  # the task has no session
+    _pull(ops, task)
+    _sweep(ops, now)
+    state = _state(ops, task)
+    assert state.order is not None
+    assert state.order.kind == "review_1"
+    [started] = _main_sessions(ops, task)
+    assert started[2] == "platform_open_pull"
+    assert str(state.order.woken) == started[0]
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD}
+    assert hub[-2:] == [review1, {**review1, "reason": "session_ended"}]
+    _sweep(ops, now + timedelta(minutes=1))
+    assert len(_main_sessions(ops, task)) == 1  # one start per job
+
+
+def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
+    """The wake only tries the task's prompt lock and row: while another transaction holds one, nothing starts and the
+    next pass tries again; a task that closed meanwhile is never started."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    _ended(ops, session, "stopped", now)
+    later = now + openpulls.GUARD_AFTER + timedelta(minutes=1)
+    with transaction(ops.hub.pool) as other:  # a person's follow-up being written holds the prompt lock
+        other.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, task))
+        _sweep(ops, later)
+    assert len(_main_sessions(ops, task)) == 1
+    with transaction(ops.hub.pool) as other:  # another writer holds the task row
+        other.execute("SELECT 1 FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (task,))
+        _sweep(ops, later)
+    assert len(_main_sessions(ops, task)) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert state.order.woken is None
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
+    with transaction(ops.hub.pool) as connection:
+        row = lock_task(connection, task)
+        assert row is not None
+        config = ops.hub.app.state.hub.config
+        kept = store.wake(connection, row, state, later, online_seconds=config.device_online_seconds, effects=Effects())
+    assert kept == state  # a closed task: nothing starts
+    assert len(_main_sessions(ops, task)) == 1
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert all(row.get("reason") != "session_ended" for row in hub)
+
+
+def test_the_wake_reads_the_session_again_under_its_locks(ops: Ops) -> None:
+    """A main session a person's prompt started after the sweep read the facts (the facts saw the old one gone): the
+    wake reads the newest main session again under the task's locks and starts no second one beside it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    _ended(ops, session, "stopped", now)
+    later = now + openpulls.GUARD_AFTER + timedelta(minutes=1)
+    state = _state(ops, task)
+    assert state.order is not None
+    newer = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, %s, 0, 'requested', %s FROM hub.task t WHERE t.id = %s",
+        newer,
+        str(ops.device.id),
+        later,
+        task,
+    )
+    with transaction(ops.hub.pool) as connection:
+        row = lock_task(connection, task)
+        assert row is not None
+        config = ops.hub.app.state.hub.config
+        kept = store.wake(connection, row, state, later, online_seconds=config.device_online_seconds, effects=Effects())
+    assert kept == state  # the person's session is the newest: nothing starts
+    assert [found[0] for found in _main_sessions(ops, task)] == [session, newer]
+
+
+def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
+    """Gap 2 of the second live test: a new head that goes from `review_1` to `review_1` in one decision is audited
+    with the new job's head, although the step stays the same."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task).order
+    assert first is not None
+    _post(ops, str(first.id), session)
+    other = "d" * 40
+    _set(ops, repo, head_sha=other)
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-2:] == [
+        {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD},
+        {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": other},
+    ]
+
+
+def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
+    """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
+    re-run still goes is pending, one without is held (Review 2 of #1944)."""
+    nothing = cast(Any, None)  # fresh facts: no statement runs
+    task = UUID(int=1)
+    held = {"checks": "success", "light_missing": False, "triage": {"checks": "failure", "going": False}}
+    assert store.wait_of(nothing, task, held, triage=True) == (machine.CHECKS_HELD, None, ())
+    going = {**held, "triage": {"checks": "failure", "going": True}}
+    assert store.wait_of(nothing, task, going, triage=True) == (machine.CHECKS_PENDING, None, ())
+    assert store.wait_of(nothing, task, held) == (machine.CHECKS_PENDING, None, ())  # without the triage: `checks`
+    assert store.wait_of(nothing, task, {**held, "checks": "failure"}) == (machine.CHECKS_HELD, None, ())
+
+
+def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None:
+    """Item 6b of the second live test (the driver sat 4 hours in `checks`): the facts the hub may not decide on name
+    auto-merge's read reason, fresh facts name `light_missing`, `checks_held` or `checks_pending`; each new reason is
+    audited once."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=901, at=now)
+    _review(ops, repo, 2, "no_defect", comment=902, at=now)
+    _sweep(ops, now)  # no facts built for the head yet
+    state = _state(ops, task)
+    assert (state.step, state.wait_reason, state.order) == ("checks", "not_read_yet", None)
+    _sweep(ops, now + timedelta(minutes=1))  # the same reason: nothing written
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    _sweep(ops, now + timedelta(minutes=2))
+    state = _state(ops, task)
+    assert (state.wait_reason, state.wait_code) == ("read_failed", "not_configured")
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60 WHERE id = %s", repo)
+    later = now + timedelta(minutes=3)
+    _checks(ops, repo, "pending", built=later, light_missing=True)
+    _sweep(ops, later)
+    assert _state(ops, task).wait_reason == "light_missing"
+    # failure without a red check (a failed verdict status, a skipped run): held, nothing turns green (#1944, Review 2)
+    # - no check runs any more
+    _checks(ops, repo, "failure", built=later + timedelta(seconds=30))
+    _sweep(ops, later + timedelta(seconds=30))
+    assert _state(ops, task).wait_reason == "checks_held"
+    _checks(ops, repo, "pending", built=later + timedelta(minutes=1))
+    _sweep(ops, later + timedelta(minutes=1))
+    assert _state(ops, task).wait_reason == "checks_pending"
+    _session(ops, session, "working")  # a person prompts the session: its turn runs (Review 1 of #1944)
+    _checks(ops, repo, "success", built=later + timedelta(minutes=2))
+    assert _sweep(ops, later + timedelta(minutes=2)) == 0
+    assert (_state(ops, task).step, _state(ops, task).wait_reason) == ("checks", "turn_open")
+    _session(ops, session, "idle")
+    assert _sweep(ops, later + timedelta(minutes=2)) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.step, state.order.kind, state.wait_reason) == ("closing", "closing", None)
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    checks = {"mode": "coordinator", "step": "checks"}
+    assert hub[-8:] == [
+        checks,  # the entry into `checks` is a step row of its own, the measurement counts it (Review 1 of #1944)
+        {**checks, "reason": "not_read_yet"},
+        {**checks, "reason": "read_failed", "read_code": "not_configured"},
+        {**checks, "reason": "light_missing"},
+        {**checks, "reason": "checks_held"},
+        {**checks, "reason": "checks_pending"},
+        {**checks, "reason": "turn_open"},
+        {"mode": "coordinator", "step": "closing", "job": "closing", "head": HEAD},
+    ]
 
 
 def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> None:
@@ -755,6 +1212,12 @@ def test_the_hub_s_state_stays_at_the_hub(ops: Ops) -> None:
     assert answer.status_code == 200, answer.text
     [mode] = answer.json()["task_modes"]["tasks"][task]
     assert (mode["mode"], mode["driver"]) == ("coordinator", None)
+    # the hub's turn rules of the mode, which the device carries out (ADR-1417 addendum of 2026-12-21)
+    assert mode["turns"] == {
+        "answer_turn_end": False,
+        "quiet_operations": ["browser.close", "mac.release", "subagent.stop", "workvm.release"],
+        "wake_on_stopped_child": False,
+    }
     report = {"step": "woken", "counters": {"runs": 1}, "next_at": None, "at": "2099-01-01T00:00:00.000Z"}
     refused = device.put(f"/v1/device/tasks/{task}/modes/coordinator/driver", json={"driver": report})
     assert refused.status_code == 404

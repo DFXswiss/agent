@@ -50,7 +50,8 @@ REVIEW2_ANSWER = (
 """Review 2's replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` (ADR-1882)."""
 REVIEW2_PROFILE = "review"
 """The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
-and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination."""
+and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination,
+while that model is in effect (`agent_hub.automerge.rules.policy.in_effect`, ADR-1932 section 2)."""
 SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the pull request (ADR-1476)"
 """The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
 Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
@@ -199,20 +200,19 @@ def _conflict(order: Order, call: str) -> list[str]:
 
 
 READY = (
-    "2. Ready follows the repository's own rules, as today: where its trusted .github/pr-guard.json on the default"
-    " branch gives Ready to its guard (lifecycle.auto_ready), request nothing - the guard or a person marks it ready;"
-    " otherwise, while the pull request is a draft, request github.update_pull_request with draft false (the platform"
-    " grants it only under ADR-1298)."
+    "2. While the pull request is a draft, request github.update_pull_request with draft false: the platform grants it"
+    " only with Review 1 and a clean Review 2 of exactly this head (ADR-1298), also where the trusted"
+    " .github/pr-guard.json sets lifecycle.auto_ready (ADR-1905)."
 )
-"""Ready as today's rules have it (images/harness/RULES.md: "the draft stays open until the repository's own rules
-make it ready"; ADR-1298: the platform never marks ready where the guard owns Ready)."""
+"""Ready of the closing job (ADR-1905, the owner's decision of 2026-12-21: no person has to take a finished draft out
+of draft; ADR-1298 keeps the reviews of the head as the only condition)."""
 CLOSING_STEPS = (
     "1. Both reviews of this head report no defect and every check of the head passed. Post this closing comment with"
     " github.comment, unchanged:",
     READY,
 )
 """The closing job: the closing comment is the owner's order of 2026-12-16 for this mode (ADR-1417, "Owner decisions"),
-Ready follows the repository's own rules as today (`READY`)."""
+and the session takes the draft out of draft itself (`READY`)."""
 
 
 def _steps(order: Order, repo: str, number: int) -> list[str]:
@@ -292,8 +292,9 @@ def _dispatches(order: Order, repo: str, number: int) -> str:
 
 
 def review2_model(repo: str, base: str | None) -> str | None:
-    """The model Review 2 of a pull request into `base` must name now (ADR-1882: the preferred model of the base while
-    its program is ready, else its `review2_model`, `agent_hub.automerge.rules.policy`); None where the policy names
+    """The model Review 2 of a pull request into `base` must name now (ADR-1882 as amended by ADR-1932 section 2: the
+    preferred model of the base while its program is accepted and every device the hub gives work takes the decision,
+    else its `review2_model`, `agent_hub.automerge.rules.policy.decide`); None where the policy names
     none for the base, does not serve the repository, the base is unknown or the policy does not load - the job then
     asks for an explicit model as before."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors

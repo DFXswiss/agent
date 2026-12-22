@@ -17,6 +17,7 @@
   "interrupted": "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over.",
   "failover": "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)",
   "model-outdated": "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended",
+  "runner-not-updated": "Continued after a release on an updated device – the previous device was not updated in time; no device failed",
   "moved": "Moved to {to} because {from} had no room",
   "moved.cut": "Moved to {to} because {from} had no room – the turn that waited for a work VM is repeated there",
   "moved.unnamed": "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there",

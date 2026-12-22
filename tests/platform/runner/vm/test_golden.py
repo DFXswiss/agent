@@ -294,22 +294,31 @@ def test_the_attestation_names_the_program_and_its_archive() -> None:
     }
 
 
-def test_the_gate_record_of_the_release_says_not_passed_for_both_pinned_programs(source: Source) -> None:
-    """ADR-021: until the acceptance run of the pinned binaries passed, the record names them as not passed."""
+PASSED_RUN = {"commit": "6d9ffc6a2029f0e97123de919244bba8111f6a19", "date": "2026-12-21", "decision": "ADR-1911"}
+"""The run of the second program's passed acceptance as the release records it, without a report file (ADR-1911)."""
+
+
+def test_the_gate_record_of_the_release_passes_exactly_the_accepted_pin(source: Source) -> None:
+    """ADR-021, ADR-1911: the second program's pinned binary is recorded passed with its run's record; the third
+    program, whose acceptance has not run, is recorded not passed."""
     record = json.loads((source.root / golden.ATK_GATE_FILE).read_text(encoding="utf-8"))
     assert record == source.atk_gate
-    for runtime in golden.RUNTIMES:
-        attested = golden.attestation(runtime, source.versions)
-        assert attested is not None
-        assert record[runtime.attestation] == {**attested, "passed": False, "run": None}
-        assert golden.gate_passed(runtime, source) is None
+    codex, agy = golden.RUNTIMES
+    attested = golden.attestation(codex, source.versions)
+    assert attested is not None
+    assert record[codex.attestation] == {**attested, "passed": True, "run": PASSED_RUN}
+    assert golden.gate_passed(codex, source) == attested
+    attested = golden.attestation(agy, source.versions)
+    assert attested is not None
+    assert record[agy.attestation] == {**attested, "passed": False, "run": None}
+    assert golden.gate_passed(agy, source) is None
 
 
 def test_a_program_passes_only_with_a_passed_record_of_exactly_its_pins(source: Source) -> None:
     codex = golden.RUNTIMES[0]
     attested = golden.attestation(codex, source.versions)
     assert attested is not None
-    passed = {**attested, "passed": True, "run": "docs/platform/atk/runs/x.md"}
+    passed = {**attested, "passed": True, "run": PASSED_RUN}
     assert golden.gate_passed(codex, dataclasses.replace(source, atk_gate={"codex_app_server": passed})) == attested
     for entry in (
         {**passed, "passed": 1},
@@ -326,7 +335,7 @@ def test_a_program_passes_only_with_a_passed_record_of_exactly_its_pins(source: 
     )
     agy = golden.attestation(golden.RUNTIMES[1], source.versions)
     assert agy is not None
-    agy_record = {"antigravity_cli": {**agy, "passed": True, "run": "x"}}
+    agy_record = {"antigravity_cli": {**agy, "passed": True, "run": PASSED_RUN}}
     assert golden.gate_passed(golden.RUNTIMES[1], dataclasses.replace(source, atk_gate=agy_record)) == agy
     assert golden.gate_passed(codex, dataclasses.replace(source, atk_gate=agy_record)) is None
     unpinned = dataclasses.replace(source, versions={}, atk_gate={"codex_app_server": passed})
@@ -488,7 +497,7 @@ class TestBuild:
     def test_build_records_only_the_programs_whose_gate_passed(self, make_builder: Any, source: Source) -> None:
         codex = golden.attestation(golden.RUNTIMES[0], source.versions)
         assert codex is not None
-        record = {"codex_app_server": {**codex, "passed": True, "run": "x"}, "antigravity_cli": {"passed": True}}
+        record = {"codex_app_server": {**codex, "passed": True, "run": PASSED_RUN}, "antigravity_cli": {"passed": True}}
         http = FakeHttp(OSError("not yet"), (503, b""), (200, json.dumps(healthy()).encode()))
         result = make_builder(http).build(
             dataclasses.replace(source, atk_gate=record), BuildOptions(cpus=2, memory_mib=4096, disk_gib=30)
@@ -526,7 +535,10 @@ class TestBuild:
                 "sha256": CODEX_ARCHIVE_SHA,
             },
             "antigravity_cli": {"capability": f"antigravity-cli-{AGY}", "sha256": AGY_ARCHIVE_SHA},
-            "atk_passed": {},  # no gate record of this source passed (ADR-021): no program is announced
+            # the source's gate record passed the second program's pin (ADR-021, ADR-1911), not the third program's
+            "atk_passed": {
+                "codex_app_server": {"capability": f"codex-app-server-{CODEX}", "sha256": CODEX_ARCHIVE_SHA}
+            },
             "exec_paths_sha256": "66a6c4ac95894cf4fb078a9fc7f2964f6fec21cf18b8448a494967a6276b16a2",
             "guest_version": GUEST,
             "landlock_abi": 4,

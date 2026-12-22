@@ -395,7 +395,11 @@ def _lock_user(connection: Connection, user_id: UUID) -> None:
     connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (user_id,))
 
 
-def _check_follows(connection: Connection, header: dict[str, object], user_id: UUID, now: datetime) -> RequestRow:
+def _check_follows(
+    connection: Connection, header: dict[str, object], user_id: UUID, now: datetime, org_id: UUID | None = None
+) -> RequestRow:
+    """The root a follow-up names: the same user, device and kind, active, and - for a request about an organization's
+    subscription (ADR-1892) - the same organization, so a step never moves to another owner's subscription."""
     original = load(connection, UUID(cast(str, header["follows"])), lock=True)
     if (
         original is None
@@ -404,6 +408,7 @@ def _check_follows(connection: Connection, header: dict[str, object], user_id: U
         or original.kind != header["kind"]
         or original.follows
         or not original.active(now)
+        or (original.kind in ORG_SUBSCRIPTION_KINDS and request_org(connection, original.id) != org_id)
     ):
         raise HubError("params_invalid", detail={"pointers": [FOLLOWS_POINTER]})
     return original
@@ -587,7 +592,7 @@ def create_request(
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:
-        expires_at = min(expires_at, _check_follows(connection, header, user_id, now).expires_at)
+        expires_at = min(expires_at, _check_follows(connection, header, user_id, now, org_id).expires_at)
     replaced = False
     if header["follows"]:
         slot = None

@@ -25,7 +25,7 @@ from agent_runner.orchestrator.env import install
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sessions import records
 from agent_runner.vm.extensions import MISSING, Retire, RetireHook
-from tests.platform.runner.orchestrator.kit import OTHER_VM, OWNER, VM, Kit, run
+from tests.platform.runner.orchestrator.kit import OTHER, OTHER_VM, OWNER, VM, Kit, run
 
 CK = bytes(range(32))
 CK2 = bytes(range(1, 33))
@@ -338,6 +338,150 @@ def test_the_retire_hook_keeps_the_state_before_the_pause_and_holds_what_is_not_
         assert k.guest.of("export") == [sid, sid]
         hook = vm_retire.RETIRE_HOOKS[0]
         assert (hook.name, hook.binds, hook.pause) == ("orchestrator.state", True, vm_retire.pause)
+
+    run(store_dsn, body)
+
+
+# -- the takeover by the next main session of the task (ADR-940 section 7, 2026-12-22) ------------------------------
+
+
+async def _ended(k: Kit, sid: str, state: str = "stopped", *, ago: float = 60.0) -> None:
+    """The session ended `ago` seconds before the runner's now (its VM is gone)."""
+    await _exec(
+        k,
+        "UPDATE runner.session SET state = %s, ended_at = %s - make_interval(secs => %s) WHERE id = %s",
+        state,
+        k.env.now(),
+        ago,
+        sid,
+    )
+
+
+async def _forgotten(k: Kit) -> list[str]:
+    from agent_runner.orchestrator import work  # noqa: PLC0415
+
+    await work.sweep(k.env)
+    async with k.env.sessions.transaction() as conn:
+        return sorted(await store.session_ids(conn))
+
+
+def test_the_next_main_session_takes_over_the_parked_orchestrator_of_its_task(store_dsn: str) -> None:
+    """Task #1635 on Telegram: the hosted orchestrator's main session ended by itself and the monitor sweep placed a new
+    one. The ended session's row and its kept state stay for it (the sweep keeps a parked row); the hub's `restore`
+    for the new session, which has no row here, takes the state over: it opens under the ended session's AAD only,
+    the new guest takes it, and the row and a state sealed anew belong to the new session, reported claimed."""
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        k.guest.claimed_on = {VM}
+        old = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        await _ended(k, old)
+        assert await _forgotten(k) == [old]  # parked: the sweep keeps the row and its state
+        new = await k.add_session(2, state="working", vm_id=OTHER_VM)
+        await _reconcile(k, _restore_order(new, pairing))
+        assert k.guest.of("import") == [(new, {"pairing_id": pairing, **EXPORTED})]
+        assert _claims(k)[-1] == ("claimed", True, "restored")
+        assert k.outbox.of(moves.ITEM)[-1]["session_id"] == new
+        assert await _forgotten(k) == [new]  # the ended session's row went over to the new one
+        assert (await _row(k, new)).state == "handed_over"
+        saved = await moves.saved_state(k.env, new)
+        assert saved is not None
+        assert saved["vm_id"] == OTHER_VM
+        opened = moves.open_state(CK, saved["ct"], session_id=new, pairing_id=pairing, owner_id=OWNER, epoch=1)
+        assert opened == {"pairing_id": pairing, **EXPORTED}  # sealed anew for the new session
+        assert any(f"orchestrator_adopted session_id={new} from_session={old}" in line for line in k.lines)
+        # the hub's order once more before it has the report: the guest takes the same state unchanged
+        await _reconcile(k, _restore_order(new, pairing))
+        assert _claims(k)[-1] == ("claimed", True, "restored")
+
+    run(store_dsn, body)
+
+
+def test_a_takeover_survives_a_new_session_that_does_not_run_yet_and_a_failing_guest(store_dsn: str) -> None:
+    """Review 2 of #1993: a transient state never ends the pairing. A new session that does not run reports nothing
+    and keeps the parked row (the hub orders again); a guest that fails the import reports the claim missing with the
+    state kept (the hub's restore bound ends one that keeps failing); the next order takes it over."""
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        old = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        await _ended(k, old)
+        new = await k.add_session(2, state="suspended", vm_id=OTHER_VM)
+        before = len(k.outbox.of(moves.ITEM))
+        assert await moves.restore_ordered(k.env, new, pairing) == "not_running"
+        assert len(k.outbox.of(moves.ITEM)) == before  # nothing reported
+        assert await moves.saved_state(k.env, old) is not None  # the parked row and its state stay
+        await _move(k, new, OTHER_VM, "working")
+        k.guest.fail["import"] = GuestUnreachable("orchestrator")
+        assert await moves.restore_ordered(k.env, new, pairing) == "restore_failed"
+        assert _claims(k)[-1] == ("missing", True, "restore_failed")
+        assert k.outbox.of(moves.ITEM)[-1]["session_id"] == new
+        assert await moves.saved_state(k.env, old) is not None
+        # the same failure again is reported once per outcome (no hint loop with the hub)
+        count = len(_claims(k))
+        k.guest.fail["import"] = GuestUnreachable("orchestrator")
+        assert await moves.restore_ordered(k.env, new, pairing) == "restore_failed"
+        assert len(_claims(k)) == count
+        assert await moves.restore_ordered(k.env, new, pairing) == "restored"
+        assert _claims(k)[-1] == ("claimed", True, "restored")
+        assert (await _row(k, new)).state == "handed_over"
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("other_owner", "other_owner"),
+        ("child", "other_task"),
+        ("expired", "expired"),
+        ("running", "not_parked"),
+        ("other_pairing", "not_parked"),
+    ],
+)
+def test_a_parked_orchestrator_goes_to_no_other_owner_task_or_late_session(
+    store_dsn: str, case: str, reason: str
+) -> None:
+    """The hub is untrusted: the device takes a parked orchestrator over only for a main session of the same task and
+    owner, while the ended session's row is parked (ended, within `TAKEOVER_SECONDS`) and holds the ordered pairing.
+    Anything else reports `missing` with nothing kept, so the hub revokes the agent at once; nothing reaches a VM."""
+
+    async def body(k: Kit) -> None:
+        from agent_runner.orchestrator import work  # noqa: PLC0415
+
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        old = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        if case != "running":
+            await _ended(k, old, ago=work.TAKEOVER_SECONDS + 60 if case == "expired" else 60)
+        owner = OTHER if case == "other_owner" else OWNER
+        new = await k.add_session(2, state="working", vm_id=OTHER_VM, owner=owner, depth=1 if case == "child" else 0)
+        ordered = "01a22cdd-9c7d-7aaa-b550-0000000000cc" if case == "other_pairing" else pairing
+        imports = len(k.guest.of("import"))
+        assert await moves.restore_ordered(k.env, new, ordered) == "state_missing"
+        assert len(k.guest.of("import")) == imports
+        assert _claims(k)[-1] == ("missing", False, "state_missing")
+        assert k.outbox.of(moves.ITEM)[-1]["session_id"] == new
+        found = [line for line in k.lines if f"orchestrator_adopt state_missing session_id={new}" in line]
+        # `work.fit` refuses a child, and a session of another owner in this private organization, before the rule
+        expected = {"child": ("not_main",), "other_owner": ("other_owner", "owner_unknown")}
+        assert found, k.lines
+        assert found[-1].rsplit("reason=", 1)[1] in expected.get(case, (reason,)), found[-1]
+        async with k.env.sessions.transaction() as conn:
+            assert await store.get(conn, new) is None
+        if case == "expired":
+            assert old not in await _forgotten(k)  # past the bound the sweep forgets the parked row
 
     run(store_dsn, body)
 
