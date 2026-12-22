@@ -677,6 +677,10 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a move to another topic: its sub-tasks
+# follow in a job of the hub - running (with how many are still to go), done, or failed with its reason (a new move
+# tries again; outcome done once every sub-task has the topic); --wait asks again every second while it runs (at most
+# 600 s; timed_out: it still runs)
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -1397,6 +1401,7 @@ session's device is not online), `session_ended` (the session ended and the noti
 or `owner_gone` (the device cannot read the pull request for the task) - as the platform decides it (ADR-608, amendment
 of 2026-12-12); it is null within the 15 minutes, once a session was told, and for a settled pull request.
 For a pull request of a core repository the platform's own reader keeps, `reader` says that this reader does not keep the repository current, and `read` names why: GitHub's `code`, `status` and `message`, the points `remaining` and `reset_at`, when the reader reads again.
+`untied` says that the platform's records do not link that pull request to the task (no involvement and no title prefix of the task), so nobody reads it until they do.
 Its `basis`
 says what `since` is: `conflict` (since the conflict became untold - its first report; a newer conflict key after the
 base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link

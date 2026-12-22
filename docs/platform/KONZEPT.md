@@ -4088,6 +4088,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Beide stehen einmal im Repository, nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
      Ergänzt am 2026-12-21 ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), in den Worten des Auftraggebers: „sowas hat nichts auf einem runner software verloren, runner sind lim vm runner, sie lassen eine lim vm laufen“.
      Die Mindestversion steigt nur für den Betrieb von Lima-VMs (starten, stoppen, dimensionieren, verbinden), nie für eine Geschäftsregel; `runner_version.RAISES` nennt zu jeder Runner-Version Grund und Art (`vm` oder `rule`), und ein Test verweigert eine Mindestversion der Art `rule`.
+     Ergänzt am 2026-12-22 ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), Ergänzung vom 2026-12-22): die Runner-Versionen 2 bis 11 stehen fest in `RAISES`, jede spätere ist eine eigene Datei in `runner_raises/` mit Art und Grund, und die Runner-Version ist 11 plus die Zahl dieser Dateien.
   2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
      Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
   3. **Keine Aufträge unter der Mindestversion.**
@@ -4347,7 +4348,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Sie beschreiben den heutigen Stand, den ADR-2020 abbaut.
   Die Mindestversion von [E-89](#e-89) gilt dann für den Starter und steigt nur für den Betrieb von VMs ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
-- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-16, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
+- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-17, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
 
 <a id="e-97"></a>

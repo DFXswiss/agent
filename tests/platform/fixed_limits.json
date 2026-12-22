@@ -1181,20 +1181,15 @@
    "MAX_COUNT": "integer",
    "MAX_LABELS": "answer"
   },
-  "src/agent_runner/github/keeper.py": {
-   "NAMED_MAX": "size"
-  },
   "src/agent_runner/github/listing.py": {
    "MAX_ENTRIES": "page"
   },
   "src/agent_runner/github/merge3.py": {
    "TEXT_LIMIT": "size"
   },
-  "src/agent_runner/github/keeper_migrations.py": {
+  "src/agent_runner/github/migration_note.py": {
    "MESSAGE_MAX": "size",
-   "NAMED_MAX": "size",
-   "OTHERS_MAX_PAGES": "page",
-   "TEXT_MAX": "size"
+   "NAMED_MAX": "size"
   },
   "src/agent_runner/github/migration_numbers.py": {
    "DESCRIPTION_MAX": "size",
@@ -2178,6 +2173,9 @@
   "src/agent_hub/workitems/task_fields.py": {
    "CHILDREN_MAX": "open"
   },
+  "src/agent_hub/workitems/follow.py": {
+   "ATTEMPTS_MAX": "retry"
+  },
   "src/agent_runner/github/budgets.py": {
    "MAX_APPS": "answer",
    "MAX_BUDGETS": "answer",
@@ -2807,6 +2805,11 @@
   },
   "contracts/api/task-transitions.response.json": {
    "/properties/transitions/maxItems": "open"
+  },
+  "contracts/api/task-follow.response.json": {
+   "/$defs/follow/properties/attempts/maximum": "retry",
+   "/$defs/follow/properties/pending/maximum": "open",
+   "/$defs/follow/properties/subtasks/maximum": "open"
   },
   "contracts/api/workgroup-logs.response.json": {
    "/properties/queries/items/properties/attempt/maximum": "retry",
@@ -3865,6 +3868,7 @@
    "/$defs/error/properties/detail/properties/pointers/maxItems": "answer",
    "/$defs/error/properties/detail/properties/readers/maxItems": "answer",
    "/$defs/error/properties/detail/properties/reasons/maxItems": "answer",
+   "/$defs/free_share/maximum": "integer",
    "/$defs/load_pct/maximum": "integer",
    "/$defs/log_manifest/properties/bytes/maximum": "integer",
    "/$defs/log_manifest/properties/chunks/maximum": "integer",

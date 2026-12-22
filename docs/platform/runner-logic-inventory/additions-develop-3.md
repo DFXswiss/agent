@@ -15,7 +15,6 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 `src/agent_runner/github/quota.py` | DW-02
 `src/agent_runner/github/client.py` | DW-02
 `src/agent_runner/github/merge.py` | DW-03
-`src/agent_runner/github/keeper.py` | DW-04
 `src/agent_runner/github/watch.py` | DW-04
 `src/agent_runner/ci/controller.py` | DW-01
 `src/agent_runner/ci/github.py` | DW-01
@@ -45,7 +44,7 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
   `agent_runner.github.quota:ResponseCache.set_live`, `agent_runner.github.quota:ResponseCache.is_live`
 - kind: schedule, retry-policy, threshold, local-state, policy-check
 - decides: that the feed is read on every hint and at least every 60 s, from the feed's current end at a daemon's first read, and not for 3600 s after a `403`; that an owner's hooks count as live for 180 s after an answer, only while this device holds the key of the epoch the hub names and every event of that answer opened (then the fresh windows of GB-29 grow to 600 s);
-  which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the keeper round early, at least 15 s after the event (GB-40).
+  which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the conflict watch's next tick early (the keeper's round until ADR-1316 P9a), at least 15 s after the event (GB-40).
 - inputs: the hub's feed answers (`events`, `hooks` with `delivered_at`, `epoch`), the platform key rows of this device, the daemon's clock and memory.
 - hub knows today: every delivery and whose hooks GitHub delivered to; not which owners this device counts as live or what it invalidated.
 - two devices differ: a device without the epoch key or with an older release is never live and keeps the short windows; a device that missed a hint reads up to 60 s later; each daemon has its own liveness, so two devices answer the same checks with different staleness.
@@ -69,8 +68,8 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 - risk: low
 
 ### DW-04  The device decides from its own operation rows that a fork's pull request was moved into the repository
-- where: `src/agent_runner/github/keeper.py` `moved` (1250), `MOVED` (1243), `watch` (1204-1240); `src/agent_runner/github/watch.py` the link round (1026-1030)
-- names: `agent_runner.github.keeper:moved`, `agent_runner.github.keeper:MOVED`
+- where: `src/agent_runner/github/watch.py` `moved` (485), `MOVED` (478), `own_forks` (1788), used by `_hub_conflict` (1124) and `_github_round` (1213) (the branch keeper's `moved` until ADR-1316 P9a)
+- names: `agent_runner.github.watch:moved`, `agent_runner.github.watch:MOVED`, `agent_runner.github.watch:own_forks`
 - kind: local-state, policy-check
 - decides: that the conflict of a pull request from a fork is no longer told (the link is reported `checking`) once this device holds a succeeded `github.create_branch` of the task in the repository itself at the pull request's head commit; a new head counts as the old pull request again.
 - inputs: `runner.operation` and `runner.session` of this device, GitHub's head commit.
@@ -100,7 +99,7 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 - GB-29 (moves, WP-30): `agent_runner.github.quota:FRESH_LIVE_S` (102), the 600 s fresh window while the owner is live (`fresh_for`, 205).
 - AG-01 (moves, WP-10): `agent_guest.mcp_tools._forward.__init__:DEFAULT_WAIT_SECONDS` (49); `get_operation` and `get_subagent_result` wait 30 s when the call names no wait.
 - MQ-10 (stays): `Area._unanswered` also ends a check at once on cancel, used-up credit, a job the VM forgot or a VM row no longer `running`.
-- GA-43 (removed, WP-28), GB-45 (moves, WP-28): a fork's conflict is confirmed by the keeper's merge of the current base tip; `dirty` with `mergeable` null is no conflict.
+- GA-43 (removed, WP-28), GB-45 (moves, WP-28): a fork's conflict was confirmed by the keeper's merge of the current base tip until the keeper left with ADR-1316 P9a; `dirty` with `mergeable` null is no conflict.
 - GU-22 (moves): a subagent is never told to open the draft (`draftpr.subagent`).
 - GB-25 (moves, WP-27): `brief` is the default of `github.get_pull_request`.
 - WV-22 (stays): a stopped work VM whose start failed, and a pool entry or stopped VM that would make room, are not deleted while the volume of the slot homes is away (`WorkVms.instance_held`, `_resume_held`, `_stopped_again`, `NOT_RESUMED`); the device refuses with `workvm_unavailable` instead.

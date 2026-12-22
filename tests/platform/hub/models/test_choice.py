@@ -110,6 +110,12 @@ def test_the_state_of_a_subscription_for_a_model_family() -> None:
     )
 
 
+def test_the_two_5_6_models_count_for_the_week_of_their_family() -> None:
+    """The models of 2026-12-22 belong to the families of their names, as the 5.5 models do: a used-up week of Opus
+    or Sonnet holds them, and no week of another family does."""
+    assert [quotas.model_family(model) for model in ("claude-opus-5-6", "claude-sonnet-5-6")] == ["opus", "sonnet"]
+
+
 def test_the_list_without_any_access(keys: Keys) -> None:
     found = _models(keys)
     assert found["default"] == {"model_access": "auto", "model_id": None}
