@@ -5916,6 +5916,7 @@ A **sub-page** is a route below it that a person opens on purpose.
 - #: C3
   - Criterion: A list on a landing page has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`).
     A list with more shows its first ten in the page's main order and the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page.
+    The approval page of a production deploy request (`/deploy/:target/:request`, ADR-849 section 7) has no sub-page of approval keys: it shows two of the person's keys and opens the rest, at most the hub's 20 (`PER_USER`), in place behind "{n} weitere Freigabeschlüssel – anzeigen" / "{n} more approval keys – show", so every key stays reachable for signing.
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
