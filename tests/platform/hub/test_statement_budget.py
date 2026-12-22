@@ -309,7 +309,12 @@ def test_only_marked_fixture_setup_outside_a_request_is_reported_and_not_failed(
         lines = statement_budget.report_setup(slow_statements, item)  # type: ignore[arg-type]
     assert lines == [f"fixture marked_seed: {statement_budget.describe(record)}"]
     # the evidence that it is the fixture's own SQL: no code of the hub on its stack, the fixture's line on it
-    assert re.search(rf"\[hub none; test {_HERE}:\d+ in _slow < {_HERE}:\d+ in marked_seed[\] ]", lines[0]), lines[0]
+    # the origin, a further test frame or none, then the machine's pressure (`statement_budget.pressure`)
+    origin = (
+        rf"\[hub none; test {_HERE}:\d+ in _slow < {_HERE}:\d+ in marked_seed( < [^;\]]+)?;"
+        r" machine cpu_some_avg10="
+    )
+    assert re.search(origin, lines[0]), lines[0]
     assert item.user_properties == [("slow_fixture_statement", lines[0])]
     slow_statements.take(_is("INSERT INTO seed_marked VALUES (?)"), setup=True)
     # the teardown of `marked_seed` is reported by the hooks after this call (warning and user property)
