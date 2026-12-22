@@ -12,9 +12,9 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 
 - `renewal`: the poll of a live grant (the fast path: it renews the lease).
 - `waiting`: the poll of a ticket whose retry time has not come (the fast path of a waiting ticket).
-- `due poll`: the poll of a waiting ticket whose retry time has passed: the path without the placement lock takes its
-  rows, finds it due, rolls its savepoint back and hands it to the judgement in full (`starts._unjudged`, #1850); the
-  device's one grant stays with another ticket, so it waits again.
+- `due poll`: the poll of a waiting ticket whose retry time has passed: the unlocked read finds it due and hands it to
+  the judgement in full at once (`starts._unjudged`, #1850); the device's one grant stays with another ticket, so it
+  waits again.
 - `admission, grant`: a new ticket judged in full - the candidates of the workgroup, the occupancy of every device under
   the placement lock and the plan of a move - where no device may take the move (no `capacity.move`), so every better
   device is passed and the caller's own device gets the grant.
