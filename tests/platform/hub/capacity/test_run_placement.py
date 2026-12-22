@@ -1250,6 +1250,48 @@ def test_the_one_core_rule_ends_a_larger_run_only_before_its_start(scene: Moves,
             assert found["outcome"] == "passed"
 
 
+def test_a_start_that_lands_while_the_one_core_rule_judges_the_run_keeps_it_running(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1776 on e437a47: the target's `started` report commits after the poll's request came in but before
+    its close (made certain: the report is sent from within `starts._close`, before it writes). The close ends only an
+    attempt that has not started, and the started run is read after it, so the run keeps running and the poll does not
+    answer the rule."""
+    from agent_hub.sessions import work_cap  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from tests.platform import feature_switches  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op, cpus=2).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).status_code == 200
+    close = starts._close
+
+    def started_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("unstarted"):
+            started = {"placement_id": pid, "event": "started", "token": "b" * 32}
+            assert target.post(REPORT, json=started).json() == {"state": "running", "go": True}
+        return close(*args, **kwargs)
+
+    monkeypatch.setattr(starts, "_close", started_meanwhile)
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        found = starts.dispatch(
+            connection,
+            UUID(scene.short.id),
+            starts.Request(**run(session, op, cpus=2)),
+            scene.now(),
+            90,
+            effects=Effects(),
+            switches=feature_switches.without(),
+        )
+    assert found != work_cap.start_refused(2, 1), found
+    assert found["placement_state"] == "running", found
+    ((state,),) = scene.desk.rows("SELECT state FROM hub.run_placement WHERE id = %s", pid)
+    assert state == "running"
+
+
 def test_a_poll_of_a_run_that_places_nothing_never_waits_for_the_placement_lock(scene: Moves) -> None:
     """Review 2 of #1776 on 35a511f: the poll of a run ticket with a live attempt (every 2 s while the workspace
     streams) and of a closed one (every 5 s while the run runs) place nothing, so they answer without the placement lock

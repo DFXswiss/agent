@@ -624,10 +624,16 @@ LIVE = ("working", "idle", "prompt_delivering", "resuming")
 
 
 def _close(
-    db: room.Connection, key: tuple[Any, ...], now: datetime, *, operation: UUID | None = None
+    db: room.Connection,
+    key: tuple[Any, ...],
+    now: datetime,
+    *,
+    operation: UUID | None = None,
+    unstarted: bool = False,
 ) -> dict[str, Any]:
     """End the caller's own open ticket `key` (session, ticket, caller, kind) and its grant; a run ticket only with the
-    operation it is bound to (`409 id_conflict` otherwise, `_dispatch_run`)."""
+    operation it is bound to (`409 id_conflict` otherwise, `_dispatch_run`). `unstarted`: end a run's live attempt
+    only while it has not started (the one-core rule, `dispatch`)."""
     if key[3] == "run":
         bound = db.execute(
             "SELECT operation_id FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s",
@@ -646,7 +652,7 @@ def _close(
             "UPDATE hub.run_placement p SET state='cancelled',reason='operation_ended',ended_at=%s"
             " FROM hub.work_start w WHERE p.work_start=w.seq"
             " AND w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
-            " AND p.state IN ('placed','accepted','running')",
+            " AND p.state IN ('placed','accepted','running')" + (" AND p.started_at IS NULL" if unstarted else ""),
             (now, *key),
         )
     return {"state": "closed"}
@@ -855,12 +861,15 @@ def dispatch(
         # only ends the caller's own ticket (and a run's live attempt): no placement lock (module docstring)
         return _close(db, key, now, operation=req.operation_id)
     cap = work_cap.start_cap(switches, req.kind)
-    if cap is not None and req.cpus > cap and not _run_started(db, req):
+    if cap is not None and req.cpus > cap:
         # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or
         # session is taken; the caller's own open ticket of the size, one from before the switch, ends as a close
-        # (a placed run's live attempt that has not started with it, ADR-1776)
-        _close(db, key, now, operation=req.operation_id)
-        return work_cap.start_refused(req.cpus, cap)
+        # (a placed run's live attempt with it, but never one that started, ADR-1776). The close comes first: it
+        # locks an attempt that has not started, so a target's `started` report waits for it and then finds the
+        # attempt ended; a start that committed before it is read after it (`_run_started`), and that run goes on
+        _close(db, key, now, operation=req.operation_id, unstarted=True)
+        if not _run_started(db, req):
+            return work_cap.start_refused(req.cpus, cap)
     if req.kind == "run":
         unjudged = _unjudged_run(db, device, req, now, online, task_id=task_id)
     else:
