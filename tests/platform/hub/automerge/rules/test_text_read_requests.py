@@ -1,9 +1,10 @@
 """The counted requests of the hub's read of a repository's `CONTRIBUTING.md` (`agent_hub.automerge.rules.text_read.
-contributing`, ADR-2032): through the hub's real App client (`GitHubApp.rest` with its ETag cache, `hubfacts.AppRead`)
-against a GitHub that answers conditional requests as GitHub does - a `304` for an unchanged answer, which counts
-against no budget, and a `404` for a missing path, which counts. Before, every read began with the counted `404` of
-`.github/CONTRIBUTING.md`; now the listing of `.github`, mostly a `304`, decides whether that path is asked. The rule's
-text is the same in every case (`before` reads with today's probe of every path, `_named` always true)."""
+contributing`, ahead of package S6 of ADR-2032, which later replaces this read by the mirror): through the hub's real
+App client (`GitHubApp.rest` with its ETag cache, `hubfacts.AppRead`) against a GitHub that answers conditional
+requests as GitHub does - a `304` for an unchanged answer, which counts against no budget, and a `404` for a missing
+path, which counts. Before, every read began with the counted `404` of `.github/CONTRIBUTING.md`; now the listing of
+`.github`, mostly a `304`, decides whether that path is asked. The rule's text is the same in every case (`before`
+reads with today's probe of every path, `_named` always true)."""
 
 from __future__ import annotations
 

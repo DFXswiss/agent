@@ -364,10 +364,10 @@ Notes to the formulas:
 16. H-11 is bounded by 1,200 reads per hour per pull (the queue's interval of 3 s).
 17. A steady rebuild of H-14 to H-56 is almost all `304`.
 18. In H-57 to H-60 each task is judged once per head.
-19. H-45 since 2026-12-22 (ADR-2032): before, every build of a repository that keeps its rule in the root or in `docs/` began with the counted `404` of `.github/CONTRIBUTING.md`; a `404` is never kept by the reader's ETag cache.
+19. H-45 since 2026-12-22, ahead of package S6 of ADR-2032 (which later replaces this read by the mirror; the row's verdict stays `c-event` for S6, this change only removes the counted `404` until then): before, every build of a repository that keeps its rule in the root or in `docs/` began with the counted `404` of `.github/CONTRIBUTING.md`; a `404` is never kept by the reader's ETag cache.
     Now the listing of `.github` at the same ref decides whether that path is asked; while the listing is unchanged and its entry is kept (`ETAGS_MAX` 4096 addresses, least recently used out first, keyed by path and parameters), it answers `304`.
     The listing's counted `200`s are one per (repository, base) after each change under `.github`, after each new token whose `ETag` GitHub does not match, and after the entry was pushed out of the cache.
-    A repository without `.github` keeps one counted `404` per build (the listing's); a listing that fails, is no list or has 1,000 entries asks the path as before.
+    A repository without `.github` keeps one counted `404` per build (the listing's); a listing that fails, is no list, has 1,000 entries or has an entry that is no object or whose `name` is no string asks the path as before.
 
 ### Figures in the repository
 
@@ -489,7 +489,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-42 | `c-key` | No delivery carries a blob | Once per blob, only the verdict kept | S6 |
 | H-43 | `a` | `pull_request_review` | None | S8 |
 | H-44 | `b` | `member`, `team`, `membership`, `organization` | Kept until such an event, read again at most hourly | S8 |
-| H-45 | `c-event` | `push` to the base branch that names the path, or since 2026-12-22 any path under `.github` (the listing, note 19) | Once after such a push; the parsed result is kept | S6 |
+| H-45 | `c-event` | `push` to the base branch that names the path or a path under `.github` (note 19) | Once after such a push; the parsed result is kept (2026-12-22: stays for S6, note 19) | S6 |
 | H-46 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
 | H-47 | `a` | `push` (the ref, `after` and its time) | None | S8 |
 | H-48 | `c-key` | No delivery carries the committer time of every commit | The kept read of H-35 | S6 |
