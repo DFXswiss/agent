@@ -165,28 +165,19 @@ def test_background_no_longer_takes_a_third_of_the_hour_at_the_turn_of_a_window(
     assert found.following["background"] < DFX
 
 
-def test_writes_that_calmed_down_no_longer_hold_the_reads_of_the_window() -> None:
-    """At 14:10, 3 299 of 7 850 were left 47 minutes before the reset and reads were held while hardly any write
-    followed (247 in the five minutes before, 251 after). Assumed here: a burst of 3 000 writes 50 minutes earlier, the
-    shape of the 535 and 402 writes right after the window's turns; the table gives no figure for it. Red on the old
-    state: the write reserve took the hour's 3 636 writes per hour as the need until the reset (floor 3 882)."""
-    now = TURN + 13 * 60  # 14:10 in a window that ends 47 minutes later
-    counts = [view.Count(now - 3000, {"write": 3000}), view.Count(now - 600, {"write": 30})]
-    found = view.merge(
-        "i", "core", [word("a", 3299, reset=TURN + 3600, at=now, limit=DFX)], counts, sessions=0, now=now
-    )
+def test_a_quiet_quarter_hour_keeps_the_writes_reserve_of_the_hour() -> None:
+    """The write reserve stays the writes' demand at the hour's rate (ADR-1051 section 3), also after a quiet quarter
+    hour: reads that spent it would leave writes resuming at the hour's pace to meet GitHub's 0, which the replay of
+    section 4 does not run and the addendum of 2026-12-22 on the hub's orders rejects. At 14:10 (3 299 of 7 850 left, 47
+    minutes to the reset) writes went on at 247 and 251 per five minutes, about 3 000 an hour: the reads' wait there is
+    the writes' real demand, not a stale rate."""
+    now = TURN + 13 * 60
+    quiet = [view.Count(now - 3000, {"write": 3000}), view.Count(now - 600, {"write": 30})]
+    found = view.merge("i", "core", [word("a", 3299, reset=TURN + 3600, at=now, limit=DFX)], quiet, sessions=0, now=now)
     assert found is not None
-    assert found.rates["write"] == pytest.approx(3030 * 3600 / 3000)
-    assert found.floors["read"] < 3299  # the reads go
     left = (TURN + 3600 - now) / 3600
     margin = view.WRITE_RESERVE_END_SHARE + (view.WRITE_RESERVE_SHARE - view.WRITE_RESERVE_END_SHARE) * left
-    assert found.floors["read"] == math.ceil(DFX * margin) + math.ceil(30 * 6.0 * left)  # 30 in 10 minutes: 180 an hour
-    # writes that go on keep the reserve of their recent pace (500 in 10 minutes: 3 000 an hour), so they never meet
-    # GitHub's 0: the reads wait at 3 299
-    busy = [view.Count(now - 3000, {"write": 2500}), view.Count(now - 600, {"write": 500})]
-    found = view.merge("i", "core", [word("a", 3299, reset=TURN + 3600, at=now, limit=DFX)], busy, sessions=0, now=now)
-    assert found is not None
-    assert found.floors["read"] == math.ceil(DFX * margin) + math.ceil(3000.0 * left)
+    assert found.floors["read"] == math.ceil(DFX * margin) + math.ceil(found.rates["write"] * left)
     assert found.floors["read"] > 3299
 
 
