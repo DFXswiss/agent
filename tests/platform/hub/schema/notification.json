@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["recipient_id", "uuid"],
+    ["kind", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["ref", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["read_at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["kind", ["whiteboard.entry", "task.idle", "task.failed", "task.attention", "invite.accepted", "rotation.required", "agent.account_change", "org.admitted", "operator.request", "device.needed", "model.switched", "prompt.waiting_for_device", "support.release", "support.access", "support.people", "subscription.attention", "task.reply", "skills.failed", "monitor.alert", "host.waiting", "task.assigned", "task.status", "task.changed", "task.mentioned", "task.due", "sprint.state", "task.agent_offer", "automation.notice", "message.direct", "milestone.at_risk", "milestone.overdue", "milestone.reached", "pr.conflict_unfixable", "model.access_none"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "closed": [
+      "ADR-351",
+      "ADR-433, migration 0098_skill_sets",
+      "ADR-940, migration 20261211141501_monitor",
+      "ADR-904 stage S4b, migration 20261212145433_host_bridge_apps",
+      "ADR-906 section 9, migration 20261211180947_work_watchers: the kinds of the watchers, and the",
+      "kinds admitted for the packages of their data (a due day, a sprint, an offer, a rule's notice)",
+      "ADR-1050, migration 20261212154500_direct_messages",
+      "ADR-1049, migration 20261212151830_milestones",
+      "ADR-1088, migration 20261214082911_pr_auto_fix",
+      "2026-12-14, migration 20261214221240_model_access_none"
+    ]
+  }
+}

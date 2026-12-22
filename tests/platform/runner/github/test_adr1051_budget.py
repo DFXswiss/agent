@@ -233,14 +233,20 @@ def test_a_read_below_the_hub_s_floor_is_asked_again_with_the_next_view_not_at_t
     assert budget.hold("read", "s", later) is None  # the floor fell below the remaining: the read goes
 
 
-def test_without_a_view_of_the_hub_a_floor_holds_to_the_reset() -> None:
-    """The daemon's own floors are fixed shares of the limit, and the remaining only falls within a window: asking
-    again before the reset would find the same."""
+def test_without_a_view_of_the_hub_a_floor_is_checked_again_within_a_view_s_life() -> None:
+    """Review 2 of #1906, defect 1: the daemon's own floors held a read to the reset, although the next report may
+    bring a view with lower floors within seconds (600 of 5 000 left held 2 600 s; a view 10 s later admitted it). Red
+    on the state before (840 s)."""
     now = 2760.0
-    assert local(1000, reset=3600.0).hold("read", "s", now) == 840.0
+    assert local(1000, reset=3600.0).hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S
     stale = local(1000, reset=3600.0)
     stale.shared = shared(1000, reset=3600.0, until=now, floors={"read": 1100, "background": 3000})
-    assert stale.hold("read", "s", now) == 840.0  # a view that ran out names no floor
+    assert stale.hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S  # a view that ran out names no floor
+    later = now + 10.0  # the next report brings a view whose floor lies below the remaining: the read goes
+    stale.shared = shared(1000, reset=3600.0, until=later + 60.0, floors={"read": 300, "background": 3000})
+    assert stale.hold("read", "s", later) is None
+    near = local(1000, reset=now + 5.0)
+    assert near.hold("read", "s", now) == 5.0  # never past the reset
 
 
 def test_a_view_about_to_run_out_ends_the_hold_with_it_and_never_waits_past_the_reset() -> None:
@@ -254,13 +260,13 @@ def test_a_view_about_to_run_out_ends_the_hold_with_it_and_never_waits_past_the_
     assert budget.recheck(3.0, now) == 3.0  # never longer than the wait it caps
 
 
-def test_after_the_hub_s_window_ended_without_following_floors_the_own_floor_holds_to_the_local_reset() -> None:
-    """The floors are then the daemon's own (`Budget.floors`), so the recheck of the hub's floors does not apply."""
+def test_after_the_hub_s_window_ended_without_following_floors_the_own_floor_is_checked_again() -> None:
+    """The floors are then the daemon's own (`Budget.floors`): their hold lasts at most `OWN_FLOOR_RECHECK_S`."""
     now = 3610.0
     budget = local(1000, reset=7200.0)
     budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={})
     assert budget.floors(LIMIT, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
-    assert budget.hold("read", "s", now) == 7200.0 - now
+    assert budget.hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S
     budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={"read": 2000, "background": 4000})
     assert budget.hold("read", "s", now) == 40.0  # the hub's floors of the following window: the next view decides
 
@@ -268,9 +274,9 @@ def test_after_the_hub_s_window_ended_without_following_floors_the_own_floor_hol
 def test_without_the_hub_reads_keep_the_write_reserve_of_15_percent_background_40() -> None:
     now = 100.0
     assert local(1013).hold("read", "s", now) is None
-    assert local(1012).hold("read", "s", now) == 3500.0  # 15 % of 6 750 is 1 012.5
+    assert local(1012).hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S  # 15 % of 6 750 is 1 012.5
     assert local(2700).hold("background", None, now) is None
-    assert local(2699).hold("background", None, now) == 3500.0
+    assert local(2699).hold("background", None, now) == quota.OWN_FLOOR_RECHECK_S
     assert not local(2700).low(now)
     assert local(2699).low(now)
     blocked = local(5000)
@@ -382,7 +388,7 @@ def test_a_gate_open_since_now_leaves_the_floors_and_an_even_part_spent_exactly_
     now = 100.0
     reopened = local(100)  # below the read floor
     reopened.blocked_until = now
-    assert reopened.hold("read", "s", now) == 3500.0
+    assert reopened.hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S  # the own floor, checked again
     even = quota.Budget(limit=1000, remaining=300, reset=3600.0, window=3600.0)  # behind its window, below half
     even.spent.update({"a": 425, "b": 1})  # 850 for two sessions: 425 each
     assert even.fair(now) == 425.0

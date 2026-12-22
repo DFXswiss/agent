@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["agent_program", "text"],
+    ["provider_family", "text"],
+    ["access_kind", "text"],
+    ["model_id", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the own combination of a review child of the second program (ADR-1882, migration",
+      "20261221084416_session_combination)"
+    ]
+  }
+}

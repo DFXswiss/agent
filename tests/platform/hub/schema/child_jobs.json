@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["session_id", "uuid"],
+    ["reported_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

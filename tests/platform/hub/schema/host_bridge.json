@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["agent_id", "uuid"],
+    ["enabled", "boolean"],
+    ["switched_at", "timestamp with time zone"],
+    ["seen_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the laptop bridge (ADR-904 stage S4a, migration 20261212012623_host_bridge): the owner's switch and last poll,",
+      "the releases to workgroups and one row per attempt of a host operation (its sealed answer, never content)"
+    ]
+  }
+}

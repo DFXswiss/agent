@@ -437,6 +437,12 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Release first: yes, a runner release for the size figure; the hub serves null for a device that does not report it yet, and no minimum rises
   - Owner: no
 - Package: ML-22
+  - Covered by: pull request #2139 (open, draft), behind the switch `placement_free_figure` (its environments in `src/agent_hub/features.json`)
+  - Paths of #2139: the session placement, a child's device (`operations/placement.py`), a work start (`capacity/starts.py`) and the central builds (`centralbuilds/store.py`, `core.free_key`) take the figure from `load.candidates`; while the switch is off the candidates' statement and every order are those of before
+  - Conflicts with: pull request #1776 (open, another task) changes the same `scheduler/load.py`, `scheduler/diskroom.py`, `operations/placement.py`, `spec/03-api.md`, `hub-call-inventory.md`, this file, `shard_seconds.json` and `timing_seconds.json`
+  - The conflict: a trial merge conflicts in `load.candidates` and `load._rows` (#1776's `run` against #2139's `by_free`, `_reserved(..., run=run)` against `_with_free`)
+  - Its resolution: whichever merges second keeps both; `_rows` and the statement take `run` and `by_free`, and a run target keeps its whole reservations (`_reserved`) and takes the figure (`_with_free`), so its run placement (`_run_ranked` over `core.order`) is ordered by the figure too
+  - Left in #2139: the expected work VM is counted for the sessions placed without their session VM (`Reserved.sessions`); a session that has its VM but no work VM yet is not counted, and a move or a child keeps its own room test
   - Title: The placement of sessions, work VMs, test runs and child sessions goes by the free figure: the yes-or-no question "room for the VM" also counts the work VM a new session lets expect, and among devices of equal occupancy the freest comes first (D-2020-15)
   - Code, hub: `agent_hub/scheduler/core.py` (`Candidate.fit` with the expected work VM, `choose` and `room_key` with the free figure in the place of the score, `STRAIN_DISK` on the same room), `agent_hub/scheduler/diskroom.py` (`Reserved` with the expected work VMs of placed sessions without a work VM, inside `RESERVED_SQL`'s bound)
   - Code, hub, the other placements: `agent_hub/operations/placement.py` (`device_for` on develop; `order`, which #2046 adds), the run placement of #1776 (`_admit_run`), `agent_hub/capacity/starts.py` (the order of ML-18) and `agent_hub/scheduler/reschedule.py`, all through the same order
