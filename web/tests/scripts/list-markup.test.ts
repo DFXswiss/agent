@@ -662,6 +662,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
+  'src/ui/subscriptions/OrgSubscriptions.tsx': {
+    count: 2,
+    reason:
+      'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
+      'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
+  },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,
     reason:
