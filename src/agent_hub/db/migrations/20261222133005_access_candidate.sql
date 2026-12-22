@@ -4,7 +4,7 @@
 -- request: the release rule, the record's verdict with its signature check and the verification of the membership
 -- logs of the record's owner. At 1,000 released subscriptions that crossed 100 ms (ADR-1191, inventory V7 and V33).
 -- These two tables hold what it computed per organization and release that no session changes, built outside the
--- request where it can (`agent_hub.models.candidate_rows`); the decision reads them in one statement, checks in the
+-- request (`agent_hub.models.candidate_rows`); the decision reads them in one statement, checks in the
 -- same statement that every row was built from the current data and judges a row that was not through the current
 -- path, so it never trusts a stale row.
 --
@@ -47,7 +47,7 @@ CREATE TABLE hub.access_candidate (
   PRIMARY KEY (org_id, platform, credential_id),
   CHECK (named OR pooled)
 );
--- the rows of one record, rebuilt in the transaction of its write (`candidate_rows.rebuild_record`)
+-- the rows of one record, rebuilt by the notification worker after its write (`candidate_rows.rebuild_record`)
 CREATE INDEX access_candidate_credential ON hub.access_candidate (credential_id);
 
 CREATE TABLE hub.access_candidate_list (

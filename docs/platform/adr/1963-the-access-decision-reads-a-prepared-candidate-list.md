@@ -5,8 +5,8 @@ Builds on [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-66](../KONZEPT.md#e-66), [E-73](../KONZEPT.md#e-73)
 - Deviates from DESIGN.md: no
-- Summary: The hub keeps one derived row per organization and released subscription with what the access decision judged of that subscription that does not depend on the session and does not change by itself - the release and the record's verdict -, rebuilt in the transaction of a write of the record and by a job right after the start and every minute.
-  The decision reads an organization's rows in one statement together with the readings and need marks it reads anyway, checks in the same statement that every row was built from the current data, and judges a row that was not through the current path; it never trusts a stale row.
+- Summary: The hub keeps one derived row per organization and released subscription with what the access decision judged of that subscription that does not depend on the session and does not change by itself - the release and the record's verdict -, rebuilt by the notification worker right after the answer of every write that moves it and by a job right after the start and every minute.
+  The decision reads an organization's rows in one statement together with the readings it reads anyway, checks in the same statement that every row was built from the current data, and judges a row that was not through the current path; it never trusts a stale row.
   The result of a record's signature check is stored in its row under a MAC with a key only the hub process holds, so a restart leaves nothing to check.
   Membership, the admin role and the device's eligibility are read at selection time, never taken from a row.
 
@@ -36,25 +36,27 @@ A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTI
 - the versions it was built from (section 2) and the time it was built.
 
 No name, no reading, no text of a record and no secret is stored.
-`hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set (section 2), so a release that is missing from the table is seen as well.
+`hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set and the number of its rows, under a MAC of the hub's key (section 2), so a release that is missing from the table, or a row removed behind the hub's back, is seen as well.
 An organization that #1907 adds as a source of releases (an admin's private organization taking the releases of its admin organizations) gets its rows the same way: one more row per organization and release, built by the same rule the decision uses.
 
-What changes by itself or with every reading is not stored: the newest reading and the need mark of every record (`NEEDS_LOGIN` of `agent_hub.models.access`) are read live in the same statement, and the limits the hub keeps by their one existing read (`agent_hub.models.limits.states`).
+What changes by itself or with every reading is not stored: the newest reading of every record is read live in the same statement, the need marks by the decision's one rule (`NEEDS_LOGIN` of `agent_hub.models.access`) and the limits the hub keeps by their one existing read (`agent_hub.models.limits.states`).
 They are index reads of the rows the statement joins anyway, so a row is never stale by a reading, a need or a limit, and needs no end of validity and no rebuild when a window resets (amended at the implementation: the first draft stored them with a `valid_until`; measured, reading them live costs less than checking their versions).
 
 ### 2. Versions, and never a stale row
 
 Each row carries the versions of the data it was built from: the record's `version` and `updated_at`, the owner, the use's `set_at` and the key ID of its MAC; the basis of its verdict is bound by the MAC (section 3).
 Each list row carries the organization's log head, the platform log's head (only in the mode with the verified platform state: without it neither the rule nor a verdict depends on that log) and the number and newest `set_at` of the uses that name the organization or the pool.
+It also carries the number of rows the list was written with and a MAC over the organization, the mode, the versions and that number (`candidate_rows.list_mac_of`).
 The decision reads the organization's rows of its mode with the current versions in one statement (`agent_hub.models.candidate_rows.READ`), newest change first as the rule orders its releases.
 A row whose versions differ from the current ones or whose MAC does not verify, and every release the list does not hold while the list's versions differ, is judged through the current path in the request.
+A list whose MAC does not verify, or which holds fewer rows than it was written with, counts as moved.
 That is the release rule `released_in` once for the organization and the verdict of each such record (`agent_hub.subscriptions.verdict.judged`); its row is written again in the request's transaction, and the row of a release that no longer exists is removed.
-The rows are rebuilt in the transaction of a write of a further subscription record and of its use (`PUT` and `DELETE /v1/subscriptions/{id}`, `candidate_rows.rebuild_record`).
-The other writes that move rows build them right after their answer (option (b), decided by the coordinating session on 2026-12-22 under the owner's rules): an entry appended to an organization's membership log, an entry appended to the platform log, a new epoch of an owner's `CK` and a rotation of an owner's records.
-Each commits at its former cost and then announces the lists it moved with the internal signal `access.candidate_rows` (`candidate_rows.moved`: `org`, `platform` or `owner`).
-It is sent only after the commit, by the routes that commit those writes (`agent_hub.orgs.routes._publish_log` for every append of a membership log, `POST /v1/platform/log`, `POST /v1/me/credentials/rotate`, `POST /v1/orgs/{org}/credentials/rotate`, `PUT` and `DELETE /v1/subscriptions/{id}`); a write that rolls back announces nothing.
-The notification worker builds those lists in a transaction of its own (`candidate_rows.after_answer`: `rebuild_org_log`, `rebuild_platform`, `rebuild_owners`); a failure is logged by its kind and left to the job.
-Rebuilding them in the writing transaction instead was measured at 1,000 candidates: the write itself took 80 to 400 ms instead of 1 to 55 ms, a new overrun of those calls, so it was not chosen.
+The list row is written again only when every release of the set has a row that holds afterwards; when a row could not be written (its owner's basis moved while it was judged, a platform state no longer at the log's head, a record the hub does not hold as the owner's), the list row is removed, so the next read judges the set again and a release never drops out of the list (review of #1963).
+Every write that moves rows builds them right after its answer (option (b), decided by the coordinating session on 2026-12-22 under the owner's rules): a write of a further subscription record or of its use, an entry appended to an organization's membership log, an entry appended to the platform log, a new epoch of an owner's `CK` and a rotation of an owner's records.
+Each commits at its former cost and then announces the lists it moved with the internal signal `access.candidate_rows` (`candidate_rows.moved`: `record`, `org`, `platform` or `owner`).
+It is sent only after the commit, by the routes that commit those writes (`PUT` and `DELETE /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`, `agent_hub.orgs.routes._publish_log` for every append of a membership log, `POST /v1/platform/log`, `POST /v1/me/credentials/rotate`, `POST /v1/orgs/{org}/credentials/rotate`); a write that rolls back announces nothing.
+The notification worker builds those lists in a transaction of its own (`candidate_rows.after_answer`: `rebuild_record`, `rebuild_org_log`, `rebuild_platform`, `rebuild_owners`); a failure is logged by its kind and left to the job.
+Rebuilding them in the writing transaction instead was measured at 1,000 candidates: a log entry, an epoch or a rotation took 80 to 400 ms instead of 1 to 55 ms, and `PUT` and `DELETE /v1/subscriptions/{id}` 52 to 95 ms instead of 5 to 13 ms (hub call inventory, V25), so it was not chosen.
 The window from the commit until the worker is done, and a decision inside it, which judges the moved candidates in the request, are measured and recorded in the hub call inventory (V7) as part of its known violation.
 
 The job `access.candidate_rows` reads every list and both modes of every organization a use names, outside any request, right after the hub's start and then every minute, which builds every row whose versions or MAC do not hold; it is no job of the start (`at_start`), so it never holds the start up, and a failure of one organization is logged and leaves the others to it.

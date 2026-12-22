@@ -49,6 +49,7 @@
   "hub/merging/test_session_merge_timing.py": 30.0,
   "hub/models/test_access_candidate_rows_timing.py": 47.0,
   "hub/models/test_access_candidate_rows_windows_timing.py": 40.0,
+  "hub/models/test_access_candidate_rows_writes_timing.py": 30.0,
   "hub/models/test_access_candidates_timing.py": 80.6,
   "hub/models/test_access_none_timing.py": 33.6,
   "hub/models/test_org_subscription_timing.py": 9.7,

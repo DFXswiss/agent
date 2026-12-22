@@ -1,4 +1,5 @@
 -- 20261222135549_credential_digest: the digest of a record's stored bytes, kept by a trigger (ADR-1963)
+-- requires: 20261210092540_row_history
 --
 -- The stored verdict of a record in the prepared candidate lists of the access decision (`hub.access_candidate`,
 -- migration 20261222133005_access_candidate) is bound by its MAC to the SHA-256 of the record's exact stored bytes:
