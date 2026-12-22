@@ -44,6 +44,10 @@
   "availability.ahead": "+24 h",
   "availability.trend": "DFX Workspace in den letzten 24 Stunden, jetzt {percent} frei",
   "deploys.title": "Produktions-Deploys, die auf deine Freigabe warten",
-  "deploys.item": "Workgroup „{wg}“, wartet seit {since}, gültig bis {until}",
-  "deploys.open": "Prüfen und signieren"
+  "deploys.item": "Workgroup „{wg}“",
+  "deploys.open": "Prüfen und signieren",
+  "deploys.valid": "gültig",
+  "deploys.empty": "Kein Produktions-Deploy wartet auf deine Freigabe.",
+  "deploys.search": "Nach Workgroup suchen",
+  "deploys.wg.unnamed": "eine Workgroup"
 }

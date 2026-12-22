@@ -1,33 +1,42 @@
-// The open deploy requests that wait for the signed-in person (ADR-849 section 7, `core/deploy/attention.ts`): shown in
-// the situation view like a task's decision - on Home above "Waiting for you" and at the head of the list "Needs a
-// decision" - each with its workgroup, since when it waits, its expiry and the way to its approval page
-// `/deploy/<target>/<request ID>`. The hub counts them in "Waiting for me" (rule E-58); nothing is shown while there is
-// none or the read failed (the counters stay the hub's). A new `deploy.attention` notification reads them again.
+// The open deploy requests that wait for the signed-in person (ADR-849 section 7, `core/deploy/attention.ts`), shown like
+// a task's decision, as a calm overview (REVIEW.md "Calm pages"): on Home above "Waiting for you" and at the head of
+// the lists "Needs a decision" and "Waiting for me" at most the first ten (C3), each with its workgroup, since when it
+// waits and until when it is valid (`TimeLabel`, C7) and the way to its approval page `/deploy/<target>/<request ID>`;
+// "Show all {n}" leads to the one sub-page of the full list (`DeploysScreen.tsx`, the shared windowed list, C4). The hub
+// counts them in "Waiting for me" (rule E-58); nothing is shown while there is none or the read failed. A new
+// `deploy.attention` notification reads them again.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type DeployApproval, loadDeployApprovals } from '../../../core/deploy/attention';
 import { DEPLOY_ATTENTION_KIND } from '../../../core/notifications/text';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 
-export interface DeployApprovalsProps {
-  readonly org: string;
-  /** The name of a workgroup as the page shows it. */
-  readonly wgName: (wg: string) => string;
-  readonly testId?: string;
+/** One record with the name of its workgroup as the page shows it. */
+export interface DeployEntry {
+  readonly record: DeployApproval;
+  readonly wgName: string;
 }
+
+/** The path of the full list of the open deploy requests of an organization. */
+export const deploysPath = (org: string): string => `/o/${encodeURIComponent(org)}/deploys`;
+
+export const deployKey = (entry: DeployEntry): string => `${entry.record.target}:${entry.record.request}`;
 
 /** The number of `deploy.attention` rows the store holds: a new one reads the records again. */
 function deployNotices(rows: Readonly<Record<string, { readonly kind: string }>>): number {
   return Object.values(rows).filter((row) => row.kind === DEPLOY_ATTENTION_KIND).length;
 }
 
-export function DeployApprovals({ org, wgName, testId = 'home.deploys' }: DeployApprovalsProps) {
+/** The signed-in person's records of the organization with their workgroup names; null until the first read. */
+export function useDeployEntries(org: string, wgName: (wg: string) => string): readonly DeployEntry[] | null {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
   const notices = useStore((store) => deployNotices(store.notifications.rows), app.store);
-  const [records, setRecords] = useState<readonly DeployApproval[]>([]);
+  const [records, setRecords] = useState<readonly DeployApproval[] | null>(null);
   useEffect(() => {
     let live = true;
     loadDeployApprovals(app.tasks, org).then(
@@ -38,43 +47,61 @@ export function DeployApprovals({ org, wgName, testId = 'home.deploys' }: Deploy
       live = false;
     };
   }, [app, org, notices]);
-  const format = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }), [locale]);
-  if (records.length === 0) return null;
+  return useMemo(
+    () => (records === null ? null : records.map((record) => ({ record, wgName: wgName(record.wg) }))),
+    [records, wgName],
+  );
+}
+
+/** One open deploy request: its workgroup, since when it waits, until when it is valid and its approval page. */
+export function DeployRow({ item }: RowProps<DeployEntry>) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="min-w-0 text-sm text-gray-900">{t('home.deploys.item', { wg: item.wgName })}</span>
+      <TimeLabel at={item.record.since} variant="relative" testId="home.deploys.since" />
+      <span className="flex items-center gap-1 text-xs text-gray-600">
+        {t('home.deploys.valid')}
+        <TimeLabel at={item.record.notAfter} variant="until" testId="home.deploys.until" />
+      </span>
+      <Link
+        className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-blue-800 underline md:min-h-8"
+        to={item.record.link}
+        data-testid="home.deploys.open"
+      >
+        {t('home.deploys.open')}
+      </Link>
+    </div>
+  );
+}
+
+export interface DeployApprovalListProps {
+  readonly org: string;
+  /** The name of a workgroup as the page shows it. */
+  readonly wgName: (wg: string) => string;
+  readonly testId?: string;
+}
+
+export function DeployApprovalList({ org, wgName, testId = 'home.deploys' }: DeployApprovalListProps) {
+  const { t } = useI18n();
+  const entries = useDeployEntries(org, wgName);
+  if (entries === null || entries.length === 0) return null;
   const titleId = `${testId.replace(/\./g, '-')}-title`;
   return (
-    <section
-      className="flex min-w-0 flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4"
-      aria-labelledby={titleId}
-      data-testid={testId}
-      data-count={records.length}
-    >
+    <section className="flex min-w-0 flex-col gap-2" aria-labelledby={titleId} data-count={entries.length}>
       <h2 id={titleId} className="text-lg font-bold tracking-tight">
         {t('home.deploys.title')}
       </h2>
-      <ul className="flex flex-col gap-2">
-        {records.map((record) => (
-          <li
-            key={`${record.target}:${record.request}`}
-            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
-            data-testid={`${testId}.item`}
-          >
-            <span className="min-w-0 text-sm text-gray-900">
-              {t('home.deploys.item', {
-                wg: wgName(record.wg),
-                since: format.format(record.since),
-                until: format.format(record.notAfter),
-              })}
-            </span>
-            <Link
-              className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-blue-800 underline md:min-h-8"
-              to={record.link}
-              data-testid={`${testId}.open`}
-            >
-              {t('home.deploys.open')}
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <Overview total={entries.length} allTo={deploysPath(org)} testId={testId}>
+        <OverviewList
+          items={entries}
+          getKey={deployKey}
+          Row={DeployRow}
+          label={t('home.deploys.title')}
+          limit={OVERVIEW_LIMIT}
+          testId={`${testId}.list`}
+        />
+      </Overview>
     </section>
   );
 }

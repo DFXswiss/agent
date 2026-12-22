@@ -76,7 +76,7 @@ import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
-import { DeployApprovals } from '../home/DeployApprovals';
+import { DeployApprovalList } from '../home/DeployApprovals';
 import { CaptureForm } from './CaptureForm';
 import { FirstTask, workgroupLabel } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
@@ -931,7 +931,7 @@ export function OverviewScreen() {
           // the hub counts in it
           {...(situation === MINE && {
             lead: (
-              <DeployApprovals
+              <DeployApprovalList
                 org={org}
                 wgName={(id) => workgroupLabel(t, directory, state, id)}
                 testId="tasks.situation.deploys"

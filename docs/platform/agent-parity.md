@@ -494,6 +494,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/wg-settings (retire a target: kept readable, it takes no entry any more, ADR-849 section 4)
   - Command: `deploy target-retire --wg --id`
   - State: done
+- Action: deploy-pending
+  - Screen: screens/home (the open deploy requests that wait for the person's approval, each with the link to its approval page, and their full list `/o/:org/deploys`, ADR-849 section 7)
+  - Command: (none in this step: the tool's `deploy pending` of ADR-849 step 7 lists the open requests of the targets the person reads)
+  - State: n/a
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
@@ -1641,6 +1645,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: attention-view, attention-list, home-overview-list
 - Route: `GET /v1/orgs/{org}/attention/summary`
   - Actions: attention-view, home-overview
+- Route: `GET /v1/orgs/{org}/deploy-attention`
+  - Actions: deploy-pending
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `POST /v1/orgs/{org}/milestones`

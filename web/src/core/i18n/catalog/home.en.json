@@ -44,6 +44,10 @@
   "availability.ahead": "+24 h",
   "availability.trend": "DFX Workspace over the last 24 hours, {percent} free now",
   "deploys.title": "Production deploys waiting for your approval",
-  "deploys.item": "Workgroup “{wg}”, waiting since {since}, valid until {until}",
-  "deploys.open": "Review and sign"
+  "deploys.item": "Workgroup “{wg}”",
+  "deploys.open": "Review and sign",
+  "deploys.valid": "valid",
+  "deploys.empty": "No production deploy waits for your approval.",
+  "deploys.search": "Search by workgroup",
+  "deploys.wg.unnamed": "a workgroup"
 }

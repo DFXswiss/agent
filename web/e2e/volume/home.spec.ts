@@ -13,7 +13,9 @@ export const COVERS = [
   // the same route with the switch of the start page of net free on: checked as a calm page as well
   'route:/o/:org (start_net_free)',
   'list:attention.list',
+  'route:/o/:org/deploys',
   'list:home.people',
+  'list:home.deploys',
 ];
 
 test('route:/o/:org', async ({ volume }, info) => {
@@ -62,5 +64,16 @@ test('route:/o/:org/people', async ({ volume }, info) => {
     primary: (page) => page.getByTestId('calm.filter.search'),
     // every person is a row of the shared windowed list
     also: ['list:home.people'],
+  });
+});
+
+test('route:/o/:org/deploys', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/deploys',
+    path: orgPath(volume.data, '/deploys'),
+    // the volume data set holds no deploy target (a target needs a device's keys): the page shows its empty list
+    ready: (page) => page.getByTestId('home.deploys.page'),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+    also: ['list:home.deploys'],
   });
 });

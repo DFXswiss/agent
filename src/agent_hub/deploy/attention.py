@@ -72,15 +72,15 @@ class OpenRequest:
 
 
 _NEWEST_PROPOSAL = (
-    "SELECT seq, request, not_after, received_at FROM hub.deploy_entry WHERE target_id = %s AND kind = 'proposal'"
-    " ORDER BY received_at DESC, seq DESC LIMIT 1"
+    "SELECT seq, request, not_after FROM hub.deploy_entry WHERE target_id = %s AND kind = 'proposal'"
+    " ORDER BY seq DESC LIMIT 1"
 )
-"""The newest proposal of a target: one row read backwards from the end of `deploy_entry_kind`."""
+"""The newest proposal of a target by the mailbox's order `seq` (ADR-849 section 3.4), not by `received_at`: an append
+reads the hub's time before it takes the target's row lock, so a higher `seq` may carry an earlier time."""
 _DEPLOYED = (
-    "SELECT 1 FROM hub.deploy_entry WHERE target_id = %s AND kind = 'status' AND received_at >= %s AND seq > %s"
-    " AND deployed = %s LIMIT 1"
+    "SELECT 1 FROM hub.deploy_entry WHERE target_id = %s AND kind = 'status' AND seq > %s AND deployed = %s LIMIT 1"
 )
-"""A status newer than the proposal that names its request (`deploy_entry_kind` from the proposal's time on)."""
+"""A status after the proposal in the mailbox's order (`seq`) that names its request."""
 
 
 def open_request(connection: Connection, target: Target, now: datetime) -> OpenRequest | None:
@@ -90,10 +90,10 @@ def open_request(connection: Connection, target: Target, now: datetime) -> OpenR
     newest = connection.execute(_NEWEST_PROPOSAL, (target.id,)).fetchone()
     if newest is None:
         return None
-    seq, request, not_after, received_at = newest
+    seq, request, not_after = newest
     if not_after <= now:
         return None
-    if connection.execute(_DEPLOYED, (target.id, received_at, seq, request)).fetchone() is not None:
+    if connection.execute(_DEPLOYED, (target.id, seq, request)).fetchone() is not None:
         return None
     return OpenRequest(str(request), not_after)
 

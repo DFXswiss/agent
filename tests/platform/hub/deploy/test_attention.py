@@ -12,6 +12,7 @@ return of a person who read the workgroup again.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -275,6 +276,46 @@ def test_the_push_opens_the_approval_page() -> None:
     )
     body = json.loads(sender.payload(row, "en", 1))
     assert (body["variant"], body["url"]) == ("decision", f"/deploy/{target}/{request}")
+
+
+def _stored(bench: Bench, target: str, seq: int, kind: str, request: str, received: Any) -> None:
+    """One mailbox row as `append` stores it, with the `received_at` an overlapping append may give it."""
+    not_after = bench.hub.clock() + timedelta(hours=1) if kind == "proposal" else None
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, not_after, deployed,"
+            " entry, received_at) SELECT id, %s, %s, org_id, wg_id, %s, %s, %s, %s, '{}', %s"
+            " FROM hub.deploy_target WHERE id = %s",
+            (
+                seq,
+                uuid7(),
+                kind,
+                request if kind == "proposal" else None,
+                not_after,
+                request if kind == "status" else None,
+                received,
+                target,
+            ),
+        )
+
+
+def test_the_mailbox_order_decides_not_the_receive_time(bench: Bench) -> None:
+    """Two overlapping appends may store a higher `seq` with an earlier `received_at` (the time is read before the
+    target's row lock): the newest proposal and a later status are those of the higher `seq`."""
+    scene = bench.desk.scene
+    target, _device = bench.created()
+    now = bench.hub.clock()
+    first, second = "a1" * 32, "b2" * 32
+    _stored(bench, target, 1, "proposal", first, now)
+    _stored(bench, target, 2, "proposal", second, now - timedelta(seconds=1))
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        attention.refresh(connection, UUID(target), now)
+    assert _records(bench, target) == [(scene.reader.id, second)]
+    # a status after it in the mailbox's order ends it, also with an earlier receive time
+    _stored(bench, target, 3, "status", second, now - timedelta(seconds=2))
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        attention.refresh(connection, UUID(target), now)
+    assert _records(bench, target) == []
 
 
 def test_the_job_derives_a_lost_record(bench: Bench) -> None:

@@ -40,7 +40,7 @@ import { workgroupLabel } from '../tasks/FirstTask';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
-import { DeployApprovals } from './DeployApprovals';
+import { DeployApprovalList } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
 import { Overview, TileHint, tileScope, useAcross } from './Overview';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
@@ -256,7 +256,7 @@ export function HomeScreen() {
       <OrgCard org={org} state={state} userId={userId} directory={directory} />
       <ModelAvailability state={availability} />
       {/* the open deploy requests that wait for the reader's approval, like a decision of a task (ADR-849 section 7) */}
-      <DeployApprovals org={org} wgName={wgName} />
+      <DeployApprovalList org={org} wgName={wgName} />
       <HomeCards org={org} state={state} userId={userId} directory={directory} now={now} />
       <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="home.links">
         <SituationsLink org={org} />
@@ -398,7 +398,7 @@ export function HomeSituationScreen() {
             lead: (
               <>
                 {/* the open deploy requests that wait for the reader's approval (ADR-849 section 7) */}
-                <DeployApprovals
+                <DeployApprovalList
                   org={org}
                   wgName={(id) => workgroupLabel(t, directory, state, id)}
                   testId="home.situation.deploys"
