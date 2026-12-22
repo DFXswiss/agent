@@ -536,6 +536,11 @@ def _open(account: Account, org: str, wg: str, value: object) -> Target:
 
 def _targets(account: Account, org: str, wg: str) -> list[Target]:
     """Every target of the workgroup, newest first, page by page along `before` (at most `MAX_PAGES` pages)."""
+    return _target_pages(account, org, wg)[0]
+
+
+def _target_pages(account: Account, org: str, wg: str) -> tuple[list[Target], bool]:
+    """`_targets` and whether the hub held more targets than `MAX_PAGES` pages (the list was cut)."""
     found: list[Target] = []
     before: str | None = None
     for _ in range(MAX_PAGES):
@@ -546,9 +551,9 @@ def _targets(account: Account, org: str, wg: str) -> list[Target]:
             raise unverified("response_invalid")
         found.extend(_open(account, org, wg, row) for row in rows)
         if not more or not rows:
-            break
+            return found, False
         before = found[-1].shown["id"]
-    return found
+    return found, True
 
 
 def _target(account: Account, org: str, wg: str, target: str) -> Target:
@@ -859,14 +864,21 @@ def _readable_wgs(account: Account, wg: str | None) -> list[tuple[str, str]]:
     return found
 
 
-def _places(account: Account, wg: str | None) -> list[Place]:
-    """Every target that is not retired and whose record opened, of every workgroup the user reads (or of `wg`)."""
-    return [
-        Place(org, wg_id, item, item.reader)
-        for org, wg_id in _readable_wgs(account, wg)
-        for item in _targets(account, org, wg_id)
-        if item.reader is not None and item.shown["retired_at"] is None
-    ]
+def _places(account: Account, wg: str | None) -> tuple[list[Place], list[str]]:
+    """Every target that is not retired and whose record opened, of every workgroup the user reads (or of `wg`), and
+    the workgroups whose list of targets was cut (more than `MAX_PAGES` pages)."""
+    places: list[Place] = []
+    cut: list[str] = []
+    for org, wg_id in _readable_wgs(account, wg):
+        found, was_cut = _target_pages(account, org, wg_id)
+        if was_cut:
+            cut.append(wg_id)
+        places.extend(
+            Place(org, wg_id, item, item.reader)
+            for item in found
+            if item.reader is not None and item.shown["retired_at"] is None
+        )
+    return places, cut
 
 
 def _reader_target(place: Place) -> approval.Target:
@@ -915,11 +927,13 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
     verify over the text, the page's count); a target whose entries were cut is named in `cut` and lists no request,
     because a newer proposal or a deployed status may lie past the cut. A release request (`dfx-agent-release-v1`) is
     left out: its approvals are counted by the hub (ADR-1821, `release request`), never here; an ordinary request of the
-    release target is listed like any other."""
+    release target is listed like any other. A workgroup whose list of targets was cut is named in `targets_cut`: a
+    request of a target past the cut is not listed."""
     moment = now or _now()
     requests: list[dict[str, Any]] = []
     cut: list[str] = []
-    for place in _places(account, wg):
+    places, targets_cut = _places(account, wg)
+    for place in places:
         box, was_cut = _mailbox(account, place)
         if was_cut:
             cut.append(str(place.target.shown["id"]))
@@ -928,7 +942,7 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
             _request_view(place, state) for state in approval.open_requests(box, moment) if not state.request.release
         )
     requests.sort(key=lambda item: (item["not_after"], item["request_id"]))
-    return {"requests": requests, "cut": cut}
+    return {"requests": requests, "cut": cut, "targets_cut": targets_cut}
 
 
 def _refused(error: approval.Refused) -> PlatformError:
@@ -942,18 +956,27 @@ def _refused(error: approval.Refused) -> PlatformError:
 def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> tuple[Place, approval.RequestState]:
     """The target whose mailbox holds the proposal of `request_id`; the reason of its proposal entry when the reader
     refused it, `not_found` when no target the user reads has it. A target whose entries were cut is never signed for
-    (`mailbox_cut`): a newer proposal, a deployed status or this key's signature may lie past the cut."""
+    (`mailbox_cut`): a newer proposal, a deployed status or this key's signature may lie past the cut. Nothing is
+    signed when a workgroup's list of targets was cut (`targets_cut`), or when more than one target holds the request
+    (`request_ambiguous`: the request ID names the text, not the target)."""
     refusal: approval.Refused | None = None
     cut = False
-    for place in _places(account, wg):
+    places, targets_cut = _places(account, wg)
+    if targets_cut:
+        raise PlatformError("deploy_refused", reason="targets_cut")
+    matches: list[tuple[Place, approval.RequestState, bool]] = []
+    for place in places:
         box, was_cut = _mailbox(account, place)
         cut = cut or was_cut
         try:
-            state = approval.state_of(box, request_id, now)
+            matches.append((place, approval.state_of(box, request_id, now), was_cut))
         except approval.Refused as error:
             if error.code != "request_unknown":
                 refusal = error
-            continue
+    if len(matches) > 1:
+        raise PlatformError("deploy_refused", reason="request_ambiguous")
+    if matches:
+        place, state, was_cut = matches[0]
         if state.request.release:
             # a release is approved with an approval passkey on the pull request page and counted by the hub
             # (ADR-1821 sections 4 and 5); a signature stored here would never count

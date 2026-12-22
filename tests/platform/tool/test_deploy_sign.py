@@ -58,9 +58,11 @@ def request_text(*, issued: datetime | None = None, hours: int = 24, **change: s
 class Device:
     """A deploy target of the user's default workgroup and its receiving device, which proposes into the mailbox."""
 
-    def __init__(self, tool: Tool, hub: HubFake, account: User, label: str = "Service") -> None:
+    def __init__(
+        self, tool: Tool, hub: HubFake, account: User, label: str = "Service", sig: Ed25519PrivateKey | None = None
+    ) -> None:
         self.hub, self.wg = hub, default_wg(hub, account)
-        self.sig, self.kem = Ed25519PrivateKey.generate(), X25519PrivateKey.generate()
+        self.sig, self.kem = sig or Ed25519PrivateKey.generate(), X25519PrivateKey.generate()
         code, added = tool.run(
             "deploy",
             "target-add",
@@ -149,7 +151,7 @@ def sign(tool: Tool, request_id: str, key: Path, answer: str = "yes\n") -> tuple
 def pending(tool: Tool) -> list[Json]:
     code, answer = tool.run("deploy", "pending")
     assert code == 0, answer
-    assert answer["cut"] == []
+    assert (answer["cut"], answer["targets_cut"]) == ([], [])
     return list(answer["requests"])
 
 
@@ -410,6 +412,57 @@ def test_an_ordinary_request_of_the_release_target_is_listed_and_signed(
     assert code == 0, signed
     assert (signed["stored"], signed["target"], signed["signatures"]) == (True, gate.id, 1)
     assert stored_signatures(hub) == ["signature"]
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_cut_list_of_targets_is_named_and_never_signed_for(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More targets than the tool reads: `deploy pending` names the workgroup in `targets_cut`, and `deploy sign`
+    refuses, also for a request of a target it did see, before `ssh-keygen` reads the key."""
+    older = Device(tool, hub, account, label="Older")
+    past = older.propose(request_text())
+    newer = Device(tool, hub, account, label="Newer")
+    seen = newer.propose(request_text())
+    monkeypatch.setattr(deploy, "PAGE", 1)
+    monkeypatch.setattr(deploy, "MAX_PAGES", 1)
+    code, answer = tool.run("deploy", "pending")
+    assert code == 0, answer
+    assert (answer["targets_cut"], [item["request_id"] for item in answer["requests"]]) == ([newer.wg], [seen])
+
+    def no_keygen(key: str) -> tuple[str, str]:
+        raise AssertionError("ssh-keygen ran although the list of targets was cut")
+
+    monkeypatch.setattr(deploy, "key_fingerprint", no_keygen)
+    for request in (seen, past):
+        code, refused = sign(tool, request, tmp_path / "no-key")
+        assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "targets_cut")
+    assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_request_two_targets_hold_is_never_signed(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two targets with the same mapping and device key can hold the same text: `deploy pending` lists both, and
+    `deploy sign` refuses the request ID as ambiguous before `ssh-keygen` reads the key."""
+    first = Device(tool, hub, account, label="First")
+    second = Device(tool, hub, account, label="Second", sig=first.sig)
+    text = request_text()
+    first.propose(text)
+    second.propose(text)
+    rid = mailbox.request_id(text)
+    assert sorted(item["target"] for item in pending(tool) if item["request_id"] == rid) == sorted(
+        [first.id, second.id]
+    )
+
+    def no_keygen(key: str) -> tuple[str, str]:
+        raise AssertionError("ssh-keygen ran for an ambiguous request")
+
+    monkeypatch.setattr(deploy, "key_fingerprint", no_keygen)
+    code, refused = sign(tool, rid, tmp_path / "no-key")
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "request_ambiguous")
+    assert stored_signatures(hub) == []
 
 
 def stored_signatures(hub: HubFake) -> list[str]:
