@@ -47,8 +47,10 @@ def _org_record(keys: Keys) -> str:
 
 
 def _holds_key(keys: Keys) -> None:
-    """The scene's device holds the organization's credential key: a wrap of its current epoch
-    (`eligibility.ORG_KEY_HOLDER`)."""
+    """Both devices of the scene hold the organization's credential key: a wrap of its current epoch each
+    (`eligibility.ORG_KEY_HOLDER`) - the parent's device and the other one (`keys.issuer`), where a review child of the
+    second program runs, since it never stays on its parent's device (ADR-1882, amendment "the reviewer never starts
+    on its parent's device" of 2026-12-21, `test_review_child._main`)."""
     org = _desk(keys).org
     keys.execute(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
@@ -56,16 +58,17 @@ def _holds_key(keys: Keys) -> None:
         org,
         T0,
     )
-    keys.execute(
-        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
-        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        org,
-        keys.device.id,
-        b"\x00" * 80,
-        keys.bill.scene.admin.id,
-        b"\x00" * 64,
-        T0,
-    )
+    for device in (keys.device, keys.issuer):
+        keys.execute(
+            "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+            " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            org,
+            device.id,
+            b"\x00" * 80,
+            keys.bill.scene.admin.id,
+            b"\x00" * 64,
+            T0,
+        )
 
 
 def _child(keys: Keys, ops: Any, session: str) -> str:
@@ -92,7 +95,9 @@ def test_the_review_2_of_an_owner_without_an_own_record_runs_on_the_organization
         child,
     ) == [(CODEX, "openai", "subscription", ASTRA)]
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
-    entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
+    # the child runs on the other device (`test_review_child._main`), whose state names its access
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.issuer.id,)]
+    entries = {item["session_id"]: item for item in keys.state(keys.issuer)["sessions"]}
     assert entries[child]["access"]["source"] == "shared"
     assert entries[child]["access"]["subscription_id"] == record
 
