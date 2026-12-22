@@ -65,7 +65,7 @@ def test_every_report_at_the_contract_maximum_holds_the_bound(
         for budgets in reports:
             sent = device.post(PATH, json={"budgets": budgets}, extensions={} if run == 0 else {"contract": False})
             assert sent.status_code == 200, sent.text
-    kept = watch.desk.rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL")
+    kept = watch.desk.rows("SELECT count(*) FROM hub.github_budget_report")
     assert kept == [(volume.RUNS * len(reports),)]  # every report kept for the fold
     volume.figures(f"POST {PATH}", hub_time.seconds)
     assert len(hub_time.seconds) == volume.RUNS * len(reports)

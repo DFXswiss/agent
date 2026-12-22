@@ -1,6 +1,7 @@
 """E-87 / ADR-1191 for the job `github_budgets.fold` (ADR-1914 section 2b): every pass - each report folded into the
-hour, the changes of the limit, the breakdown and the defects of its holds, in one transaction - holds the bound of
-100 ms at a volume above production's; the time each pass holds the global audit lock is printed.
+hour, the changes of the limit, the breakdown and the defects of its holds, and its row deleted (ADR-1914 gap G6), in
+one transaction - holds the bound of 100 ms at a volume above production's; the time each pass holds the global audit
+lock is printed.
 
 The tables a pass writes are seeded and quieted first at the volume of `github_capacity_volume`:
 `hub.github_budget_hour` (a year of hours of `BUDGETS` identities), `hub.github_call_hour` and `hub.github_task_hour`
@@ -78,7 +79,7 @@ def test_every_fold_pass_and_its_audit_lock_hold_the_bound(
             assert sent.status_code == 200, sent.text
             folds.extend(_fold_passes(watch))  # the job's passes after the report, as it runs every second
     assert len(folds) >= volume.RUNS * len(reports)  # every report folded, one at the contract's maximum per pass
-    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL") == [(0,)]
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]  # each deleted by its fold
     volume.figures("job github_budgets.fold", folds)
     assert len(LOCKED) == len(folds)  # every pass appended its holds' audit rows once, after its other rows
     volume.figures("job github_budgets.fold audit lock held", LOCKED)

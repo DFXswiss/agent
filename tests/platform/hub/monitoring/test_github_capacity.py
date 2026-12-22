@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.github_budgets import capacity, hub_meter, jobs, store
+from agent_hub.github_budgets import capacity, defects, hub_meter, jobs, store
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.monitoring import test_github_budgets
@@ -55,14 +55,15 @@ def _hour(watch: Watch, hours: int) -> None:
 def test_the_request_keeps_the_report_and_the_job_folds_it_once(watch: Watch) -> None:
     """ADR-1914 section 2b (Review 2 of b0fee99: a report at the contract's maximum took 151 ms): the request writes
     only the word, the minute and the window, as ADR-1051 did, and keeps the report in one row; the job
-    `github_budgets.fold` writes the hour, the change of the limit and the defect of the hold, once."""
+    `github_budgets.fold` writes the hour, the change of the limit and the defect of the hold, once, and deletes the
+    report row in the same pass (the owner's exception to E-66 of 2026-12-22, ADR-1914 gap G6)."""
     _hour(watch, 0)
     sent = item(watch, 4000, counted={"read": 5}, held={"read": 1}, longest={"read": 3}, sessions=[SESSION_A])
     assert test_github_budgets.report(watch, watch.shared, sent).status_code == 200
     rows = watch.desk.rows
     assert rows("SELECT counted_read, held_read FROM hub.github_budget_count") == [(5, 1)]
     assert rows("SELECT cardinality(sessions) FROM hub.github_budget_window") == [(1,)]
-    assert rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL") == [(1,)]
+    assert rows("SELECT count(*) FROM hub.github_budget_report") == [(1,)]
     for table in ("hub.github_budget_hour", "hub.github_limit_change", "hub.github_quota_wait"):
         assert rows(f"SELECT count(*) FROM {table}") == [(0,)], table
     assert rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'") == [(0,)]
@@ -72,10 +73,35 @@ def test_the_request_keeps_the_report_and_the_job_folds_it_once(watch: Watch) ->
     assert rows("SELECT lane, waits, longest_s FROM hub.github_quota_wait") == [("read", 1, 3)]
     audits = rows("SELECT actor_kind, device_id::text FROM hub.audit WHERE action = 'github.quota_wait'")
     assert audits == [("device", str(watch.shared.id))]
-    assert rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NOT NULL") == [(1,)]
-    assert fold(watch) == 0  # a folded report is never folded again, and stays (E-66)
+    assert rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]  # deleted by the pass that folded it
+    assert fold(watch) == 0  # a folded report is never folded again
     assert _hours(watch) == [(6750, 4000, 5, 1)]
+    assert rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'") == [(1,)]
+
+
+def test_a_failed_pass_neither_folds_nor_deletes_its_reports(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1914 gap G6 (the owner's exception to E-66 of 2026-12-22): the fold deletes a report only in the transaction
+    that wrote what it held. A pass that fails after its writes rolls back the writes and the delete alike, so the
+    report stays and the next pass folds it once."""
+    _hour(watch, 0)
+    sent = item(watch, 4000, counted={"read": 5}, held={"read": 1}, longest={"read": 3})
+    assert test_github_budgets.report(watch, watch.shared, sent).status_code == 200
+
+    def broken(connection: Any, rows: Any) -> Any:
+        raise RuntimeError("the audit append failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(defects, "append_audits", broken)
+        with pytest.raises(RuntimeError):
+            jobs.fold_reports(watch.hub)
+    rows = watch.desk.rows
     assert rows("SELECT count(*) FROM hub.github_budget_report") == [(1,)]
+    assert rows("SELECT count(*) FROM hub.github_budget_hour") == [(0,)]
+    assert rows("SELECT count(*) FROM hub.github_quota_wait") == [(0,)]
+    assert fold(watch) == 1
+    assert rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]
+    assert _hours(watch) == [(6750, 4000, 5, 1)]
+    assert rows("SELECT lane, waits FROM hub.github_quota_wait") == [("read", 1)]
 
 
 def test_a_pass_folds_within_its_weight_each_report_as_of_its_receipt(
@@ -139,7 +165,7 @@ def test_a_fold_and_a_meter_pass_with_holds_on_one_hour_both_commit(watch: Watch
     waits = watch.desk.rows("SELECT identity, lane, waits FROM hub.github_quota_wait ORDER BY identity")
     assert waits == [("installation:1", "read", 1), ("installation:2", "read", 2)]
     assert watch.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'") == [(3,)]
-    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL") == [(0,)]
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]
 
 
 def test_an_idle_report_keeps_no_report_row_and_the_hours_stay_the_same(watch: Watch) -> None:
@@ -147,29 +173,29 @@ def test_an_idle_report_keeps_no_report_row_and_the_hours_stay_the_same(watch: W
     and that counted, held and broke down nothing keeps no row; a lower remaining, another window, another limit, the
     device's first word in an hour or any count does - and the hours show what they showed before."""
     _hour(watch, 0)
-    kept = "SELECT count(*) FROM hub.github_budget_report"
+
+    def kept(sent: dict[str, Any]) -> int:
+        """The rows the request of `sent` kept for the fold (0 or 1), then the fold of them."""
+        assert test_github_budgets.report(watch, watch.shared, sent).status_code == 200
+        found = watch.desk.rows("SELECT count(*) FROM hub.github_budget_report")[0][0]
+        fold(watch)
+        return int(found)
+
     first = item(watch, 4000, counted={"read": 2})
     idle = {**first, "counted": {"write": 0, "read": 0, "background": 0}}
-    report(watch, watch.shared, first)
-    assert watch.desk.rows(kept) == [(1,)]
+    assert kept(first) == 1
     watch.hub.clock.advance(10)
-    report(watch, watch.shared, idle)  # the same word, nothing counted
-    assert watch.desk.rows(kept) == [(1,)]
+    assert kept(idle) == 0  # the same word, nothing counted
     assert watch.desk.rows("SELECT counted_read FROM hub.github_budget_count") == [(2,)]  # the minute (ADR-1051)
     lower = {**idle, "remaining": 3990}  # another consumer took 10
-    report(watch, watch.shared, lower)
-    assert watch.desk.rows(kept) == [(2,)]
+    assert kept(lower) == 1
     raised = {**lower, "limit": 12500}  # another limit
-    report(watch, watch.shared, raised)
-    assert watch.desk.rows(kept) == [(3,)]
+    assert kept(raised) == 1
     window = {**raised, "reset": first["reset"] + 1800}  # a new window
-    report(watch, watch.shared, window)
-    assert watch.desk.rows(kept) == [(4,)]
-    report(watch, watch.shared, window)  # the same again: idle
-    assert watch.desk.rows(kept) == [(4,)]
+    assert kept(window) == 1
+    assert kept(window) == 0  # the same again: idle
     _hour(watch, 1)
-    report(watch, watch.shared, window)  # the device's first word in the new hour
-    assert watch.desk.rows(kept) == [(5,)]
+    assert kept(window) == 1  # the device's first word in the new hour
     assert [row[:2] for row in _hours(watch)] == [(12500, 3990), (12500, 3990)]
 
 

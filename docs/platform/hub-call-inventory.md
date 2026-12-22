@@ -1881,7 +1881,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), `POST /v1/device/github-budgets` at the contract's maximum, every pass of the job `github_budgets.fold` and every pass of the job `github_budgets.hub_meter`.
 - The report at its maximum, two forms, each run 100 times: 64 budgets, each with holds in every lane (192 audit and counter rows) and 200 sessions of the window, and a breakdown of 400 labels and 200 session counts in the whole report (the hub's bound per report) - spread over every budget, or in one budget (about 580 KB each, below the body bound of 1 MiB).
-- Its request writes the words, the minutes, the windows and the kept report (`store.record`); the job `github_budgets.fold` writes the hours, the changes of the limit, the breakdown and the defects, run in the test after each report until no report is left (ADR-1914 section 2b).
+- Its request writes the words, the minutes, the windows and the kept report (`store.record`); the job `github_budgets.fold` deletes the reports it takes and writes the hours, the changes of the limit, the breakdown and the defects in one transaction, run in the test after each report until no report is left (ADR-1914 section 2b and gap G6).
 - Volume: `hub.github_budget_hour` with 20 budgets of a year of hours (175,200 rows), `hub.github_budget_count` with 10 budgets of 30 days of minutes (432,000 rows), `hub.github_call_hour` with 20 budgets of 30 days at 300 labels an hour (4,320,000 rows), `hub.github_task_hour` with 20 tasks per budget and hour (288,000 rows), 300,000 audit rows.
 - Four runs on #1914's head cd7eda0 (the heads after it change only documents), median / p99 / slowest in ms; no request, pass or statement over 100 ms in any run:
   - report (200 requests a run): 21.48 / 29.41 / 39.92, 21.93 / 29.23 / 48.04, 22.22 / 33.59 / 56.44, 21.41 / 26.01 / 36.13;
@@ -1895,7 +1895,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - fold pass: 31.52 / 36.52 / 45.06, 31.90 / 41.66 / 52.33, 31.49 / 37.87 / 39.27, 31.68 / 38.56 / 54.31;
   - audit lock held: 8.69 / 10.34 / 11.70, 9.00 / 12.73 / 18.29, 8.83 / 11.28 / 11.85, 8.83 / 11.14 / 15.85.
 - A fold pass writes all its reports in one statement per kind, keys sorted, the audit rows last (`store._Pass`); on fffb43a, which appended the audit rows of each report before folding the next, the report took 22.02 to 23.10 ms median and 33.57 to 49.45 ms slowest and the pass 30.15 to 31.18 ms median and 41.11 to 62.26 ms slowest in four runs.
-- A kept report row takes 1,853 bytes stored at production's shape (12 budgets, 36 labels, 12 session counts), 8,116 bytes with 360 labels and 16,882 bytes at the contract's maximum (`pg_column_size` of the row, jsonb compressed).
+- A kept report row takes 1,853 bytes stored at production's shape (12 budgets, 36 labels, 12 session counts), 8,116 bytes with 360 labels and 16,882 bytes at the contract's maximum (`pg_column_size` of the row, jsonb compressed); since the owner's decision of 2026-12-22 (ADR-1914 gap G6) the fold deletes each row in the pass that folds it, so the table holds only the reports not folded yet.
 - Before the fold, the report wrote the hours, the changes of the limit, the breakdown and the defects in its request: on 2ea9666 its slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (median about 52 ms), one request of 800 over the bound, so that work left the request.
 - The report writes the minutes and windows of all its budgets in one statement each: with one statement per budget for everything (head fac9a7e) a rerun of the same test took 69.30 / 83.98 / 107.89 ms, over the bound.
 - Pipeline mode for the report's statements was measured and left out: single reports stalled to 106 to 139 ms in three runs.
@@ -1913,6 +1913,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - fold pass: 37.81 / 55.76 / 58.14, 37.84 / 62.08 / 87.62;
   - audit lock held: 12.26 / 18.44 / 26.12, 12.23 / 36.97 / 61.95;
   - hub meter pass: 3.75 / 4.71 / 7.70, 3.62 / 7.61 / 9.54.
+- With the deletion of gap G6 (owner's decision of 2026-12-22), the same fold file, serial under coverage on the 1-core work VM, median / p99 / slowest in ms:
+  - a pass that deletes its reports after the audit append failed both runs: COMMIT took 104.8 and 116.4 ms (passes up to 142.85 and 155.89 ms, the audit lock held up to 117.70 and 128.70 ms), so the pass deletes its reports before its writes and the audit lock stays its last lock;
+  - with the delete first, six runs, fold pass 38.49 / 61.15 / 63.62, 38.75 / 44.35 / 58.57, 38.85 / 67.32 / 182.38, 38.06 / 56.59 / 65.97, 37.05 / 47.27 / 53.50, 37.78 / 51.20 / 58.62, audit lock held at most 26.19, 17.31, 155.94, 17.97, 18.28, 22.63;
+  - the third of these runs failed on one pass whose COMMIT took 143.7 ms, with no other statement over 100 ms and no checkpoint logged during the passes; the other five held every pass and statement within 100 ms;
+  - report (one run): 28.13 / 43.07 / 59.74.
 - `POST /v1/device/outbox` (open in ADR-1191 sections 5 and 6) with one `session_wait` of `cause: github_quota` that names a new end: #1914 adds the counter upsert `defects.COUNT` and one append of the audit row `github.quota_wait` (`defects.session_wait`).
 - Measured in `tests/platform/hub/outbox/test_session_wait_timing.py` with 300,000 audit rows, 100 pushes each after a warm one, median / p99 / slowest in ms on 2ea9666, two runs: with the defect 8.17 / 15.26 / 18.40 and 7.83 / 13.16 / 18.87; before (develop's handler, the defect left out) 6.80 / 8.47 / 8.62 and 6.47 / 10.50 / 13.60; none over 100 ms.
 

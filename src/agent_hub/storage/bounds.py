@@ -735,11 +735,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per identity, resource, hour and task with counted GitHub requests (ADR-1914, E-66)",
         ),
         "github_budget_report": (
-            "record",
+            "retention",
             "one row per report of a central executor that the fold needs (requests counted or held, a breakdown or"
-            " a moved word; an idle report keeps none), marked folded by the job github_budgets.fold and kept: about"
-            " 8,640 rows a day per active executor of 1.9 to 16.9 KB, 6 to 26 GB a year each; a copy of what the fold"
-            " wrote, kept until the owner decides (ADR-1914 section 2b and Consequences, E-66)",
+            " a moved word; an idle report keeps none), deleted by the job github_budgets.fold (every second) in the"
+            " transaction that folds it: the table holds only the reports of the last seconds, never the 8,640 rows a"
+            " day per active executor of 1.9 to 16.9 KB that keeping them would add (6 to 26 GB a year each); the"
+            " owner's explicit exception to E-66 of 2026-12-22 (ADR-1914 gap G6, KONZEPT part D,"
+            " history.EXEMPT owner-exception)",
         ),
         "github_limit_change": (
             "record",

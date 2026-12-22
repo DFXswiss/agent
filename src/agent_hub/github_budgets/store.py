@@ -8,7 +8,8 @@
 - `fold`: one pass of the job `github_budgets.fold` (ADR-1914 section 2b), out of every request: the reports not
   folded yet, each as of its receipt, into the hour (`hub.github_budget_hour`, `HOUR_UPSERT`, for the capacity view of
   ADR-1914), the changes of the limit, the breakdown and the defects of its holds (`defects.budget_holds`: the counter
-  and an audit row, in every lane), then marked folded.
+  and an audit row, in every lane), then deleted in the same transaction (the owner's exception to E-66 of 2026-12-22,
+  ADR-1914 gap G6).
 - `record_hub`: one pass of the hub's own meter (`hub_meter`, ADR-1914 section 2a) into the same hour and limit
   changes - never into the minute rows of the executors' view -, and its holds as defects with `source: hub`.
 - `record_apps`, `record_owners`, `apps`, `owners`: the webhook alarms (`view` module docstring) - each executor's
@@ -374,13 +375,17 @@ session matches the contract's UUID pattern), so the database neither groups nor
 
 
 REPORT_INSERT = "INSERT INTO hub.github_budget_report (device_id, received_at, budgets) VALUES (%s, %s, %s)"
-"""A report kept for the fold (`hub.github_budget_report`, ADR-1914 section 2b): one row, never deleted (E-66)."""
+"""A report held for the fold (`hub.github_budget_report`, ADR-1914 section 2b): one row until its fold deletes it."""
 FOLD_ROWS = (
-    "SELECT id, device_id, received_at, budgets FROM hub.github_budget_report WHERE folded_at IS NULL"
+    "SELECT id, device_id, received_at, budgets FROM hub.github_budget_report"
     " ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED"
 )
-"""The oldest reports not folded yet, through the partial index on them; a second pass skips the rows one holds."""
-FOLDED = "UPDATE hub.github_budget_report SET folded_at = %s WHERE id = ANY(%s::bigint[])"
+"""The oldest reports not folded yet (the table holds no other), through the primary key; a second pass skips the
+rows one holds."""
+FOLDED = "DELETE FROM hub.github_budget_report WHERE id = ANY(%s::bigint[])"
+"""The reports a pass folded, deleted in the transaction that wrote what they held into the hours, the changes of the
+limit, the breakdown and the defects: the owner's explicit exception to E-66 of 2026-12-22 for exactly these rows
+(ADR-1914 gap G6, KONZEPT part D). A failed pass deletes nothing, so the next pass folds the same reports."""
 FOLD_REPORTS = 32
 """The reports one pass of `fold` reads at most."""
 FOLD_WEIGHT = 1000
@@ -510,12 +515,13 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
         connection.execute(REPORT_INSERT, (device, now, Jsonb([_kept(item) for item in needed])))
 
 
-def fold(connection: Any, now: datetime) -> int:
+def fold(connection: Any) -> int:
     """One pass of the job `github_budgets.fold` (ADR-1914 section 2b): the oldest reports not folded yet, at most
     `FOLD_REPORTS` and `FOLD_WEIGHT` (always at least one), each gathered as of its receipt - its words and counts for
     the hour and the changes of the limit, its breakdown for the hour, its holds for the defect signal (counter and
-    audit rows, actor the reporting device) -, all written by `_Pass.write` in one statement per kind with the audit
-    rows last, then marked folded (`folded_at`, never deleted, E-66); the reports it folded."""
+    audit rows, actor the reporting device) -, deleted (`FOLDED`, the owner's exception to E-66 for exactly these rows)
+    and then written by `_Pass.write` in one statement per kind with the audit rows last, all in one transaction, so
+    the global audit lock stays the last lock of the pass (ADR-1452); the reports it folded."""
     taken: list[int] = []
     weight = 0
     gathered = _Pass()
@@ -544,8 +550,9 @@ def fold(connection: Any, now: datetime) -> int:
         taken.append(int(report))
     if not taken:
         return 0
+    # the rows this pass locked already; deleted before the writes, so the audit lock stays the last lock
+    connection.execute(FOLDED, (taken,))
     gathered.write(connection)
-    connection.execute(FOLDED, (now, taken))
     return len(taken)
 
 
