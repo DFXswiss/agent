@@ -4443,7 +4443,7 @@
    "/properties/hooks/maxItems": "page"
   },
   "contracts/api/platform-github-mirror.response.json": {
-   "/properties/gaps/items/properties/status_code/maximum": "integer",
+   "/properties/gaps/items/properties/http_status/maximum": "integer",
    "/properties/gaps/maxItems": "page",
    "/properties/hooks/items/properties/reasons/maxItems": "answer",
    "/properties/hooks/maxItems": "answer"
