@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["seq", "integer"],
+    ["kind", "text"],
+    ["source", "text"],
+    ["key", "text"],
+    ["wait", "jsonb"],
+    ["cause", "jsonb"],
+    ["applied", "boolean"],
+    ["decided_at", "timestamp with time zone"],
+    ["placed_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(key) WHERE ((key IS NOT NULL) AND applied)",
+    "(session_id) WHERE (kind IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the model access the hub decided for a session (ADR-818, migration 20261210100509_access_decisions): its current",
+      "order,",
+      "and the append-only log of the decisions with their candidates; IDs, keys, figures and times"
+    ],
+    "indexes": [
+      "ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an",
+      "organization by time"
+    ]
+  }
+}

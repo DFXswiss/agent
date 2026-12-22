@@ -111,6 +111,10 @@
   "src/agent_hub/health/subscriptions.py": {
    "MAX_TOKEN_CHARS": "size"
   },
+  "src/agent_hub/health/restarts.py": {
+   "MAX_EVENTS_BYTES": "size",
+   "WINDOW_LIMIT": "page"
+  },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
    "limit": "external"
@@ -4091,6 +4095,7 @@
    "/$defs/body_session_file/oneOf/2/properties/paths/maxItems": "answer",
    "/$defs/body_session_hook/properties/rule/maximum": "integer",
    "/$defs/body_session_hook_summary/properties/tools/maxProperties": "answer",
+   "/$defs/body_session_state/oneOf/1/properties/details/properties/exit_status/maximum": "integer",
    "/$defs/body_usage/properties/retry_after/maximum": "time",
    "/$defs/body_usage/properties/status/maximum": "integer"
   },

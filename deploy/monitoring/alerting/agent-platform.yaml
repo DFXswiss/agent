@@ -77,6 +77,16 @@
 # (agent_hub_device_start_failures of agent_hub.prom, rule E-78 point 6): the
 # hub gives no new work there while another device can take it.
 #
+# agent-hub-restarts-unclean (warning, 0m). More than one start of the hub
+# process within 24 hours followed a process that ended without its orderly
+# stop (agent_hub_unclean_starts{window="24h"} of agent_hub.prom, counted by
+# the hub from its own table hub_start; agent_hub.health.restarts). A kill
+# for memory is such an end: Docker starts the container again in a new cgroup,
+# so its memory.events show nothing, but the killed process wrote no stop. In
+# December 2026 the hub was killed for memory about 37 times a day for three
+# days without an alert. The hub's log line hub.start names the counts at each
+# start; one unclean end (a host reboot) does not fire.
+#
 # agent-hub-github-budget-low (warning, 0m). Less than 30 % of a GitHub
 # budget is left more than 15 minutes before its reset
 # (agent_hub_github_budget_remaining over agent_hub_github_budget_limit of
@@ -2540,6 +2550,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [2] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-restarts-unclean
+        title: The hub process keeps ending without its orderly stop
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub was started again more than once in 24 hours after an unclean end
+          description: >-
+            agent_hub_unclean_starts of the window 24h is above 1: more than one
+            start of the hub process within 24 hours followed a process that
+            ended without its orderly stop - killed for memory, killed after the
+            stop timeout, or the host went down. The hub log line hub.start
+            names the counts at each start (clean=no); the hub.memory lines
+            before each gap show the growth, the host's kernel log names a kill
+            for memory. Runbook hub-operation.md section 7.1.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_unclean_starts{window="24h"})
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [1] }
                   operator: { type: and }
                   query: { params: [C] }
 

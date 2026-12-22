@@ -40,7 +40,8 @@ ADR-798: before every request (also a tarball's download) the budget scheduler a
 (`quota.Budget.hold`: writes always, background work and reads above their floors - the hub's shared view across the
 daemons of the identity, else 40 % and 15 % of the budget (ADR-1051) - and reads, below 50 % while the budget is
 behind its window, within their session's fair part), else it fails `rate_limited` until the reset (the fair share
-until the budget is on pace, a floor of the hub until its view runs out, `quota.Budget.recheck`), noted for the step
+until the budget is on pace, a floor of the hub until its view runs out, the daemon's own floor at most
+`quota.OWN_FLOOR_RECHECK_S`, `quota.Budget.recheck`), noted for the step
 and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
 or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
 that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
@@ -677,9 +678,9 @@ class GitHubClient:
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
-        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the conflict
-        watch skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback,
-        `_held`).
+        or below the daemon's own floor at most `quota.OWN_FLOOR_RECHECK_S`, `quota.Budget.recheck`), noted for the
+        running step (the pipeline holds or waits it; the conflict watch skips) and counted as a hold of its lane
+        (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()
         lane = quota.lane_of(method, kind)

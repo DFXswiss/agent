@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["requested_at", "timestamp with time zone"],
+    ["counted_at", "timestamp with time zone"],
+    ["accounts", "integer"],
+    ["admins", "integer"],
+    ["passkeys", "integer"],
+    ["removed_passkeys", "integer"],
+    ["agents", "integer"],
+    ["inactive_agents", "integer"],
+    ["sessions", "integer"],
+    ["org_devices", "integer"],
+    ["platform_devices", "integer"],
+    ["run_at", "timestamp with time zone"],
+    ["run_after", "uuid"],
+    ["run_counts", "jsonb"]
+  ],
+  "primary_key": ["org_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the totals of an organization's accounts and access the job orgs.access_totals counts (ADR-1811, migration",
+      "20261219165512_org_access_totals)"
+    ]
+  }
+}

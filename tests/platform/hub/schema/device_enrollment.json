@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["invite_id", "text"],
+    ["device_id", "uuid"],
+    ["request", "jsonb"],
+    ["created_at", "timestamp with time zone"],
+    ["certified_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

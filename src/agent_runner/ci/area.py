@@ -162,6 +162,7 @@ from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, rep
 from agent_runner.ci.setup import SLUG
 from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
+from agent_runner.github import budgets as budget_reports
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
@@ -620,13 +621,17 @@ class Area:
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub
-        (`github.budgets.exchange`, which raises the alarms); the hub's answer. `hub_unavailable` when the hub did not
-        take it, `request_invalid` for a body without the three lists."""
+        (`github.budgets.exchange`, which raises the alarms); the hub's answer. `hub_unavailable` when the hub surely
+        did not take it, `hub_unconfirmed` when it went out without an answer (`github.budgets.Unconfirmed`),
+        `request_invalid` for a body without the three lists."""
         if self.budgets is None:
             raise LinkRefused("unknown_op")
         if not all(isinstance(body.get(name), list) for name in ("budgets", "apps", "owners")):
             raise LinkRefused("request_invalid")
-        answer = await self.budgets({name: body[name] for name in ("budgets", "apps", "owners")})
+        try:
+            answer = await self.budgets({name: body[name] for name in ("budgets", "apps", "owners")})
+        except budget_reports.Unconfirmed:  # it went out without an answer: the controller must not send it again
+            raise LinkRefused("hub_unconfirmed") from None
         if answer is None:
             raise LinkRefused("hub_unavailable")
         return dict(answer)

@@ -1,0 +1,39 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["urgency", "text"],
+    ["threshold", "real"],
+    ["variant", "text"],
+    ["free_percent", "real"],
+    ["measured_at", "timestamp with time zone"],
+    ["held_at", "timestamp with time zone"],
+    ["released_at", "timestamp with time zone"],
+    ["release_cause", "text"],
+    ["release_percent", "real"]
+  ],
+  "unique": [
+    "session_id) WHERE (released_at IS NULL"
+  ],
+  "indexes": [
+    "(task_id, held_at)",
+    "(org_id) WHERE (released_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the holds of main sessions by their task's urgency (ADR-1148 section 6, migration 20261214121724_urgency_hold):",
+      "IDs, codes, figures and times"
+    ],
+    "unique": [
+      "one open hold per session (ADR-1148 section 6, migration 20261214121724_urgency_hold)"
+    ],
+    "indexes": [
+      "ADR-1148 section 6, migration 20261214121724_urgency_hold: the holds of a task by time, the open holds of an",
+      "organization",
+      "the time window of the audit lists, migration 0084_audit_time_window (rule E-58)"
+    ]
+  }
+}
