@@ -399,8 +399,10 @@ run:
       AAD, puts it into the new VM and seals it again for the new session.
     - The device checks the takeover with its own rows: the same task and owner, two main sessions, the ended session
       ended within the bound, the state kept for that pairing and owner, and the new session fit for an orchestrator
-      (private organization, platform device). In every other case it reports the claim missing with nothing kept,
-      and the hub revokes the agent.
+      (private organization, platform device). If its own rows refuse, it reports the claim missing with nothing
+      kept, and the hub revokes the agent. A new session that does not run yet reports nothing, and the hub orders
+      again. A failure of the guest reports the claim missing with the state kept, so the hub's restore bound
+      (30 minutes) ends a restore that keeps failing.
     - Never taken over: an orchestrator of another task or owner, one the owner revoked, one replaced, or one whose
       task the owner paired anew (`drop_parked` at the registration of new keys: `replaced`). One on another device is
       revoked (`dropped`), and so is one nobody takes over within 24 hours (`TAKEOVER_BOUND_SECONDS`). Then the page

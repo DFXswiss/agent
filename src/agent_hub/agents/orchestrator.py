@@ -650,6 +650,7 @@ _PARKED = (
     "SELECT a.id, a.user_id, a.device_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
     " WHERE s.task_id = %(task)s AND s.depth = 0 AND s.id <> %(session)s AND s.state IN ('stopped', 'failed')"
     " AND s.owner_id = %(owner)s AND a.user_id = %(owner)s AND a.state = 'active' AND a.vm_claim = 'missing'"
+    " AND a.vm_claim_missing_since > %(after)s"
     f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.task_id = s.task_id AND h.user_id = %(owner)s)"
     " ORDER BY s.created_at DESC, s.id DESC FOR UPDATE OF a"
 )
@@ -705,7 +706,7 @@ def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[
         return False, []
     if connection.execute("SELECT 1 FROM hub.agent WHERE session_id = %s LIMIT 1", (session_id,)).fetchone():
         return False, []  # a pairing of its own (or a takeover done already)
-    parked = connection.execute(_PARKED, {"task": found.task, "session": session_id, "owner": found.owner}).fetchall()
+    parked = connection.execute(_PARKED, _parked_of(found.task, session_id, found.owner, now)).fetchall()
     revoked: list[tuple[UUID, UUID]] = []
     taken = False
     for agent_id, user, device, ended in parked:
@@ -729,19 +730,26 @@ def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[
     return taken, revoked
 
 
-def parked_device(connection: Connection, task: UUID, owner: UUID) -> UUID | None:
+def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict[str, Any]:
+    """The parameters of `_PARKED`: a parked orchestrator counts only within `TAKEOVER_BOUND_SECONDS` of its park, so a
+    takeover never comes after the bound, whenever the job `agents.restore_bound` revokes it."""
+    after = now - timedelta(seconds=TAKEOVER_BOUND_SECONDS)
+    return {"task": task, "session": session_id, "owner": owner, "after": after}
+
+
+def parked_device(connection: Connection, task: UUID, owner: UUID, now: datetime) -> UUID | None:
     """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: the monitor
     sweep prefers it for the next main session (`agent_hub.monitorops.orchestrator.place`), so the takeover finds the
     state there. Read without a lock (`_PARKED` without `FOR UPDATE`)."""
     sql = _PARKED.replace(" FOR UPDATE OF a", " LIMIT 1")
-    row = connection.execute(sql, {"task": task, "session": task, "owner": owner}).fetchone()
+    row = connection.execute(sql, _parked_of(task, task, owner, now)).fetchone()
     return None if row is None or row[2] is None else cast(UUID, row[2])
 
 
 def drop_parked(connection: Connection, task: UUID, owner: UUID, session_id: UUID, now: datetime) -> list[UUID]:
     """A new pairing is registered for the main session `session_id` of the task (the owner pairs anew): the parked
     orchestrators of the task are never taken over (`replaced`, `dropped`); the agents revoked now."""
-    parked = connection.execute(_PARKED, {"task": task, "session": session_id, "owner": owner}).fetchall()
+    parked = connection.execute(_PARKED, _parked_of(task, session_id, owner, now)).fetchall()
     for agent_id, user, _device, ended in parked:
         store.revoke(connection, user, agent_id, now, reason="replaced")
         _takeover_audit(connection, agent_id, "dropped", session_id, other=ended, now=now)

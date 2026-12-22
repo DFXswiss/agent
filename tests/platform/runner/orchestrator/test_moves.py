@@ -401,6 +401,37 @@ def test_the_next_main_session_takes_over_the_parked_orchestrator_of_its_task(st
     run(store_dsn, body)
 
 
+def test_a_takeover_survives_a_new_session_that_does_not_run_yet_and_a_failing_guest(store_dsn: str) -> None:
+    """Review 2 of #1993: a transient state never ends the pairing. A new session that does not run reports nothing
+    and keeps the parked row (the hub orders again); a guest that fails the import reports the claim missing with the
+    state kept (the hub's restore bound ends one that keeps failing); the next order takes it over."""
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        old = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        await _ended(k, old)
+        new = await k.add_session(2, state="suspended", vm_id=OTHER_VM)
+        before = len(k.outbox.of(moves.ITEM))
+        assert await moves.restore_ordered(k.env, new, pairing) == "not_running"
+        assert len(k.outbox.of(moves.ITEM)) == before  # nothing reported
+        assert await moves.saved_state(k.env, old) is not None  # the parked row and its state stay
+        await _move(k, new, OTHER_VM, "working")
+        k.guest.fail["import"] = GuestUnreachable("orchestrator")
+        assert await moves.restore_ordered(k.env, new, pairing) == "restore_failed"
+        assert _claims(k)[-1] == ("missing", True, "restore_failed")
+        assert k.outbox.of(moves.ITEM)[-1]["session_id"] == new
+        assert await moves.saved_state(k.env, old) is not None
+        assert await moves.restore_ordered(k.env, new, pairing) == "restored"
+        assert _claims(k)[-1] == ("claimed", True, "restored")
+        assert (await _row(k, new)).state == "handed_over"
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize(
     ("case", "reason"),
     [

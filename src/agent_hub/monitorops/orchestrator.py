@@ -108,7 +108,7 @@ def place(
         return None
     at = max(now, created + TICK)
     pin = load.task_pin(connection, task_id)
-    kept = None if pin is not None else agent_orchestrator.parked_device(connection, task_id, owner)
+    kept = None if pin is not None else agent_orchestrator.parked_device(connection, task_id, owner, now)
     if kept is not None:
         # the device that keeps the parked orchestrator's state is preferred (never the only candidate, E-78 point 6),
         # so the new session takes it over without a new browser approval (ADR-940 section 7, 2026-12-22)

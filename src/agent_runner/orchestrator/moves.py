@@ -29,7 +29,9 @@ state, measures the claim in the session's VM and reports it to the hub, which o
   a new main session without a row here is the takeover of a parked orchestrator - the `handed_over` row of an ended
   main session of the same task and owner on this device, kept `work.TAKEOVER_SECONDS` by the sweep. Its state opens
   under the ended session's AAD only, goes into the new session's VM, and the row and a newly sealed state move to the
-  new session; every other case reports `missing` with nothing kept, and the hub revokes the agent.
+  new session. A new session that does not run reports nothing (the hub orders again); a failure of the guest reports
+  `missing` with the state kept (the hub's bound ends it); a refusal by the device's own rows reports `missing` with
+  nothing kept, and the hub revokes the agent.
 - `vouches(conn, session_ids)`: the sessions whose orchestrator state is kept for the pairing they hold - the golden
   switch moves such a paused session although it has no context checkpoint (`contexts.vm_retire`); the orchestrator's
   retire hook holds every other `handed_over` session (`vm_retire.checkpoints`).
@@ -250,8 +252,11 @@ async def adopt(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
     hub is untrusted, so the device decides from its own rows (`_adoptable`, and `work.fit` for the new session: a
     running main session in the owner's private organization on this platform device): the parked row's state opens
     under the ended session's AAD, the new session's guest takes it, then the row and a newly sealed state belong to
-    the new session (`store.move`, `_keep`) and `claimed` is reported. Anything else reports `missing` with nothing
-    kept, so the hub revokes the agent at once and the page "Orchestrator" connects the session anew."""
+    the new session (`store.move`, `_keep`) and `claimed` is reported. A new session that does not run (`not_running`)
+    reports nothing and leaves the parked row, so the hub's next order retries; a failure of the guest
+    (`restore_failed`) reports `missing` with the state kept, and the hub's restore bound ends one that keeps failing.
+    A refusal by the device's own rows, or a state it cannot open (`UNKEPT`), reports `missing` with nothing kept, so
+    the hub revokes the agent at once and the page "Orchestrator" connects the session anew."""
     async with env.sessions.transaction() as conn:
         session = await records.get(conn, session_id)
         parked = await store.parked_of(conn, pairing_id)
@@ -264,7 +269,9 @@ async def adopt(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
         saved = None
     reason = await fit(env, session) or _adoptable(session, old, saved, env.now())
     outcome: str
-    if reason is not None:
+    if reason == "not_running":
+        outcome = "not_running"  # transient: nothing reported, the parked row stays, the hub's next order retries
+    elif reason is not None:
         outcome = "state_missing"
     else:
         assert parked is not None  # _adoptable
@@ -284,8 +291,14 @@ async def adopt(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
             return RESTORED
     env.line(f"orchestrator_adopt {outcome} session_id={session_id} reason={reason or outcome}")
     unowned = store.Pairing(session_id=session_id, pairing_id=pairing_id, state="handed_over")
-    if outcome != "not_running":
-        await _report(env, unowned, MISSING, kept=False, outcome=outcome if outcome in UNKEPT else "state_missing")
+    if outcome == "not_running":
+        return outcome
+    if reason is None and outcome not in UNKEPT:
+        # a failure of the guest (`restore_failed`): the parked row and its state stay here, so the claim is missing
+        # with the state kept, and the hub's bound ends a restore that keeps failing (KONZEPT E-76)
+        await _report(env, unowned, MISSING, kept=True, outcome=outcome)
+        return outcome
+    await _report(env, unowned, MISSING, kept=False, outcome=outcome if outcome in UNKEPT else "state_missing")
     return outcome
 
 
