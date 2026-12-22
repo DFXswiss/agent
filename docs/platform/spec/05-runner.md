@@ -5220,7 +5220,7 @@ Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-hold
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
 not the mint of an App token), background work (keeper, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
-even part of the window (a session's own operation requests; background work for it is not counted); a held request
+even part of the window (a session's own reads; neither background work for it nor its writes are counted); a held request
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again, below a
 floor of the hub's view at most until that view runs out (`quota.Budget.recheck`, ADR-1051 addendum of 2026-12-21),
 when the scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).

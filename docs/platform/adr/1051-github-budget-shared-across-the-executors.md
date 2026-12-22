@@ -339,7 +339,9 @@ Tests: `tests/platform/hub/monitoring/test_github_budgets.py` (two devices with 
 
 The fair share of section 3 is the limit without the write reserve, split between the sessions (`quota.Budget.fair`): a share of the reads.
 `quota.Budget.spend` counted every request of a session for it, its writes included, and `quota.Budget.hold` held the session's reads once that count passed its share.
-So a session that commits, pushes and comments a lot had its reads held behind its own writes, although the writes are reserved apart (the write reserve) and never wait; on the day of the addendum before, writes were 250 to 680 requests per five minutes on the DFX App installation's `core` budget, about 3 000 an hour, more than a whole even part of the reads of a handful of sessions (7 850 × 85 % / 4 = 1 668).
+So a session that commits, pushes and comments a lot had its reads held behind its own writes, although the writes are reserved apart (the write reserve) and never wait.
+How large that is: on the day of the addendum before, the DFX App installation's `core` budget counted 250 to 680 writes per five minutes, at least 3 000 an hour (250 × 12; 1 000 per 10 minutes, about 6 000 an hour, measured at 13:20 UTC), while the even part of the reads of four sessions is 7 850 × 85 % / 4 = 1 668.
+These are totals of the installation across every session: they bound what one session's writes can reach, and the figures read name no session, so they do not show which session passed its share by its writes; the defect is the rule itself, shown by the test below.
 Decision: `quota.Budget.spend` counts a session's request for its fair share only outside the write lane; a write is still counted for the report and taken from the hub's view as before.
 The sessions a daemon reports to the hub (`budgets.collect`) are those that read in the window, so a session that only wrote does not divide the reads' share either.
 No floor, lane, rate or reserve changes.
