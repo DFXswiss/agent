@@ -177,9 +177,7 @@ def test_a_stale_flag_of_a_task_another_writer_holds_waits_for_no_row(scene: Rul
     does before it waits for the audit lock - the round skips the task at once, records nothing and leaves the flag;
     the next round clears it and moves the task."""
     task, session = scene.task()
-    scene.desk.execute(
-        "UPDATE hub.task SET move_after_turn = %s WHERE id = %s", scene.now() - timedelta(days=1), task
-    )
+    scene.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", scene.now() - timedelta(days=1), task)
     scene.queue(scene.short, task, waited=STUCK)
     with scene.desk.hub.pool.connection() as writer, writer.transaction():
         writer.execute("SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (task,))

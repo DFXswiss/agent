@@ -124,6 +124,8 @@ ENDING_HELD_SQL = f"({STOPPING_SHORT_SQL} AND NOT {PERSON_STOP_SQL})"
 creates the next session (module docstring)."""
 HELD_SQL = f"({OPEN_HELD_SQL} OR {ENDING_HELD_SQL})"
 """SQL over `hub.session s`: the hub holds back the session's prompts and its task's operations (module docstring)."""
+
+
 @dataclass(frozen=True)
 class Mark:
     """The release mark of a session (`release_*` columns)."""

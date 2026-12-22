@@ -78,9 +78,7 @@ def _stuck(scene: Rule) -> Done:
 
 def _stale(scene: Rule) -> Done:
     task, _session = scene.task()
-    scene.desk.execute(
-        "UPDATE hub.task SET move_after_turn = %s WHERE id = %s", scene.now() - timedelta(days=1), task
-    )
+    scene.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", scene.now() - timedelta(days=1), task)
     scene.queue(scene.short, task, waited=STUCK)
     return lambda: [detail["outcome"] for detail in waits(scene, task)] == ["moving"]
 

@@ -237,9 +237,7 @@ def expire_overdue(context: Any, steps: Steps | None = None) -> None:
         found.run("expire", expire, False)
 
 
-def _ask_short(
-    context: Any, steps: Steps, short: list[room.Device], listed: dict[str, list[tuple[UUID, UUID]]]
-) -> int:
+def _ask_short(context: Any, steps: Steps, short: list[room.Device], listed: dict[str, list[tuple[UUID, UUID]]]) -> int:
     """The releases of ADR-631 on the short devices (module docstring, the job), each a step of its own (`Steps`: a
     step skipped while the audit lock is held asks nothing, and the next one is tried); the number asked."""
     online = context.config.device_online_seconds
@@ -249,6 +247,7 @@ def _ask_short(
         for pair in listed[device.device_id]:
             if count >= REBALANCE_PER_ROUND:
                 break
+
             def release(
                 connection: Connection,
                 effects: Effects,

@@ -263,6 +263,7 @@ def run(context: Any, steps: Steps | None = None) -> int:
         for pair in listed.get(source.device_id, []):
             if count >= BALANCE_PER_ROUND:
                 break
+
             def step(
                 connection: Connection,
                 effects: Effects,

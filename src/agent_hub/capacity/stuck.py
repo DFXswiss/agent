@@ -224,7 +224,8 @@ def clear_stale(connection: Connection, task_id: UUID) -> bool:
     for the audit lock (`taskstate.lock_tasks`), so a plain update would wait behind it. False, with nothing changed,
     while another transaction holds the row."""
     try_audit_lock(connection)
-    if connection.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone() is None:
+    row = connection.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
+    if row is None:
         return False
     connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task_id,))
     return True
