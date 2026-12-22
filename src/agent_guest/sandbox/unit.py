@@ -99,6 +99,9 @@ FIXED_MODEL_ENV = (
     ("CLAUDE_CODE_MAX_RETRIES", "3"),
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
     ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"),
+    # A model the gateway or the provider refuses ends the request visibly instead of Claude Code stepping down to an
+    # older model by itself (measured with 2.1.355: Opus 5.6 -> 5.5 -> 5; decisions/CLI-355.md decision 10).
+    ("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1"),
     ("DISABLE_TELEMETRY", "1"),
     ("DISABLE_ERROR_REPORTING", "1"),
     ("DISABLE_AUTOUPDATER", "1"),

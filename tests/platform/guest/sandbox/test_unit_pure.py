@@ -123,6 +123,7 @@ def test_environment_is_exactly_the_allow_list() -> None:
         "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
         "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
         "ANTHROPIC_MODEL": "deepseek/deepseek-v4",
+        "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
         "CLAUDE_CODE_MAX_RETRIES": "3",
@@ -148,6 +149,16 @@ def test_a_session_without_a_model_keeps_the_5_5_defaults() -> None:
     assert found["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "claude-opus-5-5"
     assert found["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "claude-sonnet-5-5"
     assert "ANTHROPIC_MODEL" not in found
+
+
+@pytest.mark.parametrize("model_env", [{}, {"ANTHROPIC_MODEL": "deepseek/deepseek-v4"}])
+def test_no_session_leaves_its_model_by_itself(model_env: dict[str, str]) -> None:
+    """CLI-355 decisions 4 and 10 (ADR-791): neither a flagged request nor a refused model moves a session to another
+    model by Claude Code's own choice - both automatic fallbacks are off for every Claude Code session, whatever its
+    model access."""
+    found = env(unit.build(spec(model_env=model_env), []))
+    assert found["CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"] == "1"
+    assert found["CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK"] == "1"
 
 
 def test_the_platform_access_replaces_the_default_aliases_with_its_model() -> None:
