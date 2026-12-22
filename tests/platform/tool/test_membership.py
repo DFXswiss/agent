@@ -108,6 +108,67 @@ def test_member_remove_rotates_and_the_removed_member_cannot_read(
     assert tool.run("member", "remove", "--org", org, "--user", "x")[1]["error"] == "invalid_argument"
 
 
+TOTALS = {
+    "as_of": "2026-01-05T12:59:30.000Z",
+    "accounts": {"total": 2, "admins": 1, "members": 1},
+    "access": {"permanent": 3, "passkeys": 2, "agents": 1, "sessions": 2},
+    "inactive": {"passkeys": 0, "agents": 1},
+    "devices": {"org": 1, "platform": 0},
+}
+
+
+def _access_page(org: str, members: list[dict[str, Any]], after: str | None, *, first: bool = True) -> dict[str, Any]:
+    return {
+        "org_id": org,
+        "as_of": "2026-01-05T13:00:00.000Z",
+        "totals": TOTALS if first else None,
+        "counting": False,
+        "members": members,
+        "next_after": after,
+    }
+
+
+def test_member_access_reads_every_page_with_the_verified_names(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1811: `member access --org` is the web's accounts and access of the members (E-91): the hub's answer of
+    every page, each member with its verified name; the figures as the hub sends them; nobody but an admin reads it."""
+    org = team(tool)
+    bob_tool, bob = join(hub, tool, org, tmp_path, "Bob")
+    ada_row = {"user_id": account.id, "role": "admin", "counts": {"permanent": 2}, "restricted": []}
+    bob_row = {"user_id": bob.id, "role": "member", "counts": {"permanent": 1}, "restricted": ["times"]}
+    seen: list[dict[str, str]] = []
+
+    def answer(_body: Any, request: Any) -> tuple[int, Any]:
+        seen.append(dict(request.query))
+        if request.user != account.id:
+            return 404, {"error": "not_found"}
+        if request.query.get("after") is None:
+            return 200, _access_page(org, [ada_row], account.id)
+        return 200, _access_page(org, [bob_row], None, first=False)
+
+    hub.hooks[("GET", f"/v1/orgs/{org}/access")] = answer
+    code, shown = tool.run("member", "access", "--org", org)
+    assert code == 0, shown
+    assert [(row["user_id"], row["name"], row["restricted"]) for row in shown["members"]] == [
+        (account.id, "Ada", []),
+        (bob.id, "Bob", ["times"]),
+    ]
+    # the totals of the first page, as the hub's job counted them
+    assert (shown["totals"], shown["counting"], shown["truncated"]) == (TOTALS, False, False)
+    assert seen == [{"limit": "200"}, {"limit": "200", "after": account.id}]
+    assert bob_tool.run("member", "access", "--org", org)[1]["hub_error"] == "not_found"
+    assert tool.run("member", "access", "--org", "nope")[1]["error"] == "invalid_argument"
+    # a cursor that is no ID is refused; a hub that never ends its pages is cut and says so
+    hub.hooks[("GET", f"/v1/orgs/{org}/access")] = lambda body, request: (200, _access_page(org, [], "x"))
+    assert tool.run("member", "access", "--org", org)[1]["reason"] == "response_invalid"
+    monkeypatch.setattr(membership, "ACCESS_PAGES", 2)
+    endless = _access_page(org, [bob_row], bob.id)
+    hub.hooks[("GET", f"/v1/orgs/{org}/access")] = lambda body, request: (200, endless)
+    cut = tool.run("member", "access", "--org", org)[1]
+    assert (cut["truncated"], len(cut["members"])) == (True, 2)
+
+
 def test_member_list_role_and_last_admin(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     org = team(tool)
     wg = wg_create(tool, org)
