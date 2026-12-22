@@ -275,7 +275,7 @@ Texts and code comments that still state the binding as a rule; each is correcte
 
 - [05-runner.md](spec/05-runner.md) section 3.7, [13-work-vm.md](spec/13-work-vm.md) (note at its head, section 12.2a), [03-api.md](spec/03-api.md) (`test.run`) and [16-ci-runners.md](spec/16-ci-runners.md) (note at its head: sections 6.6, 17.3, 18.1 and 18.6, "no check is handed to another device"): marked in this pull request as today's state, an open deviation.
 - ADR-059, ADR-471 ("Work, browser and test VMs of a session run on the session's device"), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21, "the reviewer never starts on its parent's device"): marked the same way by a line of their status.
-- The docstring of `agent_hub.capacity.starts` ("a session that cannot leave its device (a CI check, a subagent ...)", lines 19 to 32) and its comment in `_admit` (line 154): ML-18 rewrites them with the code.
+- The docstring of `agent_hub.capacity.starts` and its comment of `pinned` in `_admit`: rewritten by #2097 (the first part of ML-18) as today's state, not a rule ("Room elsewhere").
 - `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
 - `agent_runner/workvm/testrun.py` (line 61, "A run executes on the device of its session"): ML-19.
 - The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device: [key-model.md](key-model.md) (subagent), [03-api.md](spec/03-api.md) (the closed parent device and the hub's terms of room), [05-runner.md](spec/05-runner.md) section 13 and [device-certification.md](runbooks/device-certification.md) ("What does not change").

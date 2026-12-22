@@ -366,8 +366,8 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
         connection.execute(_DISK_RESTORED)
         recorded = connection.execute(
             "SELECT count(*) FILTER (WHERE room_elsewhere = false), count(*) FROM hub.work_start"
-            " WHERE session_id = ANY(%s::uuid[])",
-            (mains[1 + 7 * TRIES : 1 + 8 * TRIES] + subagents,),
+            " WHERE session_id = ANY(%s::uuid[]) AND caller = %s",
+            (mains[1 + 7 * TRIES : 1 + 8 * TRIES] + subagents, scene.device.id),
         ).fetchone()
     assert recorded == (2 * TRIES, 2 * TRIES), recorded  # every judgement recorded, false: all booked full
     with hub.pool.connection() as connection:
