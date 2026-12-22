@@ -78,6 +78,7 @@ ALL = frozenset(
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "placement_free_figure",
         "coordinator_default",
         "vm_launcher",
         "ci_check_anywhere",
@@ -176,6 +177,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "placement_free_figure",
         "coordinator_default",
         "vm_launcher",
         "ci_check_anywhere",
@@ -341,7 +343,7 @@ def test_switches_of_an_environment() -> None:
             " fleet_device_hardware, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
-            " org_subscriptions, pull_supervision,"
+            " org_subscriptions, placement_free_figure, pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
             " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_one_core,"
@@ -522,6 +524,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "pulls_one_page",
                 "e93_agent_db_authority",
                 "pulls_age_filter",
+                "placement_free_figure",
                 "coordinator_default",
                 "vm_launcher",
                 "ci_check_anywhere",
