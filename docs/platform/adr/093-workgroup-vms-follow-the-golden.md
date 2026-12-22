@@ -138,8 +138,8 @@ Under the workgroup's lock, so no session start chooses the VM meanwhile:
 1. judge again (section 1); a running VM is stopped first (`_stop`: the retire hooks take the final checkpoints), then
    judged again - a hold now leaves the VM stopped and as it is;
 2. the new VM: a pool VM of the newest golden, else a clone, assigned to the workgroup, its guest healthy
-   (`running`); since the addendum of 2026-12-22 it is stopped again before step 3, and a VM without paused sessions
-   gets none.
+   (`running`).
+   Since the addendum of 2026-12-22 the new VM is stopped again before step 3, and a VM without paused sessions gets none.
    Another workgroup's VM is never stopped for it (`capacity`);
 3. only then the old VM is deleted (`limactl delete`, row `deleted`, `vm_state` with `replaced_by`), and
    `runner.golden_switch {old_vm_id, new_vm_id, golden_version, at}` is recorded.
