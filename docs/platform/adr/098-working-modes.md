@@ -22,9 +22,9 @@ Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no
 - Summary: Working modes: everything that runs locally today becomes a selectable mode of a task (catalogue `a38`, `orchestrator`, `coordinator`, `merge_lane`, `mac_checks`, `release_ops`, `notifications`, `prod_error_fix`, `subscription_login`), never mandatory and never on by default;
-  the one preselection, `coordinator` behind `coordinator_default`, is the creating person's choice (ADR-1417 addendum "The chosen default");
   chosen in the web, with the agent tool or by a sentence of the instruction (`task.mode` with a quote the runner checks against the verified prompt), recorded, visible and revocable; deterministic work by runner drivers, the session only asks; A38 through the guard's comment formats; accesses (Apple, production, mailboxes, Telegram, subscriptions, GitHub accounts, test Macs) as owner decisions;
   retirement of the legacy tool and hub
+  The one preselection, `coordinator` behind the switch `coordinator_default`, is the creating person's choice (ADR-1417 addendum "The chosen default").
 
 Implements [E-32](../KONZEPT.md#e-32) (nothing runs locally; every local building block becomes a selectable way of
 working of the platform, never forced and never active by default; a session started with "halte dich an A38" or

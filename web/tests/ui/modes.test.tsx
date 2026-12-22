@@ -220,6 +220,44 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
     }
   });
 
+  it('repeats a request sent before the catalogue was read as that request, never a second task', async () => {
+    const t = await taskWorld();
+    setConfig(t.store, { ...BASIC, features: { [COORDINATOR_DEFAULT]: true } } as PlatformConfig);
+    let release: (value: unknown) => void = () => undefined;
+    const read = new Promise((resolve) => {
+      release = resolve;
+    });
+    t.client.on('GET /v1/modes', async () => {
+      await read;
+      return WITH_COORDINATOR;
+    });
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    let posts = 0;
+    t.client.on('POST /v1/tasks', (body) => {
+      posts += 1;
+      if (posts === 1) throw new HubError('unavailable', 503);
+      return {
+        task: taskRow(t, { task_id: (body as { task_id: string }).task_id }),
+        session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
+        events: [],
+      };
+    });
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/', 'de');
+    fireEvent.change(await screen.findByTestId('composer.prompt'), { target: { value: 'Baue das Feature' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('composer.error');
+    // the catalogue arrives after the failed send: the untouched field now shows coordinator ticked
+    release(undefined);
+    await screen.findByTestId('composer.modes');
+    await waitFor(() => expect(ticked().map((row) => row.dataset.mode)).toEqual(['coordinator']));
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    const [first, second] = t.client.of('POST /v1/tasks').map((call) => call.body as Record<string, unknown>);
+    expect(second!.task_id).toBe(first!.task_id);
+    expect(first).not.toHaveProperty('modes');
+    expect(second).not.toHaveProperty('modes');
+  });
+
   it('is the default only for coordinator and only while on', () => {
     expect(defaultModes(true, [{ name: 'a38' }, { name: 'coordinator' }])).toEqual(['coordinator']);
     expect(defaultModes(true, [{ name: 'a38' }])).toEqual([]);

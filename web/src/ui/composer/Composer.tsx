@@ -279,7 +279,9 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             known.prompt === text &&
             sameObjects(known.attachments, refs) &&
             (known.body.github_identity ?? AUTOMATIC) === identity &&
-            sameModes(known.body.modes ?? [], modes) &&
+            // the modes of an untouched field follow the read catalogue (`defaultModes`): a request sent before the
+            // preselection was read stays that request; only a pick of the person makes a new one
+            (pickedModes === undefined || sameModes(known.body.modes ?? [], modes)) &&
             (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
             sameAgent(known, agent) &&
             // a request without `handling` (the hub applied the preselection) stays the same request once the
