@@ -431,3 +431,143 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
 
 No call site in these trees writes a comment on a pull request, a label, a check run or a webhook redelivery.
 The provider's allow-list (`WRITES` in `dfx_app/provider.py`) names `pull.comment` and `approval.check`, but nothing calls them.
+
+## 7. Verdict per row
+
+The verdict of every row of the inventory table under ADR-2032 sections 3.3, 3.6 and 5, decided from what the answer is used for.
+The codes: `a` replaced completely, `b` replaced except for a reconciliation read, `c-event` read once after an event, `c-key` read once per immutable key, `c-content` content transfer, `c-token` token exchange, `write`, `legacy` and `none` (sends nothing at this commit).
+The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
+
+| ID | Verdict | Fact comes from | Read that remains | Package |
+|---|---|---|---|---|
+| H-01 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
+| H-02 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
+| H-03 | `b` | `installation`, `installation_repositories`, `installation_target`, `repository` | One reconciliation read per hour | S5 |
+| H-04 | `b` | `installation`, `installation_target` | One reconciliation read per hour | S5 |
+| H-05 | `b` | `installation` (created, deleted, suspend, unsuspend, new permissions) | One reconciliation read per hour | S5 |
+| H-06 | `none` | Switch `head_read_installation` off | None | - |
+| H-07 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
+| H-08 | `c-token` | No delivery; a token is issued | None once H-09 is read hourly | - |
+| H-09 | `b` | `installation`, `installation_repositories`, `repository` | One reconciliation read per hour | S5 |
+| H-10 | `b` | Every event the projector writes into the mirror | The anchor reconciliation: 60 s in comparison, then 900 s (O-1) | S7 |
+| H-11 | `a + b + c-event` | `pull_request`, `issue_comment`, `check_run`, `check_suite`, `status` | Merge state per head and base; `reviewDecision` with the anchor | S7 |
+| H-12 | `a + c-key` | `push` (branch head, commit lists), `pull_request` closed (merge commit) | A kept compare per pair where the commit lists do not decide | S8 |
+| H-13 | `a` | `push`, `create`, `delete` | None | S8 |
+| H-14 | `a + c-event` | `pull_request` every action | Merge state once per head and base after a `push` | S8 |
+| H-15 | `a` | `repository` and the repository object of every payload | None | S8 |
+| H-16 | `c-key` | No delivery lists the files | Once per head and base, kept | S6 |
+| H-17 | `c-event` | `push` to the default branch that names the path | Once after such a push; the parsed result is kept | S6 |
+| H-18 | `c-event` | `push` to the default branch that names the path | Once after such a push; the parsed result is kept | S6 |
+| H-19 | `c-event` | `push` to the base branch that names one of the two paths | Once after such a push; the parsed result is kept | S6 |
+| H-20 | `a` | `check_run` (name, app, status, conclusion) | None | S8 |
+| H-21 | `a` | `status` (context, state, sender) | None | S8 |
+| H-22 | `a` | `check_run`, `check_suite` of the head and of the merge commit | None | S8 |
+| H-23 | `a` | `status` | None | S8 |
+| H-24 | `a` | `workflow_run` | None | S8 |
+| H-25 | `c-key` | No delivery carries annotations | Once per finished check run, kept | S6 |
+| H-26 | `a` | `workflow_run` (attempt, conclusion) | None | S8 |
+| H-27 | `a` | `pull_request` every action | None | S8 |
+| H-28 | `a` | `repository` and the repository object of every payload | None | S8 |
+| H-29 | `a` | `workflow_run` | None | S8 |
+| H-30 | `a` | `check_run` | None | S8 |
+| H-31 | `none` | The hub never passes `gated` | None | - |
+| H-32 | `a` | `issue_comment`; the A38 review record is parsed at projection | None | S8 |
+| H-33 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
+| H-34 | `a` | `pull_request` actions `converted_to_draft`, `ready_for_review`, `reopened`, `edited` | None | S8 |
+| H-35 | `c-key` | No delivery carries the committer time of every commit | Once per commit, kept | S6 |
+| H-36 | `c-key` | No delivery; the file is read at a commit | Once per base commit, the parsed result kept | S6 |
+| H-37 | `c-key` | No delivery | Once per commit, kept | S6 |
+| H-38 | `c-key` | No delivery lists a comparison's files | Once per pair of commits, kept | S6 |
+| H-39 | `c-key` | No delivery carries a tree | Once per tree, kept | S6 |
+| H-40 | `b` | `member`, `team`, `membership`, `organization` | Kept until such an event, read again at most hourly | S8 |
+| H-41 | `c-key` | No delivery carries a commit's parents and files | Once per commit, kept | S6 |
+| H-42 | `c-key` | No delivery carries a blob | Once per blob, only the verdict kept | S6 |
+| H-43 | `a` | `pull_request_review` | None | S8 |
+| H-44 | `b` | `member`, `team`, `membership`, `organization` | Kept until such an event, read again at most hourly | S8 |
+| H-45 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
+| H-46 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
+| H-47 | `a` | `push` (the ref, `after` and its time) | None | S8 |
+| H-48 | `c-key` | No delivery carries the committer time of every commit | The kept read of H-35 | S6 |
+| H-49 | `c-key` | No delivery; the files are read at a commit | Once per commit and path, the parsed result kept | S6 |
+| H-50 | `c-key` | No delivery; the file is read at a commit | Once per commit, the parsed result kept | S6 |
+| H-51 | `c-key` | No delivery names a merge base | Once per pair of commits, kept | S6 |
+| H-52 | `a` | `repository` and the repository object of every payload | None | S8 |
+| H-53 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | Once after such an event | S6 |
+| H-54 | `c-key` | No delivery lists a comparison's files | Once per pair of commits, kept | S6 |
+| H-55 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
+| H-56 | `a` | `repository` and the repository object of every payload | None | S8 |
+| H-57 | `c-key` | No delivery carries a commit's tree | Once per commit, kept | S6 |
+| H-58 | `c-key` | No delivery lists a comparison's files | Once per pair of commits, kept | S6 |
+| H-59 | `a` | `issue_comment`; the A38 review record is parsed at projection | None | S8 |
+| H-60 | `c-key` | No delivery lists a comparison's files | Once per pair of commits, kept | S6 |
+| H-61 | `a + c-event` | `pull_request` (state, branches, head), `push` (head of `main`) | GitHub's merge commit once per head and base | S8 |
+| H-62 | `a` | `pull_request` closed with `merged` and the merge commit | None; the mirror's change wakes the executor | S8 |
+| H-63 | `a` | `pull_request` actions `enqueued` and `dequeued`, and its node ID | None | S8 |
+| H-64 | `write` | Its own `pull_request` closed delivery confirms it | The write | - |
+| H-65 | `write` | Its own `pull_request` `enqueued` delivery confirms it | The write | - |
+| H-66 | `write` | Its own `pull_request` `dequeued` delivery confirms it | The write | - |
+| H-71 | `none` | Not wired; it would be a write confirmed by `status` | None | - |
+| H-72 | `none` | Not wired; it would be `a` from `pull_request` | None | - |
+| H-73 | `none` | Not wired; it would be a write confirmed by `pull_request` | None | - |
+| H-74 | `none` | Not wired; it would be `a` from `workflow_run` | None | - |
+| H-75 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
+| H-76 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
+| H-77 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
+| H-78 | `none` | Not wired; it would be `a` from `pull_request` | None | - |
+| H-79 | `none` | Not wired; it would be `a` from `pull_request` | None | - |
+| H-80 | `none` | Not wired; it would be `a` from the `pull_request` actions kept as pull events | None | - |
+| H-81 | `none` | Not wired; it would be `a` from `workflow_run` | None | - |
+| H-82 | `none` | Not wired; it would be a write confirmed by `workflow_run` | None | - |
+| H-83 | `legacy` | A person's sign-in on the legacy hub | Unchanged | - |
+| H-84 | `legacy` | A person's sign-in on the legacy hub | Unchanged | - |
+| H-85 | `legacy` | A person's call on the legacy hub | Unchanged | - |
+| H-86 | `legacy` | A person's call on the legacy hub | Unchanged | - |
+| H-87 | `legacy` | A person's write on the legacy hub | Unchanged | - |
+| H-88 | `legacy` | A person's call on the legacy hub | Unchanged | - |
+| H-89 | `legacy` | A person's call on the legacy hub | Unchanged | - |
+| H-90 | `legacy` | A person's write on the legacy hub | Unchanged | - |
+| H-91 | `legacy` | A person's call on the legacy hub | Unchanged | - |
+| H-92 | `legacy` | A person's write on the legacy hub | Unchanged | - |
+| H-93 | `legacy` | A person's command with the App's own key | Unchanged | - |
+| H-94 | `legacy` | A person's command without a credential | Unchanged | - |
+| H-95 | `legacy` | A person's command with the App's own key | Unchanged | - |
+| H-96 | `legacy` | A person's command without a credential | Unchanged | - |
+
+### Rows that needed judgement
+
+- H-04: `GET /app` reads the App's own ID and slug, which no event reports; `b` under the rule of installations, the hourly read is the whole proof.
+- H-08: the token exists only for H-09, so it is `c-token` and falls to one per hour with H-09.
+- H-11: one query reads four kinds of fact, so the verdict is combined; its comment and context pages are `a`.
+- H-12: the stage decision asks whether a commit is behind a branch, so `a + c-key` under the compare rule; the merge commit is `a`.
+- H-21: the fact is a status with its creator; `a` assumes the `status` delivery's sender is that creator, which the comparison must confirm.
+- H-22: the check runs of GitHub's merge commit arrive as `check_run` deliveries of that commit, so `a` for both commits.
+- H-36: `REVIEW.md` is read at the base commit, not at a branch head, so `c-key` and not `c-event`.
+- H-38: the caller uses the comparison's file list as well as the relation, so `c-key` alone.
+- H-39: a tree is read for its entries, immutable per tree, so `c-key` and not `c-content`.
+- H-42: a blob is content, but the hub reads it once per blob and keeps only a verdict, so `c-key`.
+- H-47: the repository activity gives the time of the push that set the head, which the `push` delivery carries, so `a`.
+- H-49, H-50: the feature files are read at the head commit and at the merge base, both commits, so `c-key`.
+- H-52: the allowed merge methods are fields of the repository object of every payload, so `a`.
+- H-62, H-63: the executor's looks are a re-read loop; the loop ends and the mirror's change wakes it, so `a`.
+- H-71 to H-82: `none` because nothing is wired; the cell names the verdict each would get once wired.
+- H-83, H-84: an OAuth exchange and its user lookup would be `c-token`, but they are a person's sign-in on the legacy hub, so `legacy`.
+- H-87, H-90, H-92: writes, but of the legacy hub, so `legacy`.
+- Package: a row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8.
+
+### Counts
+
+| Verdict | Rows |
+|---|---|
+| `a` | 21 |
+| `a + b + c-event` | 1 |
+| `a + c-event` | 2 |
+| `a + c-key` | 1 |
+| `b` | 7 |
+| `c-event` | 6 |
+| `c-key` | 19 |
+| `c-content` | 0 |
+| `c-token` | 4 |
+| `write` | 3 |
+| `legacy` | 14 |
+| `none` | 14 |
+| Total | 92 |
