@@ -21,3 +21,4 @@ Roll-out: update the hub first, then the runners, then the agent tool.
 - An older central executor ends a `program.login` whose body names `owner` with `upstream_error` before anything starts: the admin's login waits for the executor's update.
 - The runner version rises by one raise file (`agent_runner.sync.ws.RUNNER_VERSION`, recorded as `runner_raises/PR-1979.json` of both packages with the kind `rule`, ADR-1299 amendment of 2026-12-22): a central executor of the version before refuses both forms above.
   The hub's `MINIMUM` stays 6 (ADR-1932: the minimum rises for VM operation only), so an older runner keeps its work and the two refusals above hold for it.
+- A central executor of the runner version before this raise that holds the organization's key gets the change notice of the organization's record, but never reads the record, and repeats its refresh until it is updated; this ends with the roll-out.

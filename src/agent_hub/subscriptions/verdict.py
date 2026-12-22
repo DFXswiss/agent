@@ -37,10 +37,11 @@ and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 
 The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
 40 ms of an access decision right after a restart): every write of a subscription record has the check of the bytes it
-stores made at once in a worker thread of its own (`prepare`, called by `agent_hub.credentials.records.verify_record`),
-and the job `subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` right after the
-hub's start and every hour after (`warm`; it never holds the start up, and a failure of one owner leaves the others to
-it). A verdict that meets bytes not checked yet - a check still in the worker, a changed key, a record beyond
+stores made at once in a worker thread of its own (`prepare`, called by `agent_hub.credentials.records.verify_record`;
+for the many records of the rotation of an organization's key right after the request's own checks, `held`), and the
+job `subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` right after the hub's start
+and every hour after (`warm`; it never holds the start up, and a failure of one owner leaves the others to it). A
+verdict that meets bytes not checked yet - a check still in the worker, a changed key, a record beyond
 `SIGNED_KEPT`, a decision in the first moments after a start before the job has judged its records - checks them
 itself, as before: no check is ever skipped.
 """
@@ -52,9 +53,9 @@ import json
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -240,8 +241,48 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
 def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
     """Have the signature check of the bytes a write stores made now, in the worker `_CHECKS` and not in the request
     that writes them (module docstring): the same check `_signed_epoch` makes, kept for the verdicts that read the
-    record later. Its future gives the epoch the check found (None: the signature does not verify under `key`)."""
-    return _CHECKS.submit(_signed_epoch, header_text, ct, sig, key)
+    record later. Its future gives the epoch the check found (None: the signature does not verify under `key`). Inside
+    `held` the check is handed to the worker when that block ends."""
+    waiting: list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]] | None = getattr(_HELD, "checks", None)
+    if waiting is None:
+        return _CHECKS.submit(_signed_epoch, header_text, ct, sig, key)
+    found: Future[Any] = Future()
+    waiting.append(((header_text, ct, sig, key), found))
+    return found
+
+
+_HELD = threading.local()
+"""The checks `prepare` keeps in this thread while a `held` block runs."""
+
+
+@contextmanager
+def held() -> Iterator[None]:
+    """Keep the checks `prepare` gets in this thread until the block ends, then hand them to the worker at once, in one
+    job. A write of many records in one request (the rotation of an organization's key, `agent_hub.subscriptions.
+    orgowned.rotate_org`) checks each record itself first (`records.verify_record`); on one core the worker's check of
+    every stored record, running beside those checks, took about a quarter of the request (M69). The worker still checks
+    every record, right after the request's own checks; nothing is skipped, and a nested block keeps its checks for the
+    outer one."""
+    if getattr(_HELD, "checks", None) is not None:
+        yield
+        return
+    waiting: list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]] = []
+    _HELD.checks = waiting
+    try:
+        yield
+    finally:
+        _HELD.checks = None
+        if waiting:
+            _CHECKS.submit(_checked_all, waiting)
+
+
+def _checked_all(waiting: list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]]) -> None:
+    """The checks a `held` block kept, each made as `prepare` makes it, its result in its future."""
+    for parts, found in waiting:
+        try:
+            found.set_result(_signed_epoch(*parts))
+        except Exception as error:  # the future carries it, as `ThreadPoolExecutor.submit` does
+            found.set_exception(error)
 
 
 def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:

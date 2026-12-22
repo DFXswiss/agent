@@ -31,6 +31,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
+- Since #1979: `POST /v1/orgs/{org}/credentials/rotate` (behind the switch `org_subscriptions`), until then not measured, holds as [M69](#m69); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -1571,7 +1572,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   The admitted admin's call (302 rows): 11.9 and 10.3 ms on the head (base: no row, 4.3 ms); a member's call over its own `CK`: 7.5 and 7.7 ms (base 30.1 ms, its first call); the admitted admin's plain list: 2.6 and 2.8 ms (base 2.7 ms).
   0 of 120 head requests over 100 ms; the route stays this violation until a run of CI measures it within the bound.
 - #1979 (2026-12-22, ADR-1882 amendment of 2026-12-21) makes `program_login` a subscription purpose (`purposes.ORG_KEY_PURPOSES`): with `org` of an active admin its rows are the central executors among the organization's key holders ([KONZEPT E-95](KONZEPT.md#e-95)), the same statement as above and the valid central executors (`central.executors`).
-  Measured in [M69](#m69): 8.5 and 10.7 ms with 302 key holders, one of them the executor (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
+  Measured in [M69](#m69) with 302 key holders of the organization and a real central executor (its certificate stored, `central.executors` read): 21.4 and 10.0 ms at the client, 19.0 and 9.3 ms at the hub (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
 - #1992 (2026-12-22, task 01a29cae) adds `start_failures` to every device row of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`: one new statement per answer, the start failures of the listed devices (`agent_hub.scheduler.health.failures`, read through `session_start_failed`, `operation_workvm_start_failed` and the unique index `(session_id, seq)` of `hub.access_decision`).
   Measured at the hub with `test_fleet_timing.py` and `test_runner_version_timing.py` at their volumes, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b) and head alternating from two checkouts.
   The new statement in the fleet answer: at most 3.3, 2.4 and 2.4 ms (27 runs each).
@@ -2211,7 +2212,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Base 250e7d1: 17.5 ms; #1496 at 567982f: 17.0 ms.
 - Since 7e3a246 the route's only added work is the lock of the owner's principal in `occasions.new_version`, 0.9 ms with a mark to end, a lock the write takes next anyway (`records.put_record`).
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
-- Since #1979 the route also stores an organization's record of the second program for a central executor that holds the organization's key (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`; [KONZEPT E-95](KONZEPT.md#e-95)); measured in [M69](#m69): 6.1 and 15.1 ms.
+- Since #1979 the route also stores an organization's record of the second program for a central executor that holds the organization's key (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`; [KONZEPT E-95](KONZEPT.md#e-95)); measured in [M69](#m69) with a real central executor: 6.2 and 11.1 ms at the client, 5.3 and 9.1 ms at the hub.
 
 ### M55
 
@@ -2451,20 +2452,26 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Calls: the hub calls to which #1979 (ADR-1882 amendment of 2026-12-21, the organization's subscription of the second program, served by central executors only under [KONZEPT E-95](KONZEPT.md#e-95)) adds statements.
   `GET /v1/orgs/{org}/subscriptions` (`records.org_program_records`, one statement) and `GET /v1/orgs/{org}/models` (`ORG_RECORD`, one probe).
   `GET /v1/device/credentials/{owner}/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` for the organization's record (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`).
-  `GET /v1/me/devices?purpose=program_login&org=` of an admin (the central executors among the organization's key holders, [V43](#v43)).
+  `GET /v1/me/devices?purpose=program_login&org=` of an admin (the central executors among the organization's key holders, `central.executors`, [V43](#v43)).
+  `POST /v1/orgs/{org}/credentials/rotate` with the organization's record of the second program (the change notice to the central executors, `central.executors`).
   Behind the decision of a session pinned to the second program and the registration of a `subagent.request` (check H4b): `access.org_record` (`ORG_RECORD`) and the release `access.org_relayed` (`relay.runs_relay`, `central_relay.executors_to_tell`, `eligible_owners_of` of the serving executors and the organization).
-- Volume: the organization's 200 subscriptions of the first program and its record of the second; 100,000 records of other owners (half other organizations' records of the same kind); 302 devices of the organization assigned, online and holding its key, the scene's device its central executor (its certificate simulated); 200,000 key wraps of other owners; 100,000 limits of other accesses.
-- 20 warm requests per route, each measured through the hub's application to the last byte, the slowest in ms, two runs: `GET .../subscriptions` 71.2 and 77.7, `GET .../models` 15.5 and 15.9 (admin), 3.8 and 5.9 (member), `GET /v1/device/credentials/{org}/openai_subscription` 9.6 and 12.0.
-  `PUT` of the next version answering an admin's login 6.1 and 15.1, `GET /v1/me/devices?purpose=program_login&org=` (302 key holders, the executor listed) 8.5 and 10.7; 0 of 240 over 100 ms, which the test asserts for every call.
-- The statements on their own, the slowest of 20 runs, two runs: `records.org_program_records` 0.6 and 0.2 ms, `ORG_RECORD` 0.0 and 0.1, `relay.runs_relay` 0.1 and 0.2, `central_relay.executors_to_tell` 0.1 and 0.1 (no certificate in the scene), `eligible_owners_of` of the executor and the organization 5.5 and 4.7,
-  `access.org_relayed` with its parts simulated 0.4 and 0.3, the whole decision of check H4b (`review_child.decide`) 0.1 and 0.2; no statement of the test over the budget (`tests/platform/hub/statement_budget.py`).
+- Volume: the organization's 200 subscriptions of the first program and its record of the second; 100,000 records of other owners (half other organizations' records of the same kind); 302 devices of the organization assigned, online and holding its key; 200,000 key wraps of other owners; 100,000 limits of other accesses.
+  The central executor is real, nothing replaces `central.executors` or `central.is_executor`: a platform device certified in the verified platform log, joined to the organization through its log, assigned to its workgroup, holding its key, with a root-signed central certificate the operator stored (`POST /v1/platform/central`).
+- Each route measured through the hub's application to the last byte at the client and by the hub itself (`agent_hub.http.timing`, ADR-1191 section 2), the slowest single request in ms, two runs, client / hub: 20 warm requests each of `GET .../subscriptions` 70.9 and 70.5 / 33.6 and 34.7, `GET .../models` (admin) 15.3 and 15.0, (member) 4.1 and 3.2 / 6.0 and 5.8 for both,
+  `GET /v1/device/credentials/{org}/openai_subscription` 9.3 and 9.2 / 3.8 and 3.7, `GET /v1/me/devices?purpose=program_login&org=` (the executor listed among the key holders) 21.4 and 10.0 / 19.0 and 9.3;
+  20 `PUT`s of the next version answering an admin's login 6.2 and 11.1 / 5.3 and 9.1 (the logins' `POST /v1/device-requests` 5.6 and 6.7 at the hub); 3 rotations each with the record of the second program and the 200 subscriptions sealed again, each a single request, 71.2 and 71.5 / 46.9 and 47.5.
+  The longest single statement of these requests at the hub 12.9 and 13.3 ms (the rotation's `orgowned._RESEAL`); every request and statement within 100 ms, which the test asserts for both figures.
+- The statements on their own, the slowest of 20 runs, two runs: `central.executors` (`central.store.EXECUTORS` and the verified platform log) 0.1 and 0.1 ms, `central.is_executor` 0.1 and 0.1, `records.org_program_records` 0.1 and 0.3, `ORG_RECORD` 0.1 and 0.1, `relay.runs_relay` 0.1 and 0.1, `central_relay.executors_to_tell` 0.2 and 0.2 (the executor's stored certificate),
+  `eligible_owners_of` of the executor and the organization 5.4 and 5.1, `access.org_relayed` with its parts simulated 0.3 and 0.4, the whole decision of check H4b (`review_child.decide`) 0.2 and 0.1; no statement of the test over the budget (`tests/platform/hub/statement_budget.py`).
+- The rotation was over the bound before two changes of this pull request, 3 rotations per run: 100.1 ms at the client with one statement per record (`executemany`); with one statement for all records 98.3, 90.0 and 138.9 ms at the client, 65.8 and 115.0 ms at the hub (the last run with a longest statement of 25.6 ms).
+  On one core the worker's signature check of every stored record (`verdict.prepare`) ran beside the request's own checks: `verdict.held` hands them to the worker once the rotation's work is done (it still checks every record), and `orgowned._RESEAL` seals every record again in one statement over the primary key.
+  `POST /v1/orgs/{org}/credentials/rotate` of `test_org_owned_timing.py` (200 records, no record of the second program) after both: 66.2 ms at the client (before: 83.4 ms).
 - `GET .../subscriptions` was 46.2 ms at this pull request's head before the merge of develop 24887cfa, which added `owner_requests` (#2040, `summary.org_owner_keys`) to the route; this pull request's own statement there (`records.org_program_records`) stays below 1 ms.
 - Base (develop 9166716, the same volume, the same work VM): `GET .../subscriptions` 45.9, `GET .../models` 17.8 and 5.1, `GET /v1/me/devices?purpose=program_login&org=` 13.0 (the admin's own `CK`, no row of the organization) and `?purpose=subscription_login&org=` (the key holders) 42.3.
-  That base predates #2040: the rise of `GET .../subscriptions` from 45.9 to 71.2 and 77.7 ms is develop's `owner_requests` (#2040, `summary.org_owner_keys`), not this pull request, whose one statement on the route (`records.org_program_records`) takes 0.6 and 0.2 ms; no base of develop after #2040 was measured.
-- Measured: 2026-12-22 by #1979 at the hub in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16, at the head after the merge of develop 24887cfa.
+  That base predates #2040: the rise of `GET .../subscriptions` to about 70 ms at the client is develop's `owner_requests` (#2040, `summary.org_owner_keys`), not this pull request, whose one statement on the route (`records.org_program_records`) takes below 1 ms; no base of develop after #2040 was measured.
+- Measured: 2026-12-22 by #1979 in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16, on head 600a6f7 with this change.
 - The change notice of the organization's record (ADR-1882 amendment, decision 4) goes only to the valid central executors among the key holders (`notices.note_change` with `central_kinds`).
-  The `PUT` of a login or renewal and `POST /v1/orgs/{org}/credentials/rotate` with that record read `central.store.EXECUTORS` and the head of the platform log once more, and write no notice for the other 301 key holders of the scene.
-  Measured with this change on top of 12f446a, one run on a work VM with 1 core and PostgreSQL 16: `PUT` of a login 4.7 ms, the other routes of this entry at most 74.7 ms; `POST /v1/orgs/{org}/credentials/rotate` of `test_org_owned_timing.py` 83.4 ms (its scene holds no record of the second program, so the read does not run there).
+  The `PUT` of a login or renewal and `POST /v1/orgs/{org}/credentials/rotate` with that record read `central.store.EXECUTORS` and the head of the platform log once more, and write no notice for the other key holders; both are measured above with that read on a real central executor.
 - #1979 named it M66, which #1811 took on develop first, then M67, which #1840 took on develop first, then M68, which #2021 took on develop first; the ID is M69.
 
 ## Partly measured
@@ -3061,7 +3068,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/costs/value` | browser | plain | holds [M4](#m4) |
 | GET | `/v1/orgs/{org}/costs/value/settings` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/costs/value/settings` | browser | plain | not measured |
-| POST | `/v1/orgs/{org}/credentials/rotate` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/credentials/rotate` | browser | plain | holds [M69](#m69) |
 | GET | `/v1/orgs/{org}/devices` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/orgs/{org}/invites` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/invites` | browser | plain | not measured |

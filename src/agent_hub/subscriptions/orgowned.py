@@ -37,6 +37,7 @@ from agent_hub.credentials import notices, records
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.subscriptions import verdict
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -420,6 +421,14 @@ def fail_item(
 
 # --- rotation of the organization's credential key ----------------------------------------------------------------
 
+_RESEAL = (
+    "UPDATE hub.credential c SET version = u.version, epoch = %s, header_text = u.header_text, ct = u.ct, sig = u.sig,"
+    " updated_at = %s FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::bytea[], %s::bytea[])"
+    " AS u(id, version, header_text, ct, sig) WHERE c.id = u.id"
+)
+"""Every record of a rotation sealed again under the new epoch (`rotate_org`): one statement over the primary key for
+all of them, not one statement per record (ADR-1191; M69 measures it with the 201 records of an organization)."""
+
 
 def rotate_org(
     connection: Connection,
@@ -436,7 +445,35 @@ def rotate_org(
     """A new epoch of the organization's credential key and every record of the organization sealed again under it
     (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and their
     agents), every record of the organization comes once with the next version, signed by the caller; anything missing,
-    extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`."""
+    extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. The worker's checks of
+    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`)."""
+    with verdict.held():
+        return _rotate_org(
+            connection,
+            org=org,
+            user=user,
+            author=author,
+            epoch=epoch,
+            wraps=wraps,
+            record_list=record_list,
+            now=now,
+            root_key=root_key,
+        )
+
+
+def _rotate_org(
+    connection: Connection,
+    *,
+    org: UUID,
+    user: UUID,
+    author: records.Author,
+    epoch: int,
+    wraps: Sequence[Mapping[str, Any]],
+    record_list: Sequence[Mapping[str, Any]],
+    now: datetime,
+    root_key: bytes,
+) -> records.Rotation:
+    """`rotate_org` inside its `verdict.held` block."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     records.lock_owner(connection, org, records.ORG)
     current = cred_epoch(connection, str(org)) or 0
@@ -469,13 +506,11 @@ def rotate_org(
         kinds.add(kind)
         updates.append(
             (
+                UUID(cast(str, checked["id"])),
                 checked["version"],
-                epoch,
                 canonical(checked).decode("ascii"),
                 b64u_decode(record["ct"]),
                 b64u_decode(record["sig"]),
-                now,
-                UUID(cast(str, checked["id"])),
             )
         )
     if stored:
@@ -485,12 +520,10 @@ def rotate_org(
         (org, epoch, now),
     )
     wrapped = store_wraps(connection, list(wraps), wrapper=str(author.id), now=now, root_key=root_key)
-    with connection.cursor() as cursor:
-        cursor.executemany(
-            "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"
-            " WHERE id = %s",
-            updates,
-        )
+    if updates:
+        # every record in one statement over the primary key (ADR-1191), not one statement per record
+        ids, versions, headers, cts, sigs = (list(column) for column in zip(*updates, strict=True))
+        connection.execute(_RESEAL, (epoch, now, ids, versions, headers, cts, sigs))
     _audit(
         connection,
         "credential.rotate",

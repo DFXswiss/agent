@@ -230,3 +230,28 @@ def test_a_check_prepared_for_a_signature_that_does_not_verify_keeps_none(checks
     assert verdict.prepare(*stored, signer.sig_public()).result(timeout=30) == 1
     assert verdict.prepare(*stored, Identity.generate().sig_public()).result(timeout=30) is None
     assert len(checks) == 2
+
+
+def test_a_held_block_hands_its_checks_to_the_worker_when_it_ends(checks: list[bytes]) -> None:
+    """`verdict.held` (the rotation of an organization's key, `orgowned.rotate_org`): the checks `prepare` gets inside
+    the block wait until it ends - also through a nested block - and are then all made by the worker, each with its
+    result in its future; none is skipped."""
+    owner, signer = str(uuid7()), Identity.generate()
+    stored: list[tuple[str, bytes, bytes]] = []
+    for _ in range(3):
+        record = _sealed(str(uuid7()), owner, signer)
+        header = canonical(record["header"]).decode("ascii")
+        stored.append((header, b64u_decode(record["ct"]), b64u_decode(record["sig"])))
+    with verdict.held():
+        first = verdict.prepare(*stored[0], signer.sig_public())
+        with verdict.held():
+            second = verdict.prepare(*stored[1], Identity.generate().sig_public())
+        third = verdict.prepare(*stored[2], signer.sig_public())
+        _settle()
+        assert checks == []
+        assert [first.done(), second.done(), third.done()] == [False, False, False]
+    assert [first.result(timeout=30), second.result(timeout=30), third.result(timeout=30)] == [1, None, 1]
+    assert len(checks) == 3
+    # outside a block a check goes to the worker at once, as before
+    _settle()
+    assert verdict.prepare(*stored[0], signer.sig_public()).result(timeout=30) == 1
