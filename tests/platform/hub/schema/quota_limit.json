@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["owner_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["until", "timestamp with time zone"],
+    ["readable", "boolean"],
+    ["device_id", "uuid"],
+    ["fetched_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "model access with fallback (KOR-50, migration 0025, ADR-081)"
+    ]
+  }
+}

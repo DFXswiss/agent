@@ -55,7 +55,24 @@ _RULE = (
     " WHERE d.unassigned_seq IS NULL"
 )
 """The rule of the module docstring over a device assignment `d` and a user's workgroup access `a`."""
-_ELIGIBLE = "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at" + _RULE + " AND a.user_id = %(user)s"
+_ELIGIBLE = (
+    "WITH u AS MATERIALIZED (SELECT a.wg_id, w.org_id FROM hub.wg_access a"
+    " JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member mu ON mu.org_id = w.org_id AND mu.principal_id = a.user_id AND mu.removed_seq IS NULL"
+    " AND mu.consented"
+    " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND NOT a.inherited)"
+    " SELECT dv.id, dv.kind, u.org_id, d.wg_id, dv.enrolled_at FROM u"
+    " JOIN hub.wg_device d ON d.wg_id = u.wg_id"
+    " JOIN hub.org_member md ON md.org_id = u.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE d.unassigned_seq IS NULL"
+)
+"""`_RULE` for one user (`eligible_devices`, `is_eligible`, which appends a device): the user's own part - its
+explicit accesses and its consented memberships - read once (`u`, a materialized CTE), then the devices assigned to
+those workgroups. Written as `_RULE` with the user's condition, PostgreSQL searched the join orders of seven relations
+on every call: 1.2 to 1.5 ms of planning for 0.02 ms of execution, once in every `POST /v1/tasks` (V7 of the hub call
+inventory)."""
 _ELIGIBLE_OWNERS = (
     "SELECT DISTINCT a.user_id" + _RULE + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = %(device)s"
 )
@@ -176,15 +193,31 @@ def eligible_owners_of(connection: Connection, devices: Iterable[UUID | str], us
 
 
 _OWNERS_BY_DEVICE = (
-    "SELECT d.device_id, a.user_id"
-    + _RULE
-    + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = ANY(%(devices)s::uuid[])"
-    + " UNION SELECT d.device_id, w.org_id"
-    + ORG_KEY_HOLDER
-    + " AND d.device_id = ANY(%(devices)s::uuid[]) AND w.org_id = ANY(%(users)s::uuid[])"
+    "WITH x AS MATERIALIZED (SELECT d.device_id, d.wg_id, w.org_id"
+    " FROM hub.wg_device d"
+    " JOIN hub.wg w ON w.id = d.wg_id"
+    " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE d.unassigned_seq IS NULL AND d.device_id = ANY(%(devices)s::uuid[]))"
+    " SELECT x.device_id, a.user_id FROM x"
+    " JOIN hub.wg_access a ON a.wg_id = x.wg_id AND a.revoked_seq IS NULL AND NOT a.inherited"
+    " JOIN hub.org_member mu ON mu.org_id = x.org_id AND mu.principal_id = a.user_id AND mu.removed_seq IS NULL"
+    " AND mu.consented"
+    " WHERE a.user_id = ANY(%(users)s::uuid[])"
+    " UNION SELECT x.device_id, x.org_id FROM x"
+    " WHERE x.org_id = ANY(%(users)s::uuid[])"
+    " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'cred' AND k.scope_id = x.org_id"
+    " AND k.recipient_id = x.device_id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e"
+    " WHERE e.scope = 'cred' AND e.scope_id = x.org_id))"
 )
 """`(device, owner)` for every owner among some whose records one of some devices opens: `_OWNERS_OF_DEVICES` kept
-per device, in one statement (`owners_by_device`)."""
+per device, in one statement (`owners_by_device`). The conditions are those of `_RULE` and `ORG_KEY_HOLDER`; their
+common part - the asked device's active assignments, its membership, its state and its principal - is read once (`x`,
+a materialized CTE) and each rule adds only its own part to it. Written as the two whole rules, the statement joined
+seven relations in one arm and five in the other: PostgreSQL searched their join orders on every call, 3.3 to 4.1 ms
+of planning for 0.1 ms of execution, once in every `POST /v1/tasks` (`agent_hub.scheduler.reach.lacking`, V7 of the
+hub call inventory)."""
 
 
 def owners_by_device(

@@ -1,4 +1,4 @@
-"""Routes of the reports (03-api.md section 4.6.15; ADR-906 section 7, work package WM-12). Every route belongs to the
+"""Routes of the reports (03-api.md section 4.6.16; ADR-906 section 7, work package WM-12). Every route belongs to the
 feature `work_management`: while it is off in the hub's environment the app is built without them, so each answers
 like an unknown path (`agent_hub.http.routing.served_routes`). Every route needs `org:member`.
 

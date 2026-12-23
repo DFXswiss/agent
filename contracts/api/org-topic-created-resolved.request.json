@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-topic-created-resolved.request.json",
   "title": "GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved request",
-  "description": "Query of GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved (03-api.md section 4.6.15, ADR-906 section 7): tz, the reader's time zone; from and to, the days of the page.",
+  "description": "Query of GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved (03-api.md section 4.6.16, ADR-906 section 7): tz, the reader's time zone; from and to, the days of the page.",
   "type": "object",
   "properties": {
     "tz": {

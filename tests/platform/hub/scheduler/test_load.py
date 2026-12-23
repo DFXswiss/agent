@@ -298,3 +298,71 @@ def test_the_columns_of_a_device_list_read_the_figures_of_the_newest_measurement
     assert rows == [(None, None, None, None, None)]
     assert load.stored_load(*rows[0]) is None
     assert UUID(never.id)
+
+
+def _former_candidates_sql(*, by_free: bool, run: bool) -> str:
+    """`candidates_sql` as it read before V7's repair: each candidate's row looked up the current key epochs of the
+    workgroup and of its org itself (`a.wg_id`, `w.org_id`), where the statement now names the workgroup once."""
+    found = load.candidates_sql(by_free=by_free, run=run)
+    now = found.replace("AND e.scope_id = %(wg)s))", "AND e.scope_id = a.wg_id))").replace(
+        "e.scope_id = (SELECT g.org_id FROM hub.wg g WHERE g.id = %(wg)s)))", "e.scope_id = w.org_id))"
+    )
+    assert now.count("%(wg)s") == 1
+    assert now != found
+    return now
+
+
+_EPOCH = "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = %s AND scope_id = %s"
+_NEW_EPOCH = "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES (%s, %s, %s, %s)"
+_WRAP = (
+    "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+    " VALUES (%s, %s, %s, %s, '\\x00', %s, decode(repeat('00', 64), 'hex'), %s)"
+)
+
+
+def test_the_candidates_statement_returns_the_rows_of_its_former_form(desk: Desk) -> None:
+    """V7 (#2161): `candidates_sql` names the workgroup once for its current key epochs; its rows are those of the
+    former statement, which looked the epochs up per device - for every form of the statement, in every state: both
+    devices hold the current keys of the workgroup and of its org; a newer workgroup epoch is wrapped for one device
+    only; then, both holding every key again, a newer org epoch is wrapped for one device only."""
+    scene = desk.scene
+    devices = (scene.device.id, scene.other_device.id)
+    desk.online(scene.device)
+    desk.online(scene.other_device)
+    params = {"after": desk.hub.clock() - timedelta(seconds=60), "secs": 60, "wg": scene.wg}
+    forms = [(by_free, run) for by_free in (False, True) for run in (False, True)]
+    scopes = {"wg": scene.wg, "org": desk.org}
+
+    def keys() -> dict[UUID, set[bool]]:
+        """Each device's keys column over every form, after comparing each form's rows with the former statement."""
+        found: dict[UUID, set[bool]] = {}
+        with desk.hub.pool.connection() as connection:
+            for by_free, run in forms:
+                now = connection.execute(load.candidates_sql(by_free=by_free, run=run), params).fetchall()
+                former = connection.execute(_former_candidates_sql(by_free=by_free, run=run), params).fetchall()
+                assert now == former, (by_free, run)
+                for row in now:
+                    found.setdefault(row[0], set()).add(bool(row[7]))
+        return found
+
+    def wrapped(scope: str, epoch: int, *recipients: str) -> None:
+        for recipient in recipients:
+            desk.execute(_WRAP, scope, scopes[scope], epoch, recipient, scene.admin.id, desk.hub.clock())
+
+    def newer(scope: str) -> int:
+        epoch = int(desk.rows(_EPOCH, scope, scopes[scope])[0][0]) + 1
+        desk.execute(_NEW_EPOCH, scope, scopes[scope], epoch, desk.hub.clock())
+        return epoch
+
+    one, other = UUID(devices[0]), UUID(devices[1])
+    for scope in ("wg", "org"):
+        wrapped(scope, int(desk.rows(_EPOCH, scope, scopes[scope])[0][0]), *devices)
+    assert keys() == {one: {True}, other: {True}}, "both devices hold the current keys"
+    epoch = newer("wg")
+    wrapped("wg", epoch, devices[0])
+    assert keys() == {one: {True}, other: {False}}, "only one device holds the newest workgroup epoch"
+    wrapped("wg", epoch, devices[1])
+    assert keys() == {one: {True}, other: {True}}, "both hold every key again"
+    epoch = newer("org")
+    wrapped("org", epoch, devices[0])
+    assert keys() == {one: {True}, other: {False}}, "only one device holds the newest org epoch"

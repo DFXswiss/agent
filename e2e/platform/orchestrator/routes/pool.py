@@ -4,8 +4,8 @@ clone-path tests (E2E-07, PERF-02) and to restore the pool afterwards (`{"size":
 
 Per runner: the daemon is stopped (it would refill at once), the pool VMs it reports (`agent-runner pool status`,
 lines `runner.pool.vm … lima_name=…`) are deleted with `limactl delete -f` (only names with the runner's VM prefix),
-`pool_env` holds the pool empty (`AGENT_RUNNER_TEST_POOL_EMPTY=1`, test mode only) or lets it refill to 1 and the
-daemon starts again; its start-up reconciliation marks the rows of the
+the device override `pool.session` at the hub (ADR-820, `orchestrator.decisions`) holds the pool empty (0) or lets it
+refill to 1 and the daemon starts again with the hub's value; its start-up reconciliation marks the rows of the
 vanished instances deleted (05-runner.md section 3.5). That runs after the daemon's `enrolled=` line, so the route
 polls `pool status` until it lists none of the deleted instances and at most `n` VMs (ACC-M2: E2E-07 read a stale
 ready VM in the whole suite); a pool that does not settle within `SETTLE_TIMEOUT_S` fails the route. Workgroup VMs are
@@ -18,9 +18,9 @@ from time import monotonic
 from time import sleep as pause
 from typing import Any
 
+from orchestrator import decisions
 from orchestrator.context import Context
 from orchestrator.control import Route, RouteError
-from orchestrator.services import pool_env
 
 POOL_VM_FACT = "runner.pool.vm "
 MAX_SIZE = 1
@@ -72,7 +72,7 @@ def post_drain(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, A
         deleted = [vm for vm in pool_status(name, runner) if prefix and vm.startswith(prefix)]
         for vm in deleted:
             ctx.runner_node.run(["limactl", "delete", "-f", vm], timeout=DELETE_TIMEOUT_S)
-        pool_env(runner.env, size)
+        decisions.override(ctx, runner, {"pool.session": size})
         if running:
             runner.start()
             settle(name, runner, deleted, size)

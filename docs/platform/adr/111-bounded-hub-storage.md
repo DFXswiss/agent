@@ -8,6 +8,7 @@ no file contents); addendum 2026-12-14 (the visibility map of the routing's tabl
 **a checkpoint holds no workspace** - the hub stores no copies of code, git holds it.
 Addendum 2026-12-15 (event contents): the stored event contents of before 2026-12-14 above 8192 sealed bytes go by
 hand, each with a placeholder.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the bound of the runner's log (`LOG_MAX_MIB`) is the hub's `log_max_mib` and the checkpoint interval (`CONTEXT_INTERVAL_SECONDS`) the hub's `context.interval_s`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no

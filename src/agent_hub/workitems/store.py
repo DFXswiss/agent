@@ -123,7 +123,10 @@ task's row, 3), and the due-day job (`agent_hub.dates.due`) locks no task row - 
 `hub.task_due_day` (a second run waits there for the first one's commit) and its notifications, then takes the audit
 lock (4). The projection job of the reports (`agent_hub.reports.projection`, ADR-906 section 7) takes none of these
 locks: it reads the audit rows after their commit and writes only its own tables under its own advisory lock, which it
-only tries. So the advisory locks of this order never close a circle between two writers of this release
+only tries. A run of an automation rule (`agent_hub.automation.engine`, ADR-906 section 8) takes the row of
+`hub.automation_cursor` first, before every lock of this order - no request takes that row, so it closes no circle -,
+then carries out its actions through the write of the fields route (`agent_hub.tasks.fields.write_checked`: 1, 2, 2b
+and 2c, the task's row, 4). So the advisory locks of this order never close a circle between two writers of this release
 (`test_lock_order.py` records the order of every path); rows of tasks still can: a spread of ranks
 (`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row, and a write that holds such a row
 and waits for the moved one meets the database's deadlock detection. The previous hub code, during a rollout or after

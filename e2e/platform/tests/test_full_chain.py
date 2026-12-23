@@ -113,6 +113,7 @@ def test_pool_drain_deletes_the_reported_pool_vms_and_sets_the_size(
     assert isinstance(node, StubNode)
     runner = ctx.runners["runner-1"]
     runner.env["AGENT_RUNNER_VM_PREFIX"] = "wp-t-e2e-r1-"
+    runner.env["AGENT_RUNNER_HOME"] = "/h/r1"
     # The runner's pool is fixed at 1 (ADR-009 addendum): 0 holds it empty, 1 is its own pool, nothing else.
     for body in ({"size": -1}, {"size": 2}, {"size": 9}, {"size": True}, ["x"]):
         assert call(ctx, "POST", "/pool/drain", body)[0] == 400
@@ -127,8 +128,9 @@ def test_pool_drain_deletes_the_reported_pool_vms_and_sets_the_size(
     node.runs["pool status"] = before
     deletes = [args["argv"] for op, args in node.calls if op == "run" and args["argv"][0] == "limactl"]
     assert deletes == [["limactl", "delete", "-f", "wp-t-e2e-r1-arp-1"]]
-    assert runner.env["AGENT_RUNNER_TEST_POOL_EMPTY"] == "1"
-    assert "AGENT_RUNNER_POOL_SIZE" not in runner.env
+    # the size is the device override pool.session at the hub (ADR-820), never a variable of the runner
+    assert runner.decisions == {"pool.session": 0}
+    assert not any(name in runner.env for name in ("AGENT_RUNNER_TEST_POOL_EMPTY", "AGENT_RUNNER_POOL_SIZE"))
     assert [op for op, _ in node.calls if op in ("stop", "spawn")] == ["stop", "spawn"]
     # A stopped runner stays stopped; the size is set for its next start.
     runner.stop()
@@ -137,7 +139,11 @@ def test_pool_drain_deletes_the_reported_pool_vms_and_sets_the_size(
         "runner-1": {"deleted": ["wp-t-e2e-r1-arp-1"], "size": 1}
     }
     assert [op for op, _ in node.calls if op in ("stop", "spawn")] == []
-    assert "AGENT_RUNNER_TEST_POOL_EMPTY" not in runner.env
+    assert runner.decisions == {"pool.session": 1}
+    # the stopped runner forgets the values it kept, so its next start takes the hub's
+    assert [args["argv"] for op, args in node.calls if op == "run" and args["argv"][0] == "rm"] == [
+        ["rm", "-f", "/h/r1/decisions.json"]
+    ]
     node.runs["pool status"] = {"rc": 1, "stdout": "", "stderr": "x"}
     assert call(ctx, "POST", "/pool/drain", {"size": 1})[1]["detail"] == "runner-1: pool status exited with 1"
 

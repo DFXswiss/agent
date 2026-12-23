@@ -89,7 +89,16 @@ from agent_hub.consumption.totals import context_share
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION, cores
+from agent_hub.monitoring.rollup import (
+    BUCKET_SECONDS,
+    GAUGES,
+    MEMORY_GAUGES,
+    RAW_RETENTION,
+    cores,
+    disk_measured,
+    disk_probed,
+    ran,
+)
 from agent_hub.orgs.rights import wg_access
 from agent_hub.scheduler.core import CAPACITY_FIELDS
 from agent_hub.stream.sse import readable_scopes
@@ -160,15 +169,40 @@ MEMORY_COLUMNS = (
 """Memory inside a VM or work VM and its light (08-monitoring.md section 1.1, migration `0072_sample_vm_values`): in
 `latest` only when the runner reported them (a device or session sample, an older runner or a VM whose guest did not
 answer has none)."""
-LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+DISK_COLUMNS = (
+    "disk_host_probe",
+    "disk_guest_probe",
+    "disk_avail_bytes",
+    "host_work_total_bytes",
+    "host_work_used_bytes",
+    "host_work_avail_bytes",
+    "guest_root_total_bytes",
+    "guest_root_used_bytes",
+    "guest_root_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_total_bytes",
+    "guest_task_used_bytes",
+    "guest_task_avail_bytes",
+    "guest_task_inodes_free",
+)
+"""The disk reads of a sample and the guest's file systems (DISK-SERIES, #1865, migration
+`20261219200000_disk_series`): in a live frame's sample only when the runner reported them (an older runner sends none;
+its sample is a gap, never a zero)."""
+FLEET_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+"""What the lists of many entities read and answer of a stored sample - the overview (`latest_samples`) and
+`GET /v1/platform/fleet` (`agent_hub.platform.fleet`): the columns before the disk reads of DISK-SERIES, which they
+leave out (#1865: thousands of samples per answer, V57 and V43 of ADR-1191, take no more work); a prefix of
+`LATEST_COLUMNS` that `sample_json` reads with `disk` false. The disk is served by the series and the live frames."""
+LATEST_COLUMNS = (*FLEET_COLUMNS, *DISK_COLUMNS)
 """What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
 with `mem_state`."""
 
 
-def latest_select(sample: str) -> str:
-    """The `LATEST_COLUMNS` of the raw sample `sample` (an alias) in their order, `cpu_ratio` as the cores the rollup
-    takes for it (`rollup.cores`), so the overview and the live frames show the figure of the charts."""
-    return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in LATEST_COLUMNS)
+def latest_select(sample: str, columns: Sequence[str] = LATEST_COLUMNS) -> str:
+    """The `columns` (`LATEST_COLUMNS`, or `FLEET_COLUMNS`) of the raw sample `sample` (an alias) in their order,
+    `cpu_ratio` as the cores the rollup takes for it (`rollup.cores`), so the overview and the live frames show the
+    figure of the charts."""
+    return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in columns)
 
 
 RAW_ONLY = ("state", "cpu_probe")
@@ -176,7 +210,30 @@ RAW_ONLY = ("state", "cpu_probe")
 MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
 """The memory inside a VM or work VM that is also a series (raw and rollups): the reserve, the light and the alarms are
 judgements of one sample, no series."""
-METRICS = frozenset((*(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY), *MEMORY_SERIES))
+DISK_PEAK_SERIES = ("guest_root_used_bytes", "guest_task_used_bytes")
+"""The guest's file systems as their peak per point (DISK-SERIES, #1865): what a job wrote never disappears in an
+average; read from the rollups' `_max`."""
+DISK_LOW_SERIES = (
+    "guest_root_avail_bytes",
+    "guest_task_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_inodes_free",
+    "disk_avail_bytes",
+    "host_work_avail_bytes",
+)
+"""The room left as its lowest value per point (the low watermark); read from the rollups' `_min`."""
+DISK_COVERAGE = "disk_coverage"
+"""The share of a point's samples of a measured entity that carried the disk (0..1): what was measured against what
+was sampled; a point without any sample has none (a gap of the whole series, never a zero)."""
+METRICS = frozenset(
+    (
+        *(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY),
+        *MEMORY_SERIES,
+        *DISK_PEAK_SERIES,
+        *DISK_LOW_SERIES,
+        DISK_COVERAGE,
+    )
+)
 RATE_METRICS = {"net_rx_rate": "net_rx_bytes", "net_tx_rate": "net_tx_bytes"}
 """The derived series of `GET /v1/monitoring/series`: rate metric -> the counter it is the rate of."""
 RANGES = {
@@ -209,6 +266,8 @@ _PARTS = tuple(
 )
 """What `sample_json` answers of a stored sample, in its order: name, position and form (a number with a fraction, a
 list, or as stored); the memory columns last, answered only with `mem_state`."""
+_DISK_AT = tuple((name, _AT[name]) for name in DISK_COLUMNS)
+"""The disk reads of a stored sample by position (`sample_json`), answered only with a read status (DISK-SERIES)."""
 CPU_FULL_BUSY = 0.90
 """CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the
 previous sample."""
@@ -274,11 +333,14 @@ def stale_at(ts: datetime) -> str:
     return format_time(ts + timedelta(seconds=STALE_SECONDS))
 
 
-def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | None = None) -> dict[str, Any]:
-    """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`, with the
-    network rates since `previous` (`net_rates`), the shares of memory and disk in use (`share`: `mem_share`,
-    `disk_share`), the available share of the memory inside the VM (`guest_mem_available_share`, null without it) and
-    `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set)."""
+def sample_json(
+    ts: datetime, values: Sequence[Any], previous: Sequence[Any] | None = None, *, disk: bool = True
+) -> dict[str, Any]:
+    """A stored sample (`ts` and the values of `LATEST_COLUMNS`, or of `FLEET_COLUMNS` with `disk` false) as
+    `objects.json#/$defs/metric_sample`, with the network rates since `previous` (`net_rates`), the shares of memory and
+    disk in use (`share`: `mem_share`, `disk_share`), the available share of the memory inside the VM
+    (`guest_mem_available_share`, null without it) and `stale_at`; `cpus` only when set, the memory columns only when
+    the sample has them (`mem_state` set), the disk columns (`DISK_COLUMNS`) only with `disk` and a read status."""
     # by position (`_AT`, `_PARTS`) instead of a mapping of every column per sample: the overview turns thousands of
     # samples into JSON in one request (2,200 work VMs in `monitoring/test_overview_workvm_timing.py`); every caller
     # passes exactly the values of `LATEST_COLUMNS` (`latest_select`)
@@ -299,6 +361,14 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     found["guest_mem_available_share"] = share(
         values[_AT["guest_mem_available_bytes"]], values[_AT["guest_mem_total_bytes"]]
     )
+    # DISK-SERIES (#1865): the read statuses and the figures of the disk only where the runner reported them - a device
+    # has no guest figures and a VM no volume figures, so their nulls would only widen the answer (2,200 work VMs in
+    # one overview); an absent figure beside a status other than `ok` is the gap with its reason, and a sample of an
+    # older runner has neither
+    if disk:
+        for name, at in _DISK_AT:
+            if (value := values[at]) is not None:
+                found[name] = value
     found["stale_at"] = stale_at(ts)
     return found
 
@@ -325,19 +395,20 @@ def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm")
 
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates."""
+    """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates, without the
+    disk reads (`FLEET_COLUMNS`: the overview lists thousands of entities, #1865)."""
     wanted = sorted(set(ids))
     if not wanted:
         return {}
-    width = len(LATEST_COLUMNS)
+    width = len(FLEET_COLUMNS)
     rows = connection.execute(
-        f"SELECT e.id, s.ts, {latest_select('s')}, prev.ts, prev.net_rx_bytes,"
+        f"SELECT e.id, s.ts, {latest_select('s', FLEET_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
         " prev.net_tx_bytes FROM unnest(%s::text[]) AS e(id) CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample m"
         " WHERE m.entity_kind = %s AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
         + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts"),
         (wanted, kind),
     ).fetchall()
-    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :]) for row in rows}
+    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :], disk=False) for row in rows}
 
 
 def memory_alarmed(items: Iterable[Mapping[str, Any]]) -> int:
@@ -856,6 +927,8 @@ def aggregate(metric: str, rollup: bool) -> str:
     """The SQL value of `metric` over a bucket of raw samples or rollups (module docstring, "Series"): a gauge's
     average (the rollups weighted by their sample count), else the newest value. `cpu_ratio` of raw samples is the
     cores the rollup takes for it (`rollup.cores`), so a series reads the same figure from either table."""
+    if metric in (*DISK_PEAK_SERIES, *DISK_LOW_SERIES, DISK_COVERAGE):
+        return disk_aggregate(metric, rollup)
     if metric in GAUGES:
         if rollup:
             return (
@@ -864,6 +937,25 @@ def aggregate(metric: str, rollup: bool) -> str:
         return f"avg({cores('') if metric == 'cpu_ratio' else metric})::float8"
     value = "reachable::int" if metric == "reachable" else metric
     return f"(array_agg({value} ORDER BY ts DESC) FILTER (WHERE {value} IS NOT NULL))[1]"
+
+
+def disk_aggregate(metric: str, rollup: bool) -> str:
+    """The SQL value of a disk series (DISK-SERIES): the peak of the used bytes, the lowest of the room left, and the
+    coverage - probed samples against the samples of a measured entity, from the rollups' counts or the raw samples.
+    The raw coverage counts only the samples the rollup takes in (`rollup.ran`: no sample of a work VM that did not
+    run), so a bucket reads the same coverage from either table."""
+    if metric in DISK_PEAK_SERIES:
+        return f"max({metric}_max)" if rollup else f"max({metric})"
+    if metric in DISK_LOW_SERIES:
+        return f"min({metric}_min)" if rollup else f"min({metric})"
+    if rollup:
+        return "sum(disk_probed)::float8 / NULLIF(sum(disk_probed) + sum(disk_missing), 0)"
+    counted = ran("")
+    probed, measured = disk_probed(""), disk_measured("")
+    return (
+        f"(count(*) FILTER (WHERE {counted} AND {probed}))::float8"
+        f" / NULLIF(count(*) FILTER (WHERE {counted} AND {measured}), 0)"
+    )
 
 
 def is_rollup(query: SeriesQuery, now: datetime) -> bool:

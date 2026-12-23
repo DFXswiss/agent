@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["step", "text"],
+    ["kind", "text"],
+    ["device_id", "uuid"],
+    ["executor_id", "uuid"],
+    ["boot_key", "bytea"],
+    ["boot_sig", "bytea"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "primary_key": [
+      "ADR-538 section 4b, step P4 (20261216020141_central_transfer)"
+    ]
+  }
+}

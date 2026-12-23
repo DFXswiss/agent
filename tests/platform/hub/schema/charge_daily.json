@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["wg_id", "uuid"],
+    ["device_id", "uuid"],
+    ["kind", "text"],
+    ["amount_micro_usd", "bigint"],
+    ["quantity", "bigint"]
+  ],
+  "primary_key": ["org_id", "day", "wg_id", "device_id", "kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

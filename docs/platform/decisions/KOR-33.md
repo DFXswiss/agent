@@ -85,7 +85,7 @@ repository, then the note of the former `agent-core` repository.
 8. **Which checkpoint** (nos. 1, 6, 10): first the final checkpoint of the continued session (`resume_from`, or the
    session itself on a VM change): same device - wait until its state settled and nothing is due (sealed locally is
    enough) or its VM does not run; other device - re-read `GET /v1/device/state` every 5 s until `context.session_id`
-   names it; at most `CONTEXT_WAIT_SECONDS` (180), then `stale`.
+   names it; at most `decisions.context.wait_s` (180), then `stale`.
    Then all cached objects (refused included) and the
    hub reference, ordered like the hub: own session, source, other sessions by creation time (local) or object time
    (other device), then UUIDv7.

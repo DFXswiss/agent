@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["seq", "bigint"],
+    ["stepped_at", "timestamp with time zone"],
+    ["reached_at", "timestamp with time zone"],
+    ["reset_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the projections of the audit rows the five reports read, kept by the job reports.project, and their cursor",
+      "(ADR-906 section 7, migration 20261219174310_reports)"
+    ],
+    "writer": [
+      "the cursor of the reports' projection is moved by the job and put back by agent-hub reports-reset, never",
+      "deleted (ADR-906 section 7, migration 20261219174310_reports)"
+    ]
+  }
+}

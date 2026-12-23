@@ -1,0 +1,43 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["state", "text"],
+    ["conflict_key", "text"],
+    ["checked_at", "timestamp with time zone"],
+    ["polled_at", "timestamp with time zone"],
+    ["conflict_since", "timestamp with time zone"],
+    ["told_key", "text"],
+    ["told_at", "timestamp with time zone"],
+    ["told_session_id", "uuid"],
+    ["conflict_at", "timestamp with time zone"],
+    ["reason", "text"],
+    ["text_codes", "ARRAY"],
+    ["text_at", "timestamp with time zone"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["text_mark", "text"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session",
+      "hub migration 20261212151132_pr_watch_bound (ADR-608 amendment 2026-12-12)",
+      "hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)",
+      "hub migration 20261221213001_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state",
+      "the same migration: the reader's state the last judgement of the text was asked under"
+    ],
+    "primary_key": [
+      "ADR-608"
+    ],
+    "plaintext_allowed": [
+      "the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository",
+      "(ADR-1316 P3, migration 20261221213001_pr_watch_pull; ADR-1137 section 8)"
+    ]
+  }
+}

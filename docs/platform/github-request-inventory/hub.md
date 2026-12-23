@@ -86,6 +86,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
 - **E5:** job `release.facts` → `collect` → `read_facts`.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.
+  Since WP-29b (#1939) also job `prflow.ready` (`INTERVAL_SECONDS` 10 s) → `sweep` → `run_pass` → `_held_write` → `OrgWriters.writer_of(org)` → `GitHubWriter._lifecycle` for the intents of the mode `hub` (`ready` and its `draft_hold` compensation), with the node ID the central reader keeps (`hub.core_pull.node_id`), so no H-72 read.
 - **E7:** routes of `agent_core/app.py`: `/auth/github/callback`, `/api/prs`, `/api/assignments` (GET and POST) and `/api/assignments/{owner}/{name}/{number}/comments`.
 - **E8:** command `agent-platform github connect --org --app-id` → `creds.github_connect` → `connect_app` → `describe`.
 - **E9:** command `agent-platform pr who` → `pr_who`.
@@ -177,8 +178,8 @@ One row per distinct call site: one endpoint in one function.
 | H-65 | src/agent_hub/merging/github_writer.py | `_send` | GraphQL | Mutation `enqueuePullRequest` | After a 405 that names the merge queue | Once per merge request | WRITE; writer identity (note 10) | Enqueue into the merge queue | Not replaceable |
 | H-66 | src/agent_hub/merging/github_writer.py | `dequeue` | GraphQL | Mutation `dequeuePullRequest` | A stopped enqueued request (cancel, freeze, moved head) | Once per stopped request | WRITE; writer identity (note 10) | Take the pull out of the merge queue | Not replaceable |
 | H-71 | src/agent_hub/prflow/live.py | `_status` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.live` 30 s, intent `status` | Once per intent; not wired (note 11) | WRITE; would be DFX Agent App `status.hub` | Status `agent/hub` on the head | Not replaceable |
-| H-72 | src/agent_hub/prflow/live.py | `_node` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Intent `ready` or `draft_hold` | Once per intent; not wired (note 11) | Read before a write | Node ID for the mutation | Seconds |
-| H-73 | src/agent_hub/prflow/live.py | `_lifecycle` | GraphQL | Mutation `markPullRequestReadyForReview` or `convertPullRequestToDraft` | Intent `ready` or `draft_hold` | Once per intent; not wired (note 11) | WRITE; would be `pull.lifecycle` | Draft state | Not replaceable |
+| H-72 | src/agent_hub/prflow/live.py | `_node` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Intent `ready` or `draft_hold` without a kept node ID; never for `prflow.ready` (WP-29b, #1939) | Once per such intent; not wired (note 11) | Read before a write | Node ID for the mutation | Seconds |
+| H-73 | src/agent_hub/prflow/live.py | `_lifecycle` | GraphQL | `markPullRequestReadyForReview` (answers `pullRequest { headRefOid isDraft }`) or `convertPullRequestToDraft` | Intent `ready` or `draft_hold`; mode `hub`: `prflow.ready` 10 s (#1939) | Once per intent; `prflow.live` not wired (note 11) | WRITE; `pull.lifecycle` | Draft state; answered head checked | Not replaceable |
 | H-74 | src/agent_hub/prflow/live.py | `_runs` | REST | `GET …/actions/runs?head_sha=&per_page=100&page=` | Intents `ci_cancel`, `ci_rerun`, `ci_approve` | ≤ `RUN_PAGES` 5 per intent; not wired (note 11) | Read before a write | Runs to cancel, re-run or approve | Seconds |
 | H-75 | src/agent_hub/prflow/live.py | `_cancel` | REST | `POST …/actions/runs/{id}/cancel` | Intent `ci_cancel` | Once per active run; not wired (note 11) | WRITE; would be `actions.runs` | Cancel runs of a left head | Not replaceable |
 | H-76 | src/agent_hub/prflow/live.py | `_rerun` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` | Intent `ci_rerun` | Once per red light run; not wired (note 11) | WRITE; would be `actions.runs` | Re-run failed light checks | Not replaceable |
@@ -214,7 +215,7 @@ Notes:
 5. `Reconcile` asks `rateLimit`, `databaseId`, `isPrivate`, `defaultBranchRef`, `issues.totalCount` and `guardFile` (every `GUARD_SECONDS` 600).
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
-6. `Pull` adds `baseRefOid merged mergedAt closedAt mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
+6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request.
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
@@ -228,6 +229,8 @@ Notes:
     `OrgWriters.available()` is therefore false and `run_pass` returns before it reads an intent, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
     A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58 and H-60.
+    Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
+    No answer that carries code - a comparison, a pull request's files, a commit with its files, a git blob (`github_app.carries_code`) - is kept or read with its ETag, so each such read costs budget; the configuration files at a ref stay kept.
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
     The code is complete, but nothing in these trees says whether it is still deployed.
 14. The provider's roles `coordinator` and `approval` (`status.hub`, `actions.*`, `pull.lifecycle`, `pull.comment`, `approval.check`) have no caller in `src/agent_hub`.
@@ -266,6 +269,7 @@ Notes:
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `merging/jobs.py` | 10 s, 30 s | H-62 to H-66 |
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES`, `RUN_PAGES` | `prflow/live.py` | 30 s, 100, 10, 5 | H-71 to H-82 (not wired) |
+| `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `PASS_SECONDS`, `PASS_LIMIT` | `webhooks/relay.py` | 1.0 s, 500 | Relay of stored deliveries (no request to GitHub) |
 | `GITHUB_REQUEST_TIMEOUT`, `GITHUB_PAGE_SIZE`, `GITHUB_RECOVERY_PAGE_LIMIT` | `agent_core/github.py` | 20 s, 100, 100 | H-86 to H-92 |
 | `TIMEOUT_S` | `agent_platform/githubapp.py`, `agent_platform/prwho.py` | 30 s, 5 s | H-93 to H-96 |

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-device-operator-root.request.json",
+  "title": "PUT /v1/orgs/{org}/devices/{device}/operator-root request",
+  "description": "An admin of the organisation that owns the device sets whether the runner account gets root in the guest VMs of that device (ADR-465 section 6, ADR-820, 03-api.md section 4.5); null withdraws the override, the kind default (off) applies.",
+  "type": "object",
+  "properties": {
+    "guest_operator_root": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "guest_operator_root"
+  ],
+  "additionalProperties": false
+}

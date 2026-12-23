@@ -16,7 +16,7 @@ the answers say `projected_at` null and `current` false meanwhile. A reset stopp
 database ended before `_finish`) leaves the marker, and the next run of the reset deletes the rest and clears it. Then
 the job projects the audit again in its steps, beside the running hub; over the dead rows the reset left, until a
 vacuum clears them, a step and a read of `_write_series` can take over 100 ms (the figures of the steps after a reset:
-inventory entry V66 of `docs/platform/hub-call-inventory.md`, #1834). The tables are not part of `agent-hub
+inventory entry V-PR1834, `docs/platform/hub-call-inventory/V-PR1834.md`). The tables are not part of `agent-hub
 rebuild-projections` (`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks on every table
 it rebuilds for its whole transaction, and computing this projection there took 145 s per 2,000,000 audit rows, so
 every writer of the hub would wait that long. The tests compute the same tables in one transaction (`rebuild` of
@@ -37,7 +37,7 @@ chain and again after a reset until it stands there again (`reached_at`). ADR-90
 snapshots - a second copy, wrong for every time zone but one and empty for the past -; this job keeps no snapshot, the
 whole history at a quarter hour, and fills the past from the audit.
 
-**The tables** (02-data-model.md section 2.4.12; class `projection` of section 2.10; `hub.report_cursor` class
+**The tables** (02-data-model.md section 2.4.13; class `projection` of section 2.10; `hub.report_cursor` class
 `cursor`):
 
 - `hub.report_task`: per task what the audit said last - its workgroup, topic, status category and own status, sprint,

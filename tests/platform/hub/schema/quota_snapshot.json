@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["owner_id", "uuid"],
+    ["window", "text"],
+    ["used_percent", "real"],
+    ["resets_at", "timestamp with time zone"],
+    ["severity", "text"],
+    ["fetched_at", "timestamp with time zone"],
+    ["device_id", "uuid"]
+  ],
+  "primary_key": ["owner_id", "window"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

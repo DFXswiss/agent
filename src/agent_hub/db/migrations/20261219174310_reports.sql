@@ -5,7 +5,7 @@
 -- `reports.project` (`agent_hub.reports.projection`) is the only writer of these tables, and `agent-hub reports-reset`
 -- lets it compute them anew from `hub.audit` (class `projection` of 02-data-model.md section 2.10;
 -- `hub.report_cursor` class `cursor`). Every column holds an ID, a code of a closed list, a number or a
--- time (02-data-model.md section 2.4.12); no name, no text (ADR-046).
+-- time (02-data-model.md section 2.4.13); no name, no text (ADR-046).
 --
 -- - `hub.report_cursor`: the one row of how far the job read the chain (`seq`), when it last stepped (`stepped_at`,
 --   which every report answers as `projected_at`) and when it last stood at the chain's head (`reached_at`; while it is

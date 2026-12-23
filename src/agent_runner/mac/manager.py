@@ -3,7 +3,7 @@
 `Macs` owns the stock of the device and every dedicated Mac:
 
 - **request** (`mac.request` executor): the live Mac of the scope is returned (`created:false`, its `until` extended to
-  at least now + duration); otherwise the request waits FIFO for a free box (at most `MAC_QUEUE_SECONDS`, then
+  at least now + duration); otherwise the request waits FIFO for a free box (at most `decisions.queue.mac_s`, then
   `timeout`, retryable), announcing its place with a `mac.state` `waiting` event whenever place or reason change. A
   free box is booked with its allocation in one transaction (`records.allocate`): exclusive by database rule. The
   runner then creates the allocation's own administrator account on the box (`agent-<8 hex>`) and writes `mac.state`

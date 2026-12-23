@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["check_version", "integer"],
+    ["state", "text"],
+    ["error_code", "text"],
+    ["timeout_s", "integer"],
+    ["ordered_at", "timestamp with time zone"],
+    ["started_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["reported_at", "timestamp with time zone"],
+    ["operations", "integer"],
+    ["hits", "integer"],
+    ["woke", "boolean"],
+    ["result_sealed", "bytea"],
+    ["state_sealed", "bytea"]
+  ],
+  "indexes": [
+    "(task_id, ordered_at DESC, id DESC)",
+    "(device_id, ordered_at) WHERE (state = 'ordered'::text)",
+    "(task_id, ended_at DESC) WHERE (state = 'ok'::text)"
+  ],
+  "closed": [
+    ["state", ["ordered", "ok", "error", "timeout"]]
+  ],
+  "plaintext_allowed": [
+    "error_code",
+    "result_sealed"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "plaintext_allowed": [
+      "the run's result sealed under the workgroup key; the hub never opens it"
+    ],
+    "closed": [
+      "the working mode monitor (ADR-940, migration 20261211141501_monitor)"
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["request_id", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["number", "integer"],
+    ["base", "text"],
+    ["head", "text"],
+    ["tree", "text"],
+    ["target", "uuid"],
+    ["seq", "bigint"],
+    ["text", "text"],
+    ["proposal_sig", "text"],
+    ["issued", "timestamp with time zone"],
+    ["not_after", "timestamp with time zone"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["merge_request_id", "uuid"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the release gate of ADR-1821 (migration 20261219170459_release_approvals): release texts, their approvals and",
+      "the facts of the release pull request"
+    ],
+    "writer": [
+      "ordered or void, never deleted (E-66, migration 20261219170459_release_approvals)"
+    ]
+  }
+}

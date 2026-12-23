@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["tier", "text"],
+    ["valid_from", "timestamp with time zone"],
+    ["monthly_price_micro_usd", "bigint"],
+    ["set_by", "uuid"]
+  ],
+  "primary_key": ["org_id", "tier", "valid_from"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "tier": "pro",
+    "valid_from": {"time": "now"},
+    "monthly_price_micro_usd": 20000000,
+    "set_by": {"uuid": "new"}
+  },
+  "notes": {
+    "columns": [
+      "the AI value overview (ADR-1164, migration 20261214135959_ai_value_settings)"
+    ],
+    "append_only": [
+      "every change of the AI value settings of an organization (ADR-1164, migration 20261214135959_ai_value_settings)"
+    ],
+    "primary_key": [
+      "ADR-1164: a tier's prices in time"
+    ],
+    "append_only_sample": [
+      "the monthly price of a subscription tier and the tier of a subscription (ADR-1164, migration",
+      "20261214135959_ai_value_settings)"
+    ]
+  }
+}

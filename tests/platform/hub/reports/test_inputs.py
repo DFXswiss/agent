@@ -56,7 +56,7 @@ def test_odd_values_of_every_parameter_are_refused(desk: Desk, value: str) -> No
     ],
 )
 def test_a_velocity_parameter_out_of_form_or_range_names_its_pointer(desk: Desk, name: str, value: str) -> None:
-    """03-api.md section 4.6.15: `limit` 1 to 20, `before` 1 to 2001; any other value, malformed or out of range, is
+    """03-api.md section 4.6.16: `limit` 1 to 20, `before` 1 to 2001; any other value, malformed or out of range, is
     `400 request_invalid` at its pointer."""
     board, _ = scrum(desk)
     assert _status(desk, f"/boards/{board}/reports/velocity", **{name: value}) == (400, {"pointers": [f"/{name}"]})

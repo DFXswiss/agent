@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-burnup.request.json",
   "title": "GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup request",
-  "description": "Query of GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup (03-api.md section 4.6.15, ADR-906 section 7): tz, the reader's time zone; from, the first day of the page.",
+  "description": "Query of GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup (03-api.md section 4.6.16, ADR-906 section 7): tz, the reader's time zone; from, the first day of the page.",
   "type": "object",
   "properties": {
     "tz": {
