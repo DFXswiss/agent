@@ -33,9 +33,9 @@ day's rows of `hub.gh_count` keep the true names. With the closed labels and cau
 
 **The check** (`check`, `agent-hub ghmirror totals`): in one snapshot (REPEATABLE READ, read only) the rows are counted
 again in pages of `PAGE` by their keys - `hub.gh_count` by its primary key, `hub.gh_compare` by its primary key, the
-open reasons by the partial index `gh_sync_reason_open` - and compared with `hub.gh_total`: a counted name the total
-does not name belongs to `OTHER`. Every statement reads at most one page; the check prints each drift and exits 1 when
-there is one. A drift is a defect of a statement that moves a total: it is reported, not repaired, and the fix of that
+open reasons by their ID through the partial index `gh_sync_reason_id_open` - and compared with `hub.gh_total`: a
+counted name the total does not name belongs to `OTHER`. Every statement reads at most one page; the check prints each
+drift and exits 1 when there is one. A drift is a defect of a statement that moves a total: it is reported, not repaired, and the fix of that
 defect brings the repair of the totals it left.
 """
 
@@ -70,9 +70,9 @@ COUNTS = (
 )
 COMPARED = "SELECT id, subject, cause FROM hub.gh_compare WHERE id > %s ORDER BY id LIMIT %s"
 OPEN_REASONS = (
-    "SELECT kind, object_id, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL AND (kind, object_id) > (%s, %s)"
-    " ORDER BY kind, object_id LIMIT %s"
+    "SELECT id, kind, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL AND id > %s ORDER BY id LIMIT %s"
 )
+"""A page of the open reasons by the partial index `gh_sync_reason_id_open` (`id`), forward from the last ID read."""
 SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 STATEMENTS = (READ, STORED, COUNTS, COMPARED, OPEN_REASONS)
 """The statements of the totals beside the moving ones; `tests/platform/hub/ghmirror/test_timing.py` times each."""
@@ -101,20 +101,15 @@ def _compared(connection: Any, page: int) -> Iterator[tuple[str, str]]:
 
 
 def _open_reasons(connection: Any, page: int) -> Iterator[tuple[str, str]]:
-    """The open reasons by the partial index, a page ending before the last object it reached unless it is short: an
-    object has at most one open reason per cause, so a page of more rows than causes always moves on."""
-    after: tuple[str, int] = ("", 0)
+    """The open reasons by their unique ID (`OPEN_REASONS`), so a page moves on however many owners hold open reasons
+    of one object (ADR-2032 S3b)."""
+    after = UUID(int=0)
     while True:
-        rows = connection.execute(OPEN_REASONS, (*after, page)).fetchall()
+        rows = connection.execute(OPEN_REASONS, (after, page)).fetchall()
+        yield from ((str(row[1]), str(row[2])) for row in rows)
         if len(rows) < page:
-            yield from ((str(row[0]), str(row[2])) for row in rows)
             return
-        last = (str(rows[-1][0]), int(rows[-1][1]))
-        kept = [row for row in rows if (str(row[0]), int(row[1])) != last]
-        if not kept:
-            raise ValueError(f"a page of {page} rows holds no more than one object's open reasons")
-        yield from ((str(row[0]), str(row[2])) for row in kept)
-        after = (str(kept[-1][0]), int(kept[-1][1]))
+        after = UUID(str(rows[-1][0]))
 
 
 def expected(connection: Any, stored: dict[Key, int], page: int = PAGE) -> Counter[Key]:

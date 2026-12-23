@@ -57,8 +57,8 @@ PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
 LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
 STATE = (
-    "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through"
-    " FROM hub.gh_position WHERE name = 'projector'"
+    "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through,"
+    " cleared_attempt, cleared_owner FROM hub.gh_position WHERE name = 'projector'"
 )
 NEXT = "SELECT seq, event, body, received_at, owner FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
 ADVANCE = (
@@ -245,12 +245,13 @@ def project_one(connection: Any, now: datetime, *, checks_on: bool = False, clas
     ADR-2294) reads a comment's review as the hub's reader of pull requests reads it (`facts._review`)."""
     if not connection.execute(LOCK).fetchone()[0]:
         return None
-    position, replay_until, clearing, requested, table, after = connection.execute(STATE).fetchone()  # seeded
+    position, replay_until, clearing, requested, table, *after = connection.execute(STATE).fetchone()  # seeded
     if requested and not clearing:
         connection.execute(rebuild.START, (now,))
         return Step(0, "rebuild", "start")
     if clearing:
-        return Step(0, "rebuild", rebuild.clear_step(connection, now, table, int(after), checks_on=checks_on))
+        key = (int(after[0]), int(after[1]), str(after[2]))
+        return Step(0, "rebuild", rebuild.clear_step(connection, now, table, key, checks_on=checks_on))
     row = connection.execute(NEXT, (position,)).fetchone()
     if row is None:
         return None

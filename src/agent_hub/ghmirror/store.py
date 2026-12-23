@@ -213,10 +213,14 @@ REPAIR = (
 """A replay's close of the `failed` and `field_missing` reasons of an object whose replayed delivery applied without
 error (`_Step.repair`): of that delivery and of earlier ones. A reason names the newest delivery that failed for its
 object and cause (`SUPERSEDE`), so a later delivery that still fails keeps its reason open, and the replay opens one for
-a delivery that fails again (`note_reason`). A `moved` reason is neither opened nor closed by a replay, like a `tie`:
-the reasons outlive a rebuild, so it ends in the open reasons the first projection left."""
+a delivery that fails again (`note_reason`). A replayed fact written as new or newer also closes its row's `moved`
+reason up to its delivery (`REPAIRED_MOVED`), and the replay marks the rows `moved` again as the first projection did
+(`_moved`), so a rebuild ends in the `moved` reasons the deliveries give, also where none was held before it."""
 REPAIRED = ("failed", "field_missing")
 """The causes a replayed delivery that applies without error closes for its object (`REPAIR`)."""
+REPAIRED_MOVED = (*REPAIRED, "moved")
+"""The causes a replayed fact written as new or newer closes for its object (`REPAIR`), as `CLOSE` closes a row's
+`moved` reason at a first projection; a skipped fact closes only `REPAIRED`, as a first projection closes nothing."""
 REPLAY_CLOSE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
     " WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL AND seq <= %s RETURNING kind, cause)"
@@ -389,8 +393,8 @@ TABLES = {
 CHECK_KINDS = frozenset({"check_run", "status", "workflow_run"})
 """S4's kinds of object. Their deliveries stored while the switch `github_mirror_checks_model` was off have their first
 projection in a rebuild's replay, so a replay leaves the `tie` and `future` reasons of these kinds as a first
-projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open none in a replay, since their first projection
-did."""
+projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open no `tie` or `future` reason in a replay, since
+their first projection did."""
 
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:
@@ -415,11 +419,12 @@ class _Step:
         """The object of a fact this delivery writes, in the rows of its owner (module docstring, "The binding")."""
         return Subject(kind, object_id, repository_id, self.delivery.owner)
 
-    def repair(self, subject: Subject) -> None:
-        """A replay's close of the object's `failed` and `field_missing` reasons up to this delivery (`REPAIR`)."""
+    def repair(self, subject: Subject, causes: tuple[str, ...] = REPAIRED) -> None:
+        """A replay's close of the object's reasons of `causes` up to this delivery (`REPAIR`): `failed` and
+        `field_missing`, and `moved` as well for a fact written as new or newer (`REPAIRED_MOVED`)."""
         seq = self.delivery.seq
         found = (subject.kind, subject.object_id, subject.owner)
-        self.connection.execute(REPAIR, (self.now, seq, *found, list(REPAIRED), seq))
+        self.connection.execute(REPAIR, (self.now, seq, *found, list(causes), seq))
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one. A replay opens one only
@@ -435,12 +440,14 @@ class _Step:
         open ones of the object. A rebuild's replay counts no tie; for S3a's kinds it opens none and closes only the
         reasons a failed first projection left (`repair`) when the object's fact applies as new or newer - or as no
         change (`_guarded`) -, never on a tie: an open `tie` stays open, and so does a `failed` reason a tie's delivery
-        did not cause. For S4's kinds (`CHECK_KINDS`) a replay ends in the reasons a first projection leaves: a tie
-        opens one once, and a fact written as new or newer closes the object's open reasons of its own and earlier
-        deliveries (`REPLAY_CLOSE`), never a later delivery's; over two rebuilds the open reasons stay the same."""
+        did not cause. A fact written as new or newer closes the row's `moved` reason up to its delivery as well
+        (`REPAIRED_MOVED`), which `_moved` then opens again where the row is still not current. For S4's kinds
+        (`CHECK_KINDS`) a replay ends in the reasons a first projection leaves: a tie opens one once, and a fact
+        written as new or newer closes the object's open reasons of its own and earlier deliveries (`REPLAY_CLOSE`),
+        never a later delivery's; over two rebuilds the open reasons stay the same."""
         if not self.record and subject.kind not in CHECK_KINDS:
             if decision in (INSERT, REPLACE):
-                self.repair(subject)
+                self.repair(subject, REPAIRED_MOVED)
             return
         if decision in TIES:
             if self.open_once(subject, "tie") and self.record:
@@ -480,9 +487,9 @@ def _moved(step: _Step, repo: RepoFact) -> None:
     other rows newest first, so whether this row is current is decided by the newest of them all; when more than
     `MOVED_MAX` are held, the rows past the page are not decided one by one, and the reason `moved` without an owner
     marks every row of the ID instead. Only a written fact reads the other rows, so a delivery whose repository is
-    unchanged costs no statement; a replay marks nothing (the reasons outlive a rebuild, `REPAIR`)."""
-    if not step.record:
-        return
+    unchanged costs no statement. A replay marks as the first projection did: it reads the rows the deliveries before
+    it wrote again, and a row with an open reason is not marked twice, so a rebuild ends in the same `moved` reasons,
+    also where none was held before it (`REPAIRED_MOVED`)."""
     owner = step.delivery.owner
     others = step.connection.execute(OTHERS, (repo.id, owner, MOVED_MAX + 1)).fetchall()
     if not others:

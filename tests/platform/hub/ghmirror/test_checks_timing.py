@@ -24,6 +24,7 @@ plan of each reads by its index or key and no table whole but `hub.gh_total`."""
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -33,7 +34,18 @@ import pytest
 from agent_hub.ghmirror import checkstore, ci, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
-from tests.platform.hub.ghmirror.test_timing import RAW, REPOS, SEEDED, SLOWEST, _each_call, _name, _seed, _uses
+from tests.platform.hub.ghmirror.test_timing import (
+    RAW,
+    REPOS,
+    SEEDED,
+    SLOWEST,
+    _each_call,
+    _each_change,
+    _fixed,
+    _name,
+    _seed,
+    _uses,
+)
 from tests.platform.hub.quiet import quiet
 
 NOW = FIXED_NOW
@@ -201,6 +213,16 @@ def _fetch(writer: psycopg.Connection[Any], statement: str, params: Any, *, rows
     return cursor.fetchall() if rows else None
 
 
+OPEN_RUNS = [7 * n for n in range(10, 400, 10) if n % 3]
+"""Check runs with an open reason of `OWNER` (`_seed_checks`: object `n * 7` of an even `n`, open for every tenth `n`,
+another owner's for every third), one for each call of `_each_change`."""
+
+
+def _advanced_checks(index: int) -> dict[str, Any]:
+    """`projector.ADVANCE_CHECKS` of call `index` of `_each_change`: a position behind the one before."""
+    return {"seq": RAW - 50 + index, "now": NOW}
+
+
 def _store(writer: psycopg.Connection[Any]) -> None:
     """S4's reads and writes, each by GitHub's identifier and the owner, where another owner holds the same IDs, and the
     projector's position with the switch on."""
@@ -238,15 +260,20 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         _uses(writer, projector.RECORDED, params, "gh_sync_reason_head")
     assert writer.execute(projector.RECORDED, recorded["match"]).fetchone() is not None
     assert writer.execute(projector.RECORDED, recorded["worst"]).fetchone() is None
+    changes: dict[str, Callable[[int], Any]] = {
+        # a status no call before inserted, and an open reason of the owner's of another check run on each call
+        checkstore.ADD_STATUS: lambda index: (HEADS * 10 + 100 + index, *writes[checkstore.ADD_STATUS][1:]),
+        store.REPLAY_CLOSE: lambda index: (later, 2, "check_run", OPEN_RUNS[index], OWNER, 2),
+    }
     with writer.transaction(force_rollback=True):
         for label, params in recorded.items():
             _each_call(f"projector.RECORDED {label}", functools.partial(_fetch, writer, projector.RECORDED, params))
         for statement, (params, _) in finds.items():
             _each_call(_name(checkstore, statement), functools.partial(_fetch, writer, statement, params))
         for statement, params in writes.items():
-            _each_call(_name(checkstore, statement), functools.partial(_fetch, writer, statement, params, rows=False))
-        moved = functools.partial(_fetch, writer, projector.ADVANCE_CHECKS, advance, rows=False)
-        _each_call("projector.ADVANCE_CHECKS", moved)
+            made = changes.get(statement, _fixed(params))  # an upsert writes its row again on each call
+            _each_change(_name(checkstore, statement), writer, statement, made)
+        _each_change("projector.ADVANCE_CHECKS", writer, projector.ADVANCE_CHECKS, _advanced_checks)
 
 
 def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, label: str) -> None:
@@ -319,21 +346,26 @@ def _clear(writer: psycopg.Connection[Any]) -> None:
     """S4's batches of the rebuild's clearing, forward by the key from the middle of each table."""
     after = {"gh_check_run": MIDDLE * 100, "gh_status": MIDDLE * 10, "gh_workflow_run": MIDDLE}
     for table, start in after.items():
-        statement = rebuild.CLEAR[table]
-        _uses(writer, statement, (start, rebuild.BATCH), f"{table}_pkey")
-        with writer.transaction(force_rollback=True):
-            _each_call(f"rebuild.CLEAR[{table}]", functools.partial(_fetch, writer, statement, (start, rebuild.BATCH)))
-    # a batch of the workflow runs deletes every row of the IDs it selects - each attempt of both owners - also when its
-    # limit ends amid an ID's rows, so the next batch behind that ID finds none of it left
+        statement, params = rebuild.CLEAR[table], rebuild.clear_params((start, 0, ""), rebuild.BATCH)
+        _uses(writer, statement, params, f"{table}_pkey")
+        with writer.transaction(force_rollback=True):  # each call the next batch: the rows before it are deleted
+            _each_call(f"rebuild.CLEAR[{table}]", functools.partial(_fetch, writer, statement, params))
+    # a batch of the workflow runs deletes at most its bound of rows by the whole key - each attempt of both owners -,
+    # also when its limit ends amid an ID's rows, and the next batch goes on behind the last key it deleted
     flows, before = rebuild.CLEAR["gh_workflow_run"], 10_000_000  # the worst commit's runs start behind it
     rows = WORST_ATTEMPTS * 2  # each run of the worst commit: two attempts of `OWNER` and of `OTHER`
-    _uses(writer, flows, (before, rebuild.BATCH), "gh_workflow_run_pkey")
+    start = (before, 0, "")
+    _uses(writer, flows, rebuild.clear_params(start, rebuild.BATCH), "gh_workflow_run_pkey")
     with writer.transaction(force_rollback=True):
-        ids = rebuild.BATCH // rows
-        assert writer.execute(flows, (before, rebuild.BATCH)).fetchone() == (rebuild.BATCH, before + ids)
+        found = writer.execute(flows, rebuild.clear_params(start, rebuild.BATCH)).fetchone()
+        assert found == (rebuild.BATCH, before + rebuild.BATCH // rows, WORST_ATTEMPTS, OWNER)
     with writer.transaction(force_rollback=True):
-        assert writer.execute(flows, (before, rows - 1)).fetchone() == (rows, before + 1)
-        assert writer.execute(flows, (before + 1, rows + 1)).fetchone() == (2 * rows, before + 3)
+        first = writer.execute(flows, rebuild.clear_params(start, rows - 1)).fetchone()
+        assert first is not None
+        assert tuple(first) == (rows - 1, before + 1, WORST_ATTEMPTS, OTHER)  # the owner's last attempt is left
+        cursor = (int(first[1]), int(first[2]), str(first[3]))
+        second = writer.execute(flows, rebuild.clear_params(cursor, rows + 1)).fetchone()
+        assert second == (rows + 1, before + 2, WORST_ATTEMPTS, OWNER)  # the owner's last attempt, then the next run
         left = "SELECT count(*) FROM hub.gh_workflow_run WHERE id BETWEEN %s AND %s"
-        assert writer.execute(left, (before + 1, before + 3)).fetchone() == (0,)
-        assert writer.execute(left, (before + 4, before + 4)).fetchone() == (rows,)
+        assert writer.execute(left, (before + 1, before + 2)).fetchone() == (0,)
+        assert writer.execute(left, (before + 3, before + 3)).fetchone() == (rows,)

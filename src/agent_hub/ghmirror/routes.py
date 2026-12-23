@@ -13,8 +13,10 @@ one transaction and makes no request to GitHub. Its statements: the right (`righ
 the open row by the partial unique index `gh_owner_map_open` (`FOR UPDATE`), its one insert or update by the primary
 key, and the audit row, which `agent_hub.audit.chain.append_audit` writes in three statements (the audit lock, the
 chain's head and the insert): at most six for the request and the confirmation, seven for an admin's end. A request
-whose insert lost the race reads the open row once more and writes no audit row (four). A refused right reads whether
-the organization exists (two). The answer is `{id, owner, org_id, confirmed}`, and `ended` for the end; the
+whose insert lost the race reads the open row once more and writes no audit row (four). A refused right takes two
+for the request (the member's role and whether the organization exists, `rights.require`), one for the confirmation
+(the operator's role) and three for the end (the operator's role, the member's role and whether the organization
+exists). The answer is `{id, owner, org_id, confirmed}`, and `ended` for the end; the
 confirmation names the request it confirms by that `id` in its body.
 """
 

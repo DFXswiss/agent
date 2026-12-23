@@ -115,6 +115,14 @@ INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cau
 DROP INDEX hub.gh_sync_reason_open;
 CREATE INDEX gh_sync_reason_open ON hub.gh_sync_reason (kind, object_id, owner) INCLUDE (cause, seq)
   WHERE closed_at IS NULL;
+-- the open reasons by their ID, the check of the running totals' pages (`agent_hub.ghmirror.totals.OPEN_REASONS`): one
+-- object holds an open reason per owner, so a page by object could end amid one object's reasons
+CREATE INDEX gh_sync_reason_id_open ON hub.gh_sync_reason (id) INCLUDE (kind, cause) WHERE closed_at IS NULL;
+
+-- the clearing's cursor is each table's whole primary key (`agent_hub.ghmirror.rebuild.CLEAR`): one ID holds a row per
+-- owner, and a run of `gh_workflow_run` a row per attempt, so a batch by ID alone could delete more than its bound
+ALTER TABLE hub.gh_position ADD COLUMN cleared_attempt integer NOT NULL DEFAULT 0 CHECK (cleared_attempt >= 0),
+  ADD COLUMN cleared_owner text NOT NULL DEFAULT '';
 
 -- the rebuild binds every row again (agent_hub.ghmirror.rebuild); nothing to replay when the projector never moved
 UPDATE hub.gh_position SET rebuild_requested_at = now()

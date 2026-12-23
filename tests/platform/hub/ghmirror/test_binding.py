@@ -29,6 +29,7 @@ from tests.platform.hub.ghmirror.support import (
     one,
     project_all,
     pull,
+    retotal,
     review_text,
 )
 from tests.platform.hub.ghmirror.test_compare import causes, core_pull, core_repo, core_review, walk
@@ -198,6 +199,57 @@ def test_the_rebuild_binds_every_row_again_to_its_delivery_s_owner(writer: Conne
     project_all(writer, NOW + timedelta(minutes=1))
     assert {table: rows(writer, table, columns) for table, columns in tables.items()} == before
     assert writer.execute(OPEN).fetchall() == reasons  # the moved reason neither doubled nor lost
+
+
+CLOSE_MOVED = (
+    "UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = seq WHERE cause = 'moved' AND closed_at IS NULL"
+)
+"""The state the binding's migration leaves for the rebuild it requests: no `moved` reason held for the deliveries
+stored before it (their totals set again by `retotal`)."""
+
+
+def rebuilt_at(writer: Connection, minutes: int) -> list[tuple[object, ...]]:
+    """A rebuild requested `minutes` after `NOW`, taken to its end; the open reasons it leaves."""
+    with writer.transaction():
+        cli.request_rebuild(writer, NOW + timedelta(minutes=minutes))
+    project_all(writer, NOW + timedelta(minutes=minutes))
+    return [tuple(row) for row in writer.execute(OPEN).fetchall()]
+
+
+def test_a_rebuild_marks_the_rows_moved_as_the_first_projection_did(writer: Connection) -> None:
+    """With no `moved` reason held, as after the binding's migration, the replay marks each row as the first
+    projection did (`store._moved`), and a repository fact written as new or newer closes its own row's reason up to
+    its delivery (`store.REPAIRED_MOVED`), so two rebuilds end in the open reasons the deliveries give."""
+    deliver(writer, [Sent("pull_request", gh.pull_request(owned(2000), pull(12), "opened", 2000))], NOW)
+    deliver(writer, [Sent("pull_request", gh.pull_request(forged(3000), pull(12), "edited", 3000))], NOW)
+    held = [tuple(row) for row in writer.execute(OPEN).fetchall()]
+    assert held == [("repository", 7, OWNER, "moved")]
+    writer.execute(CLOSE_MOVED, (NOW,))
+    retotal(writer)
+    assert writer.execute(OPEN).fetchall() == []
+    assert (rebuilt_at(writer, 1), rebuilt_at(writer, 2)) == (held, held)
+    # the owner's newer fact closes its row's reason and marks the other owner's: the replay of the reason the second
+    # delivery opens again is closed by the third, as at the first projection
+    deliver(writer, [Sent("pull_request", gh.pull_request(owned(5000), pull(12), "edited", 5000))], NOW)
+    held = [tuple(row) for row in writer.execute(OPEN).fetchall()]
+    assert held == [("repository", 7, FORGER, "moved")]
+    assert rebuilt_at(writer, 3) == held
+
+
+def test_a_rebuild_marks_every_row_of_an_id_more_owners_hold_than_one_step_decides(writer: Connection) -> None:
+    """Nine other owners and the owner hold the repository ID, more than one step decides (`store.MOVED_MAX`): with no
+    `moved` reason held the replay opens each row's reason and the one without an owner as the first projection did."""
+    for number in range(1, store.MOVED_MAX + 2):
+        sent = Sent("pull_request", gh.pull_request(owned(1000 + number), pull(12), "opened", 1000 + number))
+        stored_as(writer, sent, f"other-{number}")
+    project_all(writer, NOW)
+    deliver(writer, [Sent("pull_request", gh.pull_request(owned(5000), pull(12), "edited", 5000))], NOW)
+    held = [tuple(row) for row in writer.execute(OPEN).fetchall()]
+    assert ("repository", 7, None, "moved") in held
+    assert len(held) == store.MOVED_MAX + 2  # the nine other owners' rows and the ID itself
+    writer.execute(CLOSE_MOVED, (NOW,))
+    retotal(writer)
+    assert rebuilt_at(writer, 1) == held
 
 
 def test_a_rebuild_replays_a_delivery_without_an_owner_as_nothing(writer: Connection) -> None:
