@@ -409,10 +409,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
-      'of the filter "State" (online, limited, offline; closed list), the six fixed VM ' +
+      'of the filter "State" (online, limited, offline; closed list), the seven fixed hardware columns of the sort ' +
+      'select (type, model, chip, variant, cores, memory, disk; closed list), the seven fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },

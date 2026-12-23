@@ -126,7 +126,7 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     expect(reasonsOf(row)).toEqual(['2 wait until the disk fits', '1 waits for an older start of the device']);
     expect(screen.queryByTestId('platform-fleet.work-starts.show-all')).toBeNull();
     // the device table stays a table of hosts: a wait opens nothing there, sets no notice, and the tiles stay the
-    // figures of the hub's summary (this one sends no paused devices and no active work: no tiles of them)
+    // figures of the hub's summary and the devices with low capacity (no test VMs from this hub: no tile of them)
     const listed = screen.getAllByTestId('platform-fleet.device').find((item) => item.dataset.device === DEVICE)!;
     expect(within(listed).queryByTestId('platform-fleet.device.warnings')).toBeNull();
     expect(listed).not.toHaveTextContent(/wait/i);
@@ -134,7 +134,13 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
       within(screen.getByTestId('platform-fleet.tiles'))
         .getAllByTestId(/^platform-fleet\.tile\.[a-z]+$/)
         .map((tile) => tile.dataset.testid),
-    ).toEqual(['platform-fleet.tile.devices', 'platform-fleet.tile.online', 'platform-fleet.tile.vms']);
+    ).toEqual([
+      'platform-fleet.tile.devices',
+      'platform-fleet.tile.online',
+      'platform-fleet.tile.active',
+      'platform-fleet.tile.vms',
+      'platform-fleet.tile.low',
+    ]);
     // no task or session is named: the hub sends none
     expect(section()).not.toHaveTextContent(/task|session/i);
     expect(section().querySelector('.text-red-800, [data-tone]')).toBeNull();
