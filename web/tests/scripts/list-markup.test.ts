@@ -502,6 +502,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the closed lists of a type in its dialog: native <option>s of the three levels and of the eight colours, and ' +
       'the sixteen icon codes as radio buttons',
   },
+  'src/ui/screens/topic-settings/TopicSettingsScreen.tsx': {
+    count: 1,
+    reason:
+      'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
+      'name yet (at most the five built-in types and the 50 live own types)',
+  },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {

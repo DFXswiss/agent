@@ -58,7 +58,7 @@ export const LIST_IDS = [
   // ADR-796 C4)
   'work.types',
   'work.resolutions',
-  // every type a topic's list names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
+  // every type the list of a topic names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
   'topic.types',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',

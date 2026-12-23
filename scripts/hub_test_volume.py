@@ -1461,15 +1461,41 @@ class Seeder:
         self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
     ) -> str:
         """The data of work management: the children of the big task (WM-08), its watchers and work logs (WM-17), the
-        topics of the organization (WM-18), the timeline of the first topic (WM-22) and the organization's own issue
-        types and resolutions (WM-19a). Returns the first topic by name (`topics`)."""
+        topics of the organization (WM-18), the timeline of the first topic (WM-22), the organization's own issue
+        types and resolutions (WM-19a) and the list of types of the first topic (WM-19b). Returns the first topic by
+        name (`topics`)."""
         self.children(tasks[0], tasks[100 : 100 + counts["children"]])
         self.watchers(org, tasks[0], people[: counts["watchers"]], counts)
         self.work_config(founder, org, counts["issue_types"], counts["resolutions"])
         topic = self.topics(founder, org, counts["topics"])
         # tasks no other part of the data set uses (the AI value's are the first 1 200 after the live sessions)
         self.timeline(org, founder.id, topic, tasks[2_000 : 2_000 + counts["timeline_epics"]], counts["timeline_links"])
+        self.topic_types(org, topic)
         return topic
+
+    def topic_types(self, org: Org, topic: str) -> None:
+        """The list of types of `topic` (work management, WM-19b): the five built-in types, then every live own type of
+        the organization (`work_config`: 50, the live bound), every seventh entry hidden - 55 entries, more than the
+        topic's settings show (ten), so the full list of its types is measured. Rows inserted directly like the tasks
+        themselves."""
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            own = [
+                row[0]
+                for row in cursor.execute(
+                    "SELECT id FROM hub.issue_type WHERE org_id = %s AND archived_at IS NULL ORDER BY id DESC", (org.id,)
+                ).fetchall()
+            ]
+            entries = [(code, None) for code in ("epic", "story", "task", "bug", "subtask")]
+            entries += [("custom", type_id) for type_id in own]
+            hidden = now() - timedelta(days=1)
+            cursor.executemany(
+                "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position, hidden_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (str(uuid7()), topic, org.id, code, type_id, position, hidden if position % 7 == 6 else None)
+                    for position, (code, type_id) in enumerate(entries)
+                ],
+            )
 
     def work_config(self, founder: Actor, org: Org, types: int, resolutions: int) -> None:
         """The organization's own issue types and resolutions (work management, WM-19a; `issue_types` and `resolutions`
