@@ -83,7 +83,9 @@ def _grow(desk: Desk, database: HubDatabase, topic_id: str, count: int, held: li
     template = capture(desk)
     assert fields(desk, template, {"topic_id": topic_id}).status_code == 200
     with psycopg.connect(database.writer_url, autocommit=True) as seed:
-        first = seed.execute("SELECT coalesce(max(number), 0) FROM hub.task").fetchone()[0] + FIRST_NUMBER
+        highest = seed.execute("SELECT coalesce(max(number), 0) FROM hub.task").fetchone()
+        assert highest is not None
+        first = int(highest[0]) + FIRST_NUMBER
         ids, kinds = [item["status_id"] for item in held], [item["category"] for item in held]
         seed.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at,"
