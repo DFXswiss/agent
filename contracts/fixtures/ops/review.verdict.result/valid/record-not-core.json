@@ -1,0 +1,12 @@
+{
+  "verdict_id": "01930051-0000-7000-8000-000000000001",
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "passed",
+  "profile": "review",
+  "review_record": {
+    "refused": "not_core",
+    "message": "review_record=not_core: The verdict is recorded, but the hub keeps no row of the pull requests of this repository, so it stored no review record of it; the review stays a comment."
+  }
+}

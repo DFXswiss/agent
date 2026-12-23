@@ -2309,6 +2309,7 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
   - State pushed (`session_transition`): `agent_starting`
   - Action: register initial prompt hash; start tmux window + unit (no prompt on the command line, §4.1)
   - Budget: 120 s without progress of the agent (its CPU time), at most 1800 s; then a main session is set up again once on another VM, after that `failed` `capacity_exhausted` (the hub's next attempt); a subagent `failed` `agent_start_failed` (reconcile step 56, counted from the first reconcile that saw the state; KOR-02, HOT-42)
+    A start set up again whose new VM's golden lacks the guest change of the session's required model ends `failed` `agent_start_failed` with the details `step: model`, `model_guest_change` instead, and the checkpoint the first attempt restored is not refused for it (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
 - Step: 6
   - State pushed (`session_transition`): `prompt_delivering`
   - Action: the agent listed the platform tools (`tools/list` on `/mcp`, journal `session.tools_ready`, runner start step `tools_ready` ≤ 2 s from step 5) **and** the Claude TUI is up (input box visible); then the initial prompt is typed or pasted (§6.2).
@@ -2732,6 +2733,10 @@ Deltas of different subscriptions are not merged.
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
   such failures it is never used again (a start refused before it got a VM does not count as the previous start).
+  A failure at the step `model` - a required model the VM's golden does not know, or a decision of the hub the model
+  needs that is missing - marks no checkpoint and names none to the hub, also at a start set up again whose first
+  attempt restored one: it is decided before the request reaches the guest (`agent_runner.sessions.failure.model_step`,
+  decisions/CLI-355.md decision 9, amendment of 2026-12-23).
   The
   hub keeps the rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
   `0073_context_start_failures`); as the previous start it skips a session that ended before it worked with a reason
@@ -3528,22 +3533,37 @@ Otherwise the runner provisions the direct form:
   program's switch between the own subscription and the pool -, `model.gateways.changes_holder`) whose credential the
   guest refuses or does not confirm withdraws the access at once (`credential_undelivered`): the former login never
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
-  Without a stamp in the daemon (after its restart) the holder the session's row keeps decides
-  (`model.gateways._same_holder_kept`): `runner.session.held_holder` (runner migration
-  `20261223180457_session_held_holder`, `model.access.keep_held`), written once a delivery succeeded - the start's or
-  resume's, a renewal, a reprovisioning - and, while the value is empty, also before a delivery; as the pool's entry,
-  or the owner with a further family's record, never a secret; it is empty only when the guest provably holds nothing
-  (`credential_missing`, a taken withdrawal, an explicit refusal of a delivery written before it).
+  Without a stamp in the daemon (after its restart, or while a delivery that changed the holder is not confirmed) the
+  holder the session's row keeps decides: `runner.session.held_holder` (runner migration
+  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with a further
+  family's record, never a secret.
+  Every delivery - the start's, the resume's, a renewal, a reprovisioning - writes ahead
+  (`model.access.before_delivery`): a delivery of the same holder leaves it, one while the guest provably holds
+  nothing (empty, after a withdrawal it took) keeps the new holder, and every other change keeps none known (NULL) and
+  drops the gateway's stamp until the guest confirms it; once the guest took it, its holder is kept.
+  So a lost answer, a stop of the daemon or a store failure between the delivery and its record never leaves the former
+  holder named while the guest may hold the new one.
+  Only a refusal the guest makes before it hands the credential over - `404 not_found` or `400 request_invalid` of
+  `PUT /v1/sessions/{id}/credential` (`guestlink.errors.credential_not_taken`) - puts the former value back; a server
+  error after the hand-off or an answer without a known code may have been taken.
+  A `credential_missing` record proves nothing about what the guest holds now (it is reported more than once, and an
+  old record may be handled after a later delivery): the reprovisioning keeps the holder the row names.
+  A failed delivery of the holder the row names, or while it is empty, keeps the session and the next renewal tries
+  again; a failed delivery of another holder and one while the holder is not known are withdrawn
+  (`model.gateways._undelivered`).
+  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.installed_owner`):
+  a renewal without an order keeps another owner's record or an unknown one (`KEEP`), an own order opens the own
+  record as a start does and is refused when it does not open, and a purge withdraws the session from the owner its
+  row names - an unknown holder from a purge of its owner or of its organization.
+  An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
+  further family's session with it keeps its credential without an order until its next delivery - a one-time limit
+  of the roll-out, which ends with the next delivery of each session.
   A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
   delivers nothing: under the session's lock it checks the withdrawal first, stops the new guest session and keeps
   the cause `model_access_unavailable` (`prompts.resume.Resumer._withdrawn`).
-  While it is empty, a delivery keeps the holder it brings before the attempt (`model.gateways._deliver`), so the
-  guest holds nothing or exactly that holder - also after a lost answer or a stop of the daemon in between; only the
-  guest's explicit refusal (`GuestRefused`) empties it again.
-  A failed delivery of the holder it names, or while it is empty, keeps the session and the next renewal tries again;
-  another holder is withdrawn.
-  An unknown holder (NULL: a session provisioned before this change) is withdrawn as well - a one-time limit of the
-  roll-out, which ends with the next delivery of each session.
+  Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
+  this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
+  the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
@@ -3655,7 +3675,7 @@ gateway or the provider refuses ends the request instead of Claude Code stepping
 `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
 The guest fixes no model ID.
 For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
-`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-6` and
 `claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
 a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
 by ID is not touched by them.
@@ -3665,6 +3685,21 @@ The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a
 requires them first, so also on a VM of an older golden; with them, a guest of an older golden gets none
 (`default_models_unsupported`).
 The guest takes both or none on these accesses and sets nothing when none came.
+On these accesses the runner also applies the hub's `decisions.model_guest_changes` `{model_id: change}` (the catalog's
+`requires_guest_change`; the two 5.6 models need `CLI-355-default-models`; decisions/CLI-355.md decision 9, amendment of
+2026-12-23) to the VM it starts or resumes on (`agent_runner.sessions.start.known_model`, by every start, start set up
+again and resume): a model whose change the VM's golden does not hold is never passed by ID - a required model or a
+binding fails the start (`agent_start_failed`, details `model_guest_change`; a start set up again on another VM ends the
+session with it as well, never as `capacity_exhausted`), and a role or executor model is such a binding, because the hub
+binds the session with its first order that names an access (`model.access_order`); only a model that arrives as an
+unbound preference (`model_required` false) is left out and the session starts without `--model`
+(`model_guest_unsupported`), a guard that a hub of this change does not reach -, and the default variables go only to a
+guest that holds the change of both default models.
+Without the field it refuses such a start (`decision_missing model_guest_changes`).
+Both failures are decided at the step `model`, before the request reaches the guest, so neither counts against a
+checkpoint the session restored (`agent_runner.sessions.failure.model_step`); the hub's next attempt after such a
+failed start (`agent_hub.sessions.recovery`, `agent_hub.scheduler.health.avoided`) goes to another device while one is
+eligible and restores the conversation.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;

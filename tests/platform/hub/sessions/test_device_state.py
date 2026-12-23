@@ -55,7 +55,7 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "owner_id": desk.scene.writer.id,
             "model_access_pref": "auto",
             # the role model the hub stored on the new task, DFX's model of a session (ADR-1012 section 4)
-            "model_id_pref": "claude-opus-5-5",
+            "model_id_pref": "claude-opus-5-6",
             "github_identity": None,
             "task_github_identity": None,
             "fallback": {"own_to_dfx": False, "operator_to_platform": True},

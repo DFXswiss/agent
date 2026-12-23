@@ -360,6 +360,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.pull_open_history',
   'read.org.pull_open_list',
   'read.org.pull_overview',
+  'read.org.pull_record_findings',
+  'read.org.pull_records',
   'read.org.pull_todos',
   'read.org.pulls',
   'read.org.pulls_auto_fix',
