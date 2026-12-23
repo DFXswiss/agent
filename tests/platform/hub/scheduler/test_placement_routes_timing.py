@@ -22,8 +22,9 @@ repair, the first time for nothing.
 The hub's pool is the served hub's (`served_pool`: `open_served_pool` where the code has it, else `open_pool` with the
 general lane as `agent_hub.app` opened it before), so the browser's calls borrow from the general lane as in
 production. After the two routes, `POST /v1/tasks` is measured again `RESTARTS` times, each the first call after a
-restart (`_restart`, as `test_access_candidates_timing._restart` makes it): the process's kept results emptied and every
-connection of both lanes replaced by a new one, opened by the pool as the served hub opens its connections."""
+restart (`_restart`, after `test_access_candidates_timing._restart`): the process's kept results named there emptied and
+every connection of the general lane - the only lane the measured route borrows from - replaced by a new one, opened by
+the pool as the served hub opens its connections; the device lane keeps its connection."""
 
 from __future__ import annotations
 
@@ -112,10 +113,13 @@ def _restart(pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
     """What a restart of the hub starts without, emptied in this process (a new process is not feasible here: the
     scene's clients and the hub context belong to the fixtures of one process): every `functools` cache of the hub's
     modules, the verified organization logs and platform states, the kept signature checks and the shapes the request
-    timing has seen; then every connection of both lanes closed and given back, so the pool opens new ones - without a
-    prepared plan and with fresh backends, configured as the pool configures every new connection - and waits until each
-    lane holds as many as before. What stays warm: the imported modules, the hub context with its app and routes, and
-    the database server's buffers and the machine's file cache."""
+    timing has seen (not the further kept results `test_access_candidates_timing.KEPT` names); then every connection of
+    the general lane closed and given back, so the pool opens new ones - without a prepared plan and with fresh
+    backends, configured as the pool configures every new connection - and waits until the lane holds as many as
+    before. The loop also asks the device lane, but this thread borrows from the general lane there too, so the device
+    lane keeps its connection; the measured route borrows only from the general lane. What stays warm: the imported
+    modules, the hub context with its app and routes, the device lane's connection, and the database server's buffers
+    and the machine's file cache."""
     for name, module in list(sys.modules.items()):
         if name != "agent_hub" and not name.startswith("agent_hub."):
             continue
