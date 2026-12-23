@@ -12,13 +12,20 @@
   first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, opened through the
   executor's credential cache with the organization's credential key - only while this executor holds that key and
   only when the cached record is exactly the ordered one -, else `unreadable`; never another record and never the
-  owner's own. Only the executor's cache of it follows the organization's change notice
-  (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an organization's key).
+  owner's own. For a session of an admin's private organization while the hub's switch `admin_private_accesses` is on,
+  the record of an organization its owner is an active admin of by this executor's verified logs (`served`,
+  `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
+  and only when its cached record is the ordered one. Only the executor's cache of it follows the organization's
+  change notice (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an
+  organization's key).
 - `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while
   the record's owner holds the role `operator` and the platform log grants the organization the operator's
-  subscriptions; from the verified platform state, no token directory): else `sealed_use`.
+  subscriptions; from the verified platform state, no token directory): else `sealed_use`. For a session of an
+  admin's private organization while the hub's switch `admin_private_accesses` is on, an organization its owner is an
+  active admin of by this executor's verified logs counts as well (`served`, `model.hosted.private_served`, ADR-1907);
+  the sealed use must still allow it.
 - `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
   replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
   secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
@@ -71,12 +78,17 @@ class ExecutorResolver:
         platform_key: Callable[[], str | None],
         sealed: Callable[[str, object, str], bool],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        served: Callable[[str, str], frozenset[str]] = lambda _org, _owner: frozenset(),
     ) -> None:
         self.context = context
         self.platform_key = platform_key
         self.sealed = sealed
         """`(owner, use, org_id)` -> the sealed use allows the organization (`model.operator.sealed_use_allows`)."""
         self.now = now
+        self.served = served
+        """`(org_id, owner_id)` of a session -> the organizations it may be served for besides its own
+        (`model.hosted.private_served`, ADR-1907: an admin's private organization while the hub's switch is on); none
+        by default."""
 
     def upstream(self, injection: families.Injection) -> str | None:
         config = getattr(self.context, "config", None)
@@ -141,8 +153,19 @@ class ExecutorResolver:
         if not isinstance(record, str):
             return orders.ORDER_INVALID
         if kind == ORG_KIND:
-            return await self._organization(listed.org_id, record)
-        return await self._shared(record, listed.org_id)
+            found = await self._organization(listed.org_id, record)
+            if not isinstance(found, str):
+                return found
+            # for an admin's private organization the record of an organization its owner is an active admin of by
+            # this executor's verified logs (ADR-1907, `served`), opened with that organization's credential key and
+            # only when its cached record is exactly the ordered one; the session's own organization comes first, and
+            # nothing else is asked once it serves
+            for org in sorted(self.served(listed.org_id, listed.owner_id)):
+                other = await self._organization(org, record)
+                if not isinstance(other, str):
+                    return other
+            return found
+        return await self._shared(record, listed)
 
     async def _organization(self, org: str, record_id: str) -> families.Secret | str:
         """The organization's subscription of the second program (module docstring, ADR-1882 as amended on
@@ -173,7 +196,7 @@ class ExecutorResolver:
             return orders.UNREADABLE
         return orders.ABSENT if found is None or found.primary else found
 
-    async def _shared(self, record_id: str, org_id: str) -> families.Secret | str:
+    async def _shared(self, record_id: str, listed: books.Listed) -> families.Secret | str:
         found = await self._record(record_id)
         if isinstance(found, str):
             return found
@@ -182,10 +205,13 @@ class ExecutorResolver:
                 token, use, expires = body.get("token"), body.get("use"), body.get("expires_at")
         except cache.CredentialUnavailable:
             return orders.RECORD_INVALID
+        # the session's organization, and for an admin's private organization those its owner is an active admin of
+        # by this executor's verified logs (ADR-1907): the sealed use must allow one of them
+        orgs = sorted({listed.org_id, *self.served(listed.org_id, listed.owner_id)})
         reason = None
         if not isinstance(token, str) or not token:
             reason = orders.RECORD_INVALID
-        elif not self.sealed(found.owner, use, org_id):
+        elif not any(self.sealed(found.owner, use, org) for org in orgs):
             reason = orders.SEALED_USE
         elif _expired(expires, self.now()):
             reason = orders.TOKEN_EXPIRED

@@ -3257,6 +3257,8 @@ the feature `model.access_order`.
   the task on this device -, and is first claimed at the hub while it sends `outside_claims` (`ordered.outside`,
   `loki.claims`, ADR-775 §3: a refused claim is `logs_read`, an unanswered one tries the start again,
   `claim_unanswered`).
+  For a session of an admin's private organization the organizations it is served for are those of "Further
+  subscriptions" below (ADR-1907).
   A failed check provisions nothing, is
   reported once as the outbox item `access_refused {session_id, seq, reason}`, and no other access is taken in its
   place: the session takes the hub's next order for up to 90 s (the hub decides again at once, and with its job
@@ -3331,6 +3333,11 @@ What stays on the runner is execution, its own check, measurement and reporting:
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
   and the organization may use the operator's files); a record without a token or a use, one that does not verify and
   one whose token expired are refused (`access_refused`).
+  While the device state names `subscriptions.admin_private`, a session of an admin's private organization is also
+  served for each organization of this device's verified logs where the private organization's only user is an
+  active admin (`model.hosted.admin_orgs`, ADR-1907).
+  The runner announces this as `model.admin_private`; the hub sends such an order only to a device that announced it
+  and, for a device of the central relay, only while every central executor of the relay announced it as well.
   A session whose entry is no longer released for its
   organization on this device (also when the device lost the owner's key eligibility, so its row is gone) never
   keeps its token: the access is withdrawn at once (ADR-788 §4), and what the session runs on next is the hub's
@@ -3503,6 +3510,10 @@ ordered ID, only while the executor holds the organization's credential key (els
 and never the owner's own); only the central executor's cache of that record follows the organization's change notice
 (`credentials.identities.refresh` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
+For a session of an admin's private organization, while the device state names `subscriptions.admin_private`, the
+record of an organization its owner is an active admin of by the opening device's verified logs serves as well, after
+the session's own organization's and opened the same way with that organization's credential key (ADR-1907).
+The direct form opens it the same way on the session's device (`model.ordered._program_org`, `_served_opened`).
 Otherwise the runner provisions the direct form:
 
 - **Records.**
@@ -5522,6 +5533,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.
+  The hub's own check of the task's sessions can see a session before the report that names its access arrives (the
+  reports go through the outbox, the query by its own request): that refusal is `rights_denied` with `retryable`
+  true, so the pipeline tries it again after `RETRY_DELAYS` as a new attempt.
   The release of the workgroup,
   the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1).
   Nothing of the result is
