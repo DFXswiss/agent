@@ -10,10 +10,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { orgKasOn } from '../../../../core/credentials/orgkas';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
-import { relativeTime } from '../../../../core/calm/time';
 import { formatClock } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
+import { TimeSentence } from '../../../calm/TimeSentence';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
@@ -160,7 +160,7 @@ export function CredentialList({
   const { app } = useAppEnv();
   // the KAS login belongs to the organization while the hub has `org_kas` on: the user's record from before says so
   const kasOrgOwned = useStore((state) => orgKasOn(state), app.store);
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const reason = useReason();
   const detail = useDetail();
   const why = useUnverifiable();
@@ -175,7 +175,6 @@ export function CredentialList({
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const confirm = async (kind: CredentialKind) => {
     setBusy(true);
     setFailure(null);
@@ -219,10 +218,13 @@ export function CredentialList({
                   </span>
                 )}
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>
-                  {t('credentials.list.version', {
-                    version: entry.version,
-                    time: relativeTime(Date.parse(entry.updatedAt), { locale, timeZone, now }),
-                  })}
+                  {/* the time of the last change as the kit's label: the exact local time on demand (ADR-796 C7) */}
+                  <TimeSentence
+                    text={(time) => t('credentials.list.version', { version: entry.version, time })}
+                    at={Date.parse(entry.updatedAt)}
+                    now={now}
+                    testId={`credentials.item.${entry.kind}.time`}
+                  />
                 </span>
               </div>
               {entry.kind === 'telegram_bot' ? (
@@ -244,10 +246,11 @@ export function CredentialList({
                   {t('credentials.list.delete')}
                 </button>
               )}
-              {entry.kind === 'kas' && entry.status === 'verified' && kasOrgOwned && (
-                // the move of a KAS login from before, a block of its own below the row and its "Delete" (ADR-796 C13)
+              {entry.kind === 'kas' && kasOrgOwned && (
+                // every own KAS login from before must move (also one that does not open here, which then cannot):
+                // a block of its own below the row and its "Delete" (ADR-796 C13)
                 <div className="basis-full border-t border-gray-200 pt-2">
-                  <KasMove onMoved={onMoved} />
+                  <KasMove opens={entry.status === 'verified'} onMoved={onMoved} />
                 </div>
               )}
             </li>

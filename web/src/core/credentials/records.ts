@@ -325,7 +325,10 @@ export interface KasBody {
   readonly password: string;
 }
 
-const KAS_LOGIN_RE = /^[a-z0-9]{1,32}$/;
+/** The bounds of `contracts/credentials/kas.json`: the login's characters and the password's (code points). */
+export const KAS_LOGIN_MAX = 32;
+export const KAS_PASSWORD_MAX = 1024;
+const KAS_LOGIN_RE = new RegExp(`^[a-z0-9]{1,${KAS_LOGIN_MAX}}$`);
 
 export const isKasBody = (value: unknown): value is KasBody =>
   isRecord(value) &&
@@ -334,7 +337,7 @@ export const isKasBody = (value: unknown): value is KasBody =>
   KAS_LOGIN_RE.test(value.login) &&
   typeof value.password === 'string' &&
   [...value.password].length >= 1 &&
-  [...value.password].length <= 1024;
+  [...value.password].length <= KAS_PASSWORD_MAX;
 
 /** The Cloudflare API token for Pages deployments (ADR-524 section 2): token, account ID, the projects the platform may
  *  deploy to and the release to workgroups. Written by the agent tool only; the web lists, rotates and deletes it and

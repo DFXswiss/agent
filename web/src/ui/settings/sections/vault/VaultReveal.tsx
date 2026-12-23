@@ -3,9 +3,9 @@
 // or until another field is chosen. The value lives only in this component's state: it is never stored, logged, put
 // into the address or sent anywhere, and it is gone with the panel. Only for an item of the personal collection, which
 // only the user can open (ADR-904 decision 2); an item of a workgroup or an organization is never shown.
-import { useRef, useState } from 'react';
-import { requestErrorCode } from '../../../../core/requests/client';
+import { useState } from 'react';
 import { revealField, type VaultEntry } from '../../../../core/vault/items';
+import { useReveal } from '../../../hooks/useReveal';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
@@ -16,21 +16,10 @@ export function VaultReveal({ item, onClose }: { readonly item: VaultEntry; read
   const { t } = useI18n();
   const reason = useReason();
   const [field, setField] = useState(item.fields[0]!);
-  const [value, setValue] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  // the request an answer belongs to: choosing another field (or asking again) makes an answer in flight stale, so it
+  // the shared reveal (`useReveal`): choosing another field (or asking again) makes an answer in flight stale, so it
   // never shows under the label of a field it is not the value of
-  const request = useRef(0);
-  const show = async () => {
-    const asked = (request.current += 1);
-    setFailure(null);
-    try {
-      const found = await revealField(app.tasks, item.meta.id, field);
-      if (request.current === asked) setValue(found);
-    } catch (error) {
-      if (request.current === asked) setFailure(requestErrorCode(error));
-    }
-  };
+  const { value, failure, reveal, hide } = useReveal();
+  const show = () => reveal(() => revealField(app.tasks, item.meta.id, field));
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4" data-testid="vault.reveal">
       <p className="text-sm text-gray-700">{t('vault-view.reveal.intro')}</p>
@@ -40,10 +29,8 @@ export function VaultReveal({ item, onClose }: { readonly item: VaultEntry; read
           className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
           value={field}
           onChange={(event) => {
-            request.current += 1;
+            hide();
             setField(event.target.value);
-            setValue(null);
-            setFailure(null);
           }}
           data-testid="vault.reveal.field"
         >
@@ -69,7 +56,7 @@ export function VaultReveal({ item, onClose }: { readonly item: VaultEntry; read
             {t('vault-view.reveal.show')}
           </button>
         ) : (
-          <button type="button" className={PRIMARY} onClick={() => setValue(null)} data-testid="vault.reveal.hide">
+          <button type="button" className={PRIMARY} onClick={hide} data-testid="vault.reveal.hide">
             {t('vault-view.reveal.hide')}
           </button>
         )}

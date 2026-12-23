@@ -57,6 +57,8 @@ async function failure(promise: Promise<unknown>): Promise<unknown> {
   throw new Error('no failure');
 }
 
+const UPDATED = '2026-12-23T08:00:00.000Z';
+
 describe('every answer form of the hub and every refusal', () => {
   const base = (w: KasWorld) => `/v1/orgs/${w.t.org}/kas`;
 
@@ -84,8 +86,13 @@ describe('every answer form of the hub and every refusal', () => {
     const w = await kasWorld();
     w.t.client.on(`GET ${base(w)}`, () => 'x');
     expect(requestErrorCode(await failure(loadOrgKas(w.t.context, w.t.org)))).toBe('unavailable');
-    w.t.client.on(`GET ${base(w)}`, () => ({ record: 'x' }));
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: 'x', updated_at: UPDATED }));
     expect(requestErrorCode(await failure(loadOrgKas(w.t.context, w.t.org)))).toBe('unavailable');
+    // the time of the last change belongs to the answer (`org-kas-get.response.json`)
+    for (const updated of [undefined, 'yesterday', 7]) {
+      w.t.client.on(`GET ${base(w)}`, () => ({ record: {}, updated_at: updated }));
+      expect(requestErrorCode(await failure(loadOrgKas(w.t.context, w.t.org)))).toBe('unavailable');
+    }
     w.t.client.on(`GET ${base(w)}`, () => {
       throw new HubError('forbidden', 403);
     });
@@ -96,14 +103,14 @@ describe('every answer form of the hub and every refusal', () => {
     const w = await kasWorld();
     const record = await seedOrgKas(w, KAS, { author: w.t.me });
     const other = { ...record, header: { ...(record.header as Record<string, unknown>), owner: w.t.me.id } };
-    w.t.client.on(`GET ${base(w)}`, () => ({ record: other, updated_at: '2026-12-23T08:00:00.000Z' }));
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: other, updated_at: UPDATED }));
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'header_invalid' });
-    w.t.client.on(`GET ${base(w)}`, () => ({ record: {} }));
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: {}, updated_at: UPDATED }));
     expect(await loadOrgKas(w.t.context, w.t.org)).toEqual({
       status: 'unverifiable',
       org: w.t.org,
       code: 'header_invalid',
-      updatedAt: '',
+      updatedAt: UPDATED,
     });
     w.t.client.on(`GET ${base(w)}`, () => w.kas.get());
     await seedOrgKas(w, KAS, { author: w.t.me, epoch: 5 });
@@ -118,7 +125,7 @@ describe('every answer form of the hub and every refusal', () => {
 
   it('stores over a stored answer without a header as a first version, and refuses a wrong answer of the store', async () => {
     const w = await kasWorld();
-    w.t.client.on(`GET ${base(w)}`, () => ({ record: {} }));
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: {}, updated_at: UPDATED }));
     const sent: { record: { header: Record<string, unknown> }; expected_version: number }[] = [];
     w.t.client.on(`PUT ${base(w)}`, (body) => {
       sent.push(body as never);

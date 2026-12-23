@@ -573,3 +573,50 @@ describe('every state of the card and the move', () => {
     expect(w.t.hub.records.has('kas')).toBe(true);
   });
 });
+
+describe('the calm rules of the card and the move (ADR-796)', () => {
+  it('shows the exact local time of the last change on demand, in the card and in the list (C7)', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    for (const id of ['orgkas.stored.time', 'credentials.item.kas.time']) {
+      const toggle = await screen.findByTestId(`${id}.toggle`);
+      expect(screen.getByTestId(`${id}.exact`)).toBeEmptyDOMElement();
+      fireEvent.click(toggle);
+      expect(screen.getByTestId(`${id}.exact`)).not.toBeEmptyDOMElement();
+    }
+  });
+
+  it('keeps the explanation closed until asked for (C6), and formats its numbers by locale (C10)', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    expect(await screen.findByTestId('orgkas.about.toggle')).toHaveTextContent('What is the KAS login?');
+    expect(screen.queryByText(/every active admin can store, show and delete it/)).toBeNull();
+    fireEvent.click(screen.getByTestId('orgkas.about.toggle'));
+    expect(screen.getByText(/every active admin can store, show and delete it/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.revealed')).toHaveTextContent('hidden again after 30 seconds');
+    fireEvent.click(screen.getByTestId('orgkas.hide'));
+    fireEvent.click(await menuAction('edit'));
+    fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: 'X' } });
+    fireEvent.click(screen.getByTestId('orgkas.form.save'));
+    expect(await screen.findByTestId('orgkas.form.invalid')).toHaveTextContent(
+      'at most 32 characters) and a password of at most 1,024 characters',
+    );
+  });
+
+  it('says that an own KAS login that does not open must move but cannot, and offers only delete', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID, key: Secret.random() });
+    show(w);
+    const row = await screen.findByTestId('credentials.item.kas');
+    expect(row).toHaveAttribute('data-status', 'unverifiable');
+    const note = within(row).getByRole('note');
+    expect(note).toHaveAttribute('data-opens', 'false');
+    expect(note).toHaveTextContent('it does not open here, so it cannot be moved');
+    expect(within(row).queryByTestId('credentials.item.kas.move')).toBeNull();
+    expect(within(row).getByTestId('credentials.item.kas.delete')).toBeInTheDocument();
+  });
+});

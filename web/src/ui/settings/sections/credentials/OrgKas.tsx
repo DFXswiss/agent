@@ -10,7 +10,7 @@
 //
 // `KasMove` is the user's side: a `kas` record of the user from before is shown in the list with the notice that it
 // belongs to the organization now and one click that moves it there (`moveKasToOrg`, no password typed again).
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   deleteOrgKas,
   KAS_EXISTS,
@@ -26,13 +26,16 @@ import {
   putOrgKas,
   revealOrgKas,
 } from '../../../../core/credentials/orgkas';
-import { isKasBody } from '../../../../core/credentials/records';
-import { relativeTime } from '../../../../core/calm/time';
+import { isKasBody, KAS_LOGIN_MAX, KAS_PASSWORD_MAX } from '../../../../core/credentials/records';
+import { formatNumber } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { type Action, ActionGroup } from '../../../calm/ActionGroup';
 import { CopyButton } from '../../../calm/CopyButton';
+import { Disclosure } from '../../../calm/Disclosure';
 import { COPIED_MS } from '../../../calm/NameWithId';
+import { TimeSentence } from '../../../calm/TimeSentence';
 import { orgEntry } from '../../../../core/store/slices/orgs';
+import { useReveal } from '../../../hooks/useReveal';
 import { useStore } from '../../../hooks/useStore';
 import { useDirectory } from '../../../screens/tasks/hooks';
 import { useI18n } from '../../../i18n';
@@ -71,73 +74,6 @@ type Load =
   | { readonly kind: 'ready'; readonly found: OrgKas }
   | { readonly kind: 'error'; readonly code: string };
 
-/** A reveal of the password: `pending` while the hub records it, then the password on the page. */
-interface Reveal {
-  readonly password: string | null;
-  readonly pending: boolean;
-  /** Starts a reveal; its token is valid until the next `start` or `hide`. */
-  readonly start: () => number;
-  /** Shows the answer of the reveal `token` - only while it is still the current one and the page is visible. */
-  readonly show: (token: number, password: string) => boolean;
-  /** Whether `token` is the current reveal (an answer of an older one is dropped, also its failure). */
-  readonly current: (token: number) => boolean;
-  /** Hides the password and cancels a pending reveal. */
-  readonly hide: () => void;
-}
-
-const visible = (): boolean => document.visibilityState !== 'hidden';
-
-/** A reveal from its request on (`Reveal`): every reveal has a generation, and hiding the page, leaving it (unmount),
- *  "Hide", "Replace" and "Delete" end the current one, so a late answer shows nothing; a shown password is hidden after
- *  `REVEAL_MS`. */
-function useReveal(): Reveal {
-  const generation = useRef(0);
-  const [password, setPassword] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const hide = useCallback(() => {
-    generation.current += 1;
-    setPassword(null);
-    setPending(false);
-  }, []);
-  useEffect(() => {
-    const changed = () => {
-      if (!visible()) hide();
-    };
-    document.addEventListener('visibilitychange', changed);
-    return () => {
-      document.removeEventListener('visibilitychange', changed);
-      // leaving the page ends a pending reveal: its answer finds no current generation
-      generation.current += 1;
-    };
-  }, [hide]);
-  useEffect(() => {
-    if (password === null) return;
-    const timer = setTimeout(hide, REVEAL_MS);
-    return () => clearTimeout(timer);
-  }, [password, hide]);
-  const start = useCallback(() => {
-    generation.current += 1;
-    setPassword(null);
-    setPending(true);
-    return generation.current;
-  }, []);
-  const current = useCallback((token: number) => token === generation.current, []);
-  const show = useCallback(
-    (token: number, found: string) => {
-      if (token !== generation.current) return false;
-      if (!visible()) {
-        hide();
-        return false;
-      }
-      setPending(false);
-      setPassword(found);
-      return true;
-    },
-    [hide],
-  );
-  return { password, pending, start, show, current, hide };
-}
-
 function KasForm({
   org,
   replace,
@@ -150,7 +86,7 @@ function KasForm({
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const failure = useFailure();
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -203,7 +139,10 @@ function KasForm({
       </label>
       {status === 'invalid' && (
         <p role="alert" className="text-sm text-red-800" data-testid="orgkas.form.invalid">
-          {t('credentials.orgkas.invalid')}
+          {t('credentials.orgkas.invalid', {
+            login: formatNumber(KAS_LOGIN_MAX, locale),
+            password: formatNumber(KAS_PASSWORD_MAX, locale),
+          })}
         </p>
       )}
       {typeof status === 'object' && (
@@ -235,9 +174,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   const [own, setOwn] = useState(0);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
-  const revealing = useReveal();
-  const revealed = revealing.password;
-  const [revealFailure, setRevealFailure] = useState<string | null>(null);
+  // the shared reveal (`hooks/useReveal`, as the vault's): hidden after `REVEAL_MS` and when the page is hidden
+  const revealing = useReveal({ hideAfterMs: REVEAL_MS, whileVisible: true });
+  const revealed = revealing.value;
+  const revealFailure = revealing.failure;
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -252,21 +192,11 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       current = false;
     };
   }, [app, org, round, own]);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const reveal = async () => {
-    const token = revealing.start();
-    setRevealFailure(null);
-    try {
-      // the hub records the reveal first; the password reaches the page only after its answer, and only while this
-      // reveal is still the current one and the page is visible (`useReveal`)
-      const opened = await revealOrgKas(app.tasks, org);
-      revealing.show(token, opened.password);
-    } catch (error) {
-      if (!revealing.current(token)) return;
-      revealing.hide();
-      setRevealFailure(requestErrorCode(error));
-      reload();
-    }
+    // the hub records the reveal first (`revealOrgKas` returns the password only after its answer); the password reaches
+    // the page only while this reveal is still the current one and the page is visible (`useReveal`)
+    const outcome = await revealing.reveal(async () => (await revealOrgKas(app.tasks, org)).password);
+    if (outcome === 'failed') reload();
   };
   const confirmDelete = async () => {
     setDeleteBusy(true);
@@ -317,7 +247,6 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       onSelect: () => void reveal(),
     };
   };
-  const time = (at: string) => relativeTime(Date.parse(at), { locale, timeZone, now });
   return (
     <section
       className="flex flex-col gap-2"
@@ -329,7 +258,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       <h3 className="font-semibold">
         {t('credentials.orgkas.title')} – {orgLabel}
       </h3>
-      <p className="text-sm text-gray-600">{t('credentials.orgkas.intro')}</p>
+      {/* the explanation is detail, closed until asked for (ADR-796 C6) */}
+      <Disclosure summary={t('credentials.orgkas.about')} testId="orgkas.about">
+        <p className="text-sm text-gray-600">{t('credentials.orgkas.intro')}</p>
+      </Disclosure>
       {load.kind === 'loading' && <p data-testid="orgkas.loading">{t('credentials.orgkas.loading')}</p>}
       {load.kind === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="orgkas.load-failed" data-code={load.code}>
@@ -339,11 +271,15 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       {found?.status === 'none' && <p data-testid="orgkas.none">{t('credentials.orgkas.none')}</p>}
       {found?.status === 'stored' && (
         <p data-testid="orgkas.stored">
-          {t('credentials.orgkas.stored', {
-            login: found.login,
-            version: String(found.version),
-            time: time(found.updatedAt),
-          })}
+          {/* the time of the last change as the kit's label: the exact local time on demand (ADR-796 C7) */}
+          <TimeSentence
+            text={(time) =>
+              t('credentials.orgkas.stored', { login: found.login, version: String(found.version), time })
+            }
+            at={Date.parse(found.updatedAt)}
+            now={now}
+            testId="orgkas.stored.time"
+          />
         </p>
       )}
       {found?.status === 'unverifiable' && (
@@ -358,8 +294,11 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       )}
       {revealed !== null && (
         <div className="flex flex-wrap items-center gap-2" data-testid="orgkas.revealed">
-          <span className="text-sm text-gray-700">{t('credentials.orgkas.revealed')}</span>
-          <code className="rounded bg-gray-100 px-2 py-1 font-mono text-sm" data-testid="orgkas.password">
+          <span className="text-sm text-gray-700">
+            {t('credentials.orgkas.revealed', { seconds: formatNumber(REVEAL_MS / 1000, locale) })}
+          </span>
+          {/* a long password wraps instead of scrolling sideways (ADR-796 C12) */}
+          <code className="break-all rounded bg-gray-100 px-2 py-1 font-mono text-sm" data-testid="orgkas.password">
             {revealed}
           </code>
           <CopyButton
@@ -473,10 +412,20 @@ function useMoveTargets(): KasMoveTargets {
   return useMemo(() => JSON.parse(joined) as KasMoveTargets, [joined]);
 }
 
+/** The notice of an own KAS login from before: it must move; a record that does not open here cannot (the move opens it
+ *  with the user's key), so it is deleted and an admin stores the organization's; without an organization to move it to,
+ *  an admin of one moves it. */
+const notice = (opens: boolean, admin: boolean): string =>
+  !opens
+    ? 'credentials.list.kas.unopened'
+    : admin
+      ? 'credentials.list.kas.move-needed'
+      : 'credentials.list.kas.no-admin';
+
 /** The notice and the move of the user's own KAS login from before (module comment), in its row of the list. The
  *  target follows the agent tool's rule (`kasMoveTargets`): the only team organization is preselected; among several,
  *  and for a private organization, the user chooses explicitly, and "Move" waits for that choice. */
-export function KasMove({ onMoved }: { readonly onMoved: () => void }) {
+export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly onMoved: () => void }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const failure = useFailure();
@@ -508,10 +457,10 @@ export function KasMove({ onMoved }: { readonly onMoved: () => void }) {
   };
   return (
     <div className="flex flex-col gap-2" data-testid="credentials.item.kas.move-needed">
-      <span role="note" className="text-sm font-semibold text-red-800">
-        {t(orgs.length === 0 ? 'credentials.list.kas.no-admin' : 'credentials.list.kas.move-needed')}
+      <span role="note" className="text-sm font-semibold text-red-800" data-opens={opens}>
+        {t(notice(opens, orgs.length > 0))}
       </span>
-      {orgs.length > 0 && (
+      {opens && orgs.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {choice && (
             <label className="flex items-center gap-2 text-sm">

@@ -101,14 +101,16 @@ export type OrgKas =
 /** The answer of `GET /v1/orgs/{org}/kas`: the sealed record and the time of its last change. */
 interface Fetched {
   readonly record: Record<string, unknown>;
-  readonly updated_at?: unknown;
+  readonly updated_at: string;
 }
 
 /** `GET /v1/orgs/{org}/kas`, or null without a record. */
 async function fetchOrgKas(context: RequestsContext, org: string): Promise<Fetched | null> {
   try {
     const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/kas`);
-    if (!isRecord(body) || !isRecord(body.record)) throw new HubError('unavailable', 200);
+    // the answer of `org-kas-get.response.json`: the sealed record and the time of its last change
+    const time = isRecord(body) && typeof body.updated_at === 'string' ? Date.parse(body.updated_at) : NaN;
+    if (!isRecord(body) || !isRecord(body.record) || !Number.isFinite(time)) throw new HubError('unavailable', 200);
     return body as unknown as Fetched;
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
@@ -144,7 +146,7 @@ async function openOrgKas(
 export async function loadOrgKas(context: RequestsContext, org: string): Promise<OrgKas> {
   const found = await fetchOrgKas(context, org);
   if (found === null) return { status: 'none', org };
-  const updatedAt = typeof found.updated_at === 'string' ? found.updated_at : '';
+  const updatedAt = found.updated_at;
   try {
     const opened = await openOrgKas(context, org, found.record, await orgKeys(context, org));
     return {
