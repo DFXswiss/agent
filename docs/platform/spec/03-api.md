@@ -4180,6 +4180,8 @@ judges only the newest of each device, the one with the highest `seq`.
   - Auth, right: root; only while the feature `central_images` is on
   - Answer: body `{kind, source_commit, task_id, cpus?, timeout_seconds?, max_bytes?}` → `{result, build}`: `ordered` (a waiting build of the same kind is superseded) or `exists` (the build of this kind and commit that lives or was published; nothing changes); an unknown task `404 not_found`, cores outside the catalogue `400 request_invalid` (ADR-2020 D-2020-8, `contracts/changes/ML-05.md`).
     While another order of the kind runs at the same moment the order is `409 conflict`: the orders of a kind are serialized without a wait, and the operator orders again.
+    The optional fields are left out or integers; a null is `400 request_invalid`.
+    Each order gets its place in the orders of its kind under that lock (`ordinal`), by which the images of the kind rank.
 - Method and path: `GET /v1/platform/images` **(ML-05)**
   - Auth, right: root; only while `central_images` is on
   - Answer: `{builds, images}`: the 50 newest builds and images, newest first, each image with its state `current`, `previous` or `retired` from one read (read resource `platform.images`)
@@ -5230,7 +5232,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `images` are the current and previous image of each kind with their `address` and SHA-256 and the 16 newest retired ones without address, which a device deletes, all from one read.
     `builds` are the builds placed on the calling device (at most 8), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
     `stores` are the builds whose image the calling central executor keeps (at most 8, each with its attempt), only while that executor serves images.
-    The placement gives no device and no executor more than 8 live builds, so both lists name every assignment; a build whose task is gone is in neither (the job ends it `failed` with `no_task`).
+    The placement gives no device and no executor more than 8 live builds, so both lists name every assignment; a build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
     An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a channel reported), else null; the images of a kind rank by the order of their builds, not by when they were published, and a kind has at most two images that are not retired.
     The route serves today's runner during the transition; the launcher of ADR-2020 does not read it.
@@ -5242,6 +5244,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device`: the build's device (`started`, `built`, `failed`) or its executor (`stored`, `refused`), else `404 not_found`; only while `central_images` is on
   - Request → Response: body of one closed variant per event, `{event, placements}` with `{sha256, size_bytes}` for `built` and `stored` and `{reason}` for `failed` and `refused` (a field of another event, a missing field or a null is `400 request_invalid`) → `{state}`.
     A report that does not fit the build's state, names another attempt than the build's `placements` or comes from an executor that no longer serves images changes nothing and answers the state; a device's `failed` with `refused` sends the build back to wait without that device, at most four placements; the executor's `stored` of exactly the reported image publishes it (`hub.vm_image`).
+    The build's row is claimed only for its device or executor and never waited for: any other device is answered `404`, and while another transaction holds the row the report is answered `503 unavailable` with `Retry-After`.
     A publication takes the kind's lock without a wait: while another transaction holds it, `stored` is answered `503 unavailable` with `Retry-After` and changes nothing, and the executor sends it again.
     A stored image whose SHA-256 another build published already ends the build `failed` with `duplicate_image`; the image stays the earlier build's.
     No audit row of its own (the generic `request.write`); the build's history keeps every change of its state.

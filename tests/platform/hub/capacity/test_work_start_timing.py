@@ -55,6 +55,7 @@ from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import (
@@ -263,11 +264,16 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_the_central_admission_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
-    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
     mains = _seeded(desk, migrated_db)
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
@@ -412,6 +418,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     at_hub("due poll", lambda _index: post(first, 4), frozenset({"waiting"}), due)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 def _reservations(hub: Any) -> None:

@@ -17,7 +17,8 @@
     ["created_at", "timestamp with time zone"],
     ["placed_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"],
-    ["checked_at", "timestamp with time zone"]
+    ["checked_at", "timestamp with time zone"],
+    ["ordinal", "bigint"]
   ],
   "indexes": [
     "(checked_at NULLS FIRST, created_at, id) WHERE (state = 'waiting'::text)",
@@ -25,7 +26,8 @@
     "(device_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
     "(executor_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
     "(kind, source_commit) WHERE (state <> ALL (ARRAY['failed'::text, 'superseded'::text]))",
-    "(created_at DESC, id DESC)"
+    "(created_at DESC, id DESC)",
+    "(kind, ordinal DESC)"
   ],
   "closed": [
     ["kind", ["golden", "work"]],

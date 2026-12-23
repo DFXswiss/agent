@@ -1307,15 +1307,15 @@ class Estate:
             # a published image of the VMs and its build (ADR-2020 D-2020-8, ML-05): hub-wide like the central builds
             (
                 "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes,"
-                " state, device_id, executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at)"
-                " VALUES (%s, 'golden', %s, %s, 4, 3600, 17179869184, 'published', %s, %s, 1, %s, 4294967296, %s, %s,"
-                " %s)",
+                " state, device_id, executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at,"
+                " ordinal) VALUES (%s, 'golden', %s, %s, 4, 3600, 17179869184, 'published', %s, %s, 1, %s, 4294967296,"
+                " %s, %s, %s, 1)",
                 (VM_IMAGE_BUILD, "b" * 40, new_id(), device.id, device.id, "c" * 64, now, now, now),
             ),
             (
-                "INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id,"
-                " ordered_at, published_at) VALUES (%s, 'golden', 4294967296, %s, %s, %s, %s, %s)",
-                ("c" * 64, VM_IMAGE_BUILD, "b" * 40, device.id, now, now),
+                "INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal,"
+                " published_at) VALUES (%s, 'golden', 4294967296, %s, %s, %s, 1, %s)",
+                ("c" * 64, VM_IMAGE_BUILD, "b" * 40, device.id, now),
             ),
             # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
             (

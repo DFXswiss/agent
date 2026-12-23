@@ -124,6 +124,13 @@ class StartImage(BaseModel):
     size_bytes: Annotated[int, Field(ge=1, le=1_099_511_627_776)]
     address: Annotated[str, Field(pattern=r"^https://[!-~]{1,2040}$")] | None = None
 
+    @model_validator(mode="after")
+    def _absent_not_null(self) -> StartImage:
+        """`address` is left out or a string (the contract): an explicit null is refused, never dropped."""
+        if "address" in self.model_fields_set and self.address is None:
+            raise ValueError("the address of a start order's image is left out, never null")
+        return self
+
 
 class StartParams(BaseModel):
     """`start`: create the VM from the image with exactly these values and start it (section 3 point 1)."""

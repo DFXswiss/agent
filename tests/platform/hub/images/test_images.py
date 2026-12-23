@@ -59,6 +59,7 @@ from tests.platform.hub.orgs.support import World
 
 INVALID = {"contract": False}
 INVALID_REPORTS = CONTRACTS / "fixtures" / "api" / "device-image-builds-report.request" / "invalid"
+INVALID_ORDERS = CONTRACTS / "fixtures" / "api" / "platform-image-builds.request" / "invalid"
 
 
 def _job(hub: HubHarness) -> store.Pass | None:
@@ -114,7 +115,7 @@ def test_a_failed_build_may_be_ordered_again(bench: Bench) -> None:
 )
 def test_an_order_out_of_its_bounds_is_refused(bench: Bench, sizes: dict[str, int], code: str) -> None:
     with pytest.raises(HubError) as raised:
-        bench.order(**sizes)
+        bench.order("golden", COMMIT, **sizes)
     assert raised.value.code == code
     assert bench.rows("SELECT count(*) FROM hub.vm_image_build") == [(0,)]
 
@@ -153,6 +154,58 @@ def test_orders_of_a_kind_are_serialized_without_a_wait(bench: Bench) -> None:
     second = bench.order(commit=OTHER_COMMIT)
     assert second["result"] == "ordered"
     assert bench.state(found["build"]["id"])[:2] == ("superseded", store.NEWER_ORDER)
+
+
+def _order_at(bench: Bench, commit: str, now: Any) -> str:
+    """`store.order` of a golden build of `commit` with the clock value `now` (as a request read it before the lock)."""
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        found = store.order(
+            connection,
+            kind="golden",
+            source_commit=commit,
+            task_id=bench.task,
+            cpus=None,
+            timeout_seconds=None,
+            max_bytes=None,
+            now=now,
+        )
+    return str(found["build"]["id"])
+
+
+def test_the_ranking_follows_the_order_the_kinds_lock_serialized_not_the_clock(bench: Bench) -> None:
+    """A delayed order that read the clock first but reached the kind's lock second ranks after the other, and two
+    orders of one clock value rank in the order they took the lock: `ordinal`, not `created_at` or the ID."""
+    later, earlier = bench.now + timedelta(seconds=10), bench.now
+    first = _order_at(bench, "1" * 40, later)
+    bench.place(first)
+    delayed = _order_at(bench, "2" * 40, earlier)  # its clock value is the older one, its lock came second
+    bench.place(delayed)
+    third = _order_at(bench, "3" * 40, earlier)  # the same clock value as the delayed one
+    bench.place(third)
+    ordinals = bench.rows(
+        "SELECT id::text, ordinal FROM hub.vm_image_build WHERE id = ANY(%s::uuid[]) ORDER BY ordinal",
+        [first, delayed, third],
+    )
+    assert [row[0] for row in ordinals] == [first, delayed, third]
+    for build_id, sha256 in ((third, "c" * 64), (delayed, "b" * 64), (first, "a" * 64)):
+        bench.built(build_id, sha256)
+        assert bench.stored(build_id, sha256) == {"state": "published"}
+    images = bench.client.get(IMAGES).json()["images"]
+    assert [(image["sha256"], image["state"]) for image in images] == [
+        ("c" * 64, "current"),
+        ("b" * 64, "previous"),
+        ("a" * 64, "retired"),
+    ]
+
+
+def test_an_order_with_an_explicit_null_is_refused_by_the_route(bench: Bench) -> None:
+    """`cpus`, `timeout_seconds` and `max_bytes` are left out or integers: null is no default (every invalid fixture
+    of the order's contract, through the route)."""
+    for path in sorted(INVALID_ORDERS.glob("*.json")):
+        found = {**load_json(path), "task_id": str(bench.task)}
+        answer = bench.hub.root.post(BUILDS, json=found, extensions=INVALID)
+        assert answer.status_code == 400, (path.stem, answer.text)
+    assert bench.rows("SELECT count(*) FROM hub.vm_image_build") == [(0,)]
 
 
 # --- the reports ---------------------------------------------------------------------------------------------------
@@ -209,6 +262,25 @@ def test_a_report_of_another_device_or_of_no_build_is_not_found(bench: Bench, wo
     unknown = report_path("01930028-0000-7000-8000-0000000000ff")
     assert bench.client.post(unknown, json=body("started")).status_code == 404
     assert bench.state(build_id)[0] == "placed"
+
+
+def test_a_held_build_answers_its_device_busy_and_a_stranger_not_found(
+    bench: Bench, world: World, fleet: Fleet
+) -> None:
+    """The report claims its build's row only for the build's device or executor and never waits: while another
+    transaction holds the row, the device is answered `503` with `Retry-After`, and any other device `404` as for a
+    build it cannot see - it neither learns of the build nor holds its row."""
+    build_id = bench.order()["build"]["id"]
+    bench.place(build_id)
+    stranger = fleet.client(world.device("platform"))
+    with bench.hub.pool.connection() as other, other.transaction():
+        other.execute("SELECT 1 FROM hub.vm_image_build WHERE id = %s FOR UPDATE", (build_id,))
+        answer = bench.report(build_id, "started")
+        assert answer.status_code == 503, answer.text
+        assert answer.headers["Retry-After"] == "1"
+        assert stranger.post(report_path(build_id), json=body("started")).status_code == 404
+    assert bench.state(build_id)[0] == "placed"
+    assert bench.report(build_id, "started").json() == {"state": "started"}
 
 
 @pytest.mark.parametrize("path", sorted(INVALID_REPORTS.glob("*.json")), ids=lambda path: path.stem)
@@ -314,6 +386,10 @@ def test_a_start_order_carries_the_address_in_its_signed_parameters() -> None:
     assert orders.checked_params("start", params)["image"] == image
     with pytest.raises(ValueError, match="order parameters out of the contract"):
         orders.checked_params("start", {**params, "image": {**image, "address": "http://archive.example/x"}})
+    with pytest.raises(ValueError, match="order parameters out of the contract"):  # left out, never null
+        orders.checked_params("start", {**params, "image": {**image, "address": None}})
+    without = {"sha256": SHA, "size_bytes": SIZE}
+    assert orders.checked_params("start", {**params, "image": without})["image"] == without
 
 
 def test_the_newest_order_is_current_whatever_finished_first(bench: Bench) -> None:

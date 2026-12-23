@@ -210,7 +210,6 @@
           "anyOf": [
             {
               "type": "string",
-              "format": "uri",
               "pattern": "^https://[!-~]{1,2040}$"
             },
             {

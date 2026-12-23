@@ -45,6 +45,7 @@ from agent_hub.scheduler import diskroom
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, V7, HubTime, _at_hub, _estate, _ok
@@ -190,12 +191,14 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
     migrated_db: HubDatabase,
     owner: psycopg.Connection[Any],
     monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
 ) -> None:
     desk = Desk(org_device_scene(world))
     hub = desk.hub
     _estate(desk, owner)
     _seed(desk, owner)
     quiet(migrated_db, *SEEDED, "hub.credential", "hub.access_limit", "hub.audit")
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
@@ -256,3 +259,4 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
     assert not over, over
     # one read of the disk reservations per placement, after its lock (V7): the read before it was replaced unread
     assert reads == {CREATE: TRIES, PROMPT: TRIES}, reads
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none

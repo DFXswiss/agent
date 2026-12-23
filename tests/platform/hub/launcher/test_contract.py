@@ -83,6 +83,7 @@ PARAMETER_CASES = (
     "stop-with-image",
     "vm-by-name",
     "plain-address",
+    "null-address",
 )
 """The invalid order fixtures whose kind or parameters are out of the contract; the others are about the envelope the
 hub writes itself (`unsigned`, `other-version`) or the length of the list (`too-many`)."""

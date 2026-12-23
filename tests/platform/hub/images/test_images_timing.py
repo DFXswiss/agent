@@ -87,32 +87,32 @@ HOLDERS = f"UPDATE hub.launcher_report SET images = {NEWEST_RETIRED}"
 """The launcher of every platform device holds the 16 newest retired images (refreshed before every pass)."""
 SEED = f"""
 INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason,
-  device_id, executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at)
+  device_id, executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at, ordinal)
 SELECT {V7}, (ARRAY['golden', 'work'])[1 + n %% 2], substr(md5(n::text) || md5((n + 1)::text), 1, 40),
   %(task)s, 4, 3600, 17179869184, CASE WHEN n %% 4 < 2 THEN 'published' ELSE 'failed' END,
   CASE WHEN n %% 4 < 2 THEN NULL ELSE 'exit' END, %(device)s, %(executor)s, 1,
   CASE WHEN n %% 4 < 2 THEN encode(sha256(n::text::bytea), 'hex') END,
   CASE WHEN n %% 4 < 2 THEN 4294967296 END,
   %(old)s - n * interval '1 minute', %(old)s - n * interval '1 minute', %(old)s - n * interval '1 minute'
-    + interval '20 minutes'
+    + interval '20 minutes', %(ended)s - n + 1
 FROM generate_series(1, %(ended)s) n;
-INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordered_at, published_at,
+INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal, published_at,
   retired_at)
-SELECT b.sha256, b.kind, b.size_bytes, b.id, b.source_commit, b.executor_id, b.created_at, b.ended_at,
+SELECT b.sha256, b.kind, b.size_bytes, b.id, b.source_commit, b.executor_id, b.ordinal, b.ended_at,
   b.ended_at + interval '1 day'
 FROM (SELECT *, row_number() OVER (PARTITION BY kind ORDER BY created_at DESC) AS r FROM hub.vm_image_build
   WHERE state = 'published') b WHERE b.r <= %(published)s;
 UPDATE hub.vm_image SET retired_at = NULL WHERE sha256 IN (SELECT sha256 FROM (SELECT sha256,
-  row_number() OVER (PARTITION BY kind ORDER BY ordered_at DESC, build_id DESC) AS r FROM hub.vm_image) i
+  row_number() OVER (PARTITION BY kind ORDER BY ordinal DESC) AS r FROM hub.vm_image) i
   WHERE i.r <= 2);
 INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, device_id,
-  executor_id, placements, created_at, placed_at)
+  executor_id, placements, created_at, placed_at, ordinal)
 SELECT {V7}, (ARRAY['golden', 'work'])[1 + n %% 2], substr(md5('open' || n) || md5('o' || n), 1, 40),
   CASE WHEN n <= %(placed)s THEN %(task)s::uuid ELSE %(estate_task)s::uuid END, 4, 3600, 17179869184,
   CASE WHEN n <= %(placed)s THEN 'placed' ELSE 'waiting' END,
   CASE WHEN n <= %(placed)s THEN %(device)s::uuid END, CASE WHEN n <= %(placed)s THEN %(executor)s::uuid END,
   CASE WHEN n <= %(placed)s THEN 1 ELSE 0 END, %(now)s - interval '1 hour' + n * interval '1 second',
-  CASE WHEN n <= %(placed)s THEN %(now)s END
+  CASE WHEN n <= %(placed)s THEN %(now)s END, %(ended)s + n
 FROM generate_series(1, %(placed)s + %(waiting)s) n;
 INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)
 VALUES (%(device)s, 'test', %(now)s, %(now)s)
@@ -125,13 +125,15 @@ FROM hub.device d WHERE d.kind = 'platform'
 """
 NEW_BUILD = """
 INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, device_id,
-  executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at)
+  executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at, ordinal)
 VALUES (%(id)s, %(kind)s, %(commit)s, %(task)s, 4, 3600, 17179869184, %(state)s, %(device)s, %(executor)s,
-  %(placements)s, %(sha256)s, %(size)s, %(created)s, %(placed_at)s, %(ended_at)s)
+  %(placements)s, %(sha256)s, %(size)s, %(created)s, %(placed_at)s, %(ended_at)s,
+  (SELECT coalesce(max(ordinal), 0) + 1 FROM hub.vm_image_build WHERE kind = %(kind)s))
 """
 NEW_IMAGE = """
-INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordered_at, published_at)
-VALUES (%(sha256)s, 'golden', 4294967296, %(id)s, %(commit)s, %(executor)s, %(now)s, %(now)s)
+INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal, published_at)
+VALUES (%(sha256)s, 'golden', 4294967296, %(id)s, %(commit)s, %(executor)s,
+  (SELECT ordinal FROM hub.vm_image_build WHERE id = %(id)s), %(now)s)
 """
 END_PLACED = (
     "UPDATE hub.vm_image_build SET state = 'failed', reason = 'exit', ended_at = %(now)s"
@@ -147,8 +149,8 @@ def _hex(prefix: str, number: int, width: int) -> str:
 class Scene:
     """The seeded hub with the timer in place (module docstring)."""
 
-    def __init__(self, bench: Bench, estate_task: str) -> None:
-        self.bench, self.estate_task = bench, estate_task
+    def __init__(self, bench: Bench, estate_task: str, writer_url: str) -> None:
+        self.bench, self.estate_task, self.writer_url = bench, estate_task, writer_url
         self.timer = Timer(bench.hub.app.middleware_stack)
         bench.hub.app.middleware_stack = self.timer
         self.counter = 0
@@ -377,10 +379,10 @@ class Scene:
     def statements(self) -> dict[str, list[float]]:
         """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`), and the class
         read of the sized placement (`agent_hub.centralbuilds.store.CLASSES`)."""
-        pool, bench = self.bench.hub.pool, self.bench
+        bench, writer_url = self.bench, self.writer_url
 
         def connect() -> psycopg.Connection[Any]:
-            return psycopg.connect(pool.conninfo, **(pool.kwargs or {}))
+            return psycopg.connect(writer_url)
 
         build = self.seeded[0]
         current = [str(row[0]) for row in bench.rows(store._CURRENT, "golden", store.KEPT)]
@@ -393,11 +395,12 @@ class Scene:
             "live builds checked longest ago": (store._LIVE, (store.LIVE_LIMIT,)),
             "checked": (store._CHECKED, (now, build)),
             "claim": (store._CLAIM, (build, "placed", 1)),
-            "one build locked": (store._ONE_LOCKED, (build,)),
+            "one build of its device, claimed": (store._MINE_LOCKED, (build, device, device)),
             "kind lock": (store._KIND_LOCK, (store.PUBLISH_LOCK, "golden")),
             "same kind and commit": (store._SAME, ("golden", "0" * 40)),
             "supersede": (store._SUPERSEDE, (now, "work", build)),
             "tasks of builds": (store._TASKS, (tasks,)),
+            "channels of the executors": (store._CHANNELS, ([executor],)),
             "live builds of every device": (store._DEVICE_LOAD, None),
             "live builds of the serving executors": (store._EXECUTOR_LOAD, ([executor],)),
             "classes of the candidates": (centralbuilds.CLASSES, (devices,)),
@@ -458,7 +461,7 @@ def test_every_route_statement_and_pass_of_the_images_stays_below_100_ms(
     estate_task, seconds = _seed(owner, bench, TaskDesk.build(world))
     print(f"seeded in {seconds:.1f} s")
     quiet(migrated_db, *SEEDED)
-    scene = Scene(bench, estate_task)
+    scene = Scene(bench, estate_task, migrated_db.writer_url)
     scene.renew()
     calls = scene.calls()
     statements = scene.statements()

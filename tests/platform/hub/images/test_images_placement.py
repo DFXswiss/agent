@@ -45,6 +45,7 @@ from tests.platform.hub.images.support import (
     IMAGES,
     LISTING,
     OTHER_COMMIT,
+    OTHER_SHA,
     SHA,
     SIZE,
     TASK,
@@ -61,8 +62,9 @@ LAUNCHER_REPORT = (
 )
 BUILD_ROW = (
     "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state,"
-    " device_id, executor_id, placements, created_at, placed_at) VALUES (%s, 'golden', %s, %s, %s, 3600, 17179869184,"
-    " %s, %s, %s, %s, %s, %s) RETURNING id"
+    " device_id, executor_id, placements, created_at, placed_at, ordinal) VALUES (%s, 'golden', %s, %s, %s, 3600,"
+    " 17179869184, %s, %s, %s, %s, %s, %s,"
+    " (SELECT coalesce(max(ordinal), 0) + 1 FROM hub.vm_image_build WHERE kind = 'golden')) RETURNING id"
 )
 ZERO = "00000000-0000-0000-0000-000000000000"
 
@@ -139,13 +141,13 @@ def _deletes(placing: Placing, device: str) -> list[tuple[Any, ...]]:
     )
 
 
-def _other_executor(placing: Placing) -> Actor:
-    """A second certified central executor that serves images."""
+def _other_executor(placing: Placing, channel: str = CHANNEL) -> Actor:
+    """A second certified central executor that serves images on `channel`."""
     executor: Actor = placing.central.fleet.platform_device()[0]
     post(placing.central, certificate(placing.central, executor))
     features(placing.central, executor, store.EXECUTOR_FEATURE)
     online(placing.central, executor)
-    placing.world.rows(CHANNEL_ROW, executor.id, CHANNEL, placing.hub.clock())
+    placing.world.rows(CHANNEL_ROW, executor.id, channel, placing.hub.clock())
     return executor
 
 
@@ -187,6 +189,13 @@ def test_the_placement_leaves_out_a_device_that_refused_the_build(placing: Placi
 
 
 def test_a_waiting_build_whose_task_is_gone_ends(placing: Placing) -> None:
+    build_id = _row(placing, store.WAITING, task=uuid7())
+    assert placing.place() == 0
+    assert placing.row(build_id)[:2] == ("failed", store.NO_TASK)
+
+
+def test_a_waiting_build_whose_task_is_gone_ends_also_while_no_executor_serves(placing: Placing) -> None:
+    features(placing.central, placing.executor)  # it announces no images: no executor serves
     build_id = _row(placing, store.WAITING, task=uuid7())
     assert placing.place() == 0
     assert placing.row(build_id)[:2] == ("failed", store.NO_TASK)
@@ -382,10 +391,29 @@ def test_a_live_build_whose_task_is_gone_ends_and_is_in_no_read(placing: Placing
     valid = _row(placing, store.PLACED, device=device.id, executor=placing.executor.id)
     seen = placing.client(device).get(IMAGES).json()
     assert [build["id"] for build in seen["builds"]] == [valid]
+    kept = placing.client(placing.executor).get(IMAGES).json()
+    assert [item["id"] for item in kept["stores"]] == [valid]
     done = placing.run()
     assert done is not None
     assert placing.row(orphan)[:2] == ("failed", store.NO_TASK)
     assert placing.row(valid)[0] == "placed"
+
+
+def test_a_built_build_whose_task_is_gone_is_never_published(placing: Placing) -> None:
+    """Before the job runs, the executor's `stored` report of an orphan ends it `failed` `no_task` under its row's
+    lock, and no image is published."""
+    device = placing.devices[0]
+    orphan = _row(placing, store.PLACED, task=uuid7(), device=device.id, executor=placing.executor.id)
+    placing.world.rows(
+        "UPDATE hub.vm_image_build SET state = 'built', sha256 = %s, size_bytes = %s WHERE id = %s RETURNING id",
+        SHA,
+        SIZE,
+        orphan,
+    )
+    answer = placing.report(placing.executor, orphan, "stored", sha256=SHA, size_bytes=SIZE)
+    assert answer.json() == {"state": "failed"}
+    assert placing.row(orphan)[:2] == ("failed", store.NO_TASK)
+    assert placing.world.rows("SELECT count(*) FROM hub.vm_image") == [(0,)]
 
 
 def test_a_live_build_a_report_holds_is_left_to_the_next_pass(placing: Placing) -> None:
@@ -439,8 +467,7 @@ def test_an_image_retired_long_ago_gets_its_delete_too(placing: Placing) -> None
         placing.hub.clock.advance(1)
         placing.publish(commit=f"{index + 10:040x}", sha256=f"{index + 10:064x}")
     retired = placing.world.rows(
-        "SELECT sha256 FROM hub.vm_image WHERE retired_at IS NOT NULL"
-        " ORDER BY retired_at DESC, sha256 DESC LIMIT %s",
+        "SELECT sha256 FROM hub.vm_image WHERE retired_at IS NOT NULL ORDER BY retired_at DESC, sha256 DESC LIMIT %s",
         store.RETIRED_LISTED,
     )
     assert (oldest,) not in retired
@@ -486,19 +513,19 @@ def test_devices_that_cannot_take_a_delete_never_hold_back_a_later_one(
     """`DELETES_PER_PASS` devices that are no platform devices come first: the next pass goes on after them."""
     monkeypatch.setitem(store._ROTATION, "after", ZERO)
     sha256 = _retired(placing)
-    blocking = sorted(placing.world.device("org").id for _ in range(store.DELETES_PER_PASS))
-    later = placing.world.device("platform")
-    for device in blocking:
+    # the IDs are sorted first, and the last one becomes the platform device: it comes after the others whatever the
+    # order of their creation (IDs of one millisecond do not sort by it)
+    *blocking, later = sorted(placing.world.device("org").id for _ in range(store.DELETES_PER_PASS + 1))
+    placing.world.rows("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s RETURNING id", later)
+    for device in (*blocking, later):
         _report(placing, device, sha256)
-    _report(placing, later.id, sha256)
-    assert later.id > blocking[-1]  # IDs of version 7 sort by their creation: the later device comes after the others
     done = placing.run()
     assert done is not None
     assert done.deletes == 0
     done = placing.run()
     assert done is not None
     assert done.deletes == 1
-    assert _deletes(placing, later.id) == [(sha256,)]
+    assert _deletes(placing, later) == [(sha256,)]
 
 
 def test_the_job_logs_a_pass_whose_placement_finds_the_pass_lock_held(
@@ -542,6 +569,24 @@ def test_an_image_has_an_address_only_while_its_executor_serves_images(placing: 
         placing.start_image("browser")
 
 
+def test_the_images_of_several_serving_executors_have_their_own_addresses(placing: Placing) -> None:
+    """One read of the serving executors gives each image the channel of its own executor (`store.serving`)."""
+    first = placing.publish()
+    placing.hub.clock.advance(1)
+    placing.publish(OTHER_COMMIT, OTHER_SHA)
+    other = _other_executor(placing, "https://other.test:8443")
+    placing.world.rows("UPDATE hub.vm_image SET executor_id = %s WHERE build_id = %s RETURNING sha256", other.id, first)
+    placing.renew()
+    online(placing.central, other)
+    seen = placing.client(placing.devices[0]).get(IMAGES).json()["images"]
+    assert [(image["state"], image["address"]) for image in seen] == [
+        ("current", f"{CHANNEL}/archive/v1/images/{OTHER_SHA}"),
+        ("previous", f"https://other.test:8443/archive/v1/images/{SHA}"),
+    ]
+    listed = {image["sha256"]: image["address"] for image in placing.hub.root.get(LISTING).json()["images"]}
+    assert listed == {OTHER_SHA: f"{CHANNEL}/archive/v1/images/{OTHER_SHA}", SHA: seen[1]["address"]}
+
+
 def test_an_address_beyond_the_bound_counts_as_none(placing: Placing) -> None:
     build_id = placing.publish()
     other = _placed(placing, OTHER_COMMIT)  # golden again: the published one stays current until this one publishes
@@ -562,11 +607,9 @@ def test_an_address_beyond_the_bound_counts_as_none(placing: Placing) -> None:
     seen = placing.client(device).get(IMAGES).json()
     assert [image["address"] for image in seen["images"]] == [None]
     assert [build["channel"] for build in seen["builds"]] == [long]
-    placing.hub.clock.advance(1)
-    placing.renew()
-    placing.world.rows(CHANNEL_ROW, placing.executor.id, long + "a", placing.hub.clock())
-    assert [build["channel"] for build in placing.client(device).get(IMAGES).json()["builds"]] == [None]
     assert placing.world.rows("SELECT build_id::text FROM hub.vm_image") == [(build_id,)]
+    # a longer channel cannot be stored (the check of `hub.central_channel`), so the bound is tested on its own
+    assert store.bounded(long + "a") is None
     assert store.bounded("http://archive.example/x") is None
 
 

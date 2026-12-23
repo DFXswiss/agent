@@ -18,13 +18,14 @@
 -- `vm_image_build_live` (`checked_at`, the time of that try or check), a device's and an executor's by
 -- `vm_image_build_device` and `vm_image_build_executor` (also the placement's admission), and the operator's list by
 -- `vm_image_build_newest`. While the switch is on, the scheduler's occupancy counts the live builds of a device through
--- `vm_image_build_device` (ADR-1452).
+-- `vm_image_build_device` (ADR-1452). `ordinal` is the build's place in the orders of its kind, one more than every
+-- earlier order of the kind, written under the kind's order lock (`vm_image_build_ordinal`, unique per kind).
 --
 -- `hub.vm_image` holds one row per published image, by its SHA-256, never deleted: the image itself lies with the
--- executor, never in the hub's database (D-2020-8); the row holds its kind, size, build, commit and executor, the time
--- its build was ordered (`ordered_at`: the images of a kind rank by the order of their builds, not by when they were
--- published) and, once retired, `retired_at` (all but the two newest of a kind; a device deletes a retired image it
--- holds). The newest images of a kind that are not retired are read by `vm_image_current`, the retired ones by
+-- executor, never in the hub's database (D-2020-8); the row holds its kind, size, build, commit and executor, its
+-- build's `ordinal` (the images of a kind rank by the order of their builds, not by when they were published) and,
+-- once retired, `retired_at` (all but the two newest of a kind; a device deletes a retired image it holds). The newest
+-- images of a kind that are not retired are read by `vm_image_current`, the retired ones by
 -- `vm_image_retired`, the operator's newest list by `vm_image_newest`, each in the order of its query.
 --
 -- Both tables are hub-wide like the central builds of ADR-538 section 4c: no foreign key to a task or a device (the hub
@@ -60,6 +61,7 @@ CREATE TABLE hub.vm_image_build (
   placed_at timestamptz,
   ended_at timestamptz,
   checked_at timestamptz,
+  ordinal bigint NOT NULL CHECK (ordinal > 0),
   CHECK ((state IN ('published', 'failed', 'superseded')) = (ended_at IS NOT NULL)),
   CHECK (state NOT IN ('placed', 'started', 'built') OR (device_id IS NOT NULL AND executor_id IS NOT NULL
     AND placed_at IS NOT NULL)),
@@ -76,6 +78,7 @@ CREATE INDEX vm_image_build_executor ON hub.vm_image_build (executor_id) WHERE s
 CREATE UNIQUE INDEX vm_image_build_commit ON hub.vm_image_build (kind, source_commit)
   WHERE state NOT IN ('failed', 'superseded');
 CREATE INDEX vm_image_build_newest ON hub.vm_image_build (created_at DESC, id DESC);
+CREATE UNIQUE INDEX vm_image_build_ordinal ON hub.vm_image_build (kind, ordinal DESC);
 REVOKE ALL ON hub.vm_image_build FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.vm_image_build TO {writer};
 
@@ -92,12 +95,12 @@ CREATE TABLE hub.vm_image (
   build_id uuid NOT NULL UNIQUE REFERENCES hub.vm_image_build(id),
   source_commit text NOT NULL CHECK (source_commit ~ '^[0-9a-f]{40}$'),
   executor_id uuid NOT NULL,
-  ordered_at timestamptz NOT NULL,
+  ordinal bigint NOT NULL CHECK (ordinal > 0),
   published_at timestamptz NOT NULL,
   retired_at timestamptz,
   CHECK (retired_at IS NULL OR retired_at >= published_at)
 );
-CREATE INDEX vm_image_current ON hub.vm_image (kind, ordered_at DESC, build_id DESC) WHERE retired_at IS NULL;
+CREATE INDEX vm_image_current ON hub.vm_image (kind, ordinal DESC) WHERE retired_at IS NULL;
 CREATE INDEX vm_image_retired ON hub.vm_image (retired_at DESC, sha256 DESC) WHERE retired_at IS NOT NULL;
 CREATE INDEX vm_image_newest ON hub.vm_image (published_at DESC, sha256 DESC);
 REVOKE ALL ON hub.vm_image FROM PUBLIC;

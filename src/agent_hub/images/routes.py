@@ -107,6 +107,14 @@ class OrderRequest(Closed):
     timeout_seconds: Annotated[StrictInt, Field(ge=store.TIMEOUT_BOUNDS[0], le=store.TIMEOUT_BOUNDS[1])] | None = None
     max_bytes: Annotated[StrictInt, Field(ge=store.MAX_BYTES_BOUNDS[0], le=store.MAX_BYTES_BOUNDS[1])] | None = None
 
+    @model_validator(mode="after")
+    def _absent_not_null(self) -> OrderRequest:
+        """`cpus`, `timeout_seconds` and `max_bytes` are left out or integers (the contract): an explicit null is
+        refused, as an absent one takes its default."""
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("an optional field of an order is left out, never null")
+        return self
+
 
 async def _run[T](context: HubContext, work: Callable[[Any], T], *, device: UUID | None = None) -> T:
     """`work(connection)` in one transaction of a worker thread; with `device`, after the check that it is a platform

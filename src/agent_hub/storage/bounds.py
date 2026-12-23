@@ -981,8 +981,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " deleted (E-66); at most 8 live per device and per executor (the placement's admission); readers load"
             " the waiting builds tried longest ago (index vm_image_build_waiting), the live builds checked longest ago"
             " (vm_image_build_live), a device's or an executor's live ones (vm_image_build_device, which the placement"
-            " and, while central_images is on, occupancy.IMAGE_BUILDS read as well, and vm_image_build_executor) and"
-            " the newest for the operator (vm_image_build_newest), each with a fixed bound",
+            " and, while central_images is on, occupancy.IMAGE_BUILDS read as well, and vm_image_build_executor), the"
+            " newest for the operator (vm_image_build_newest) and an order the newest of its kind"
+            " (vm_image_build_ordinal), each with a fixed bound",
         ),
         "vm_image": (
             "record",

@@ -62,8 +62,8 @@ Release order of part 1, the hub alone:
 1. Deploy the hub; the migration `20261223114500_vm_images` adds two empty tables.
    Check: `agent-hub platform images --key-file <root key> --hub <hub>` answers `no image and no build` once the switch is on, and `404` while it is off.
    Way back: the previous hub; it never names the two tables, and its occupancy counts no image build.
-2. Condition before the switch goes on outside `dev`: the calls that count the occupancy (the open violations V1, V7, V17, V39 and V66 and the entries M71 and M-PR2142 of `docs/platform/hub-call-inventory`) are measured with the switch on in their own timing scenes and recorded in the inventory, in a pull request of its own.
-   With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
+2. With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
+   The calls that count the occupancy are measured with the switch off and on in their own timing scenes (the entries V7, V66, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name them).
 3. Switch `central_images` on in one environment (one line of `features.json`).
    Check: the hub's log names no `images.loop` line while nothing is ordered.
    Way back: the same line off.
