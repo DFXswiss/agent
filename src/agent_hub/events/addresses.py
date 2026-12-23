@@ -18,7 +18,7 @@ read the newest `ADDRESS_PAGES` pages of the kind (`web/src/core/subscriptions/a
 `agent_platform.account.Account.subscription_addresses`), are never flooded: an organization holds at most
 `ADDRESSES_PER_REF` events per subscription its writers hold. The bound is counted under the lock of the scope's head
 (`append_events` after `_lock_heads`), so two concurrent calls cannot both take the last place, and it counts the events
-of the same call too (`Records.take`).
+of the same call too (`Records.check`).
 
 One statement per call, whatever the number of events (`RECORDS`): the records of every `ref` of the call by primary
 key, each with its stored events per scope of the call over `event_kind_ref (kind, ref)` (at most `ADDRESSES_PER_REF`
