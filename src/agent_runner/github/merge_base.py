@@ -305,27 +305,27 @@ async def commit_listing(github: GitHubClient, repo: str, commit: str, fmt: str)
     return named, listing
 
 
-async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
-    """The root tree of `commit` and GitHub's recursive listing of it (`commit_listing`, ADR-2032). An answer that names
-    the commit itself names no tree (a tree and a commit never share an ID): the root is then the tree the complete
-    listing's entries make (`gitobj.listing_root`, in the `bulkio` pool; entries that make none are an invalid answer,
-    `upstream_error`), and of a listing GitHub cut the one `GET /repos/{r}/git/commits/{commit}` names. Another ID of
-    the same format passes here, so no caller takes it as a commit's tree unchecked: `commit._parent_files` requires the
-    tree the listed entries make, and every posted tree is compared with the local one (`commit.upload_tree`)."""
+async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) -> str:
+    """The root tree of `commit`: the one the entries of its listing make (`commit_listing`, `listing_tree`). A listing
+    GitHub cut is `size_exceeded`, without another request: no caller can use it."""
     named, listing = await commit_listing(github, repo, commit, fmt)
-    if named != commit.lower():
-        return named, listing
     items = listed_entries(listing)
-    if items is not None:
-        try:
-            return await bulkio.run(gitobj.listing_root, items, fmt), listing
-        except ValueError:
-            raise ops.invalid() from None
-    answer = await github.request("GET", f"/repos/{repo}/git/commits/{commit}")
-    tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-    if gitobj.object_format(tree) != fmt or tree == named:
+    if items is None:
+        raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
+    return await listing_tree(named, items, commit, fmt)
+
+
+async def listing_tree(named: str, items: list[Any], commit: str, fmt: str) -> str:
+    """The tree the complete listing `items` of `commit` makes, every subtree as listed (`gitobj.listing_root`, in the
+    `bulkio` pool). Entries that make none are an invalid answer (`upstream_error`), and so is an answer that names
+    (`named`) neither the commit, as GitHub does, nor that tree."""
+    try:
+        root = await bulkio.run(gitobj.listing_root, items, fmt)
+    except ValueError:
+        raise ops.invalid() from None
+    if named not in {commit.lower(), root}:
         raise ops.invalid()
-    return tree, listing
+    return root
 
 
 def listed_entries(listing: Mapping[str, Any]) -> list[Any] | None:

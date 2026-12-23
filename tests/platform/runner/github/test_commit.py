@@ -560,14 +560,14 @@ def test_a_listing_whose_sha_names_another_tree_writes_nothing(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow_empty: bool
 ) -> None:
     """Review 2 of #2313: a listing whose `sha` names another existing tree of the same format than its files make
-    passes `merge_base.commit_tree`. `commit._parent_files` requires the tree the listed entries make
-    (`gitobj.listing_root`), so the answer is `upstream_error` and nothing is posted - no empty commit on the other
+    passes `merge_base.commit_listing`. `commit._parent_files` requires the tree the listed entries make
+    (`merge_base.listing_tree`), so the answer is `upstream_error` and nothing is posted - no empty commit on the other
     tree (`allow_empty`) and no `no_changes` decided on a tree the listing does not describe."""
     github = start_github(world=world())
     other = repo(github).objects.commit(repo(github).refs["refs/heads/topic"]).tree
-    real = merge_base.commit_tree
+    real = merge_base.commit_listing
 
-    async def commit_tree(*args: Any) -> tuple[str, dict[str, Any]]:
+    async def commit_listing(*args: Any) -> tuple[str, dict[str, Any]]:
         _tree, listing = await real(*args)
         return other, listing  # the parent's files with the root tree of another commit
 
@@ -575,7 +575,7 @@ def test_a_listing_whose_sha_names_another_tree_writes_nothing(
         sid = await r.session()
         await checked_out(r, sid)
         assert other != repo(github).objects.commit(repo(github).refs["refs/heads/main"]).tree
-        monkeypatch.setattr(merge_base, "commit_tree", commit_tree)
+        monkeypatch.setattr(merge_base, "commit_listing", commit_listing)
         start = len(r.journal())
         params = {"repo": REPO, "branch": "work", "message": "M.", **({"allow_empty": True} if allow_empty else {})}
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"

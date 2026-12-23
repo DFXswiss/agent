@@ -405,7 +405,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     labels = merge3.Labels(head=onto, base=branch)
     fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
     # the tip's tree and its files from one listing (`merge_base.commit_tree`; `tree_files` gets it from the cache)
-    current, tree = tip, (await merge_base.commit_tree(github, repo, tip, fmt))[0]
+    current, tree = tip, await merge_base.commit_tree(github, repo, tip, fmt)
     files = await merge_base.tree_files(github, repo, tip, fmt)
     app_signs = data["commit"]["signing"] == commit.GITHUB_SIGNS
     before = await written_before(github, repo, branch, head, tip) if app_signs else {}
