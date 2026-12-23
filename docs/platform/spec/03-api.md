@@ -2943,6 +2943,7 @@ The contracts are `contracts/changes/WM-14.md`.
   - Right: org:admin (write)
   - Body / response: `{topic_id, trigger, condition, actions, enabled, expected_version?}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
     `expected_version` (0 to 1000000, the highest version a rule holds), as the workflows and boards take theirs: the version the caller read, 0 for a new rule; another stored version is `409 version_conflict` with `detail.expected`, the stored one (0: no rule of that ID), and nothing is written - checked under the rule's row lock and the organization's configuration lock, before the state.
+    It is also checked before the topic and the people the save names, so a caller whose copy is stale learns that first.
     Absent, the rule is saved without this check (a client of before the version; the agent tool sends it, the web pages adopt it in their own follow-ups).
     The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
     The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.

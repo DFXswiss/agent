@@ -14,7 +14,8 @@ ID or replaces its trigger, condition, actions and state; each save counts its `
 
 **The version.** A save may name the version it read (`expected_version`, as the workflows and boards take it: 0
 for a new rule, else the stored `version`); another one is `409 version_conflict` with `detail.expected`, the stored
-version (0: no rule of that ID), and nothing is written. The rule's `version` is the value to compare: every save that
+version (0: no rule of that ID), and nothing is written. It is checked before the topic and the people the save
+names, so a caller whose copy is stale learns that first. The rule's `version` is the value to compare: every save that
 changes the rule counts it up in the same transaction, under the rule's row lock and the organization's configuration
 lock, and a save that changes nothing leaves the rule as it is, so equal versions mean an unchanged rule. An archive
 does not count it, but an archived rule is never saved again. A save without `expected_version` is not checked: the
@@ -269,7 +270,6 @@ def put_rule(
     # the organization's lock of its configuration (`agent_hub.workitems.store.LOCK_ORDER`, the writes of
     # configuration): the bounds are counted under it, so two saves at once never pass them together
     lock_config(connection, org)
-    _check_names(connection, org, topic, spec)
     state = ENABLED if enabled else DISABLED
     held = connection.execute(
         f"SELECT {_RULE} FROM hub.automation_rule WHERE id = %s FOR NO KEY UPDATE", (rule,)
@@ -282,6 +282,8 @@ def put_rule(
         # checked under the rule's row lock and the organization's configuration lock: of two saves that read the
         # same version, the second one finds the first one's version and is refused, nothing of it written
         raise HubError("version_conflict", detail={"expected": stored_version})
+    # the names after the version: a caller whose copy is stale learns that first, whatever else its save names
+    _check_names(connection, org, topic, spec)
     detail = {
         "topic_id": _id(topic),
         "trigger": spec.trigger,

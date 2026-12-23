@@ -2177,7 +2177,8 @@ What it settled beyond the decision above:
 - **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
   (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
   A save names the rule's `version` it read (`expected_version`, 0 for a new rule, as the workflows and boards do), and
-  another stored version is `409 version_conflict` with the stored one and writes nothing; a save without it is taken
+  another stored version is `409 version_conflict` with the stored one and writes nothing, checked before the topic and
+  the people the save names, so a stale copy is told first; a save without it is taken
   as before, for the clients of before the version (amendment of the hub follow-up of WM-14a, `contracts/changes/work-put-versions.md`).
   `POST /v1/orgs/{org}/rules/{rule}/switch` switches a rule alone under its version (required there): it keeps the
   saver and checks no person of the rule again, so a rule naming a person who left can be switched off; switched on,
