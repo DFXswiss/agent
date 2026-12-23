@@ -39,7 +39,7 @@ does a creation of this session found again after a lost answer, but never a pul
 reads nothing: it decides from the text of this operation alone, and the answer of the second write is the creation's
 result (ADR-2032 pull request B: no read after a write whose answer names the result). The
 pull request exists whatever that write does: a refusal is logged (`runner.github page_line ... outcome=`) and the
-result stands; a job of the hub that puts a missing line first follows as its own pull request. Without the hub's
+result stands; the hub's job `pulls.page_link` (#2319) puts a missing line first. Without the hub's
 answer the creation is the one write it was before.
 
 `existing` names only a pull request this session did not open (D-12, CI-02: the runner seals its link as adopted). An
@@ -454,8 +454,8 @@ async def _open_pull(
     """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`, `existing`
     unless the session opened it itself (`posted`: this operation may have sent its `POST`). The session's own creation
     found again (an earlier attempt's answer was lost) gets the page line its creation would have written (`page_line`,
-    PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - a job of the
-    hub that writes its line follows as its own pull request."""
+    PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - the hub's job
+    `pulls.page_link` (#2319) writes its line."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
@@ -516,7 +516,7 @@ async def page_line(
     text with that line first (`pull_page.put_first`), `PATCH /repos/{r}/pulls/{n} {body}`, unless its first line is
     the line already; without the hub's answer nothing. The pull request exists whatever this write does: a refusal or
     a failure is logged with GitHub's kind (`runner.github page_line ... outcome=refused:<kind>`) and the creation's
-    result stands - a job of the hub that puts a missing line first follows as its own pull request. It decides only
+    result stands - the hub's job `pulls.page_link` (#2319) puts a missing line first. It decides only
     from the text of this operation (the session's, or GitHub's own answer the creation found), reads nothing at GitHub
     and answers GitHub's answer to its write (an object), which the creation returns as its result; None when it wrote
     nothing or GitHub refused it."""

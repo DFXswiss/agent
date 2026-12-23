@@ -67,7 +67,7 @@ RIGHTS = frozenset(
         "agent",
     }
 )
-ANON_LIMITS = frozenset({"anonymous", "webhook"})
+ANON_LIMITS = frozenset({"anonymous", "webhook", "guest"})
 SPEC_ATTRIBUTE = "agent_hub_spec"
 API_PREFIX = "/v1/"
 REQUEST_BODY_BYTES = LIMITS["request_body_bytes"]
@@ -86,7 +86,8 @@ class RouteSpec:
     streaming: bool
     anon_limit: str = "anonymous"
     """The rate-limit class an unsigned request of the route takes (`agent_hub.http.limits.PER_MINUTE`): `anonymous`,
-    or `webhook` for GitHub's deliveries, which come in bursts from few addresses (ADR-798 A1)."""
+    or `webhook` for GitHub's deliveries, which come in bursts from few addresses (ADR-798 A1), or `guest` for the
+    signed reports of the guests of the work VMs, which leave through few egress addresses (ML-06)."""
     feature: str | None = None
     """The feature of `agent_hub.features.FEATURES` the route belongs to (ADR-906 section 11); None: always there.
     While the feature is off in the hub's environment the app is built without the route (`served_routes`), so its
@@ -143,7 +144,7 @@ def make_spec(
     if not all(isinstance(name, str) and name for name in gated) or not set(gated.values()) <= set(FEATURES):
         raise ValueError(f"{method} {path}: query_features must map parameter names to features of agent_hub.features")
     if anon_limit not in ANON_LIMITS or (anon_limit != "anonymous" and auth != "anon"):
-        raise ValueError(f"{method} {path}: anon_limit must be anonymous, or webhook for an anon route")
+        raise ValueError(f"{method} {path}: anon_limit must be anonymous, or webhook or guest for an anon route")
     if not rights or not set(rights) <= RIGHTS:
         raise ValueError(f"{method} {path}: right must name rights of 03-api.md section 3")
     if not 0 <= max_body <= EVENT_BATCH_BYTES:
