@@ -1,10 +1,9 @@
 // The addresses of the subscriptions as every page that names a subscription reads them (owner order of 2026-12-23,
 // `core/subscriptions/addresses.ts`): `useAddressBook` reads the sealed addresses of every organization the reader
-// opens once per sign-in (live events and the reader's own writes are read into the store as they come) and answers
-// the address of a subscription by its ID and owner - found, still being read, or missing. `syncAddresses` is the
-// write: after a load of "My subscriptions" opened the own records, the owner's browser writes the addresses its
-// records lack wherever a row of them is visible to other members (`addressWrites`), and once per sign-in the address
-// of its own login of the second program and, as an admin, those of its organizations' records.
+// opens once per sign-in (live events are read into the store as they come) and answers
+// the address of a subscription by its ID and owner - found, still being read, or missing. Nothing writes an address
+// from here: the writes of `subscription.address` are stopped until their design is settled, because its events are
+// permanent (ADR-1892 section 6b, stop of 2026-12-23); the addresses already stored are read as before.
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { appStore, type Store, type StoreState } from '../../core/store';
 import {
@@ -12,14 +11,9 @@ import {
   knownOrgs,
   loadAddresses,
   operatorIn,
-  type OwnRecord,
-  ownProgramRecord,
   readableOrgs,
-  syncOwnAddresses,
   writerOf,
 } from '../../core/subscriptions/addresses';
-import { adminOrgIds, syncOrgAddresses } from '../../core/subscriptions/orgs';
-import { opening, operatorOrgs, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import type { TasksContext } from '../../core/tasks/pull';
 import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
@@ -31,9 +25,9 @@ export type Address =
   | { readonly status: 'loading' }
   /** The read of an organization it would stand in failed: the reload repairs it. */
   | { readonly status: 'unloaded' }
-  /** No trusted address: `writer` says who writes it (the repair) - `outside` for one of the operator's pool where no
-   *  organization of the reader has the operator as a member, so nobody can store it -, `org` the organization of an
-   *  organization's one. */
+  /** No trusted address: `writer` names whose word would count and so why it is missing - `outside` for one of the
+   *  operator's pool where no organization of the reader has the operator as a member, so nobody can store it -,
+   *  `org` the organization of an organization's one. */
   | {
       readonly status: 'missing';
       readonly writer: 'admins' | 'person' | 'operators' | 'outside';
@@ -52,8 +46,6 @@ interface Reads {
   readonly failed: Set<string>;
   readonly listeners: Set<() => void>;
   version: number;
-  /** Whether this sign-in's admin writes ran (`syncAddresses`). */
-  synced: boolean;
 }
 
 const registry = new WeakMap<Store, Reads>();
@@ -68,7 +60,6 @@ function readsOf(store: Store): Reads {
       failed: new Set(),
       listeners: new Set(),
       version: 0,
-      synced: false,
     };
     registry.set(store, found);
   }
@@ -77,7 +68,6 @@ function readsOf(store: Store): Reads {
     found.read.clear();
     found.loading.clear();
     found.failed.clear();
-    found.synced = false;
     found.version += 1;
   }
   return found;
@@ -124,29 +114,6 @@ export async function ensureAddresses(context: TasksContext, orgs: readonly stri
   notify(reads);
 }
 
-/**
- * The writes after a load of "My subscriptions" opened `rows` (module comment): the owner's shared records always (only
- * missing or changed addresses are written), the admin's organizations once per sign-in. Failures leave the address
- * missing, which its rows say with the way to repair it.
- */
-export async function syncAddresses(context: TasksContext, rows: readonly SubscriptionRow[]): Promise<void> {
-  const orgs = readableOrgs(context.store.getState());
-  await ensureAddresses(context, orgs);
-  const records: readonly OwnRecord[] = rows.filter(
-    (row) => row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row),
-  );
-  await syncOwnAddresses(context, records, operatorOrgs(context));
-  const reads = readsOf(context.store);
-  if (reads.synced) return;
-  reads.synced = true;
-  // once a sign-in: the own login of the second program (its address from its access token; one read, `not_found`
-  // without one) and the admin's organizations
-  const program = await ownProgramRecord(context);
-  if (program !== null) await syncOwnAddresses(context, [program], []);
-  const admin = adminOrgIds(context.store.getState()).filter((org) => orgs.includes(org));
-  await Promise.all(admin.map((org) => syncOrgAddresses(context, org).catch(() => 0)));
-}
-
 /** A finder of addresses over the store's events and logs (recomputed only when they changed). */
 const bookSelector = cachedSelector(
   (state: StoreState) => [state.events, state.orgs, state.me],
@@ -157,7 +124,7 @@ const bookSelector = cachedSelector(
       known: knownOrgs(state),
       // the verified platform log names who is an operator: without it a pool's address is not loaded (D8)
       platformKnown: (state.orgs.platform?.state ?? null) !== null,
-      // whether the operator is a member of one of the reader's organizations: else nobody stores a pool's address
+      // whether the operator is a member of one of the reader's organizations: else nobody can store a pool's address
       operatorReachable: orgs.some((org) => operatorIn(state, org)),
       me: state.me.userId,
       find: (ref: string, owner: string | null) => findAddress(state, ref, owner),

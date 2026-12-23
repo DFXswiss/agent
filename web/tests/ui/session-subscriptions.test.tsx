@@ -81,7 +81,7 @@ describe('the subscriptions of a session', () => {
     expect(line).not.toHaveTextContent('Subscription of');
   });
 
-  it('names another person’s own subscription by its address, or says who stores a missing one', async () => {
+  it('names another person’s own subscription by its address, or says a missing one is not stored yet', async () => {
     const own = { ...served, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
     const line = await screen.findByTestId('session.subscriptions');
@@ -98,7 +98,7 @@ describe('the subscriptions of a session', () => {
     const unstored = await screen.findByTestId('session.subscriptions');
     await waitFor(() =>
       expect(unstored).toHaveTextContent(
-        `Address not stored yet (subscription ${PRIVATE}) – the person who owns the subscription opens`,
+        `Address not stored yet (subscription ${PRIVATE}) – a coming change stores it.`,
       ),
     );
     expect(unstored).not.toHaveTextContent('Subscription of');
