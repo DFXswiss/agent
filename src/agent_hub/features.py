@@ -367,7 +367,8 @@ PR_OUTCOMES_BOOK = "pr_outcomes_book"
 well) books the hub's outcome of each covered link of an open task whose kind is not `same`, and `POST
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
 differing in `hub.pr_link_outcome_report_day`, never written. Off, nothing is booked from the hub's state and every
-device report books as before; the bookings kept while it was on stay, and the device's report takes those links again."""
+device report books as before; the bookings kept while it was on stay, and the device's report takes those links
+again."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

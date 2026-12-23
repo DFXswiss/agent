@@ -665,8 +665,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
-        # the hub's booking of a link's outcome from its own state (ADR-1316 P8, 20261223115226_pr_outcome_booking): every rebooking and the
-        # removal with its link
+        # the hub's booking of a link's outcome from its own state (ADR-1316 P8, 20261223115226_pr_outcome_booking):
+        # every rebooking and the removal with its link
         "pr_link_outcome_booking": (
             Kept(WG, ("wg_id", "epoch", "tag"), watched=("outcome", "outcome_at", "booked_at")),
         ),

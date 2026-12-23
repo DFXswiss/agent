@@ -645,7 +645,8 @@ BOOKED = """
 UPDATE hub.pr_link SET outcome = 'merged', outcome_at = %(at)s::timestamptz, outcome_seen_at = now()
   WHERE wg_id = %(wg)s::uuid AND (tag = ANY(%(tags)s::text[]) OR outcome = 'merged');
 INSERT INTO hub.pr_link_outcome_booking (wg_id, epoch, tag, outcome, outcome_at, booked_at)
-SELECT wg_id, epoch, tag, 'merged', %(at)s::timestamptz, now() FROM hub.pr_link WHERE wg_id = %(wg)s::uuid AND outcome = 'merged';
+SELECT wg_id, epoch, tag, 'merged', %(at)s::timestamptz, now() FROM hub.pr_link
+  WHERE wg_id = %(wg)s::uuid AND outcome = 'merged';
 ANALYZE hub.pr_link, hub.pr_link_outcome_booking
 """
 """What the hub booked from its own state before the devices reported (ADR-1316 P8, second slice,
@@ -657,9 +658,9 @@ def test_a_page_of_links_the_hub_booked_answers_within_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """ADR-1316 P8, second slice: a page of `MAX_ITEMS` merged items whose every link the hub booked (`BOOKED`), half of
-    them at GitHub's same second and half at another, so each item's booking is read with its kept outcome (`completion._HELD`) and
-    counted for the day (`completion._REPORT_DAY`) instead of written, with the review facts of every item, at the
-    volume of the first test of this file. The test hub has every switch on, so the route books with
+    them at GitHub's same second and half at another, so each item's booking is read with its kept outcome
+    (`completion._HELD`) and counted for the day (`completion._REPORT_DAY`) instead of written, with the review facts of
+    every item, at the volume of the first test of this file. The test hub has every switch on, so the route books with
     `pr_outcomes_book`. The last page is the unmeasured warm-up; every other page is measured once, then the last page
     again `AGAIN` times."""
     scene = checkpoints.scene
