@@ -476,7 +476,7 @@ CORE_REPO_REFERRERS = (
     # platform names the core pull request `(repo_id, number)` and head it is about, a to-do of a task the pull request
     # of its origin and the one that did it, each bound to a listed core repository; their texts are sealed events
     "pull_record",
-    "task_todo",
+    "task_todo_item",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""
@@ -621,7 +621,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_repo'::regclass"
     )
-    # a table may reference it twice (`task_todo`: the pull request of origin and the one that did it)
+    # a table may reference it twice (`task_todo_item`: the pull request of origin and the one that did it)
     assert sorted({name for (name,) in bound}) == sorted(
         (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL) | set(CORE_REPO_REFERRERS) | set(LINK_PULLS)
     )

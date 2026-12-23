@@ -14,11 +14,12 @@ Writes
   `MAX_OPEN_TODOS`), the task's next position, the to-dos it opens again (a finding that names a done to-do), the new
   to-dos and the findings, each one statement of several rows, and the pull request's counts. Only a review record has
   findings; a `task_todo` finding opens one to-do of `todo_task` (origin `review`), or opens the done to-do it names
-  again; with no `todo_task` it opens none. `core_pull.open_blockers` becomes the merge blockers of the review records
-  of runs 1 and 2 at the pull request's current head when the record is of that head, `core_pull.todos_left` grows by
-  the to-dos it opened. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's row, then the pull
-  request's row. The row of `hub.core_review` with the record as its source and the review columns of `hub.core_pull`
-  are written by the part that records reviews, in its own transaction around this call.
+  again; with no `todo_task` it opens none, and a `todo_task` of another organization is `not_found`.
+  `core_pull.open_blockers` becomes the merge blockers of the review records of runs 1 and 2 at the pull request's
+  current head when the record is of that head, `core_pull.todos_left` grows by the to-dos it opened. Lock order as
+  every writer of `hub.task` and `hub.core_pull`: the task's row, then the pull request's row. The row of
+  `hub.core_review` with the record as its source and the review columns of `hub.core_pull` are written by the part
+  that records reviews, in its own transaction around this call.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do and the task's count in one transaction of three
   statements (the task's row first); a transition from another state is `conflict` (reason `todo_state`), and opening
   one again respects `MAX_OPEN_TODOS`.
@@ -73,17 +74,18 @@ COUNT_CLOSED: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos - 1 WHERE id = %s AND open_todos > 0 RETURNING id"
 )
 TASK_EXISTS: LiteralString = "SELECT 1 FROM hub.task WHERE id = %s"
-NEXT_POSITION: LiteralString = "SELECT COALESCE(max(position), 0) FROM hub.task_todo WHERE task_id = %s"
-"""The task's highest position, read after its row is held (`task_todo_position`, one probe at its end)."""
-TASK_OF: LiteralString = "SELECT task_id FROM hub.task_todo WHERE id = %s"
+NEXT_POSITION: LiteralString = "SELECT COALESCE(max(position), 0) FROM hub.task_todo_item WHERE task_id = %s"
+"""The task's highest position, read after its row is held (`task_todo_item_position`, one probe at its end)."""
+TASK_OF: LiteralString = "SELECT task_id FROM hub.task_todo_item WHERE id = %s"
 REOPEN_DONE: LiteralString = (
-    "UPDATE hub.task_todo SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
+    "UPDATE hub.task_todo_item SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
     " done_head_sha = NULL, done_session_id = NULL, done_by = NULL"
-    " WHERE id = ANY(%(ids)s) AND task_id = %(task)s AND state = 'done' RETURNING id"
+    " WHERE id = ANY(%(ids)s) AND task_id = %(task)s AND org_id = %(org)s AND state = 'done' RETURNING id"
 )
-"""The done to-dos of the task that findings of a review record find not done (by their keys)."""
+"""The done to-dos of the task, in the record's organization, that findings of a review record find not done (by
+their keys)."""
 INSERT_TODOS: LiteralString = (
-    "INSERT INTO hub.task_todo (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
     " number, session_id, created_at, state, state_at) SELECT u.id, %(org)s, %(wg)s, %(task)s, u.position, 'review',"
     " %(record)s, u.record_position, %(repo)s, %(number)s, %(session)s, %(now)s, 'open', %(now)s"
     " FROM unnest(%(ids)s::uuid[], %(positions)s::integer[], %(record_positions)s::smallint[])"
@@ -107,21 +109,21 @@ PULL_COUNTS: LiteralString = (
 """The counts of the pull request (key `core_pull_repo_id_number_key`; each run one probe of `pull_record_review`); the
 repository names its organization, which the caller compares."""
 INSERT_TODO: LiteralString = (
-    "INSERT INTO hub.task_todo (id, org_id, wg_id, task_id, position, origin, session_id, created_by, created_at,"
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, session_id, created_by, created_at,"
     " state, state_at) VALUES (%(id)s, %(org)s, %(wg)s, %(task)s, %(position)s, %(origin)s, %(session)s, %(by)s,"
     " %(now)s, 'open', %(now)s) RETURNING " + TODO_COLUMNS
 )
 FINISH: LiteralString = (
-    "UPDATE hub.task_todo SET state = 'done', state_at = %(now)s, done_repo_id = %(repo)s, done_number = %(number)s,"
-    " done_head_sha = %(head)s, done_session_id = %(session)s, done_by = %(by)s"
+    "UPDATE hub.task_todo_item SET state = 'done', state_at = %(now)s, done_repo_id = %(repo)s,"
+    " done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s, done_by = %(by)s"
     " WHERE id = %(todo)s AND state = 'open' RETURNING " + TODO_COLUMNS
 )
 DROP: LiteralString = (
-    "UPDATE hub.task_todo SET state = 'dropped', state_at = %(now)s, dropped_by = %(by)s"
+    "UPDATE hub.task_todo_item SET state = 'dropped', state_at = %(now)s, dropped_by = %(by)s"
     " WHERE id = %(todo)s AND state = 'open' RETURNING " + TODO_COLUMNS
 )
 REOPEN: LiteralString = (
-    "UPDATE hub.task_todo SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
+    "UPDATE hub.task_todo_item SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
     " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, dropped_by = NULL"
     " WHERE id = %(todo)s AND state IN ('done', 'dropped') RETURNING " + TODO_COLUMNS
 )
@@ -148,19 +150,20 @@ FINDINGS: LiteralString = (
     "SELECT " + FINDING_COLUMNS + " FROM hub.pull_finding WHERE record_id = %s ORDER BY position LIMIT %s"
 )
 TODOS_OF_TASK: LiteralString = (
-    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo WHERE task_id = %s AND position > %s ORDER BY position LIMIT %s"
+    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE task_id = %s AND position > %s"
+    " ORDER BY position LIMIT %s"
 )
-"""A page of a task's to-dos by position (`task_todo_position`)."""
+"""A page of a task's to-dos by position (`task_todo_item_position`)."""
 TODOS_OF_PULL: LiteralString = (
-    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo WHERE repo_id = %(repo)s AND number = %(number)s"
+    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE repo_id = %(repo)s AND number = %(number)s"
     " ORDER BY id DESC LIMIT %(limit)s"
 )
 TODOS_OF_PULL_BEFORE: LiteralString = (
-    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo WHERE repo_id = %(repo)s AND number = %(number)s"
+    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND id < %(id)s ORDER BY id DESC LIMIT %(limit)s"
 )
-"""A page of the to-dos a pull request left, newest first (`task_todo_pull`, read backwards; the to-dos of one record
-take ascending IDs in the order of their findings)."""
+"""A page of the to-dos a pull request left, newest first (`task_todo_item_pull`, read backwards; the to-dos of one
+record take ascending IDs in the order of their findings)."""
 
 
 # ---------------------------------------------------------------------------------------------------------- shapes
@@ -255,7 +258,7 @@ class FindingRow:
 
 @dataclass(frozen=True)
 class Todo:
-    """A row of `hub.task_todo`."""
+    """A row of `hub.task_todo_item`."""
 
     id: UUID
     task: UUID
@@ -455,8 +458,12 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
             raise _refuse("conflict", "review_recorded")
         if todo_task is not None and todo_findings:
             org, wg = _count_open(connection, todo_task, len(todo_findings))
+            if org != new.org:
+                raise HubError("not_found")  # a task of another organization, as a pull request of another one
             if reopened:
-                found = connection.execute(REOPEN_DONE, {"now": new.at, "ids": reopened, "task": todo_task}).fetchall()
+                found = connection.execute(
+                    REOPEN_DONE, {"now": new.at, "ids": reopened, "task": todo_task, "org": new.org}
+                ).fetchall()
                 if len(found) != len(reopened):
                     raise _refuse("conflict", "todo_state")
             if opening:

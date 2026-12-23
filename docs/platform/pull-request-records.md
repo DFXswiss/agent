@@ -269,14 +269,15 @@ Clear columns only; every text is a sealed event.
 |---|---|---|
 | `hub.pull_record` | one record | ID; the unique index and the two indexes below |
 | `hub.pull_finding` | one finding of a review record | record and position; class, harm, the to-do it opened |
-| `hub.task_todo` | one to-do | ID; index on task and position; the two indexes of origin below |
+| `hub.task_todo_item` | one to-do | ID; index on task and position; the two indexes of origin below |
 | `hub.core_review` | one review, as today | gets the record as a second possible source |
 | `hub.core_pull` | one pull request, as today | gets the counts below |
 | `hub.task` | one task, as today | gets the count of open to-dos |
 
 - `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
-- `hub.task_todo` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
+- `hub.task_todo_item` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
+  The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
 
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
@@ -320,7 +321,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 
 ## Shapes
 
-The tables, the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 
 - The registration of a review record carries in clear beside the sealed parameters of `review.verdict`: repository (`owner/name`), number, head, run, the complete passes, the model number of each lane in lane order, and per finding in order its class, the harm of a merge blocker, and the to-do it finds not done when it reopens one.

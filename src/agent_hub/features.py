@@ -368,7 +368,7 @@ extended `review.verdict` stores a review record beside the comment and the page
 route and no operation is behind the switch, and off nothing reads or writes them."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
-`hub.task_todo`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
 calls it yet, no route and no operation is behind the switch, and off nothing reads or writes them."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three

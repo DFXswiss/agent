@@ -329,7 +329,7 @@ RULES: tuple[TableRule, ...] = (
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record
     TableRule("pull_record", ORG_ROWS, append_only=True),
-    TableRule("task_todo", ORG_ROWS),
+    TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),
     TableRule("core_review", ORG_ROWS),

@@ -104,7 +104,7 @@ def _names_pull_request(name: str) -> bool:
         # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), and no route reads
         # them before S3b binds each row to its owner
         return False
-    if name.startswith(("pull_record", "pull_finding")) or name == "task_todo_pull":
+    if name.startswith(("pull_record", "pull_finding")) or name == "task_todo_item_pull":
         # the records of a core pull request, their findings and the index of the to-dos a pull request left, in the
         # clear facts of the owner's order of 2026-12-23 (docs/platform/pull-request-records.md, migration
         # 20261223134000_pull_records); each names a pull request of a listed core repository, their texts are sealed

@@ -471,7 +471,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per record of a core pull request at a head, at most one review record per run and head, append-only",
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
-        "task_todo": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
+        "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),

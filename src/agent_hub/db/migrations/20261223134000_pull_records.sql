@@ -23,10 +23,10 @@
 --   older one, which stays.
 -- - `pull_finding`: one finding of a review record, at most 50 (`position` 1 to 50); its class, the harm exactly of a
 --   merge blocker, and the to-do it opened or opened again (only for a `task_todo`). Append-only.
--- - `task_todo`: one to-do of a task, its position in the task's list, its origin and, for `review`, the record, the
+-- - `task_todo_item`: one to-do of a task, its position in the task's list, its origin and, for `review`, the record, the
 --   position of its finding and the pull request of origin; its state: `done` names the pull request and head that did
 --   it and who marked it, `dropped` the person. Never deleted; every change of its state is kept in `hub.row_history`
---   (trigger `task_todo_history`, E-66). Unique on task and position; index on the record of origin and on the pull
+--   (trigger `task_todo_item_history`, E-66). Unique on task and position; index on the record of origin and on the pull
 --   request of origin (the to-dos a pull request left, newest first).
 -- - `core_review.record_id`: a review row may come from a record instead of a comment; exactly one of `comment_id` and
 --   `record_id` is set. Every existing row has its comment, so the CHECK holds for them; `UNIQUE (repo_id, comment_id)`
@@ -37,7 +37,7 @@
 --   is changed in the transaction that changes what it counts, so no read counts; 0 for every existing row.
 --
 -- References: `repo_id` and `done_repo_id` reference `hub.core_repo` (the records keep state only of a listed core
--- repository of one organization, as `merge_obligation`); `task_todo.task_id` references `hub.task`; organization,
+-- repository of one organization, as `merge_obligation`); `task_todo_item.task_id` references `hub.task`; organization,
 -- workgroup, session and person IDs are plain IDs. No grant holds DELETE and no foreign key cascades.
 
 CREATE TABLE hub.pull_record (
@@ -77,7 +77,7 @@ CREATE UNIQUE INDEX pull_record_review ON hub.pull_record (repo_id, number, head
 CREATE INDEX pull_record_head ON hub.pull_record (repo_id, number, head_sha, kind, at, id);
 CREATE INDEX pull_record_pull ON hub.pull_record (repo_id, number, at, id);
 
-CREATE TABLE hub.task_todo (
+CREATE TABLE hub.task_todo_item (
   id               uuid        PRIMARY KEY,
   org_id           uuid        NOT NULL,
   wg_id            uuid        NOT NULL,
@@ -99,21 +99,21 @@ CREATE TABLE hub.task_todo (
   done_session_id  uuid        NULL,
   done_by          uuid        NULL,
   dropped_by       uuid        NULL,
-  CONSTRAINT task_todo_review CHECK (
+  CONSTRAINT task_todo_item_review CHECK (
     (origin = 'review') = (record_id IS NOT NULL) AND num_nonnulls(record_id, record_position, repo_id, number) IN (0, 4)
   ),
-  CONSTRAINT task_todo_person CHECK (origin <> 'person' OR created_by IS NOT NULL),
-  CONSTRAINT task_todo_session CHECK (origin <> 'session' OR session_id IS NOT NULL),
-  CONSTRAINT task_todo_done CHECK (
+  CONSTRAINT task_todo_item_person CHECK (origin <> 'person' OR created_by IS NOT NULL),
+  CONSTRAINT task_todo_item_session CHECK (origin <> 'session' OR session_id IS NOT NULL),
+  CONSTRAINT task_todo_item_done CHECK (
     (state = 'done') = (done_repo_id IS NOT NULL) AND num_nonnulls(done_repo_id, done_number, done_head_sha) IN (0, 3)
     AND (state = 'done') = (num_nonnulls(done_session_id, done_by) > 0)
   ),
-  CONSTRAINT task_todo_dropped CHECK ((state = 'dropped') = (dropped_by IS NOT NULL))
+  CONSTRAINT task_todo_item_dropped CHECK ((state = 'dropped') = (dropped_by IS NOT NULL))
 );
 
-CREATE UNIQUE INDEX task_todo_position ON hub.task_todo (task_id, position);
-CREATE INDEX task_todo_record ON hub.task_todo (record_id, record_position) WHERE record_id IS NOT NULL;
-CREATE INDEX task_todo_pull ON hub.task_todo (repo_id, number, id) WHERE repo_id IS NOT NULL;
+CREATE UNIQUE INDEX task_todo_item_position ON hub.task_todo_item (task_id, position);
+CREATE INDEX task_todo_item_record ON hub.task_todo_item (record_id, record_position) WHERE record_id IS NOT NULL;
+CREATE INDEX task_todo_item_pull ON hub.task_todo_item (repo_id, number, id) WHERE repo_id IS NOT NULL;
 
 CREATE TABLE hub.pull_finding (
   record_id  uuid     NOT NULL REFERENCES hub.pull_record (id),
@@ -122,7 +122,7 @@ CREATE TABLE hub.pull_finding (
   class      text     NOT NULL CHECK (class IN ('merge_blocker', 'task_todo', 'hint')),
   harm       text     NULL
              CHECK (harm IN ('build', 'regression', 'security', 'data', 'money', 'rule', 'false_rule')),
-  todo_id    uuid     NULL REFERENCES hub.task_todo (id),
+  todo_id    uuid     NULL REFERENCES hub.task_todo_item (id),
   PRIMARY KEY (record_id, position),
   CONSTRAINT pull_finding_harm CHECK ((class = 'merge_blocker') = (harm IS NOT NULL)),
   CONSTRAINT pull_finding_todo CHECK (todo_id IS NULL OR class = 'task_todo')
@@ -143,9 +143,9 @@ ALTER TABLE hub.core_pull
 ALTER TABLE hub.task
   ADD COLUMN open_todos integer NOT NULL DEFAULT 0 CONSTRAINT task_open_todos CHECK (open_todos BETWEEN 0 AND 200);
 
-REVOKE ALL ON hub.pull_record, hub.pull_finding, hub.task_todo FROM PUBLIC;
+REVOKE ALL ON hub.pull_record, hub.pull_finding, hub.task_todo_item FROM PUBLIC;
 GRANT SELECT, INSERT ON hub.pull_record, hub.pull_finding TO {writer};
-GRANT SELECT, INSERT, UPDATE ON hub.task_todo TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.task_todo_item TO {writer};
 
 CREATE TRIGGER pull_record_no_change BEFORE UPDATE OR DELETE ON hub.pull_record
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
@@ -160,5 +160,5 @@ CREATE TRIGGER pull_finding_no_truncate BEFORE TRUNCATE ON hub.pull_finding
 ALTER TABLE hub.pull_finding ENABLE ALWAYS TRIGGER pull_finding_no_change;
 ALTER TABLE hub.pull_finding ENABLE ALWAYS TRIGGER pull_finding_no_truncate;
 
-CREATE TRIGGER task_todo_history AFTER UPDATE OR DELETE ON hub.task_todo
+CREATE TRIGGER task_todo_item_history AFTER UPDATE OR DELETE ON hub.task_todo_item
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'state,state_at,done_repo_id,done_number,done_head_sha,done_session_id,done_by,dropped_by', '');

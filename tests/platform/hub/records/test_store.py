@@ -41,6 +41,11 @@ class Scene:
 @pytest.fixture
 def scene(writer: psycopg.Connection[Any]) -> Scene:
     """A listed core repository with an open pull request at `HEAD`, and a task with a session."""
+    return make_scene(writer)
+
+
+def make_scene(writer: psycopg.Connection[Any]) -> Scene:
+    """`scene` of a new organization."""
     org, wg, repo, task, session = uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
     writer.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'dfxswiss/agent', %s)",
@@ -128,8 +133,8 @@ def rows(writer: psycopg.Connection[Any], table: str) -> int:
         ("pull_record_kind_check", lists.RECORD_KINDS),
         ("pull_finding_class_check", lists.FINDING_CLASSES),
         ("pull_finding_harm_check", lists.HARMS),
-        ("task_todo_origin_check", lists.TODO_ORIGINS),
-        ("task_todo_state_check", lists.TODO_STATES),
+        ("task_todo_item_origin_check", lists.TODO_ORIGINS),
+        ("task_todo_item_state_check", lists.TODO_STATES),
     ],
 )
 def test_the_closed_lists_equal_the_checks(owner: psycopg.Connection[Any], constraint: str, values: tuple[str]) -> None:
@@ -217,14 +222,14 @@ def test_a_record_without_a_responsible_task_opens_no_todo(writer: psycopg.Conne
     stored = store.insert_record(writer, review(scene, Finding("task_todo")))
     assert (stored.opened, [row.todo for row in stored.findings]) == ([], [None])
     assert counts(writer, scene) == (0, 0, 0)
-    assert rows(writer, "task_todo") == 0
+    assert rows(writer, "task_todo_item") == 0
 
 
 def test_a_second_review_record_of_the_run_and_head_is_refused(writer: psycopg.Connection[Any], scene: Scene) -> None:
     store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=scene.task)
     with raises("conflict", "review_recorded"):
         store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=scene.task)
-    assert (rows(writer, "pull_record"), rows(writer, "pull_finding"), rows(writer, "task_todo")) == (1, 1, 1)
+    assert (rows(writer, "pull_record"), rows(writer, "pull_finding"), rows(writer, "task_todo_item")) == (1, 1, 1)
     assert counts(writer, scene) == (1, 0, 1)
     store.insert_record(writer, review(scene, run=2), todo_task=scene.task)  # the other run of the head
     store.insert_record(writer, review(scene, head=OTHER), todo_task=scene.task)  # the run at another head
@@ -318,7 +323,7 @@ def test_a_review_on_a_pull_request_the_hub_does_not_keep_is_not_found(
     new = NewRecord(**{**review(scene, Finding("task_todo")).__dict__, "number": NUMBER + 1})
     with raises("not_found"):
         store.insert_record(writer, new, todo_task=scene.task)
-    assert (rows(writer, "pull_record"), rows(writer, "task_todo")) == (0, 0)
+    assert (rows(writer, "pull_record"), rows(writer, "task_todo_item")) == (0, 0)
     assert counts(writer, scene) == (0, 0, 0)
     with raises("not_found"):
         store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=uuid7())
@@ -332,7 +337,7 @@ def test_the_task_has_at_most_two_hundred_open_todos(writer: psycopg.Connection[
     writer.execute("UPDATE hub.task SET open_todos = 199 WHERE id = %s", (scene.task,))
     with raises("quota_exceeded", "open_todos_limit"):
         store.insert_record(writer, review(scene, Finding("task_todo"), Finding("task_todo")), todo_task=scene.task)
-    assert (rows(writer, "pull_record"), rows(writer, "pull_finding"), rows(writer, "task_todo")) == (0, 0, 0)
+    assert (rows(writer, "pull_record"), rows(writer, "pull_finding"), rows(writer, "task_todo_item")) == (0, 0, 0)
     assert counts(writer, scene) == (199, 0, 0)
     store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=scene.task)
     assert counts(writer, scene)[0] == 200
@@ -411,18 +416,18 @@ def test_done_dropped_and_open_again_keep_the_count(writer: psycopg.Connection[A
         store.add_todo(writer, uuid7(), origin="order", now=NOW)
     # every change of a state is kept (E-66), and no row is ever deleted
     kept = writer.execute(
-        "SELECT count(*) FROM hub.row_history WHERE table_name = 'task_todo' AND op = 'update'"
+        "SELECT count(*) FROM hub.row_history WHERE table_name = 'task_todo_item' AND op = 'update'"
     ).fetchone()
     assert kept == (4,)
-    assert rows(writer, "task_todo") == 3
+    assert rows(writer, "task_todo_item") == 3
 
 
 def test_the_checks_of_a_todo(writer: psycopg.Connection[Any], scene: Scene) -> None:
     statement = (
-        "INSERT INTO hub.task_todo (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
-        " number, session_id, created_by, created_at, state, state_at, done_repo_id, done_number, done_head_sha,"
-        " done_session_id, done_by, dropped_by) VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL, NULL, NULL, %s, %s, %s,"
-        " %s, %s, %s, %s, %s, %s, %s, %s)"
+        "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position,"
+        " repo_id, number, session_id, created_by, created_at, state, state_at, done_repo_id, done_number,"
+        " done_head_sha, done_session_id, done_by, dropped_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL, NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     )
 
     def todo(**values: Any) -> list[Any]:
@@ -487,6 +492,24 @@ def test_a_review_finding_opens_a_done_todo_again(writer: psycopg.Connection[Any
     with raises("params_invalid", "finding"):
         store.insert_record(writer, review(scene, Finding("task_todo", reopens=claimed.id), run=2))
     assert counts(writer, scene) == (2, 0, 1)
+
+
+def test_a_record_writes_no_todo_of_another_organization(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """A record opens and reopens to-dos only of a task of its own organization; a task of another one is not found,
+    and a done to-do of another organization's task stays done; nothing of the record stays written."""
+    foreign = make_scene(writer)
+    theirs = store.add_todo(writer, foreign.task, origin="order", now=NOW)
+    store.finish_todo(writer, theirs.id, repo=foreign.repo, number=NUMBER, head=HEAD, now=NOW, by=uuid7())
+    with raises("not_found"):
+        store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=foreign.task)
+    with raises("not_found"):
+        store.insert_record(writer, review(scene, Finding("task_todo", reopens=theirs.id)), todo_task=foreign.task)
+    with raises("conflict", "todo_state"):
+        store.insert_record(writer, review(scene, Finding("task_todo", reopens=theirs.id)), todo_task=scene.task)
+    assert (rows(writer, "pull_record"), rows(writer, "pull_finding"), rows(writer, "task_todo_item")) == (0, 0, 1)
+    assert store.todos_of_task(writer, foreign.task).rows[0].state == "done"
+    assert counts(writer, scene) == (0, 0, 0)
+    assert counts(writer, foreign) == (0, 0, 0)
 
 
 # ------------------------------------------------------------------------------------------------------- reads
@@ -599,16 +622,16 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.TODOS_OF_PULL_BEFORE,
     }
     expected = {
-        store.NEXT_POSITION: "task_todo_position",
+        store.NEXT_POSITION: "task_todo_item_position",
         store.PULL_COUNTS: "core_pull_repo_id_number_key",
         store.RECORDS_OF_PULL: "pull_record_pull",
         store.RECORDS_OF_PULL_BEFORE: "pull_record_pull",
         store.HEAD_RECORDS: "pull_record_head",
         store.FINDINGS: "pull_finding_pkey",
-        store.TODOS_OF_TASK: "task_todo_position",
-        store.TODOS_OF_PULL: "task_todo_pull",
-        store.TODOS_OF_PULL_BEFORE: "task_todo_pull",
-        store.REOPEN_DONE: "task_todo_pkey",
+        store.TODOS_OF_TASK: "task_todo_item_position",
+        store.TODOS_OF_PULL: "task_todo_item_pull",
+        store.TODOS_OF_PULL_BEFORE: "task_todo_item_pull",
+        store.REOPEN_DONE: "task_todo_item_pkey",
         store.RECORD: "pull_record_pkey",
     }
     for query, plan in explaining.plans:
@@ -629,7 +652,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     parts, each behind its switch)."""
     root = Path(agent_hub.__file__).parent
     names = re.compile(
-        r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo)\b"
+        r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
         r"|\b(open_todos|open_blockers|todos_left|contained_open_todos)\b"
     )
     found = sorted(

@@ -25,11 +25,12 @@ HARMS: Final = ("build", "regression", "security", "data", "money", "rule", "fal
 
 TodoOrigin = Literal["order", "review", "person", "session"]
 TODO_ORIGINS: Final = ("order", "review", "person", "session")
-"""`hub.task_todo.origin`. `review` is written only by the hub from a finding of a review record."""
+"""`hub.task_todo_item.origin`. `review` is written only by the hub from a finding of a review record."""
 
 TodoState = Literal["open", "done", "dropped"]
 TODO_STATES: Final = ("open", "done", "dropped")
-"""`hub.task_todo.state`: `done` names the pull request and head that did it, `dropped` the person who dropped it."""
+"""`hub.task_todo_item.state`: `done` names the pull request and head that did it, `dropped` the person who dropped
+it."""
 
 REVIEW_RUNS: Final = (1, 2)
 """`hub.pull_record.run` of a review record."""

@@ -725,7 +725,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
         # opened again by `agent_hub.records.store`, never deleted; `pull_record` and `pull_finding` are append-only
-        "task_todo": (
+        "task_todo_item": (
             Kept(
                 TASK,
                 ("id",),
