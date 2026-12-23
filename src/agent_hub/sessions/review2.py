@@ -68,3 +68,9 @@ def task_models(connection: Any, tasks: list[Any]) -> dict[str, dict[str, str]]:
     `github.get_pull_request` for a session of the task (`agent_runner.github.review2_decision.for_task`); every gate
     of the hub counts it (`review2_fallback.models_of_pulls`)."""
     return review2_fallback.task_models(connection, tasks)
+
+
+def fallbacks_and_task_models(connection: Any, tasks: list[Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`fallbacks` and `task_models` of `tasks` in the one statement the device state runs for both
+    (`review2_fallback.of_tasks_and_models`, ADR-1191)."""
+    return review2_fallback.of_tasks_and_models(connection, tasks)

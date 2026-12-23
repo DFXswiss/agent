@@ -40,7 +40,8 @@ skipped.
 
 In every scene the preferred Review 2 model is in effect and no task of the estate holds a record of its family, beside
 `CREDENTIALS` records of other owners: the device state names the base's model for every listed task
-(`review2_task_models`, ADR-1882 second amendment of 2026-12-23), and the test asserts that its live read ran."""
+(`review2_task_models`, ADR-1882 second amendment of 2026-12-23), and the test asserts that its live read ran inside the
+statement of the fallbacks (`review2_fallback.OF_TASKS_LIVE`), so the route runs no statement more for it."""
 
 from __future__ import annotations
 
@@ -183,8 +184,11 @@ SELECT {V7}, {V7}, (ARRAY['github', 'openai_subscription', 'openai_api_key', 'cl
   '\\x00', decode(repeat('00', 64), 'hex'), now(), now(), true
 FROM generate_series(1, %(count)s) i
 """
-PREFERRED_READ = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY"
-"""The start of `review2_fallback.NO_ACCESS_OF_TASKS`: the measurement asserts that it ran."""
+PREFERRED_READ = "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, ("
+"""The start of `review2_fallback.OF_TASKS_LIVE` with the column of the preferred model in effect: the measurement
+asserts that it ran, in place of the statement of the fallbacks alone."""
+SEPARATE_READ = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY"
+"""The start of `review2_fallback.NO_ACCESS_OF_TASKS`, which the route never runs (no statement more, ADR-1191)."""
 
 RESTARTS = 100
 """The ended main sessions each listed task had before the listed one (scene `restarts`)."""
@@ -357,6 +361,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     }
     assert ran == set(OFFER_STATEMENTS), "\n".join(lines)
     assert any(count and PREFERRED_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    assert not any(count and SEPARATE_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
     assert response.json()["review2_task_models"], "the preferred model's live read named no task"
     assert (restarts > 0) == (scene == "restarts"), restarts
     statements_over = sum(over for _, over, _ in statements.values())

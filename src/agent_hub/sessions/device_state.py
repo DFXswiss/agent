@@ -41,7 +41,9 @@
   the base's model, the newest reason and the models (`agent_hub.agents.review2_fallback.of_tasks`).
 - `review2_task_models` (ADR-1882 second amendment of 2026-12-23): per task of the device's sessions none of whose
   accesses can start a preferred Review 2 model in effect, `{preferred: model}` - the base's model the hub decided for
-  the task's pull requests (`agent_hub.agents.review2_fallback.task_models`), which `github.get_pull_request` names.
+  the task's pull requests (`agent_hub.agents.review2_fallback.task_models`), which `github.get_pull_request` names;
+  read with `review2_fallbacks` in one statement (`review2_fallback.of_tasks_and_models`), so the request runs no
+  statement more for it (ADR-1191).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -469,6 +471,11 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
     # device has a session of the hub (no session, no placement)
     order = density.section(request.connection, request.device_id, request.now, device_class[1]) if sessions else {}
+    # ADR-1882 amendments of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, and those
+    # that cannot start the preferred model at all - one statement for both, only while the device has a session
+    fell_back, task_models = (
+        review2.fallbacks_and_task_models(request.connection, [row[1] for row in listed]) if listed else ({}, {})
+    )
     return {
         "vm_class": device_class[0],
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
@@ -488,13 +495,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
-        # ADR-1882 amendment of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, with
-        # the reason - one statement, only while the device has a session of the hub
-        review2.FALLBACKS: review2.fallbacks(request.connection, [row[1] for row in listed]) if listed else {},
-        # ADR-1882 second amendment of 2026-12-23: the tasks of the device that cannot start the preferred model at all,
-        # with the base's model the hub decided for them - one statement per preferred model in effect, only while the
-        # device has a session of the hub
-        review2.TASK_MODELS: review2.task_models(request.connection, [row[1] for row in listed]) if listed else {},
+        review2.FALLBACKS: fell_back,
+        review2.TASK_MODELS: task_models,
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,

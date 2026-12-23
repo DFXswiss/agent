@@ -359,6 +359,36 @@ def test_the_live_read_names_the_base_model_for_a_task_and_a_pull_request_withou
     assert pulls.asked == [(review2_fallback.NO_ACCESS_OF_PULLS, {"repos": [REPO_ID], "numbers": [7], **kinds})]
 
 
+def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`of_tasks_and_models` (ADR-1191: the device state runs no statement more for the live read): one statement with
+    a column per preferred model in effect; without one in effect, the statement of the fallbacks alone."""
+    task, other = UUID(int=5), UUID(int=6)
+    at = datetime(2026, 12, 23, tzinfo=UTC)
+    kinds = {"org_kind_0": "openai_subscription", "owner_kinds_0": ["openai_subscription", "openai_api_key"]}
+
+    class _Both(_Rows):
+        def fetchall(self) -> list[Any]:
+            return [(str(task), None, None, None, None, True), (str(other), "quota", FABLE, ASTRA, at, False)]
+
+    rows = _Both(None)
+    found = review2_fallback.of_tasks_and_models(rows, [other, task, task])  # type: ignore[arg-type]
+    fallback = {"reason": "quota", "model": FABLE, "preferred": ASTRA, "at": at.isoformat()}
+    assert found == ({str(other): fallback}, {str(task): {ASTRA: FABLE}})
+    [(statement, params)] = rows.asked
+    assert statement.startswith("SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, (co0.id IS NULL")
+    assert "%(org_kind_0)s" in statement
+    assert "%(owner_kinds_0)s" in statement
+    assert params == {"tasks": sorted([str(task), str(other)]), **kinds}
+    assert review2_fallback.of_tasks_and_models(rows, []) == ({}, {})  # type: ignore[arg-type]
+    assert len(rows.asked) == 1
+    monkeypatch.setattr(acceptance, "accepted", lambda program: False)
+    plain = _Rows(None)
+    assert review2_fallback.of_tasks_and_models(plain, [task]) == ({}, {})  # type: ignore[arg-type]
+    assert plain.asked == [(review2_fallback.OF_TASKS, ([str(task)],))]
+
+
 def test_a_recorded_fallback_names_its_model_before_the_live_read(monkeypatch: pytest.MonkeyPatch) -> None:
     """`models_of_tasks`: the merge obligations of a link without a core pull request count the base's model for a task
     that fell back (its newest recorded model) or cannot start the preferred model."""
