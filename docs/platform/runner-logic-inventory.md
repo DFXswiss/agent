@@ -260,7 +260,7 @@ are their own tasks already and only referenced here.
 - Package: [WP-27](runner-logic-inventory/work-packages.md)
   - Title: GitHub workspace transfers: commit, checkout, merge preparation, push and rebase under one rule set
   - Items: 36
-  - Depends on: WP-00, WP-26, WP-28, WP-29, ADR-538 P4, ADR-538 P7 (GA-10)
+  - Depends on: WP-00, WP-26, WP-28, WP-29, ADR-538 P4
   - State: planned
 - Package: [WP-28](runner-logic-inventory/work-packages.md)
   - Title: Branch keeper, conflict watch, moved-target check, outcomes and pull-request links run centrally

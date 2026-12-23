@@ -116,6 +116,6 @@ The example of `test.run` in the harness rules names no `cpus` any more, so a co
 
 ## Amendment of 2026-12-23 (ADR-552)
 
-The exception for public repositories in section 2 is withdrawn by the owner's decision of 2026-12-23 ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), addendum): `test.run` takes a public repository, so its tests are refused in the development VM like those of a private one.
+The exception for public repositories in section 2 is withdrawn ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), addendum): `test.run` takes a public repository, so its tests are refused in the development VM like those of a private one.
 Lint and formatting checks belong to `test.run` as well; the harness rules and the tool text say so, and the refusal covers the test programs of the hub's rule only.
 The hub's rule names `agent a38 run` and `agent a38 job` from then on, also as `python -m agent_cli.a38` and `python -m agent_cli a38`; a call of the script file (`python src/agent_cli/a38.py run`) stays outside the rule like every other script file.

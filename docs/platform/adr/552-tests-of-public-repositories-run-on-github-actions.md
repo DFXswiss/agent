@@ -239,8 +239,7 @@ operation.
 
 ## Addendum 2026-12-23: test.run serves public repositories too
 
-The owner's decision of 2026-12-23 on the ban of test VMs for public repositories, verbatim: "ja, verbot vollständig entfernen".
-On the same day on formatting checks: "nein, Formatprüfungen gehören immer in eine test vm und niemals in eine arbeits vm".
+A session's own tests, lint and formatting checks of a public repository run in a test VM of `test.run`, never in the work VM.
 
 The ban left a session no place for its own checks of a public repository but its work VM, which has one core, or a run on GitHub that starts only after Review 1.
 A formatting error in this repository therefore showed late, and its correction needed another round.
