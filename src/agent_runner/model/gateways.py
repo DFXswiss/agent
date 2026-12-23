@@ -735,10 +735,25 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     """Take the access away from a running session (module docstring); serialized with its renewal."""
     found = provisions(env.context)
     async with session_lock(env.context, session.id):
-        found.withdrawn.add(session.id)
         current = await _current(env, session)
-        if current is not None:
-            await _withdraw(env, current, cause)
+        if current is None:
+            found.withdrawn.add(session.id)  # the row is gone: nothing is left to withdraw
+            return
+        await _withdraw_marked(env, current, cause)
+
+
+async def _withdraw_marked(env: SessionEnv, session: LocalSession, cause: str) -> None:
+    """`_withdraw` of a session the caller decided to withdraw under its lock: marked withdrawn (`Provisions.withdrawn`)
+    before the withdrawal, so a purge listener inside it does not withdraw the session twice, and the mark is taken
+    back when the withdrawal fails, so neither a retry nor the next renewal skips a session whose credential may still
+    be live (Review 2 of #2375, finding 1, and its siblings)."""
+    found = provisions(env.context)
+    found.withdrawn.add(session.id)
+    try:
+        await _withdraw(env, session, cause)
+    except BaseException:
+        found.withdrawn.discard(session.id)
+        raise
 
 
 async def _current(env: SessionEnv, session: LocalSession) -> LocalSession | None:
@@ -853,8 +868,7 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
         if session.id in found.withdrawn:
             return  # a purge of the record `target` fetched withdrew it meanwhile (`on_purge` under this lock)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
-            found.withdrawn.add(session.id)
-            await _withdraw(env, session, "credential_deleted" if wanted is None else str(wanted))
+            await _withdraw_marked(env, session, "credential_deleted" if wanted is None else str(wanted))
             return
         if wanted != KEEP:
             assert not isinstance(wanted, str)
@@ -946,8 +960,7 @@ async def _undelivered(env: SessionEnv, session: LocalSession, known: Stamp | No
     if not changes_holder(known, stamp) and (known is not None or await _same_holder_kept(env, session, stamp)):
         return False
     _line(env, f"credential_undelivered session_id={session.id} access={stamp.access}")
-    provisions(env.context).withdrawn.add(session.id)
-    await _withdraw(env, session, UNDELIVERED)
+    await _withdraw_marked(env, session, UNDELIVERED)
     return True
 
 
@@ -1141,14 +1154,8 @@ async def _purge_one(
             return  # another record of the same owner was delivered after the purge
         if kind not in await _kinds_now(env, current) or await family_of_session(env, current) != family:
             return
-        # marked before the withdrawal, so a purge listener inside it does not withdraw the session twice
-        held.withdrawn.add(session.id)
         now = current if current.model_access == kind else replace(current, model_access=kind)
-        try:
-            await _withdraw(env, now, "credential_deleted")
-        except BaseException:
-            held.withdrawn.discard(session.id)
-            raise
+        await _withdraw_marked(env, now, "credential_deleted")
 
 
 async def _kinds_now(env: SessionEnv, session: LocalSession) -> frozenset[str]:
@@ -1279,8 +1286,7 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         read = read_order(env, session)
         wanted = await target(env, session, read)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
-            found.withdrawn.add(session_id)
-            await _withdraw(env, session, "credential_missing" if wanted is None else str(wanted))
+            await _withdraw_marked(env, session, "credential_missing" if wanted is None else str(wanted))
             return
         if isinstance(wanted, str):
             await _not_now(env, session, known)
@@ -1307,7 +1313,6 @@ async def _not_now(env: SessionEnv, session: LocalSession, known: Stamp | None) 
         # further family's own login without an order would keep this state for good (`owner_target`). The
         # access is withdrawn: paused for its order, whose resume provisions under the start protocol, or
         # failed `model_access_unavailable`
-        provisions(env.context).withdrawn.add(session.id)
-        await _withdraw(env, session, HOLDER_UNKNOWN)
+        await _withdraw_marked(env, session, HOLDER_UNKNOWN)
         return
     _line(env, f"reprovision_deferred session_id={session.id}")

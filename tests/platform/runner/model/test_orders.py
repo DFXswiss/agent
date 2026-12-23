@@ -2796,3 +2796,46 @@ def task_state(context: Any) -> tuple[set[Any], dict[str, Any]]:
     """`(Provisions.later, Provisions.purges)` of the daemon `context`."""
     found = access.provisions(context)
     return found.later, found.purges
+
+
+@pytest.mark.parametrize("path", ["refresh", "withdraw"])
+def test_a_withdrawal_that_fails_takes_its_mark_back_and_the_next_pass_withdraws(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Sibling of finding 1 of Review 2 of #2375 at d6f36543: a renewal that finds the record deleted (`refresh`) and a
+    withdrawal of a running session (`withdraw`) mark the session withdrawn before the guest's side of the withdrawal
+    (`gateways._withdraw_marked`). When that side fails once - after the mark, before anything reached the guest - the
+    mark is taken back, so the next pass is not skipped and really withdraws the session."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    real, failures = gateways._withdraw, [RuntimeError("store")]
+
+    async def once(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real(*args)
+
+    async def not_misbound(*_args: Any) -> bool:
+        return False
+
+    async def deleted(*_args: Any) -> None:
+        return None  # the record is gone: the renewal withdraws
+
+    monkeypatch.setattr(gateways, "_withdraw", once)
+    monkeypatch.setattr(gateways, "_ended_misbound", not_misbound)
+    monkeypatch.setattr(gateways, "read_order", lambda *_args: None)
+    monkeypatch.setattr(gateways, "target", deleted)
+
+    async def one_pass() -> None:
+        if path == "refresh":
+            await gateways.refresh(service.env, session)
+        else:
+            await gateways.withdraw(service.env, session, "credential_deleted")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(one_pass())
+    assert (done, access.provisions(context).withdrawn) == ([], set())
+    asyncio.run(one_pass())
+    assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})
