@@ -33,11 +33,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import functools
 import logging
 import re
+import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -134,6 +134,9 @@ class JobRunner:
         self.workers = job_workers() if workers is None else workers
         self.offsets = dict(start_offsets(self.jobs))
         self._executor: ThreadPoolExecutor | None = None
+        self._passes: set[Future[object]] = set()
+        """Every pass handed to the threads that has not ended, of a loop or of a direct `run_once`."""
+        self._passes_lock = threading.Lock()  # a pass leaves the set on its own thread
 
     @property
     def executor(self) -> ThreadPoolExecutor:
@@ -148,13 +151,24 @@ class JobRunner:
         try:
             with timing.attributed(job.name):
                 context = contextvars.copy_context()
-                await asyncio.get_running_loop().run_in_executor(
-                    self.executor, functools.partial(context.run, job.run, self._context)
-                )
+                future: Future[object] = self.executor.submit(context.run, job.run, self._context)
+                with self._passes_lock:
+                    self._passes.add(future)
+                future.add_done_callback(self._ended)
+                await asyncio.wrap_future(future)
         except Exception:
             LOG.error("job %s failed", job.name, exc_info=True)
             return False
         return True
+
+    def _ended(self, future: Future[object]) -> None:
+        with self._passes_lock:
+            self._passes.discard(future)
+
+    def _running(self) -> bool:
+        """True while a pass handed to the threads has not ended (also one of a direct `run_once`)."""
+        with self._passes_lock:
+            return any(not future.done() for future in self._passes)
 
     async def _wait(self, seconds: float) -> bool:
         """Sleep up to `seconds`; True when the runner was stopped meanwhile."""
@@ -184,11 +198,14 @@ class JobRunner:
             self._end_threads(wait=True)  # every pass of `prepare` has ended here
 
     def _end_threads(self, *, wait: bool) -> None:
-        """End the runner's threads: `wait` until they ended, else each after its pass. No pass is queued (a loop hands
-        over its next pass only after its last one ended), so nothing is cut."""
+        """End the runner's threads: `wait` until they ended, but only when no pass runs any more, so the event loop
+        is never blocked by a join (a pass of a cancelled loop or of a direct `run_once` still runs); else each thread
+        ends after its pass. A pass still queued is cancelled (`cancel_futures`): a loop hands over its next pass only
+        after its last one ended, so only a direct `run_once` beyond the threads can be cut, and its caller gets the
+        cancellation."""
         executor, self._executor = self._executor, None
         if executor is not None:
-            executor.shutdown(wait=wait, cancel_futures=True)
+            executor.shutdown(wait=wait and not self._running(), cancel_futures=True)
 
     def start(self) -> None:
         """Start one loop per job (on the running loop)."""
