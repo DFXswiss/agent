@@ -1684,6 +1684,63 @@ def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
         outcome.effects.hint(executor, "reconcile", {})
 
 
+def _answer_decision(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    decision: tuple[str, str | None, UUID | None],
+    *,
+    child: UUID | None,
+    announced_now: frozenset[str],
+    device: UUID,
+    operation: UUID,
+    task: TaskRow,
+    now: datetime,
+    executor: UUID | None,
+    refused: tuple[dispatch.Decision | None, readying.Decision | None, str | None],
+    ended: bool,
+) -> None:
+    """The answer of the decision written (`register`, after the child): the body of the decision with the fields the
+    parent's device announced (`announced_now`), the fields later work packages register (ADR-820), the executor of a
+    routed operation, the reasons of a refusal of H4c, H3e and H3f (`refused`: `dispatched`, `readied` and the outcome
+    of H3f) and the end of a review comment of H3b (`ended`), in this order and in the caller's transaction."""
+    state, error_code, duplicate_of = decision
+    dispatched, readied, record_outcome = refused
+    knows = compat.KNOWS_CODE in announced_now
+    outcome.body = _answer(
+        connection,
+        state,
+        error_code,
+        duplicate_of,
+        child,
+        with_profile=_with_profile(connection, request),
+        with_access=MODEL_ACCESS_ORDER in announced_now,
+        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
+        tools=PROFILE_TOOLS in announced_now,
+        with_cpus=VM_CPUS in announced_now,
+        knows_outdated=knows,
+        request=request,
+    )
+    outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
+    # ADR-820 (WP-00): the fields later work packages register for the answer (`<area>/operation_decisions.py:FIELDS`)
+    decisions.operation_fields(
+        decisions.OperationDecisionRequest(
+            connection=connection,
+            device_id=device,
+            operation_id=operation,
+            operation_type=request.type,
+            state=state,
+            task_id=task.id,
+            now=now,
+        ),
+        outcome.body,
+    )
+    _announce_executor(outcome, executor)
+    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
+    # H3b: the end of a review comment, only to a device whose parser takes the flag (`reviews.ended_field`)
+    outcome.body.update(reviews.ended_field(ended, announced=REVIEW_ENDED in announced_now))
+
+
 def _audit_decision(
     connection: Connection,
     request: RegistrationRequest,
@@ -1899,39 +1956,21 @@ def register(
         else None
     )
     _keep_fallback(connection, request, task, child, now=now, operation=operation)
-    knows = compat.KNOWS_CODE in announced_now
-    outcome.body = _answer(
+    _answer_decision(
         connection,
-        state,
-        error_code,
-        duplicate_of,
-        child,
-        with_profile=_with_profile(connection, request),
-        with_access=MODEL_ACCESS_ORDER in announced_now,
-        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
-        tools=PROFILE_TOOLS in announced_now,
-        with_cpus=VM_CPUS in announced_now,
-        knows_outdated=knows,
-        request=request,
+        outcome,
+        request,
+        (state, error_code, duplicate_of),
+        child=child,
+        announced_now=announced_now,
+        device=device,
+        operation=operation,
+        task=task,
+        now=now,
+        executor=executor,
+        refused=(dispatched, readied, record_outcome),
+        ended=ended,
     )
-    outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
-    # ADR-820 (WP-00): the fields later work packages register for the answer (`<area>/operation_decisions.py:FIELDS`)
-    decisions.operation_fields(
-        decisions.OperationDecisionRequest(
-            connection=connection,
-            device_id=device,
-            operation_id=operation,
-            operation_type=request.type,
-            state=state,
-            task_id=task.id,
-            now=now,
-        ),
-        outcome.body,
-    )
-    _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
-    # H3b: the end of a review comment, only to a device whose parser takes the flag (`reviews.ended_field`)
-    outcome.body.update(reviews.ended_field(ended, announced=REVIEW_ENDED in announced_now))
     _answer_work(
         connection,
         outcome,
