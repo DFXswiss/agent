@@ -82,7 +82,7 @@ import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { CaptureForm } from './CaptureForm';
 import { FirstTask } from './FirstTask';
-import { useDirectories, useDirectory, useOrgView } from './hooks';
+import { useDirectories, useDirectory, useOrgView, useRangeMode } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import { type HiddenFilter, hubKey, NO_FILTERS, TicketFilters, ticketFiltered } from './TicketFilters';
@@ -385,22 +385,24 @@ export function OverviewScreen() {
   const queryText = personOn ? address[QUERY]! : '';
   const query = useQuery(org, queryText, userId, personOn);
   // the ranges over the number, the creation and the last activity join the query's hub part while the hub has work
-  // management on (WM-25a): the hub lists and counts them, for the reader's zone; joined beyond the bounds of a hub
-  // tree they stay the browser's (`hubRangesFit`)
+  // management on (WM-25a): the hub lists and counts them, for the reader's zone - a day range only while that zone is
+  // the browser's own (`useRangeMode`), else it stays the browser's and the counters count without it, as before;
+  // joined beyond the bounds of a hub tree they stay the browser's (`hubRangesFit`)
+  const rangeMode = useRangeMode();
   const key = withQuery(
     withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
-    personOn ? withTableQuery(query.hub, table.filters) : query.hub,
+    withTableQuery(query.hub, table.filters, rangeMode),
   );
-  const rangesSent = personOn && hubRangesFit(query.hub, table.filters);
+  const rangesSent = hubRangesFit(query.hub, table.filters, rangeMode);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it
   const listFilters = useMemo(
     () => [
       ...labelFilters(labels),
-      ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !leftToHub(item, personOn, rangesSent)),
+      ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !leftToHub(item, rangeMode, rangesSent)),
     ],
-    [labels, table.filters, personOn, rangesSent],
+    [labels, table.filters, rangeMode, rangesSent],
   );
   // the hub counts what the database holds (owner rule 2026-12-10): the chosen workgroups, or the organizations a view
   // chose, or every organization of the user – whether this browser has verified its log yet changes no counter

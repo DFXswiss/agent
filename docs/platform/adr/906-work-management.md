@@ -1963,15 +1963,25 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   counters count it.
   The browser applies them no more (`OverviewScreen.tsx`, `TableView.tsx`); a range with a problem narrows nothing at
   the hub either (`checkRange`).
-  While the switch is on, a day of these ranges is one the hub takes, of the years 1900 to 2999
-  (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`; `isDay` of `web/src/core/work/days.ts`): a day outside them is a problem
-  of its bound (`min` or `max`), marked at the input, sent as no clause and refused when a view is saved
-  (`range_invalid`), so the hub never refuses the list or the counters for a bound the browser took.
+  A day range (creation, last activity) goes to the hub only while the zone the requests name is the browser's own
+  (`ownZone` of `web/src/core/work/zone.ts`): the zone it reports has the hub's form and the hub has not refused it.
+  A browser that reports another form (`CET`: `browserZone` names UTC) or a zone the hub refused would get the hub's
+  day of another zone than the times the table shows, so its day ranges stay the browser's, by the day of its own
+  clock, exactly as with the switch off, and only the number range goes to the hub (`hubRangeMode`, mode `numbers`);
+  a refusal is told to the page (`onRefused`), which then reads the list and the counters again without the day
+  clauses.
+  The counters then do not narrow by a day range, as before this package for every range the browser applies.
+  While a day range goes to the hub, its days are the ones the hub takes, of the years 1900 to 2999
+  (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`; `isDay` of `web/src/core/work/days.ts`): a day outside them - also a
+  partly typed year such as `0202` - is a problem of its bound (`min` or `max`), marked at the input, sent as no clause
+  and refused when a view is saved (`range_invalid`), so the hub never refuses the list or the counters for a bound the
+  browser took; a view or a link that carries such a bound opens with its rows and the marked problem.
   The number takes what the hub's query takes as well (a safe integer of 1 or more within `NUMBER_MAX`).
   A query field at the bounds of a hub tree (8192 characters, 8 levels, 50 clauses) that the ranges would push past
   them is sent alone, and the ranges then stay the browser's over the loaded rows (`hubRangesFit`).
   A range over a sealed value - a date or integer custom field - stays the browser's (D-906-11).
-  Off, every range filters the loaded rows as before and takes any calendar day (invariant 11).
+  Off, every range filters the loaded rows as before and takes any calendar day (invariant 11); so does a day range the
+  browser keeps.
 - **The sorts are not sent yet.**
   Invariant 7 makes a sort over a value the hub holds the hub's, and the hub's order of a query part exists (WM-10);
   no index serves it, so every page reads and sorts every task of the workgroup (about 190 ms at 100,000 tasks in a

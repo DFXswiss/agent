@@ -51,7 +51,6 @@ import {
 } from '../../../core/tasks/fields';
 import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn } from '../../../core/tasks/handling';
-import { workManagementOn } from '../../../core/work/features';
 import { STATE_COLUMN, WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { WorkStateWord } from './WorkStateLabel';
 import type { Label } from '../../../core/tasks/labels';
@@ -120,7 +119,7 @@ import {
   valueHints,
   valueText,
 } from './fieldkit';
-import { useDirectories } from './hooks';
+import { useDirectories, useRangeMode } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
@@ -603,8 +602,7 @@ function ColumnFilterInput({
   readonly onWorkgroups: (wgs: readonly string[]) => void;
 }) {
   const { t } = useI18n();
-  const { app } = useAppEnv();
-  const hubOn = useStore(workManagementOn, app.store);
+  const rangeMode = useRangeMode();
   const name = names.column(column);
   const testId = `table.filter.${column}`;
   const current = config.filters.find((filter) => filter.column === column);
@@ -717,9 +715,9 @@ function ColumnFilterInput({
   if (numbered || column === 'created' || column === 'activity' || field?.type === 'date') {
     const range = current?.kind === 'range' ? current : { min: '', max: '' };
     const type = numbered ? 'number' : 'date';
-    // a bound not of its form or a reversed range is marked here and narrows nothing (`checkRange`); while the hub
-    // has work management on, a day of a hub range outside the hub's years as well
-    const problem = current?.kind === 'range' ? checkRange(current, hubOn).problem : null;
+    // a bound not of its form or a reversed range is marked here and narrows nothing (`checkRange`); a day outside the
+    // hub's years as well while the hub evaluates the range (`useRangeMode`)
+    const problem = current?.kind === 'range' ? checkRange(current, rangeMode).problem : null;
     return (
       <div className="flex flex-col gap-1">
         <div className="flex gap-1">
@@ -1036,8 +1034,9 @@ export function TableView(props: TableViewProps) {
   const handlingOn = useStore(taskHandlingOn, app.store);
   // while the hub has work management on, the ranges over values it holds are the hub's (WM-25a): the parent put them
   // into the list key (`withTableQuery`), so they are applied here no more - unless they stay the browser's beside a
-  // query at the bounds of a hub tree (`rangesSent` false); a range of a day the hub does not take narrows nothing
-  const hubRanges = useStore(workManagementOn, app.store);
+  // query at the bounds of a hub tree (`rangesSent` false) or day ranges while the reads do not name the browser's own
+  // zone (`useRangeMode`); a range of a day the hub does not take narrows nothing
+  const rangeMode = useRangeMode();
   const rangesSent = props.rangesSent ?? true;
   const now = useNow(true, 30_000);
   const [editing, setEditing] = useState<{ readonly task: string; readonly column: string } | null>(null);
@@ -1050,10 +1049,10 @@ export function TableView(props: TableViewProps) {
         (filter) =>
           !HUB_COLUMNS.has(filter.column) &&
           !DASHBOARD_COLUMNS.has(filter.column) &&
-          !leftToHub(filter, hubRanges, rangesSent),
+          !leftToHub(filter, rangeMode, rangesSent),
       ),
     ],
-    [props.labelFilter, config.filters, hubRanges, rangesSent],
+    [props.labelFilter, config.filters, rangeMode, rangesSent],
   );
   const filtersKey = JSON.stringify(filters);
   const wgsKey = JSON.stringify(wgs);
