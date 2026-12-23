@@ -408,11 +408,17 @@ def _session_reason(connection: Connection, case: Case) -> _Session:
     return _Session(None, device, bool(unanswered))
 
 
-def legitimate(connection: Connection, case: Case, turn_start: datetime | None, now: datetime) -> bool:
+def legitimate(
+    connection: Connection, case: Case, turn_start: datetime | None, now: datetime, person: datetime | None = None
+) -> bool:
     """Step 2: the turn ended for a legitimate reason. Every bound of the operations is the hub's time: the reception of
-    the person's prompt and of the turn's start (`turn_start`), or the case's own record (`case.at`) without one."""
-    person = connection.execute(_PERSON_AT, (case.session_id, case.turn_seq)).fetchone()
-    since_person = person[0] if person is not None else case.at - TEST_WINDOW
+    the person's prompt and of the turn's start (`turn_start`), or the case's own record (`case.at`) without one.
+    `person`: the reception of the person's last instruction when the caller read it with its own rule (the early-stop
+    check counts text typed into the pane as well, `agent_hub.earlystop.store.person_at`); else read here."""
+    if person is None:
+        found = connection.execute(_PERSON_AT, (case.session_id, case.turn_seq)).fetchone()
+        person = None if found is None else found[0]
+    since_person = person if person is not None else case.at - TEST_WINDOW
     if connection.execute(_ASKED, (case.session_id, since_person, list(ASKED), list(REFUSED))).fetchone():
         return True
     began = turn_start if turn_start is not None else case.at

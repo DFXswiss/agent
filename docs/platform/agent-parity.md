@@ -962,10 +962,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `task operations --task --operation`
   - State: done
 - Action: pr-view
-  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN);
+  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN; the counted link of each pull request only, PR-LINK-SAME);
     every row takes its state from the hub alone, the hub's row of the core repository (ADR-1137, ADR-1316 work package P2: no device is asked), and names a repository the hub does not keep; the live frame `pr_watch` brings a new kept state to the open page;
     a link with an outcome shows the hub's `outcome`, its row is read only on "Check again", contracts/changes/PR-LINKS.md)
-  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
+  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default - of a workgroup the counted link of each pull request, PR-LINK-SAME -, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
 - Action: pr-stale-by-person
   - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/w/:wg/pulls/people`, PR-STALE-BY-PERSON)

@@ -18,6 +18,12 @@ registration stays due with backoff (`adopted_unconfirmed`) until the hub is upd
 unknown field (`request_invalid` whose pointers name `/sealed`); the registration is then sent once more without it,
 so the link exists ("details unavailable") instead of failing.
 
+Every registration also names `aliases` (contracts/changes/PR-LINK-SAME.md): the tag of the pull request under every
+other epoch of the workgroup the device holds a key of (`aliases`, at most `ALIASES_MAX`), so the hub marks a link
+stored under an older epoch and this one as one pull request and counts it once. The involvement rows send them too
+(`contexts.involvement`). An older hub refuses the field (`request_invalid` at the body's pointer `""`); the request
+is then sent once more without it (`send`).
+
 The operations are read from `runner.operation` (`store.pr_link_work`), not from the single `op_finished` notifier of
 RUN-14 (which pings sessions and is only called for answers that came after the MCP call returned `pending`): every
 succeeded operation is registered exactly once, also after a restart, a hub outage or an operation that finished in
@@ -36,9 +42,49 @@ from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import PullRequest
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-links"
+ALIASES_MAX = 64
+"""The other epochs a registration names at most (`aliases` of the request, `pr_link_aliases` of
+contracts/api/objects.json): the newest ones."""
+_OTHER_EPOCHS = (
+    "SELECT epoch FROM runner.scope_key WHERE scope = 'wg' AND scope_id = %s AND epoch <> %s ORDER BY epoch DESC"
+    f" LIMIT {ALIASES_MAX:d}"
+)
+
+
+async def aliases(env: ContextEnv, wg_id: str, epoch: int, repo: str, number: int) -> list[dict[str, object]]:
+    """`aliases` of a registration (contracts/changes/PR-LINK-SAME.md): the tag of the pull request under every other
+    epoch of the workgroup this device holds a key of, newest first, at most `ALIASES_MAX`, as `contexts.outcomes`
+    names a link under every epoch. The hub marks the links of one pull request with the oldest one, so its open list
+    counts the pull request once after a rotation of the workgroup key; this device only computes the tags."""
+    found: list[dict[str, object]] = []
+    async with env.sessions.transaction() as conn:
+        cur = await conn.execute(_OTHER_EPOCHS, (wg_id, epoch))
+        for (other,) in await cur.fetchall():
+            key = await load_scope_key(conn, env.sessions.storage_key, "wg", wg_id, int(other))
+            if key is not None:
+                found.append({"epoch": int(other), "tag": crypto.pr_link_tag(crypto.pr_link_key(key), repo, number)})
+    return found
+
+
+async def send(env: ContextEnv, target: str, body: dict[str, object]) -> None:
+    """`POST target` with `body`; once more without `aliases` when an older hub refuses the field, so the registration
+    is stored as before: `request_invalid` whose pointers name the body itself (`""`, the pointer a hub gives an unknown
+    top-level field, `agent_hub.http.handlers.pointers`) or `/aliases`."""
+    try:
+        await env.hub.request("POST", target, body)
+    except HubRefusal as refused:
+        if "aliases" not in body or not (_names(refused, "") or _names(refused, "/aliases")):
+            raise
+        await env.hub.request("POST", target, {key: value for key, value in body.items() if key != "aliases"})
+
+
+def _names(refused: HubRefusal, pointer: str) -> bool:
+    pointers = refused.detail.get("pointers")
+    return refused.code == "request_invalid" and isinstance(pointers, list) and pointer in pointers
 
 
 async def register(env: ContextEnv, pull: PullRequest) -> str:
@@ -49,6 +95,7 @@ async def register(env: ContextEnv, pull: PullRequest) -> str:
         return await _retry(env, pull, "key_missing")
     epoch, workgroup_key = key
     try:
+        others = await aliases(env, pull.wg_id, epoch, pull.repo, pull.number)
         tag = crypto.pr_link_tag(crypto.pr_link_key(workgroup_key), pull.repo, pull.number)
         sealed = crypto.seal_pr_link(
             crypto.pr_link_body_key(workgroup_key),
@@ -63,7 +110,9 @@ async def register(env: ContextEnv, pull: PullRequest) -> str:
         )
     except CryptoError:
         return await _state(env, pull, "refused", "pr_link_refused code=params_invalid")
-    body = {"session_id": pull.session_id, "epoch": epoch, "tag": tag}
+    body: dict[str, object] = {"session_id": pull.session_id, "epoch": epoch, "tag": tag}
+    if others:
+        body["aliases"] = others
     why: str | None = None
     try:
         await _post(env, body, sealed)
@@ -108,14 +157,14 @@ async def _stored_adopted(env: ContextEnv, pull: PullRequest, epoch: int, tag: s
 
 
 async def _post(env: ContextEnv, body: dict[str, object], sealed: str) -> None:
-    """The registration with its sealed body; once more without it when an older hub refuses the field."""
+    """The registration with its sealed body; once more without it when an older hub refuses the field (and without
+    `aliases` when it refuses those, `send`)."""
     try:
-        await env.hub.request("POST", TARGET, {**body, "sealed": sealed})
+        await send(env, TARGET, {**body, "sealed": sealed})
     except HubRefusal as refused:
-        pointers = refused.detail.get("pointers")
-        if refused.code != "request_invalid" or not isinstance(pointers, list) or "/sealed" not in pointers:
+        if not _names(refused, "/sealed"):
             raise
-        await env.hub.request("POST", TARGET, body)
+        await send(env, TARGET, body)
 
 
 async def _state(

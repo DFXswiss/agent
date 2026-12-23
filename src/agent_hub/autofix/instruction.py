@@ -33,8 +33,9 @@ INSTRUCTION = "\n".join(
         " same branch.",
         "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1"
         " comment for the new head before any CI of it), as for every new head.",
-        "8. Never merge, close or force-push the pull request; if a resolution needs a decision of a person, ask with"
-        " human.question and wait for the answer.",
+        "8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with"
+        " both sides and the repository, record it in the pull request and go on; ask with human.question and the"
+        " reason order_conflict only when it would change the core the person decided.",
         "9. Then go back to the work you were doing before this instruction.",
     )
 )

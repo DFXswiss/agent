@@ -926,6 +926,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
+                        "task.todo",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -1924,6 +1925,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -1995,6 +1997,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2066,6 +2069,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2137,6 +2141,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2208,6 +2213,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2279,6 +2285,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2350,6 +2357,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2421,6 +2429,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2492,6 +2501,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -3116,6 +3126,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },
+    "pr.same": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "same_epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+            "same_tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}, {"type": "null"}],
+        },
+        "required": ["epoch", "same_epoch", "same_tag"],
+    },
     "pr.unattended": {
         "properties": {
             "pull_id": [
@@ -3152,6 +3170,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
+    "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
@@ -3268,6 +3287,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_open_history": {"properties": {}, "required": []},
     "read.org.pull_open_list": {"properties": {}, "required": []},
     "read.org.pull_overview": {"properties": {}, "required": []},
+    "read.org.pull_todos": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3550,6 +3570,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.operations": {"properties": {}, "required": []},
     "read.task.queue": {"properties": {}, "required": []},
     "read.task.rule_runs": {"properties": {}, "required": []},
+    "read.task.todos": {"properties": {}, "required": []},
     "read.task.transitions": {"properties": {}, "required": []},
     "read.task.watchers": {"properties": {}, "required": []},
     "read.task.worklogs": {"properties": {}, "required": []},
@@ -3837,6 +3858,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "session.control": {
         "properties": {"action": [{"type": "string", "enum": ["interrupt", "stop", "suspend"]}]},
         "required": ["action"],
+    },
+    "session.early_stop": {
+        "properties": {
+            "case_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["ordered", "final", "delivered"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "answers": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+        },
+        "required": ["case_id", "step", "reason", "answers"],
     },
     "session.failed": {
         "properties": {
@@ -4139,6 +4171,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.stopped_early": {
+        "properties": {
+            "rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "cause": [{"type": "string", "enum": ["question", "announced", "open"]}],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["rule", "cause", "at"],
+    },
     "session.stopping": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
@@ -4371,6 +4419,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
+                        "task.todo",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -4810,6 +4859,38 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "pulls": [{"type": "integer", "minimum": 0, "maximum": 100}],
         },
         "required": ["event", "reason", "pulls"],
+    },
+    "task.todo_add": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+        },
+        "required": ["todo_id", "position", "state"],
+    },
+    "task.todo_done": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+            "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head_sha": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+        },
+        "required": ["todo_id", "position", "state", "number", "head_sha"],
+    },
+    "task.todo_drop": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+        },
+        "required": ["todo_id", "position", "state"],
     },
     "task.unlink": {
         "properties": {
