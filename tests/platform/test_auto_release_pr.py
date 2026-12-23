@@ -267,7 +267,7 @@ def test_a_failed_create_fails_the_run_after_the_other_pair(tmp_path: Path) -> N
     assert code == 1, out
     assert "::error::develop -> staging: the release pull request could not be opened" in out
     assert created(state) == ["develop->staging", "staging->main"]
-    assert "::error::The release step failed for:develop->staging staging->main" in out
+    assert "::error::The release step failed for: develop->staging staging->main" in out
     assert dispatched(state) == []
 
 
@@ -281,7 +281,7 @@ def test_a_failed_dispatch_fails_the_run_after_the_other_pair(tmp_path: Path) ->
     assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", f"{SOURCE} --ref staging -f pr=42"]
     assert "::error::develop -> staging: the release source check of #41 could not be started" in out
     assert "Run workflow on develop with pr 41" in out
-    assert "::error::The release step failed for:develop->staging staging->main" in out
+    assert "::error::The release step failed for: develop->staging staging->main" in out
 
 
 def test_an_address_without_a_number_dispatches_nothing_and_fails_the_run(tmp_path: Path) -> None:
@@ -303,7 +303,7 @@ def test_a_failed_ancestry_check_opens_nothing_for_its_pair_and_fails_the_run(tm
     assert created(state) == ["develop->staging"]
     assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41"]
     assert "::error::staging -> main: the ancestry check failed" in out
-    assert "::error::The release step failed for:staging->main" in out
+    assert "::error::The release step failed for: staging->main" in out
 
 
 def test_the_ancestry_script_comes_from_the_pushed_commit(tmp_path: Path) -> None:
