@@ -87,7 +87,7 @@ Its kind comes from a closed list.
 | `review` | Review 1 and Review 2 comments, with or without findings | the reviewing session or subagent |
 | `local_ci` | the local CI report | the session that ran the tests |
 | `visual_review` | the visual review of screenshot baselines | the reviewing session |
-| `release` | the release review and Cloudflare security review records of a release pull request | the session that prepared the release |
+| `release` | the release records a session prepares for a release pull request | the session that prepared the release |
 | `closing` | the coordinator's closing comment | the hub |
 | `notice` | waits, blocks, cancelled or hand-started runs, lifecycle | the hub; a session for the reason of a wait or a close |
 
@@ -145,12 +145,15 @@ A record has two halves.
 - The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) and a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) name an earlier review by its record, not by its comment ID, and read its clear facts, not the comment's text.
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
-- A person starts heavy checks of a head on the page of the pull request, and the CI controller takes the start from the hub; the comment command `/agent-ci run` ends with the comments of its repository.
 
 ### What stays on GitHub
 
 - The code, the title and the text with the link, and the checks of GitHub Actions.
-- What people write there by hand; the hub keeps reading it, and no rule depends on a comment.
+- What people write there by hand; the hub keeps reading it, and no rule of the platform depends on a comment.
+- The one exception is a repository's own release gate, which reads the release records people write there by hand.
+  Such a record counts only when a listed recorder with write access wrote it as a person; a record of a bot never counts.
+  The kind `release` records what the platform's session prepared, and those gates keep reading the person's comment.
+  A replacement of those gates is the decision of the repository's admins and no precondition of ending the platform's comments.
 - Records posted before the change stay where they are; the hub has parsed them already and keeps their rows.
 - Until the last step of the work, the review comments of pull requests outside the core repositories (section "How a review is recorded").
 
@@ -170,7 +173,10 @@ A record has two halves.
 
 ### Repositories that run a guard workflow
 
-Two of the coordinated repositories run a review bot of their own as a workflow, and the guard workflow reads review comments where it is installed.
+No coordinated repository runs the guard workflow any more.
+The guard is the platform's check run `agent/approval`: for every repository with `.github/pr-guard.json` it reads the review comments (marker `A38-REVIEW:v1`, title and machine block), the local CI reports (`DFX-LOCAL-CI:v1`) and the guard's marker.
+It applies the keys `one_review_authors`, `a38.enforce` and `a38.exclude`, `public_ci_on_github` and `lifecycle.light_workflows` of that file; from the step "The record decides" on it reads records instead, and the same keys apply to them.
+Two of the coordinated repositories run a review bot of their own as a workflow, whose comment nothing reads.
 A repository leaves comments only when the hub decides Ready, CI and merge for it; until then it keeps its comments, and the hub stores the record in addition.
 The switch is per repository for this reason.
 
@@ -282,8 +288,7 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
   The rules of the platform do not bind an admin in it; the page of a release pull request shows the count of open to-dos of the tasks it contains, as information.
 - That count is a kept column of the release pull request's row.
   A job changes it, queued in the transaction that changes the count of open to-dos of a contained task or the contents of the release.
-- The release gate workflow reads the release records from comments today, and the ruleset of `main` requires its status.
-  A workflow cannot read a record that only members see, so from the start of the kind `release` the gate judges the runs of the head alone, and the records are shown on the page of the release pull request.
+- A repository's own release gate keeps reading the release records people write by hand (section "What stays on GitHub").
 
 ### After the merge
 
@@ -388,6 +393,8 @@ Each step is complete in itself and behind its own switch.
 - The record decides: the hub takes reviews from records only, and the light checks start on the record.
   In the same step every device that waits for Review 1 reads the record from the hub, because the comments end only after it.
 - The comments end, repository by repository, and the link line is written.
+  Before a repository whose heavy checks of `.agent/ci.json` start by the comment command `/agent-ci run <head sha> [<check> ...]` leaves comments, the hub offers that start as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
+  The comment command keeps working until then.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
@@ -541,14 +548,15 @@ A place that reads only what people write by hand stays, and its entry says so.
   Precondition: the start of the kind `notice`.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the ruleset of `main` requires.
   At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
-  The sessions that prepare a release post the records with `github.comment`.
-  Replaced by: the `release` record on the page of the release pull request; the gate judges the runs alone (section "Releases").
-  Precondition: the start of the kind `release`.
+  A record counts only when a listed recorder wrote it as a person, never through an App.
+  Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps what the session prepared.
+  Precondition: none of the platform; a replacement of the gate is the decision of the repository's admins.
 
-#### Where a repository installs the guard
+#### The guard's workflow code
 
-These places run only in a repository that installs the guard workflow; DFXswiss/agent installs none, and its approval gate makes the guard's assessment inline.
-Their precondition is the one of the section "Repositories that run a guard workflow": the hub decides Ready, CI and merge for that repository.
+No coordinated repository installs the guard workflow any more; the approval gate above runs the guard's code inline (section "Repositories that run a guard workflow").
+These places ran only in a repository that installed the workflow, and they end with it.
+Their precondition is that the hub decides Ready, CI and merge for every repository that could still install it.
 
 - `examples/a38-guard.yml:26` and `.github/actions/a38-guard/action.yml:108`: the guard workflow runs on every comment with a review or report marker.
   Replaced by: nothing; the workflow ends in that repository.
@@ -564,8 +572,9 @@ Their precondition is the one of the section "Repositories that run a guard work
 #### Comment commands and the older command-line paths
 
 - `src/agent_runner/ci/github.py:1204` and `src/agent_hub/prflow/triggers.py:57`: the CI controller reads the comment command `/agent-ci run` of a person with write access and starts heavy checks of a head.
-  Replaced by: a start a person gives on the page of the pull request, which the controller takes from the hub (section "What follows a record instead of a comment").
-  Precondition: that start exists; the command ends with the comments of the repository.
+  `images/harness/RULES.md:865` names the command to sessions.
+  Replaced by: the start of heavy checks as a platform action for a member with write rights, which the controller takes from the hub (section "Order of the work").
+  Precondition: that action exists; the command keeps working until the comments of the repository end.
 - `src/agent_cli/conflict_mandate_github.py:199` and `src/agent_cli/conflict_mandate_github.py:343`: the conflict worker takes its mandate from a comment and posts its result as a comment.
   Replaced by: the coordinator's job to resolve a conflict; the worker's comments end.
   Precondition: the end of the comments of the repository.
@@ -595,7 +604,78 @@ Their precondition is the one of the section "Repositories that run a guard work
 
 ### Other coordinated repositories
 
-Filled in from the inventory of the other repositories.
+The lines are those of these commits: DFXswiss/app `e88dce57cac750d71524feadd96c942b944898ba`, DFXswiss/wallet-api `f4bad20624b4d38bc9efc77eb57f16523b294cd8`, DFXswiss/front-api `ef53aa651f3f0c4cbb2b5860f6c58c71b5c00844`, DFXswiss/packages `513268bf0ef0e1e69d3259619af75a86b41e4408` and DFXswiss/docs `ed56550ae6fbfc8b3a305ca6d32fa1604ced439a`.
+Two private coordinated repositories are counted here and not named, and their places are described by kind.
+The repositories stand in the order in which their comments can end.
+
+The precondition of every repository is the step "The record decides": the guard `agent/approval` and the dispatch of the light checks read the records, and the keys of the repository's `.github/pr-guard.json` apply to records.
+Each repository then ends its comments with its own switch, in a pull request that changes the documents and tests named below.
+
+#### DFXswiss/docs and one private repository
+
+- DFXswiss/docs reads and writes no comment; its `.github/pr-guard.json` names only the enforced bases and those of auto-merge.
+  Its comments end on the hub's side alone.
+- One private repository has no workflow, no `.agent` and no scripts.
+  Its comments end on the hub's side alone.
+
+#### DFXswiss/packages
+
+- Its light checks run on `pull_request`; nothing dispatches them and no workflow reads a comment.
+- `.github/pr-guard.json:3`, `.github/pr-guard.json:5` and `.github/pr-guard.json:9`: the keys the guard applies, to records once the record decides.
+- `CONTRIBUTING.md:549` to `CONTRIBUTING.md:553` describe the newest well-formed second review comment.
+  Replaced by: the same rule stated for the Review 2 record.
+
+#### DFXswiss/front-api
+
+- It calls no comment API.
+- `.github/workflows/test.yml` is dispatched after Review 1 (`.github/pr-guard.json:33` to `.github/pr-guard.json:35`).
+  Replaced by: the hub's dispatch on the Review 1 record.
+- `CONTRIBUTING.md:146` and `CONTRIBUTING.md:214`, and the pinned sentences of `test/test-a38-guard.sh:304`, `test/test-a38-guard.sh:321`, `test/test-a38-guard.sh:334` and `test/test-a38-guard.sh:345`, name the Review 1 comment.
+  Replaced by: sentences that name the Review 1 record, changed together in one pull request.
+  Its tests that forbid comment triggers stay.
+
+#### DFXswiss/wallet-api
+
+- `.github/workflows/wallet-api-ci.yml` is dispatched after Review 1 (`.github/pr-guard.json:18`).
+  Replaced by: the hub's dispatch on the Review 1 record.
+- `CONTRIBUTING.md:757` defines the Review 1 comment.
+  Replaced by: the definition of the Review 1 record.
+- The release gate reads release records people write by hand and posts the statuses `release gate / release review`, `release gate / Cloudflare security review` and `release gate`.
+  At `.github/workflows/release-gate-main.yml:53`, `.github/workflows/release-gate-main.yml:70`, `.github/workflows/release-gate-main.yml:76`, `scripts/release-gate-main.sh:92` and `scripts/release-gate-main.sh:340`, pinned by `test/release-gate-main.spec.ts`, `test/workflow-ci-start-rule.spec.ts` and `test/workflow-ci-rule.fixtures.ts`.
+  It stays (section "What stays on GitHub").
+
+#### DFXswiss/app
+
+- `.github/workflows/pr.yml` is dispatched after Review 1 (`.github/pr-guard.json:26`).
+  Replaced by: the hub's dispatch on the Review 1 record.
+- The review bot writes a sticky comment as `github-actions[bot]` on a manual start, and nothing reads it; the release gate counts the bot's run by its name.
+  At `.github/workflows/pr-review-bot.yml:148` to `.github/workflows/pr-review-bot.yml:220`, with `.github/workflows/pr-review-bot.yml:196`, `.github/workflows/pr-review-bot.yml:207` and `.github/workflows/pr-review-bot.yml:214`, and `scripts/checks/pr-review-bot-comment.mjs:8` and `scripts/checks/pr-review-bot-comment.mjs:125`.
+  Replaced by: the step summary of the run; the permission `pull-requests: write` goes.
+  Precondition: none of the platform; it can switch at any time, independent of this order.
+- `CONTRIBUTING.md:1052` names the Review 1 comment, and the fixtures `scripts/checks/ci-start-rule.test.mjs:878` to `scripts/checks/ci-start-rule.test.mjs:898` pin it.
+  Replaced by: the Review 1 record, changed together in one pull request.
+- The release gate reads release records people write by hand and posts the same three statuses.
+  At `.github/workflows/release-gate-main.yml:118`, `.github/workflows/release-gate-main.yml:138`, `.github/workflows/release-gate-main.yml:457` and `.github/workflows/release-gate-main.yml:516`, described at `CONTRIBUTING.md:2830` and tested by `scripts/checks/release-gate.test.mjs`.
+  It stays (section "What stays on GitHub").
+
+#### DFXswiss/agent
+
+- DFXswiss/agent ends its comments after DFXswiss/app and before the last private repository.
+  It needs the start of heavy checks as a platform action, because its heavy checks start by `/agent-ci run`, and its CI gate workflow and the rules every session gets end with its comments.
+  Its entries stand in the subsection "DFXswiss/agent" above.
+
+#### One private repository last
+
+- Three light workflows are dispatched after Review 1.
+  Replaced by: the hub's dispatch on the Review 1 record.
+- A review bot workflow writes, updates and deletes a marked sticky comment, and nothing reads it.
+  Replaced by: the step summary of the run, as in DFXswiss/app; it can switch at any time, independent of this order.
+- A release gate reads release records people write by hand; it has no comment trigger, and a person starts it again.
+  It stays (section "What stays on GitHub").
+- The comment command `/agent-ci run` starts its heavy checks of `.agent/ci.json`.
+  Replaced by: the start of heavy checks as a platform action (section "Order of the work").
+- It has the largest set of tests that pin the start rule of its checks to the Review 1 comment.
+  Replaced by: tests that pin it to the Review 1 record, changed in the pull request that ends its comments.
 
 ## What must be shown when it is built
 
