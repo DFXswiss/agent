@@ -4404,7 +4404,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (Anweisung des Auftraggebers vom 2026-12-23.)
 - **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
   Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
-- **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Einschalten in weiteren Umgebungen in einem eigenen Pull Request.
+- **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

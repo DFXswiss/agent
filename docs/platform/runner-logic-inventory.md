@@ -4873,7 +4873,7 @@ covers that.
 - Module: `src/agent_guest/driver.py`
   - Items: GU-01, GU-02
 - Module: `src/agent_guest/early_stop.py`
-  - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text and names only the rule's version and the kind (#2194).
+  - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Open for a person: ...` and `Other work worth doing: ...` and names only the rule's version and the kind (#2194).
     It holds no policy value of its own: only the physical bounds of what it reads (`PROMPT_MAX`, `SENTENCES_MAX`, and `moved_target.TEXT_MAX` and `SENTENCE_MAX`).
 - Module: `src/agent_guest/fault.py`
   - Items: GU-29

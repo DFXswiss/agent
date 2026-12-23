@@ -32,4 +32,5 @@ The hub names the rule and the device applies it ([KONZEPT E-76](../../docs/plat
 - A new runner or guest with an older hub: the device state has no `question_rule`, so nothing is handed or checked; a `reason` a session sends is accepted and ignored, and the older hub never sees it (the parameters travel sealed).
 - The switch off: as with an older hub.
 - The hub is updated before the runners, as for every contract change (`runbooks/hub-operation.md`); the hub knows the new error code before any runner sends it.
-- No runner version is raised: the hub decides nothing by the runner's version for this change.
+- The change rides on the pull request's one raise file, `runner_raises/ADR-2194.json` (both copies, kind `rule`, ADR-1299 amendment of 2026-12-22): its reason names that a runner of the previous version ignores `question_rule`, so its sessions' questions are not checked; `MINIMUM` does not rise for it (ADR-1932: a business rule never raises it).
+- The hub sends `question_rule` to every runner and withholds it from none: as with `moved_target_rule_version` and `default_models` (`PR-2029.json`), an older runner reads past the field, and its sessions are unchecked as before - the documented limit -, while withholding would change nothing; only a notice kind an older runner would drop is gated by the runner's version (`early_stop`).

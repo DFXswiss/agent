@@ -51,7 +51,7 @@ index keeps single, with its audit row (ADR-1191). The job decides each case in 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -64,18 +64,21 @@ from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.movedtarget import store as moved
 from agent_hub.sessions import failover
+from agent_hub.supervision.rules import MAX_WAKES
 
 Connection = psycopg.Connection[Any]
 AUDIT = "session.early_stop"
 """The audit action of a decision and of a delivery (`audit`)."""
 CAUSES = ("question", "announced", "open")
 """The kinds of an early stop the guest reports (`agent_guest.early_stop.CAUSES`)."""
-MAX_CONTINUATIONS = 2
-"""Continuations per instruction of a person (step 4)."""
-SCAN_WINDOW = timedelta(hours=2)
-"""How far back a pass reads undecided cases: every case is decided by the first pass that sees it."""
-OPEN_STATES = ("received", "accepted", "executing")
-"""The states of an operation that has not ended (step 3)."""
+MAX_CONTINUATIONS = MAX_WAKES
+"""Continuations per instruction of a person (step 4): the bound of the supervision's wakes under one input of a
+person, the same job - prompts of the platform that continue a task without a person in between."""
+SCAN_WINDOW = moved.SCAN_WINDOW
+"""How far back a pass reads undecided cases, the moved-target check's window of the same job: every case is decided by
+the first pass that sees it."""
+OPEN_STATES = moved.TEST_OPEN
+"""The states of an operation that has not ended (step 3), the moved-target check's states of the same question."""
 OPEN_WINDOW = moved.TEST_WINDOW
 """How far back an operation that has not ended is read: the longest operation the platform runs (a `test.run`)."""
 REFUSED = moved.REFUSED
@@ -145,7 +148,8 @@ _UNDECIDED = (
 """One page of at most `SCAN_PAGE_LIMIT` cases after the cursor `(at, id)`, oldest first, each with whether it is
 decided: the cursor is the only bound of the scan, as in `agent_hub.movedtarget.store._UNDECIDED`, so the partial index
 `early_stop_event_found` is entered exactly there and read for one page."""
-SCAN_PAGE_LIMIT = 1000
+SCAN_PAGE_LIMIT = moved.SCAN_PAGE_LIMIT
+"""The cases one page of the scan reads, the moved-target check's page of the same read."""
 _NO_ID = UUID(int=0)
 FIRST: tuple[datetime, UUID] = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
 """The cursor before every case."""

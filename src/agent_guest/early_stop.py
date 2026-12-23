@@ -19,14 +19,15 @@ it twice, and nothing of either text leaves the guest:
    matched names only that (`agent_guest.moved_target`): its own answer continues the session.
 
 `cause` reads the casefolded final text (its last `moved_target.TEXT_MAX` characters) without the lines that hand a
-point to a person (`handed`), split into sentences (`sentences`, each at most `moved_target.SENTENCE_MAX` characters
-from its end); of its last `closing_sentences` sentences (the hub's number in the rule), from the last one backwards,
-with a negation bound to open work or a next step taken out (`negated`): a question (`question`, only in the last
-`question_sentences` sentences, the hub's number too), an announced next step (`announced`) or work named as open
-(`open`) - the first found. The guest holds no policy value of its own: only the physical bounds of what it reads
-(`moved_target.TEXT_MAX`, `moved_target.SENTENCE_MAX`, `PROMPT_MAX`, `SENTENCES_MAX`). Everything else - whether the
-session waits for something legitimate, is paused or stopped, where it stands in its task and how often it was
-continued - the hub decides (`agent_hub.earlystop.store`).
+point to a person or name other work worth doing (`handed`, the hub's `HANDED_LINE` and `OTHER_LINE`), split into
+sentences (`sentences`, each at most `moved_target.SENTENCE_MAX` characters from its end); of its last
+`closing_sentences` sentences (the hub's number in the rule), from the last one backwards, with a negation bound to open
+work or a next step taken out (`negated`): a question (`question`, only in the last `question_sentences` sentences, the
+hub's number too), an announced next step (`announced`) or work named as open (`open`) - the first found. The guest
+holds no policy value of its own: only the physical bounds of what it reads (`moved_target.TEXT_MAX`,
+`moved_target.SENTENCE_MAX`, `PROMPT_MAX`, `SENTENCES_MAX`). Everything else - whether the session waits for something
+legitimate, is paused or stopped, where it stands in its task and how often it was continued - the hub decides
+(`agent_hub.earlystop.store`).
 
 A rule that is missing or that does not compile matches nothing: the guest reports no early stop, and the turn ends as
 any other (`compiled`).

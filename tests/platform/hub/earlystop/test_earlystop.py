@@ -221,7 +221,7 @@ def test_the_harness_rules_name_the_handed_line_and_the_bound_as_built() -> None
 
 
 def test_the_rule_and_its_version_for_the_device(ops: Ops) -> None:
-    """The test hub's environment has the switch on (`src/agent_hub/features.json`, `local`)."""
+    """The test hub has every feature on (`tests/platform/feature_switches.py`)."""
     answer = ops.fleet.client(ops.device).get("/v1/device/early-stop-rule")
     assert answer.status_code == 200, answer.text
     assert answer.json() == rule.RULE

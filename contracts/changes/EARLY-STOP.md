@@ -18,7 +18,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - When a prompt is accepted, a prompt whose sender line is not the platform's (an instruction of a person, or text typed into the pane) sets the session's scope in the control process: `only` when it asks only for an answer, a plan or a stop (the rule's pattern `only`), else `work`.
   A prompt of the platform (a continuation, a wake, a notice) leaves the scope as it is; after a restart of the control process a session has no scope until the next instruction of a person.
 - At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text (as many as the rule's `closing_sentences`, a question only in its `question_sentences`; the guest holds only physical bounds), without the lines that hand a point to a person
-  (`Open for a person: <what> | <why only a person can do it> | <link or command>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
+  (`Open for a person: <what> | <why only a person can do it> | <link or command>`) or name other work worth doing that the task does not ask for (`Other work worth doing: <what>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
 
 ## Outbox: audit `session.stopped_early`
 - `{rule, cause, at}`: the rule's version and kind the guest named and the time of its idle record, for a main session's normal turn end; the runner only carries it.

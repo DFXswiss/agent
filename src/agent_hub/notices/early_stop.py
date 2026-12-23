@@ -21,7 +21,7 @@ The moved-target check's notices (`agent_hub.notices.moved_target`) are the patt
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -33,6 +33,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.earlystop import store, texts
 from agent_hub.errors import HubError, busy
 from agent_hub.features import WORK_THROUGH, Switches
+from agent_hub.notices import moved_target
 
 KIND = "early_stop"
 LINE = texts.LINE
@@ -42,8 +43,9 @@ EARLY_STOP_RUNNER = 22
 merge order; 12 to 21 are the raise files develop merged before it, the last `PR-2029.json`. The guard's own merge order
 pins it (`tests/platform/test_runner_raises_guard.py`, `GATES`): should another raise file merge first, that test fails
 until this number and the texts that name 22 follow the position of this file."""
-LIST_WINDOW = timedelta(hours=6)
-"""How old an ordered continuation the devices are still listed: one that waited longer is stale."""
+LIST_WINDOW = moved_target.LIST_WINDOW
+"""How old an ordered continuation the devices are still listed, the moved-target answers' window of the same job: one
+that waited longer is stale."""
 _RUNNER = "SELECT COALESCE(runner_version >= %s, false) FROM hub.device WHERE id = %s"
 _LISTED = (
     "SELECT o.case_id, s.id, o.cause FROM hub.session s"
@@ -73,7 +75,8 @@ _ONE = (
 )
 """The continuation of the session on the device, with its case (`found` row), whatever the session does now: the
 device reports the delivery after the session took the prompt and works."""
-LOCK_WAIT_MS = 50
+LOCK_WAIT_MS = moved_target.LOCK_WAIT_MS
+"""How long the delivery waits for the global audit lock, the moved-target answers' wait of the same write."""
 _DELIVERED = "SELECT 1 FROM hub.early_stop_event WHERE case_id = %s AND event = 'delivered'"
 _DELIVER = (
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, device_id, at)"

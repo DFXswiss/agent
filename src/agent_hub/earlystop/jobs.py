@@ -18,14 +18,18 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.features import WORK_THROUGH
 from agent_hub.jobs import Job
+from agent_hub.movedtarget import jobs as moved_jobs
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
 from . import store
 
 LOG = logging.getLogger("agent_hub.earlystop")
-DECIDE_INTERVAL_SECONDS = 30.0
-DECIDE_LIMIT = 200
+DECIDE_INTERVAL_SECONDS = moved_jobs.DECIDE_INTERVAL_SECONDS
+"""The interval of the moved-target check's decisions: the same job, a hub job that decides the cases of a guest's
+reports of turn ends (REVIEW.md, "Behavior that differs does not make a different job")."""
+DECIDE_LIMIT = moved_jobs.DECIDE_LIMIT
+"""The cases one pass decides at most, the moved-target check's bound of the same job."""
 _after: list[tuple[datetime, UUID]] = [store.FIRST]
 """The last case of the pass before: the next pass goes on after it. A position of this process only, never a fact: a
 new process starts at the first case."""
