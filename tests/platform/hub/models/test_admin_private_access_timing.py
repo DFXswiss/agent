@@ -43,8 +43,7 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -58,14 +57,13 @@ from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
-from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.device.support import CAPACITY, Fleet
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _pin, _program_record
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
 
@@ -544,43 +542,13 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
-def _relay_executor(keys: Keys, private: str, orgs: list[str], seen: Any = T0) -> Actor:
-    """The real relay of the second program's decision, as #1979's `test_org_program_subscription_timing.py` builds
-    its central executor: a certified platform device (`Fleet.platform_device`) whose root-signed central certificate
-    the operator stored (`POST /v1/platform/central`), announcing `central.relay` and `model.admin_private`, online, an
-    active device member of the private organization and of each organization of `orgs`, assigned to a workgroup of
-    each of them and holding each one's credential key. The scene's device takes the relay form: a platform device whose
-    runner announced `model.relay` (`agents.relay.runs_relay`). Nothing of the relay is replaced: the decision reads
-    `runs_relay`, `central_relay.executors_to_tell` (`central.store.serving` with its check of the certificate under the
-    root key, and the presence) and `eligible_owners_of` itself."""
-    fleet = Fleet(keys.bill.meter.desk.scene.world)
-    executor, _seq = fleet.platform_device()
-    stored = post(
-        cast(Any, SimpleNamespace(hub=keys.hub)), certificate(cast(Any, SimpleNamespace(fleet=fleet)), executor)
-    )
-    assert stored.json() == {"stored": True}, stored.text
-    keys.execute(
-        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
-        [shared.RELAY_EXECUTOR, ADMIN_PRIVATE],
-        executor.id,
-    )
-    member = (
-        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
-        " VALUES (%s, %s, 'device', 'device', 0)"
-    )
-    for org in [private, *orgs]:
-        keys.execute(member, org, executor.id)
+def _key_holder(keys: Keys, orgs: list[str]) -> None:
+    """The release of the second program's records (ADR-1882 amendment of 2026-12-23, the one rule
+    `access.released_owners`): the scene's device, assigned to a workgroup of each organization of `orgs`, holds the
+    current epoch of each one's credential key (a wrap each, `eligibility.ORG_KEY_HOLDER`). Nothing of the release is
+    replaced: the decision reads it itself."""
     for org in orgs:
-        [(wg,)] = keys.rows("SELECT id::text FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", org)
-        keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, executor.id)
-        _holds_key(keys, org, executor)
-    # online at `seen` (`T0` for decisions at `T0`; None: the hub's clock, for requests)
-    keys.bill.meter.desk.online(executor, seen=seen)
-    keys.bill.platform(keys.device)
-    keys.execute(
-        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [shared.RELAY_RUNNER], keys.device.id
-    )
-    return executor
+        _holds_key(keys, org, keys.device)
 
 
 @pytest.mark.timing
@@ -592,32 +560,31 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The decision of a session of the private organization pinned to the second program's subscription (ADR-1907
-    with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the real executor
-    of the relay (`_relay_executor`, no stub) holds each one's credential key. So the decision reads the rule with the
-    device (`admin_served`), the records of the organizations served for (`access.ORG_RECORDS`), their relays once
-    (`_admin_relayed`: `runs_relay`, `executors_to_tell` with `central.store.serving`'s certificate check, and
-    `eligible_owners_of`) and the step of each record - the extra reading of this change - next to a session of one of
+    with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the session's
+    device holds each one's credential key (`_key_holder`, no stub). So the decision reads the rule with the device
+    (`admin_served`), the records of the organizations served for (`access.ORG_RECORDS`), their release once
+    (`_admin_released`: the one rule `released_owners`, one statement) and the step of the first free record - the extra
+    reading of this change - next to a session of one of
     them pinned the same way (before), each call of `access.decide` timed on its own around the hub's function (no
     request carries it here) and held to `BOUND` each; and the model picker of the private organization, which probes
     their records (`choice._admin_record`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
     each."""
     private, orgs, session, theirs = estate
-    _relay_executor(keys, private, orgs)
+    _key_holder(keys, orgs)
     records = {org: _program_record(keys, org) for org in orgs}
     for pinned in (session, theirs):
         _pin(keys, pinned)
-    # every timed decision of the private organization's session reads the relays of the organizations served for
+    # every timed decision of the private organization's session reads the release of the organizations served for
     # (counted around the hub's function, which still runs whole)
-    relayed: list[int] = []
-    read_relays = access._admin_relayed
+    released: list[int] = []
+    read_released = access._admin_released
 
     def counted(*args: Any) -> Any:
-        found = read_relays(*args)
-        relayed.append(sum(1 for executors in found.values() if executors))
+        found = read_released(*args)
+        released.append(sum(1 for held in found.values() if held))
         return found
 
-    monkeypatch.setattr(access, "_admin_relayed", counted)
-    # within the executor's online window from its heartbeat at `T0`
+    monkeypatch.setattr(access, "_admin_released", counted)
     moments = iter(T0 + timedelta(milliseconds=step) for step in range(10 * TRIES))
     orders: dict[str, list[Any]] = {theirs: [], session: []}
     decided = {
@@ -628,13 +595,13 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
             lambda: orders[session].append(_decide(keys, session, next(moments)))
         ),
     }
-    # every timed decision ordered the record, through the relay: the session of X its own organization's, the
+    # every timed decision ordered the record: the session of X its own organization's, the
     # private organization's session the record of the first organization it is served for
     first = sorted(orgs)[0]
     assert orders[theirs] == [access.Order("subscription", access.SHARED, records[keys.org])] * TRIES
     assert orders[session] == [access.Order("subscription", access.SHARED, records[first])] * TRIES
-    # each of them found the executor holding the key of every organization served for
-    assert relayed == [ADMIN_ORGS] * TRIES, relayed
+    # each of them found the session's device holding the key of every organization served for
+    assert released == [ADMIN_ORGS] * TRIES, released
     writer = keys.bill.scene.writer
     picker = _hub_each(lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models")), caplog, line=ANY_LINE)
     print(
@@ -660,7 +627,7 @@ reads)."""
 def _program_task_scene(keys: Keys, count: int) -> list[str]:
     """The scene's organization as the writer's private organization (as `_private_scene`), whose workgroup's default
     combination is the second program's subscription; `count` organizations the writer is an active admin of, each
-    holding its own record of that subscription; the real relay of `_relay_executor` holding all their keys; the scene's
+    holding its own record of that subscription; the scene's device holding all their keys (`_key_holder`); the scene's
     device announcing the program's runtime and admitting such orders; the noise organizations. The organizations."""
     writer = keys.bill.scene.writer.id
     keys.execute("UPDATE hub.org SET private = true WHERE id = %s", keys.org)
@@ -686,7 +653,7 @@ def _program_task_scene(keys: Keys, count: int) -> list[str]:
         writer,
         T0,
     )
-    _relay_executor(keys, keys.org, orgs, seen=None)
+    _key_holder(keys, orgs)
     with keys.hub.pool.connection() as connection, connection.transaction():
         connection.execute(_NOISE, {"t0": T0, "count": 2 * NOISE})
         connection.execute("ANALYZE " + ", ".join(SEEDED))
@@ -749,10 +716,11 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
     """`POST /v1/tasks` of a task of the private organization pinned to the second program's subscription (its
     workgroup's default), the request that carries the extended decision (ADR-1907, the decision of 2026-12-23): its
     placement decides the new main session over the records of `count` organizations the writer is an active admin of,
-    each holding its own record, through the real relay (`_relay_executor`, no stub). Every one of `TRIES` requests by
+    each holding its own record, released to the session's device by its keys (`_key_holder`, no stub). Every one of
+    `TRIES` requests by
     the hub's own measure (`_hub_each`), held to `BOUND` each; each placed one new main session ordered the record of
     the first free organization (`_each_ordered`). The private organization holds no record of its own, so each
-    decision reads the records' statement, the relays once and the steps of the records up to the free one - one with
+    decision reads the records' statement, their release once and the steps of the records up to the free one - one with
     the first free, all of them with only the last free (`PROGRAM_ORGS`)."""
     scene, record = program_task_scene
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk

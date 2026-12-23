@@ -130,8 +130,10 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
+    "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
 }
-"""The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision)."""
+"""The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision), with the
+first program's default models of the test catalog (`agent_hub.models.decisions`, decisions/CLI-355.md decision 9)."""
 
 
 def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
@@ -209,6 +211,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
         "review2_models": review2.models(),
+        # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back
+        "review2_fallbacks": {},
         # ADR-1316 P9b: the version of the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`)
         "moved_target_rule_version": moved_rule.VERSION,
         # ADR-820 (WP-00): the seeded platform defaults; no `vm_size` for a device without a class

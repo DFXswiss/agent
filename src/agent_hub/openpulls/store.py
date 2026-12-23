@@ -298,7 +298,28 @@ def review2_due(connection: Connection, pull: Pull) -> str | None:
     # a valid record without defects always clears (`guard_copy._second_run_merge_signal`); one with defects clears
     # only with its stored flag false
     clears = result == "no_defect" or blocks is False
-    return model if read and clears and named != model else None
+    if not (read and clears and named != model):
+        return None
+    # ADR-1882 amendment of 2026-12-23: a Review 2 of the base's model counts for a pull request whose task fell back,
+    # so such a head is not due (read only for a record of another model)
+    if _fallback_counts(connection, pull, named):
+        return None
+    return model
+
+
+def _fallback_counts(connection: Connection, pull: Pull, named: object) -> bool:
+    """Whether the record's model `named` is the base's `review2_model` and a task of the pull request fell back to it
+    (`agent_hub.agents.review2_fallback.for_pull`)."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(pull.repo, pull.base)
+    except ValueError:
+        return False
+    return (
+        fallback is not None and named == fallback and review2_fallback.for_pull(connection, pull.repo_id, pull.number)
+    )
 
 
 def _told_review2(connection: Connection, pull: Pull) -> bool:

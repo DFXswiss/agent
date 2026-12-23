@@ -5,7 +5,9 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 Amended again by ADR-1932 (2026-12-21, WP-29c): the merge pre-check no longer reads it, and a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), fails closed.
 Amended on 2026-12-21 by the owner's decision on the subscription of the second program (section "Amendment of 2026-12-21: the organization's subscription"): decision 4 takes the organization's subscription of the family first, the task owner's own record after it.
 Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no subagent's model; the hub's check H4b alone does.
+Amended on 2026-12-23 by the owner's decision on the stored subscription of the second program (section "Amendment of 2026-12-23: held exactly like the first-program subscriptions"): the organization's record takes the one release and access rule of the organization's first-program subscriptions, at any time, and a person's own login of it moves to the organization without a new login.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
+Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendment of 2026-12-23: Review 2 falls back to the base's model"): it replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
@@ -71,8 +73,67 @@ What stood in the way:
    A Review 2 counts only for the model the judging release decided.
    A head whose Review 2 ran with `claude-fable-5-2` before a release accepted the program needs a Review 2 of the preferred model before its merge; the refusal names it, the one-review-per-head rule lets a Review 2 of another model through (ADR-1145), and no record is relabelled.
 9. **No downgrade for anything else.**
+   Replaced by the amendment of 2026-12-23 below.
    Only a program that is not accepted keeps the base's model.
    Once it is accepted, a review defect, a failed session, a missing record, a task that read production logs or no device with the program's runtime never selects the other model: the request is refused or waits with its reason, and the merge waits for a Review 2 of the preferred model.
+
+## Amendment of 2026-12-23: Review 2 falls back to the base's model
+
+### Owner decision (verbatim)
+
+"wenn astra nicht verfügbar, egal welcher grund, dann auf fable zurückfallen, zum beispiel wenn zu wenig freies abo kontingent, dann fable"
+
+### Defect
+
+- Since the release that made the preferred model take effect, the hub decided `gpt-6.3-astra` for every pull request into `develop`, whether or not a reviewer of it could start for the pull request's task.
+- The reviewer request was refused with `combination_unavailable` for a task that had read production logs or whose organization and owner held no record of the family, and a reviewer that no device could take was denied.
+- A Review 2 of `claude-fable-5-2` was refused by every gate (`review_rule=review2_model`), so such a pull request could get no Review 2 that counts, and nothing merged (decision 9).
+
+### Decision
+
+1. **Whenever the preferred model cannot be used for a task, Review 2 runs with the base's `review2_model`, and that Review 2 counts.**
+   This replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9, including its sentence that after acceptance nothing "selects the other model".
+   The preferred model stays preferred: every reviewer request is decided again, and the reviewer runs the preferred model whenever none of the reasons below holds.
+2. **The reasons.**
+   The hub checks them at every `subagent.request` of a review subagent for the preferred model, in this order (`agent_hub.agents.review2_fallback.REASONS`):
+   - `logs_read`: the task has read production logs ([ADR-775](775-production-logs-through-the-hub.md) section 3 holds: its sessions stay with Anthropic);
+   - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
+   - `quota`: every subscription of the family the access walk would take (`agent_hub.models.access._program_order`: the organization's, then the owner's own) is used up by the access decision's own rule, and the owner holds no API key of the family;
+   - used up means a limit the hub keeps of the subscription (used up, refused by its provider, or refusing the preferred model) or its newest reading; a free own subscription or an API key keeps the preferred model;
+   - a record the reviewer's session cannot open when it starts (the organization's without a relay that serves it) is the access decision's to judge: a reviewer that gets no access before it works fails (`model_quota_exhausted`), and the parent's next request falls back with `start_failed`;
+   - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused);
+   - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room), decided before the registration's checks judge the request;
+   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program.
+3. **The hub decides, the device carries it out** ([ADR-820](820-a-device-decides-nothing.md)).
+   On a fallback the registration starts the reviewer on the base's `review2_model` under the task's own pin, as an ordinary child of the task (`agent_hub.operations.register`, `_review_fallback` and `_child_placement`); its answer names that model (`child_model`), which the parent's runner starts the child with.
+   A parent device that has not announced `model.access_order` would start the child on the requested model, so there the request is refused `combination_unavailable` as before.
+   The session asks for the preferred model as before; it does not choose the fallback itself.
+4. **The record.**
+   Each fallback is a row of `hub.review2_fallback` (migration `20261223105019_review2_fallback`): the task, the program and the preferred model, the model the reviewer ran on, the reason and the `subagent.request`; a row is never changed or removed (E-66).
+   The device state names the newest fallback of each task of its sessions (`review2_fallbacks`, `GET /v1/device/state`, contract `device-state.response.json`).
+   The review record names the model the reviewer ran with, as every record does ([KONZEPT E-80](../KONZEPT.md#e-80)); the reason is the row of the task.
+5. **Every gate counts it.**
+   For a pull request one of whose tasks has a fallback (`review2_fallback.for_pulls` over `hub.core_pull_task`), a Review 2 whose pass lanes all name the base's `review2_model` counts beside one of the preferred model; lanes of the two mixed never count.
+   That holds for:
+   - the merge executor's, auto-merge's and the Ready rule's facts (`agent_hub.automerge.hubfacts.build` with `fell_back`, `rules.guard.guarded`);
+   - the hub's pull request rows (`agent_hub.pulls.store.counted_review`);
+   - the coordinator (`coordinator.store.reviews_of`, `carry`, `writes.record_review`);
+   - the guard of open pull requests (`openpulls.store.review2_due`);
+   - the merge obligations: the hub names the model in its answer to `POST /v1/device/pr-outcomes` (`review2_fallback`), and the runner's facts of a merged link count it (`agent_runner.contexts.obligations`, `review_rule.Requirement.fallback`).
+6. **Runner version.**
+   An older runner reads past `review2_fallback` and would report such a Review 2 as one of another model, so this amendment raises `RUNNER_VERSION` by the raise file `runner_raises/PR-2218.json` of the kind `rule`; the hub's `MINIMUM` stays.
+   Release the hub first or together with the runners: a runner of this change beside an older hub gets no `review2_fallback` and reads as before.
+
+### What stays
+
+- ADR-775 section 3: a task that read production logs gets no session of the second program; it now gets its Review 2 from the base's model.
+- The base's `review2_model` decision of a base whose program is not accepted, and every base without a preferred model, are unchanged.
+- A pull request none of whose tasks has a fallback still needs a Review 2 of the preferred model once it is decided, and decision 8 still brings such a head to a new Review 2.
+
+### Not covered
+
+- A reviewer that started on the preferred model and fails during its review is no `start_failed` (it worked); its parent asks again, and the next request is decided anew.
+- The fallback of a pull request is read from its task links: a task that reviews another task's pull request and fell back lets a Review 2 of the base's model count for that pull request.
 
 ## Amendment of 2026-12-21: the organization's subscription
 
@@ -106,7 +167,7 @@ This amendment follows that rule for the organization's record of the second pro
    The release of the organization's first-program subscriptions still reads the session's device until gate 3 of central-executor.md section 13.1 is built; this record, new with this amendment, takes the amended rule at once.
    It takes the task owner's own record of the same family and model only when the organization holds none, no such relay serves the session, or the organization's record is used up or refused.
    Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) on 2026-12-23, behind the switch `admin_private_accesses`.
-   There a session of an admin's private organization takes, after its own organization's record and before its owner's own, the record of each organization its owner is an active admin of in which its device acts, the first free one, each released by the same relay rule (`access.org_program_steps`).
+   There a session of an admin's private organization takes, after its own organization's record and before its owner's own, the record of each organization its owner is an active admin of in which its device acts, the first free one, each released by the same rule (`access.org_program_steps`).
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
@@ -151,13 +212,73 @@ This amendment follows that rule for the organization's record of the second pro
 - A deleted organization record is withdrawn from a running session by the hub's next order, not by the runner's purge listener, which names the owner's sessions only.
 - There is no logout or removal route of the organization's record yet; a new login over it replaces the login.
 
+## Amendment of 2026-12-23: held exactly like the first-program subscriptions
+
+### Defect
+
+- Since the release of 2026-12-23 the hub decides `gpt-6.3-astra` for Review 2 into `develop`, and the reviewer of decision 4 was refused `combination_unavailable` for every task whose owner holds no own record of the family (DFXswiss/intern#787).
+- The organization's record of the amendment of 2026-12-21 could not help: it was released only through the relay of a central executor (section "Decision" point 3 of that amendment, `access.org_relayed`), and its login went only to a central executor (`agent_hub.requests.store.ORG_CENTRAL_KINDS`, the runner's `CENTRAL_ORG_KINDS`).
+- Production runs no relay (`RELAY_URL`/`RELAY_LISTEN` unset), so the record could neither be logged in nor reach any session.
+- The organization's first-program subscriptions are still released by the rule of before gate 3 of central-executor.md section 13.1: the session's own device holds the organization's credential key (`eligibility.eligible_owners`, `ORG_KEY_HOLDER`).
+- The two records of one organization were held by two different rules.
+
+### Owner decision (verbatim)
+
+"das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos"
+
+Meaning, as the order states it: the subscription of the second program's family that the owner stored as their own record becomes a subscription of the organization DFX and serves every DFX session of that family, with the same ownership, access, release to sessions, measurement, renewal, display and administration as the organization's first-program subscriptions have in production today.
+This is the owner's consent to use it for the tasks of every member.
+It must work in production as it is now, without the relay.
+
+### Decision
+
+1. **One rule for both.**
+   The organization's record of the second program's family is released to a session by exactly the function that releases the organization's first-program subscriptions (`agent_hub.models.access.released_owners`, the rule of `eligibility.eligible_owners`): the session's device holds the organization's credential key.
+   `access._shared`, `access._served` and `access.org_program_step` (through `org_released`) call that one function; `org_relayed` is gone.
+   When gate 3 brings the relay of [KONZEPT E-95](../KONZEPT.md#e-95), that change is made in `released_owners` for both, never for one of them alone.
+   A refusal by the runner of the session's device bars the record for the session, as for every own and shared record (`limits.refused_by` with the session's device).
+2. **Access on the device.**
+   The runner of the session's device opens the organization's record with the organization's credential key, as it opens the organization's first-program subscriptions (`agent_runner.model.ordered._program_org` on the direct path for an order `shared` of the family).
+   It opens only exactly the ordered record ID, else `unreadable`; never another record and never the owner's own (`model.gateways._ordered_entry` renews it in place).
+   In the relay form nothing changes: the central executor opens it as before (`relay.resolver.ExecutorResolver._organization`).
+   Every device that holds the organization's key re-reads the record on its change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`), and the hub notices every such holder, as for every record of the organization (`credentials.notices.note_change` without the former `central_kinds`).
+3. **Login, read, write and renewal.**
+   An admin's `program.login` naming the organization goes to every device that holds the organization's key, as its `claude.login` (`requests.store.org_device`; `ORG_CENTRAL_KINDS` is gone, the runner's `CENTRAL_ORG_KINDS` is empty, `GET /v1/me/devices?purpose=program_login&org=` lists every key holder).
+   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request is the elected device's (`renewal.measures_owner`), the one renewing party of the organization's first-program subscriptions.
+   The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
+4. **The move without a new login.**
+   `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
+   It keeps the record ID and seals the record again under the organization's newest epoch with the next version, updated in place - one record, so never two live copies of one login, whose refresh token the provider rotates.
+   `--back --job <id>` is the way back by the same job, the dry run shows the record and moves nothing.
+   A job towards an owner that holds a primary record of the kind already is `409 conflict` (`exists`).
+   A renewal during the move: a renewal stored before the item's write is a newer version, so the hub refuses the write `version_conflict`, and the tool opens the renewed version and seals that one.
+   The tool moves no login whose access token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` (`renewal_due` with `retry_after`), so no renewal can start between the read and the write and be lost to the former owner.
+   The moved record keeps its reading (`subscription_quota` follows it); the person's sessions on the former own record are decided again after the item's write.
+   This replaces the subsection "The existing own login" of the amendment of 2026-12-21 (a new login of the organization, the own login kept as a fallback): the owner chose the move.
+5. **Display.**
+   The list of the organization's subscriptions a member's sessions may use (`subscriptions.shared.usable_by`) names the organization's record beside its first-program subscriptions.
+   So "My subscriptions" (`GET /v1/me/subscriptions` `shared`, `GET /v1/me/subscriptions/summary`) shows it to every member as a subscription of the organization (source `shared`, provider of the family), and never as the person's own subscription ("Dein ChatGPT-Abo", source `program`).
+   The session page names it by its ID to such a member, as the organization's other subscriptions (`models.explain`); `agent-platform subscriptions org` lists it under the organization (`program_subscriptions`).
+6. **What stays.**
+   ADR-775 section 3 holds unchanged: a task that read production logs gets no session of the family and no reviewer (`review_child.LOGS_READ`), whichever record exists; for such tasks the isolated review of DFXswiss/agent#2221 remains.
+   No model, program or credential falls back to another (decision 9).
+   The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2227.json` of both packages): an older runner refuses the order `shared` of the family on its direct path (`order_invalid`, the hub then orders the owner's own record or a wait), reads the organization's record only as a central executor and refuses the organization's `program.login` on any other device.
+   Since every holder of the organization's key is noticed of a change of the record (decision 2), such an older holder that is no central executor keeps the notice it never clears by a read, lists the organization in `credentials_changed` and refreshes at every reconcile until it is updated; this ends with the roll-out.
+
+### What it means for [KONZEPT E-95](../KONZEPT.md#e-95)
+
+- E-95 ("Jedes Abo misst und erneuert nur der zentrale Ausführer"; among devices only central executors read an organization's key) is still not built: its row in part D names the built state, an open gap, not an exception.
+- The amendment of 2026-12-21 had applied E-95 to the organization's record of the second program alone, ahead of gate 3; this amendment withdraws that early application, so the record shares the open gap of the organization's first-program subscriptions: today every device that holds the organization's key reads, opens and may renew it.
+- It widens no deviation: no other kind of record and no other device reads anything new, and no person's record is sealed to more devices.
+- When gate 3 is built and the relay activated (central-executor.md section 13), both kinds of subscriptions of the organization move to E-95 together, by the one function `access.released_owners` and the login and read rules of ADR-1892 section 6.
+
 ## What remains before the preferred model applies
 
 - The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
 - The release with that record reaches the hub and the devices, whose goldens then announce the program.
 - Every device the hub gives gate work takes the hub's decision ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22, `policy.gates_take_decision` with `policy.GATE_WORK_MINIMUM` at 7, `agent_hub.automerge.rules.policy.in_effect`).
   This holds since #2104 (amendment of 2026-12-22 below); without it the hub names the base's `review2_model`.
-- The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once), or the task owner an own record of it.
+- The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once, or moves an own login there with `agent-platform subscriptions transfer --org <org_id> --program`, amendment of 2026-12-23), or the task owner an own record of it.
 
 ## Consequences
 

@@ -11,12 +11,13 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.crypto.log.state import USER
+from agent_runner.model import access as runner_access
 from agent_runner.model import gateways, hosted, operator, ordered, orders
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.relay import book as relay_books
@@ -259,6 +260,57 @@ def test_the_relay_opens_the_admins_organizations_subscription_of_the_second_pro
     asked = _org_records(monkeypatch, {ADMINED: RECORD})
     assert _program_secret(demoted, PRIVATE) == orders.UNREADABLE
     assert asked == [PRIVATE]
+
+
+def _direct(monkeypatch: pytest.MonkeyPatch, desired_state: Any, org: str, owner: str = OWNER) -> Any:
+    """`ordered._program_org`, the device's direct path of the organization's subscription of the second program
+    (ADR-1882 amendment of 2026-12-23), for a session of `org` and `owner` on a daemon with the executor-less book of
+    verified logs (`_daemon`); the provisioning of the opened login is replaced by its inputs."""
+    context = _daemon(monkeypatch, desired_state)
+    monkeypatch.setattr(runner_access, "own_body", lambda _env, _desired, kind, found, family: {"secret": found.secret})
+    env = SimpleNamespace(context=context, desired=desired_state)
+    desired = SimpleNamespace(org_id=org, owner_id=owner, session_id="s")
+    order = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=RECORD)
+    return asyncio.run(ordered._program_org(env, cast(Any, desired), order, cast(Any, None), "openai"))
+
+
+def test_the_device_opens_the_admins_organizations_subscription_of_the_second_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1907 on the device's direct path (`ordered._program_org`): an order of the second program's subscription
+    for a session of the admin's private organization opens the record of the organization `ADMINED` the owner is an
+    active admin of by this device's verified logs, with `ADMINED`'s credential key and only when its cached record is
+    the ordered one; the session's own organization first, as before. A member who is no admin, another person's
+    private organization, a lost admin role, the hub's switch off and a key not held: refused as before."""
+    asked = _org_records(monkeypatch, {ADMINED: RECORD})
+    found = _direct(monkeypatch, ON, PRIVATE)
+    assert found.credential == {"secret": LOGIN["token"]}
+    assert found.stamp.owner_id == ADMINED
+    assert asked == [PRIVATE, ADMINED]
+    asked = _org_records(monkeypatch, {PRIVATE: RECORD, ADMINED: RECORD})
+    assert _direct(monkeypatch, ON, PRIVATE).stamp.owner_id == PRIVATE
+    assert asked == [PRIVATE]
+    for held, desired_state, org, owner in (
+        ({ADMINED: "01a269d0-0000-7000-8000-00000000000c"}, ON, PRIVATE, OWNER),  # another record
+        ({}, ON, PRIVATE, OWNER),  # the key not held
+        ({ADMINED: RECORD}, ON, MEMBER_ONLY, OWNER),  # not private
+        ({ADMINED: RECORD}, ON, PRIVATE, OTHER),  # not the private organization's only user
+        ({ADMINED: RECORD}, {"subscriptions": {"api": 8}}, PRIVATE, OWNER),  # the switch off
+    ):
+        _org_records(monkeypatch, held)
+        with pytest.raises(ordered.Refused) as refused:
+            _direct(monkeypatch, desired_state, org, owner)
+        assert refused.value.reason == orders.UNREADABLE
+    # the admin role gone from this device's verified log
+    _org_records(monkeypatch, {ADMINED: RECORD})
+    context = _daemon(monkeypatch, ON)
+    getattr(context, BOOK).logs[ADMINED] = log_of(private=False, users={OWNER: "member"})
+    monkeypatch.setattr(runner_access, "own_body", lambda _env, _desired, kind, found, family: {"secret": found.secret})
+    env = SimpleNamespace(context=context, desired=ON)
+    desired = SimpleNamespace(org_id=PRIVATE, owner_id=OWNER, session_id="s")
+    order = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=RECORD)
+    with pytest.raises(ordered.Refused):
+        asyncio.run(ordered._program_org(env, cast(Any, desired), order, cast(Any, None), "openai"))
 
 
 def test_the_daemons_desired_state_is_read_when_none_is_given(monkeypatch: pytest.MonkeyPatch) -> None:

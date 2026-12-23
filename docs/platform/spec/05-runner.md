@@ -761,7 +761,7 @@ point 9).
   (`slim.yaml`: purge snapd and listed packages, disable timers, mask `systemd-networkd-wait-online`, GRUB timeout
   0; no automatic package update (HOT-60): `apt-daily`, `apt-daily-upgrade` and `unattended-upgrades` masked,
   `APT::Periodic` set to 0, `unattended-upgrades` and `needrestart` purged); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
-  **2.1.330** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
+  **2.1.355** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
   `/opt/claude/claude` (real binary path recorded), auto-updater disabled (managed settings env + `DISABLE_AUTOUPDATER`);
   copy `agent_guest` to `/opt/agent-guest/` (root, 0755, files 0644); `/etc/claude-code/managed-settings.json`
   (§4.2); `/opt/agent-guest/mcp.json`; harness static text `/opt/agent-guest/harness/RULES.md`; nftables
@@ -3495,8 +3495,9 @@ and never the owner's own); only the central executor's cache of that record fol
 (`credentials.identities.refresh` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
 For a session of an admin's private organization, while the device state names `subscriptions.admin_private`, the
-record of an organization its owner is an active admin of by the executor's verified logs serves as well, after the
-session's own organization's and opened the same way with that organization's credential key (ADR-1907).
+record of an organization its owner is an active admin of by the opening device's verified logs serves as well, after
+the session's own organization's and opened the same way with that organization's credential key (ADR-1907).
+The direct form opens it the same way on the session's device (`model.ordered._program_org`, `_served_opened`).
 Otherwise the runner provisions the direct form:
 
 - **Records.**
@@ -3586,6 +3587,9 @@ Otherwise the runner provisions the direct form:
   The platform release (`scripts/release/runner_update.py` `program_login`) keeps it at the pin by the rule of Claude
   Code (`claude_code`): a stripped device (no login browser, rule E-62) without it gets none (`program=absent`), as
   a release never brings back what the strip of ADR-538 removed.
+  The central executor's Linux arm64 host gets the lock's `linux-arm64` build the same way (the golden's musl tarball
+  of `images/versions.json`, kept equal by a test) at the same path, and then announces `login.program`; the macOS
+  package carries that entry in its manifest, but a Mac only ever installs its own build.
   `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`, but ok `stripped` when it is missing on a device without the login browser; its `--version` against the pin, as `login_cli`), and `hardware_only` names it (`program:codex`) while it is there,
   its link `host/bin/codex` or a build folder `host/codex-*` (the strip removes both, runner-installation.md §7 step 4).
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
@@ -3605,8 +3609,24 @@ Otherwise the runner provisions the direct form:
 ### 10.3 Session environment (allow-list; nothing inherited)
 
 `ANTHROPIC_BASE_URL=http://127.0.0.1:7700/model`, `ANTHROPIC_AUTH_TOKEN=<session token>`, `ANTHROPIC_API_KEY=`
-(empty), `CLAUDE_CODE_MAX_RETRIES=3`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`,
-`DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+(empty), `CLAUDE_CODE_MAX_RETRIES=3`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
+`CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` (a request the provider's safety classifiers flag ends with the refusal
+instead of moving the session to another model, ADR-791), `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` (a model the
+gateway or the provider refuses ends the request instead of Claude Code stepping down to an older model),
+`CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` (no model request for a terminal title, which nothing of the platform reads),
+`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+The guest fixes no model ID.
+For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
+`claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
+a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
+by ID is not touched by them.
+The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
+`CLI-355-default-models`; without the hub's values it refuses the start (`agent_start_failed`, details
+`decision_missing default_models.opus`, or `decisions` without any decisions), never with a model of its own, and it
+requires them first, so also on a VM of an older golden; with them, a guest of an older golden gets none
+(`default_models_unsupported`).
+The guest takes both or none on these accesses and sets nothing when none came.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
@@ -5171,9 +5191,11 @@ Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-hold
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
 not the mint of an App token), background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
-even part of the window (a session's own reads; neither background work for it nor its writes are counted); a held request
+even part of the window (a session's own reads; neither background work for it nor its writes are counted) - while the
+hub's view names the floor of the fair share (`floors.fair`, ADR-1051 addendum of 2026-12-23), only below that floor,
+above which the reads' own demand until the reset is covered; a held request
 is a retryable `rate_limited` failure until its next check, never past the reset - for the fair share until the budget
-is on pace again, below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
+is on pace again (below the hub's `fair` floor at most until the view that named it runs out), below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
 most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`, ADR-1051 addenda of 2026-12-21 and 2026-12-22), when the
 scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
 The repository and the checks of a commit named by its SHA are answered from

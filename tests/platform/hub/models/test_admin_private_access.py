@@ -22,11 +22,8 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations, defaults, review_child
-from agent_hub.agents import relay as agents_relay
-from agent_hub.central import relay as central_relay
+from agent_hub.agents import combinations, defaults, review2_fallback, review_child
 from agent_hub.config import HubConfig, load_config
-from agent_hub.credentials import eligibility
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
@@ -1075,20 +1072,11 @@ def _pin(keys: Keys, session: str) -> None:
     )
 
 
-@pytest.fixture
-def program_relay(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The relay of ADR-1892 section 6 as amended (KONZEPT E-95), simulated as `test_review_child_org` does: the
-    sessions' devices take the relay form (`agents.relay.runs_relay`), and the scene's device is the central executor
-    that serves the relay online (`central_relay.executors_to_tell`). Whether it holds an organization's credential key
-    is the hub's own statement (`eligible_owners_of`) over the wraps a test stores (`_holds_key`)."""
-    monkeypatch.setattr(agents_relay, "runs_relay", lambda _connection, _device: True)
-    monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [UUID(keys.device.id)])
-
-
 def _program_scene(keys: Keys) -> tuple[str, str, str]:
     """`_scene` with the private organization's session pinned to the second program's subscription; the scene's
     organization X - which the writer is an active admin of - holds the program's subscription, and the executor of the
-    relay holds X's credential key. `(private organization, X's record, the private organization's session)`."""
+    session's device holds X's credential key (the one rule of the release, `access.released_owners`). `(private
+    organization, X's record, the private organization's session)`."""
     private, _claude, session = _scene(keys)
     _pin(keys, session)
     record = _program_record(keys, keys.org)
@@ -1114,7 +1102,7 @@ def _pinned_session(keys: Keys, **columns: Any) -> str:
 
 
 def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_subscription_of_the_second_program(
-    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The coordinator's decision of 2026-12-23 on the owner's order of 2026-12-21 (every subscription of X): a session
     of the admin's private organization pinned to the second program's subscription is ordered X's record (`shared`
@@ -1145,11 +1133,9 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     assert _decide(keys, session, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
 
 
-def test_the_admins_organizations_subscription_of_the_second_program_keeps_its_limits(
-    keys: Keys, bound: None, program_relay: None
-) -> None:
+def test_the_admins_organizations_subscription_of_the_second_program_keeps_its_limits(keys: Keys, bound: None) -> None:
     """The same limits as for a session of X, under the record's ID: used up by a limit a session of X reported, the
-    private organization's session waits for its release on that record; while no executor of the relay holds X's key
+    private organization's session waits for its release on that record; while the session's device holds no key of X
     (KONZEPT E-95) the record is not usable for it, as for a session of X."""
     _private, record, session = _program_scene(keys)
     _limit(keys, record, "exhausted", _pinned_session(keys), until=LATER)
@@ -1169,9 +1155,7 @@ def test_the_admins_organizations_subscription_of_the_second_program_keeps_its_l
         assert found.wait_until is not None
 
 
-def test_nobody_else_gains_the_admins_organizations_subscription_of_the_second_program(
-    keys: Keys, bound: None, program_relay: None
-) -> None:
+def test_nobody_else_gains_the_admins_organizations_subscription_of_the_second_program(keys: Keys, bound: None) -> None:
     """A member who is no admin, another person's private organization, a lost admin role, a device whose runner does
     not admit such an order and the switch off: the record of X serves none of them."""
     private, record, session = _program_scene(keys)
@@ -1194,7 +1178,7 @@ def test_nobody_else_gains_the_admins_organizations_subscription_of_the_second_p
 
 
 def test_with_the_switch_off_the_second_programs_decision_reads_nothing_more(
-    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The switched-off path runs exactly the former statements: no organization is served (`admin_served` makes no
     statement), and the steps of the organizations served for read nothing (`admin_program_steps` with none)."""
@@ -1207,10 +1191,10 @@ def test_with_the_switch_off_the_second_programs_decision_reads_nothing_more(
         return steps(connection, facts, admin)
 
     def never(*_args: Any) -> Any:
-        raise AssertionError("no relay of an organization served for is read")
+        raise AssertionError("no release of an organization served for is read")
 
     monkeypatch.setattr(access, "admin_program_steps", spy)
-    monkeypatch.setattr(access, "_admin_relayed", never)
+    monkeypatch.setattr(access, "_admin_released", never)
     monkeypatch.setattr(access, "ORG_RECORDS", "SELECT 1 / 0")  # no record of an organization served for is read
     settings.bind(replace(keys.hub.config, features=WITHOUT))
     assert not _served(_decide(keys, session, T0), record)
@@ -1218,7 +1202,7 @@ def test_with_the_switch_off_the_second_programs_decision_reads_nothing_more(
 
 
 def test_a_session_on_the_admins_organizations_record_keeps_its_order_while_its_provider_refuses_it(
-    keys: Keys, bound: None, program_relay: None
+    keys: Keys, bound: None
 ) -> None:
     """`_holds_organization` (ADR-081 section 4 point 7) for X's record: a session of the private organization on it
     keeps its order while X's provider refuses exactly that record and the owner holds no free own record."""
@@ -1234,9 +1218,7 @@ def test_a_session_on_the_admins_organizations_record_keeps_its_order_while_its_
     assert _current(keys, session)[1:3] == ("subscription", "own")
 
 
-def test_leaving_the_admins_organizations_record_names_its_release(
-    keys: Keys, bound: None, program_relay: None
-) -> None:
+def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, bound: None) -> None:
     """`Reader._former_program` judges the record the order names among every record the decision read: leaving X's
     used-up record for the owner's own record names `exhausted` with its release, not `removed` - also while the
     private organization's own record, used up as well, is the first step the decision read."""
@@ -1299,32 +1281,24 @@ def test_with_the_switch_off_the_model_picker_offers_nothing_of_the_admins_organ
 def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_organizations_subscription(
     keys: Keys,
 ) -> None:
-    """`review_child._held`: the reviewer of a task of the private organization runs on the second program's
+    """`review_child._access`: the reviewer of a task of the private organization runs on the second program's
     subscription while an organization it is served for holds its record (the reading of the views); with the switch
-    off, or for a member who is no admin, it gets none (no own record either)."""
+    off, or for a member who is no admin, it gets none (no own record either: `credential`)."""
     private, _claude, _session_id = _scene(keys)
     writer = UUID(keys.bill.scene.writer.id)
     _program_record(keys, keys.org)
     held = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
-    with keys.hub.pool.connection() as connection:
-        found = review_child._held(
-            connection, combinations.CODEX, combinations.OPENAI, writer, UUID(private), admin_on=True
-        )
-        assert found == held
-        assert (
-            review_child._held(
-                connection, combinations.CODEX, combinations.OPENAI, writer, UUID(private), admin_on=False
+
+    def reviewer(admin_on: bool) -> Any:
+        with keys.hub.pool.connection() as connection:
+            return review_child._access(
+                connection, combinations.CODEX, owner=writer, org=UUID(private), model="m", now=T0, admin_on=admin_on
             )
-            is None
-        )
+
+    assert reviewer(admin_on=True) == (held, None)
+    assert reviewer(admin_on=False) == (None, review2_fallback.CREDENTIAL)
     _role(keys, keys.org, str(writer), "member")
-    with keys.hub.pool.connection() as connection:
-        assert (
-            review_child._held(
-                connection, combinations.CODEX, combinations.OPENAI, writer, UUID(private), admin_on=True
-            )
-            is None
-        )
+    assert reviewer(admin_on=True) == (None, review2_fallback.CREDENTIAL)
 
 
 # --- the second program's reads in a pass of `decide_again`, and the lazy steps (ADR-1191 section 4) ---
@@ -1333,21 +1307,20 @@ def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_orga
 class _Reads:
     """What the decisions of a test read of the second program's admin records: `records` one entry per call of
     `access._admin_records`, True when it ran the statement (`_read_admin_records`), False when the pass's kept reads
-    answered; `holders` the organizations
-    each `eligible_owners_of` asked for; `relays` the calls of `agents.relay.runs_relay`; `relayed` the calls of
-    `access._admin_relayed`; `steps` the organizations whose record step was read (`access._record_step`)."""
+    answered; `holders` the organizations each `released_owners` asked for (the one rule of the release, one
+    statement); `released` the calls of `access._admin_released`; `steps` the organizations whose record step was
+    read (`access._record_step`)."""
 
     def __init__(self, keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
         self.records: list[bool] = []
         self.holders: list[list[str]] = []
-        self.relays = 0
-        self.relayed = 0
+        self.released = 0
         self.steps: list[str] = []
-        records, read, holders, relayed, steps = (
+        records, read, holders, released, steps = (
             access._admin_records,
             access._read_admin_records,
-            eligibility.eligible_owners_of,  # the function `access` imported
-            access._admin_relayed,
+            access.released_owners,
+            access._admin_released,
             access._record_step,
         )
 
@@ -1359,27 +1332,22 @@ class _Reads:
             self.records[-1] = True  # the statement itself, not the pass's kept reads
             return read(connection, admin, kind)
 
-        def counted_holders(connection: Any, devices: Any, owners: Any) -> Any:
+        def counted_holders(connection: Any, device: Any, owners: Any) -> Any:
             self.holders.append(sorted(str(owner) for owner in owners))
-            return holders(connection, devices, owners)
+            return holders(connection, device, owners)
 
-        def counted_relays(_connection: Any, _device: Any) -> bool:
-            self.relays += 1
-            return True
+        def counted_released(*args: Any) -> Any:
+            self.released += 1
+            return released(*args)
 
-        def counted_relayed(*args: Any) -> Any:
-            self.relayed += 1
-            return relayed(*args)
-
-        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, executors: Any) -> Any:
+        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, released: Any) -> Any:
             self.steps.append(str(org))
-            return steps(connection, facts, org, record, executors)
+            return steps(connection, facts, org, record, released)
 
         monkeypatch.setattr(access, "_admin_records", counted_records)
         monkeypatch.setattr(access, "_read_admin_records", counted_read)
-        monkeypatch.setattr(access, "eligible_owners_of", counted_holders)
-        monkeypatch.setattr(agents_relay, "runs_relay", counted_relays)
-        monkeypatch.setattr(access, "_admin_relayed", counted_relayed)
+        monkeypatch.setattr(access, "released_owners", counted_holders)
+        monkeypatch.setattr(access, "_admin_released", counted_released)
         monkeypatch.setattr(access, "_record_step", counted_steps)
 
 
@@ -1393,18 +1361,18 @@ def _pass(keys: Keys, sessions: list[str], at: Any = T0) -> None:
 
 def _second_admin_org(keys: Keys, *, first: bool = False) -> tuple[str, str]:
     """A further organization the writer is an active admin of (`_admin_org`), holding the second program's record
-    whose key the relay's executor holds. `(organization, record)`."""
+    whose key the session's device holds. `(organization, record)`."""
     org = _admin_org(keys, first=first)
     record = _program_record(keys, org)
     _holds_key(keys, org, keys.device)
     return org, record
 
 
-def test_a_pass_reads_the_admin_records_and_their_relays_once_for_every_private_session(
-    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+def test_a_pass_reads_the_admin_records_and_their_release_once_for_every_private_session(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two sessions of the private organization on the same device in one pass of `decide_again`: the records of the
-    organizations they are served for and their relays are read once for the pass (`Pass.shared`), and each session is
+    organizations they are served for and their release are read once for the pass (`Pass.shared`), and each session is
     ordered the first free record."""
     private, record, first = _program_scene(keys)
     other, other_record = _second_admin_org(keys)
@@ -1415,16 +1383,15 @@ def test_a_pass_reads_the_admin_records_and_their_relays_once_for_every_private_
     for session in (first, second):
         assert _current(keys, session)[1:4] == ("subscription", SHARED, expected)
     assert reads.records == [True, False]  # one statement for the pass
-    assert reads.relayed == 2
-    assert reads.holders == [sorted([keys.org, other])]  # one `eligible_owners_of` for both organizations
-    assert reads.relays == 1
+    assert reads.released == 2
+    assert reads.holders == [sorted([keys.org, other])]  # one `released_owners` for both organizations
 
 
-def test_a_pass_reads_only_the_relays_it_has_not_read(
-    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+def test_a_pass_reads_only_the_releases_it_has_not_read(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Mixed kept and missing relays: a session of X decided first in the pass reads X's relay (`org_relayed`); the
-    private organization's session after it reads only the relay of the other organization it is served for."""
+    """Mixed kept and missing releases: a session of X decided first in the pass reads X's release (`org_released`);
+    the private organization's session after it reads only the release of the other organization it is served for."""
     theirs = _pinned_session(keys)  # an earlier ID: decided first (`decide_again` decides in the order of the IDs)
     _private, record, mine = _program_scene(keys)
     other, other_record = _second_admin_org(keys)
@@ -1434,28 +1401,27 @@ def test_a_pass_reads_only_the_relays_it_has_not_read(
     assert _current(keys, theirs)[1:4] == ("subscription", SHARED, record)
     expected = record if keys.org < other else other_record
     assert _current(keys, mine)[1:4] == ("subscription", SHARED, expected)
-    assert reads.holders == [[keys.org], [other]]
-    assert reads.relays == 2  # once for X's session, once for the one organization missing
+    assert reads.holders == [[keys.org], [other]]  # X's session, then only the organization missing
 
 
-def test_a_pass_without_admin_records_reads_their_statement_once_and_no_relay(
-    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+def test_a_pass_without_admin_records_reads_their_statement_once_and_no_release(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No organization the private organization is served for holds the second program's record: one statement for
-    the pass finds none (kept also when empty), no relay is read, and no session gets an access of them."""
+    the pass finds none (kept also when empty), no release is read, and no session gets an access of them."""
     private, _claude, first = _scene(keys)
     _pin(keys, first)
     second = _pinned_session(keys, org_id=private)
     reads = _Reads(keys, monkeypatch)
     _pass(keys, [first, second])
     assert reads.records == [True, False]
-    assert (reads.relayed, reads.holders, reads.relays) == (0, [], 0)
+    assert (reads.released, reads.holders) == (0, [])
     for session in (first, second):
         assert _current(keys, session)[2] is None
 
 
 def test_the_steps_after_the_first_free_record_are_not_read(
-    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`admin_program_steps` is lazy: the decision reads no record of an organization it is served for while the
     private organization's own record is free, only the first one while that is free, and all of them only when none
@@ -1480,9 +1446,7 @@ def test_the_steps_after_the_first_free_record_are_not_read(
     assert reads.steps == [early, early, keys.org, early, keys.org]
 
 
-def test_leaving_a_record_the_decision_did_not_read_names_its_state(
-    keys: Keys, bound: None, program_relay: None
-) -> None:
+def test_leaving_a_record_the_decision_did_not_read_names_its_state(keys: Keys, bound: None) -> None:
     """`Reader.org_program_of`: the session runs on the second organization's record; the first becomes free and the
     session's record used up. The decision stops at the first, and the former access reads the record of the current
     order on demand: `exhausted` with its release, not `removed`."""

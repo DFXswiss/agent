@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_runner.billing import pause as credit
@@ -82,6 +82,9 @@ class Owed:
     """The hub asked for the facts of the pull request (`read_reviews`)."""
     head: str = ""
     base: str = ""
+    fallback: str | None = None
+    """The model a Review 2 may name for a link whose task fell back, as the hub's answer names it
+    (`review2_fallback`, ADR-1882 amendment of 2026-12-23); the device decides nothing of it."""
 
 
 @dataclass
@@ -121,16 +124,19 @@ def remember_core(env: Any, answer: Any) -> None:
 
 async def read(env: Any, operation_id: str, client: GitHubClient, repo: str, number: int) -> None:
     """Read the facts of a merged pull request (`facts_of`) and keep them with its head and base for the report."""
-    facts, head, base = await facts_of(client, repo, number)
     found = kept(env)
     owed = found.owed.setdefault(operation_id, Owed())
+    facts, head, base = await facts_of(client, repo, number, fallback=owed.fallback)
     owed.head, owed.base, owed.read = head, base, False
     found.facts[operation_id] = facts
 
 
-async def facts_of(client: GitHubClient, repo: str, number: int) -> tuple[dict[str, str], str, str]:
+async def facts_of(
+    client: GitHubClient, repo: str, number: int, *, fallback: str | None = None
+) -> tuple[dict[str, str], str, str]:
     """The review facts at the merged head of a pull request (module docstring, "Facts"), with that head and base:
-    `none` for a base whose rule asks no A38 reviews, `unread` for a policy that does not load."""
+    `none` for a base whose rule asks no A38 reviews, `unread` for a policy that does not load. `fallback`: the model
+    the hub's answer names for a link whose task fell back (`Owed.fallback`), which a Review 2 may name as well."""
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head = ops.text(ops.obj(data.get("head")).get("sha"), ops.SHA_RE)
     base = str(ops.obj(data.get("base")).get("ref"))
@@ -140,6 +146,8 @@ async def facts_of(client: GitHubClient, repo: str, number: int) -> tuple[dict[s
         return dict(UNREAD), head, base
     if need is None:
         return dict(EXEMPT), head, base
+    if fallback is not None and need.model is not None:
+        need = replace(need, fallback=fallback)
     return review_rule.report(await review_rule.facts(client, repo, number, head, need)), head, base
 
 
@@ -148,9 +156,11 @@ def remember(env: Any, operation_id: str, answer: Any) -> None:
     and whether its facts are to be read."""
     found = answer.get("obligation") if isinstance(answer, dict) else None
     read_facts = isinstance(answer, dict) and answer.get("read_reviews") is True
+    named = answer.get("review2_fallback") if isinstance(answer, dict) else None
+    fallback = named if isinstance(named, str) and approval_policy.MODEL_RE.fullmatch(named) else None
     previous = kept(env).owed.get(operation_id) or Owed()
     if not isinstance(found, dict):
-        kept(env).owed[operation_id] = Owed(read=read_facts, head=previous.head, base=previous.base)
+        kept(env).owed[operation_id] = Owed(read=read_facts, head=previous.head, base=previous.base, fallback=fallback)
         return
     ident = str(found.get("id"))
     session = found.get("session_id")
@@ -166,6 +176,7 @@ def remember(env: Any, operation_id: str, answer: Any) -> None:
         read=read_facts,
         head=previous.head,
         base=previous.base,
+        fallback=fallback,
     )
 
 
