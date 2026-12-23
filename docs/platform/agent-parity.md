@@ -48,6 +48,13 @@ sign-in method – passkey, email and password, access key – gets its rows for
 and recovery in the web client and in the tool, a passkey ceremony stays `n/a` for the tool with its reason, and a new
 main orchestrator needs the fresh proof of a sign-in method of the account for every account alike (ADR-563 §10, §14).
 
+**Deploy approvals ([ADR-849](adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md)).**
+The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
+Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
+The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
+The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` (ADR-849 steps 6 to 8) are not built yet, so no row names them.
+The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
+
 ## Actions
 
 - Action: connect-agent

@@ -2471,6 +2471,19 @@ agent-platform security                                          # checks the we
 for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same
 window.
 
+Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
+a credential or any access to the receiving device; the device itself proposes each production deploy into the
+target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+`deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
+before your user relies on the target, and give the device the reader line for its `reader.pub`.
+`deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
+You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
+user registers, in the card "Production release" of the pull requests page (ADR-1821).
+The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
+ADR-849 are not built yet; say so instead of looking for them.
+The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
+label, repository or a text.
+
 Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
 second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
 `guest_mem_available_share` (used over present, null when the values do not fit together) and `stale_at` (60 s after

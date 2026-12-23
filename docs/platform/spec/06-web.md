@@ -2035,6 +2035,9 @@ table (`TableView`) or the board as further modes of the same view:
   Activity, creation and urgency descending
   are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086);
   while grouped the same button reads "Load all to count the groups", also in a hub order.
+  The hub's order of a query part over the number, urgency, creation or last activity, which ADR-906 invariant 7 makes
+  the table's (WM-25), is not sent yet: no index serves it, so each page reads and sorts every task of the workgroup
+  (hub-call-inventory `V16`), and the table keeps these sorts until the hub's repair.
   Texts sort as the agent tool
   sorts them: numbers before texts, texts in the one rule of case by code point (`compareKeys`).
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
@@ -2043,6 +2046,19 @@ table (`TableView`) or the board as further modes of the same view:
   workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
   fields yes, no or empty – in the browser over the opened values with the bounded search.
+  While the hub has work management on (WM-25a), the ranges of the number, the creation and the last activity are
+  clauses of the query's hub part instead (`hubRangeClauses`: `>=` and `<=` of integers or days), which the hub
+  evaluates for the reader's zone the request names and counts as well; a range with a problem narrows nothing there
+  either.
+  The day ranges go only while the request names the browser's own zone (a region's zone the hub takes and has not
+  refused, `ownZone`); a browser that reports another form (`CET`, for which UTC is named) or a refused zone keeps them
+  in the browser by the day of its own clock, as with the switch off, and the counters then do not narrow by them.
+  The days of a range the hub evaluates are the hub's, of the years 1900 to 2999: a day outside them (also a partly
+  typed year) is a problem of its bound, marked and sent as no clause, and a view with it is refused (`range_invalid`);
+  a range the browser applies - every one while the switch is off - takes any calendar day, as before.
+  Ranges that would push a query field at the bounds of a hub tree (8192 characters, 8 levels, 50 clauses) past them
+  stay the browser's over the loaded rows, and the query is sent alone; the bounds count the tree as it is sent, with
+  the clause of "only open tasks".
   A range compares only a
   value of its bounds' type (a number with integer bounds, a day with day bounds); a text filter compares in the one
   rule of the agent tool (NFKC, lower case, stripped: `searchText`).

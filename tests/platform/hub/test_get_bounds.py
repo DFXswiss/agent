@@ -255,6 +255,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
+    # ADR-108 section 1b: the job and the readable workgroups of the org (`agent_hub.tasks.kept.WORKGROUPS_MAX`)
+    "/v1/orgs/{org}/tasks/counts/status": "capped:1000",
     "/v1/orgs/{org}/main-agents": "paged",
     "/v1/orgs/{org}/session-starts": "capped:5000",  # agent_hub.sessions.starts: 200 tasks, 5000 sessions (ADR-715)
     "/v1/orgs/{org}/people/agents": "paged",
