@@ -224,7 +224,8 @@ def test_the_first_ask_hands_the_hubs_code_to_the_vm_once(world: World) -> None:
 
 def test_a_live_vm_is_asked_itself_every_ten_minutes_and_a_failed_ask_counts_as_before(world: World) -> None:
     """Decision 6 of Review 1: the hub's `live` spares the asks between two own asks the hub's `own_ask_max_s` apart; a
-    failed own ask counts as before, the VM is then asked at every pass, and the alarm comes after two minutes."""
+    failed own ask counts as before: no alarm at the first one (the alarm after two minutes of failed asks is
+    `test_a_live_vm_that_failed_its_own_ask_is_asked_at_every_pass_until_the_alarm`)."""
     states: dict[str, GuestState] = {}
 
     async def body(vms: WorkVms) -> tuple[str, list[int], list[int]]:
@@ -320,17 +321,20 @@ def test_a_live_vm_is_asked_itself_as_often_as_the_hub_names(world: World, own_a
     assert _asks(world, vm_id) == ["list"] * (20 // (own_ask // 30))
 
 
-def test_without_the_hubs_bound_a_live_vm_is_asked_at_every_pass(world: World) -> None:
-    """Review 2 of #2235, C2: an answer that names no `own_ask_max_s` (an older hub, or a value outside the contract,
-    which `service.own_ask_of` reads as none) spares no VM: a `live` VM is asked itself at every pass, as before the
-    feature."""
+@pytest.mark.parametrize("fault", ["missing", "unreadable"])
+def test_without_the_hubs_bound_a_live_vm_is_asked_at_every_pass_and_the_device_says_so(
+    world: World, fault: str
+) -> None:
+    """Review 2 of #2235, C2, and at fb6ceffa (ADR-820 §4 and §5): an answer that names no `own_ask_max_s` it can apply
+    (none, or a value outside the contract, `service.own_ask_fault`) spares no VM: a `live` VM is asked itself at every
+    pass, as before the feature, and the device reports the missing decision once, not at every pass."""
     states: dict[str, GuestState] = {}
 
     async def body(vms: WorkVms) -> str:
         _linking(vms, states)
         vm = await vms.obtain(session(), scope="task", cpus=4)
         world.shell_calls.clear()
-        states[vm.id] = GuestState(state="live", enrolled=True)  # no figure of the hub
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_fault=fault)  # no figure of the hub
         for _ in range(5):
             await vms.health_pass()
             world.now += timedelta(seconds=30)
@@ -338,6 +342,32 @@ def test_without_the_hubs_bound_a_live_vm_is_asked_at_every_pass(world: World) -
 
     vm_id = world.run(body)
     assert _asks(world, vm_id) == ["list"] * 5
+    reported = f"runner.workvm own_ask_max_s state={fault} cause=decision_missing"
+    assert world.logs.count(reported) == 1
+
+
+def test_the_hubs_bound_is_reported_once_per_change(world: World) -> None:
+    """Review 2 of #2235 at fb6ceffa: the device logs each change of how the hub names `own_ask_max_s` once - named,
+    then missing, then named again - and a read without links changes nothing."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> None:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        await vms.health_pass()  # no links in the hub's answer: nothing to report
+        for fault in (None, None, "missing", "missing", None):
+            figure = OWN_ASK if fault is None else None
+            states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=figure, own_ask_fault=fault)
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+
+    world.run(body)
+    found = [line for line in world.logs if line.startswith("runner.workvm own_ask_max_s")]
+    assert found == [
+        "runner.workvm own_ask_max_s state=named",
+        "runner.workvm own_ask_max_s state=missing cause=decision_missing",
+        "runner.workvm own_ask_max_s state=named",
+    ]
 
 
 def test_without_the_hubs_state_every_vm_is_asked_as_before_and_no_link_is_asked_for(world: World) -> None:
@@ -586,6 +616,70 @@ def test_the_link_phase_stops_at_the_first_refusal(world: World) -> None:
     assert _asks(world, first) == ["list", "guestlink.link"]
     assert _asks(world, second) == ["list", "guestlink.link"]
     assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 1
+
+
+def test_a_refused_link_with_the_hubs_delay_holds_every_new_link_until_the_delay_has_passed(world: World) -> None:
+    """Review 2 of #2235 at fb6ceffa (E-76): the hub refuses a link at the device's bound of links with a `429` and its
+    `Retry-After` (`HubRefusal.retry_after`, read by `manager.hub_delay` as for the end of a link). The runner asks
+    for no new link before that delay has passed - the VM is asked the ordinary way meanwhile - and then asks again."""
+    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited", retry_after=120), GRANT]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(5):  # 0, 30, ..., 120 seconds
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id] * 2  # refused at 0 s, asked again only at 120 s
+    assert _asks(world, vm_id) == ["list", "list", "list", "list", "guestlink.link"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert world.logs.count(f"runner.workvm guest_link_deferred workvm_id={vm_id} retry_after_s=120") == 1
+    assert not any("runner.workvm guest_link_unread" in line for line in world.logs)
+
+
+def test_a_guest_links_that_is_no_boolean_calls_no_route_and_is_reported_once_per_change(world: World) -> None:
+    """Review 2 of #2235 at fb6ceffa (ADR-820 §4 and §5, as `warm_pool`): a `guest_links` of the device state that is
+    no boolean calls no route, as when it is off, and the device says so once (`decision_missing`); each later change
+    of the switch is logged once as well."""
+    called: list[str] = []
+    switch = ["unreadable"]
+
+    async def body(vms: WorkVms) -> None:
+        _linking(vms, {})
+
+        async def guest_states() -> dict[str, GuestState]:
+            called.append("states")
+            return {}
+
+        vms.deps.guest_states = guest_states
+        vms.deps.guest_links = lambda: switch[0] == "on"
+        vms.deps.guest_links_unreadable = lambda: switch[0] == "unreadable"
+        await vms.obtain(session(), scope="task", cpus=4)
+        for state in ("unreadable", "unreadable", "on", "on", "off"):
+            switch[0] = state
+            await vms.health_pass()
+            called.append(f"pass {state}")
+
+    world.run(body)
+    assert called == ["pass unreadable", "pass unreadable", "states", "pass on", "states", "pass on", "pass off"]
+    assert [line for line in world.logs if line.startswith("runner.workvm guest_links ")] == [
+        "runner.workvm guest_links state=unreadable cause=decision_missing",
+        "runner.workvm guest_links state=on",
+        "runner.workvm guest_links state=off",
+    ]
 
 
 def test_no_route_is_called_unless_the_device_state_names_the_links(world: World) -> None:

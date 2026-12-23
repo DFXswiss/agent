@@ -177,9 +177,10 @@ def pending_state(now: datetime) -> dict[str, Any]:
 
 
 def active_state(
-    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None = None
+    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
 ) -> dict[str, Any]:
-    """The desired state of an active device (module docstring)."""
+    """The desired state of an active device (module docstring); `device_kind` is the kind its key names (None for a
+    key without one), required, so no caller leaves a section such as `guest_links` without it."""
     view = device_view(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
         "state": "active",

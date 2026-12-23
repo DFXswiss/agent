@@ -1173,13 +1173,16 @@ machine-id at first boot (cloud-init new instance-id).
   `lost`), so a release no longer waits for calls that time out.
 - The guest's own link to the hub (ML-06, first part; [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-7 and D-2020-9; switch `guest_hub_link`; `contracts/changes/ML-06.md`): the device calls the hub's guest link routes only while the hub's device state names `guest_links`.
   Absent (the switch off, an organization's own device, an older hub), nothing below happens and every VM is asked as above.
+  A `guest_links` that is no boolean is treated like an absent one, and the device logs it once as `runner.workvm guest_links state=unreadable cause=decision_missing` (ADR-820 §4 and §5, as `warm_pool`).
   The first ask of a running work VM then asks the hub for the link of its guest (`POST /v1/device/guest-links`), unless the hub names an enrolled link of the VM - it holds one, also after a restart of the runner.
   Every pass has one link phase beside its asks, which ends after 5 s at most (`LINK_PHASE_SECONDS`).
   The link phase first reads the hub's state of the device's links once (`GET /v1/device/guest-links`).
   Then it asks for the links of the pass one after the other, as the hub makes a device's links in turn.
   The link phase ends at the first ask the hub refused or did not answer (a `429` while another link is made).
   What the link phase did not reach is asked for in the next pass, once per pass.
+  A refusal that names a `Retry-After` (the `429` at the device's bound of 128 links) holds every new link of the device until that wait has passed; the VMs are asked as above meanwhile.
   A pass whose read of the hub's state failed or did not answer within the link phase asks for no link, and every VM is asked as above in that pass.
+  A read whose answer holds an entry outside its contract counts as failed, so no VM is left out of it silently.
   A VM that holds a link and has no answer of an own ask since the runner started, or whose last own ask failed, is asked at once, as no state of the hub spares its ask.
   Only a VM the hub's state could spare, or one that is to carry a code, waits for the link phase's word on it, at most until the phase ends; without a word in time it is asked with `list`.
   So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.
@@ -1192,10 +1195,12 @@ machine-id at first boot (cloud-init new instance-id).
   A sign-in the hub answers `429` with a `Retry-After` (another sign-in or the end of the VM holds the VM's link lock) is sent again after that wait while the deadline leaves time for it.
   Once the deadline passes, the sign-in is given up for this ask, and the device goes on asking the VM itself as before.
   The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.
+  A report whose answer names no valid `report_s` keeps the hub's figure the guest holds and logs `report_s_unreadable cause=decision_missing`.
   The answer of that read names `own_ask_max_s`, the hub's bound in seconds (`store.OWN_ASK_MAX_S`, 600; 1 to 3600 in the contract) on how long after the VM last answered an ask of the device itself the device may take `live` as its answer (rule E-76: the hub names it, the device applies it).
   A VM the hub reads `live` in a state read in time answered through the hub, and the pass starts no process for it until `own_ask_max_s` of that same answer after the VM last answered an ask of the device itself.
   Then the VM is asked as above; a failed ask counts as before, and the VM is asked at every pass until it answers.
-  An answer without `own_ask_max_s` (an older hub) or with a value outside the contract spares no VM, and every VM is asked as above.
+  An answer without `own_ask_max_s` or with a value outside the contract spares no VM, and every VM is asked as above.
+  The device logs each change of that once, as `runner.workvm own_ask_max_s state=missing` or `state=unreadable`, each with `cause=decision_missing`, and `state=named` once the hub names a valid figure again.
   So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most the hub's `own_ask_max_s` plus the alarm's delay of 2 minutes.
   Every other VM is asked as above, so the alarm stays as it is.
   Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.

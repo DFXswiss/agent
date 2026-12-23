@@ -300,7 +300,7 @@ def enroll(granted: dict, deadline: Deadline) -> bytes | None:
                 raise
             time.sleep(wait)
     link, period = found.get("link"), found.get("report_s")
-    if not isinstance(link, str) or not isinstance(period, int) or period < 1:
+    if not isinstance(link, str) or type(period) is not int or period < 1:
         raise RuntimeError("enroll_answer")
     return json.dumps({"hub": hub, "link": link, "report_s": period}).encode("utf-8")
 
@@ -364,7 +364,8 @@ def uptime_s() -> int:
 
 
 def report(link: dict) -> int:
-    """One signed report; the period of the hub's answer (else the one kept)."""
+    """One signed report; the period of the hub's answer. An answer without a valid one (the contract requires
+    it) keeps the hub's figure the guest holds and says so (`decision_missing`): the guest decides no period."""
     helper_ok, jobs_running = helper()
     seq, sent_at = next_seq(), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     uptime = uptime_s()
@@ -382,7 +383,10 @@ def report(link: dict) -> int:
     }
     found = post(link["hub"], "/v1/guest/health", body)
     period = found.get("report_s")
-    return period if isinstance(period, int) and period >= 1 else int(link["report_s"])
+    if type(period) is int and period >= 1:
+        return period
+    note("report_s_unreadable cause=decision_missing")
+    return int(link["report_s"])
 
 
 def cmd_report() -> None:

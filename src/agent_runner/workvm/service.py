@@ -206,6 +206,8 @@ GUEST_LINKS = "/v1/device/guest-links"
 """The hub's route of the guests' own links (ML-06, first part): `POST` asks for one, `GET` reads their state."""
 GUEST_LINKS_END = "/v1/device/guest-links/end"
 """The hub's route that ends the links of a work VM the device deleted (ML-06, D-2020-9)."""
+OWN_ASK_FIELD = "own_ask_max_s"
+"""The field of an answer of `GET /v1/device/guest-links` that names the hub's bound of a VM's own asks (ML-06)."""
 OWN_ASK_FORM = range(1, 3601)
 """The values the contract allows for `own_ask_max_s` of `GET /v1/device/guest-links` (its `minimum` and `maximum`,
 `contracts/api/device-guest-links.response.json`): the form of the hub's figure, which `own_ask_of` checks; it decides
@@ -224,13 +226,44 @@ def guest_links_named(desired: Mapping[str, Any] | None) -> bool:
     return desired is not None and desired.get(GUEST_LINKS_FIELD) is True
 
 
+def guest_links_unreadable(desired: Mapping[str, Any] | None) -> bool:
+    """True when the device state names `guest_links` with a value that is no boolean (ADR-820 §4 and §5, as
+    `vm.pool.warm_pool_unreadable`): the device calls no guest link route, as for false, and says so visibly
+    (`WorkVms._guest_links_switch`, logged with `cause=decision_missing`), never as a silent off. An absent field (the
+    switch off, an organization's own device, an older hub) is no such value."""
+    return desired is not None and GUEST_LINKS_FIELD in desired and not isinstance(desired[GUEST_LINKS_FIELD], bool)
+
+
 def own_ask_of(answer: Mapping[str, Any]) -> int | None:
     """The hub's `own_ask_max_s` of an answer of `GET /v1/device/guest-links` (ML-06, Review 2 of #2235, C2): how many
     seconds after a VM last answered the device's own ask the device may take the hub's `live` as its answer. None for
     an answer without it (an older hub) or with a value outside the contract (`OWN_ASK_FORM`, also a boolean or a
-    float): then no state spares a VM its own ask, and the device asks every VM itself as before the feature."""
-    found = answer.get("own_ask_max_s")
+    float): then no state spares a VM its own ask, and the device asks every VM itself as before the feature; why is
+    `own_ask_fault`, which the health pass reports."""
+    found = answer.get(OWN_ASK_FIELD)
     return found if type(found) is int and found in OWN_ASK_FORM else None
+
+
+def own_ask_fault(answer: Mapping[str, Any]) -> str | None:
+    """Why an answer of `GET /v1/device/guest-links` names no `own_ask_max_s` the device can apply (`own_ask_of` is
+    None): `missing` without the field, `unreadable` for a value outside the contract; None when it names one. The
+    health pass logs it as `decision_missing` (`WorkVms._own_ask_report`, ADR-820 §4 and §5): the device decides
+    nothing, it asks every VM itself and says so."""
+    if OWN_ASK_FIELD not in answer:
+        return "missing"
+    return None if own_ask_of(answer) is not None else "unreadable"
+
+
+def guest_entry_valid(item: object) -> bool:
+    """Whether one entry of the `links` of `GET /v1/device/guest-links` has the form its contract requires
+    (`contracts/api/device-guest-links.response.json`): an object with the text `vm_id` and `state` and the boolean
+    `enrolled`. The route is new with ML-06, so no hub answers without `enrolled`."""
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("vm_id"), str)
+        and isinstance(item.get("state"), str)
+        and isinstance(item.get("enrolled"), bool)
+    )
 
 
 class HubLink:
@@ -311,7 +344,9 @@ class HubLink:
     async def guest_states(self) -> Mapping[str, GuestState]:
         """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`): the state,
         whether the VM's guest signed in, and the answer's `own_ask_max_s` (`own_ask_of`); empty while the hub has no
-        such route (`404`). The hub decides the state and the bound; this only reads them."""
+        such route (`404`). The hub decides the state and the bound; this only reads them. An answer whose `links` is
+        no list or holds an entry outside its form (`guest_entry_valid`) raises, so the caller logs the read as failed
+        (`guest_states_unread`) and asks for no link in that pass, never leaving a VM out silently."""
         try:
             answer = await self._env().hub.request("GET", GUEST_LINKS)
         except HubRefusal as exc:
@@ -319,15 +354,17 @@ class HubLink:
                 return {}
             raise
         links = answer.get("links")
-        if not isinstance(links, list):
+        if not isinstance(links, list) or not all(guest_entry_valid(item) for item in links):
             raise HubTransportError("guest_links_invalid")
-        own_ask = own_ask_of(answer)
+        own_ask, fault = own_ask_of(answer), own_ask_fault(answer)
         return {
             str(item["vm_id"]): GuestState(
-                state=str(item["state"]), enrolled=item.get("enrolled") is True, own_ask_max_s=own_ask
+                state=str(item["state"]),
+                enrolled=item["enrolled"] is True,
+                own_ask_max_s=own_ask,
+                own_ask_fault=fault,
             )
             for item in links
-            if isinstance(item, dict) and isinstance(item.get("vm_id"), str) and isinstance(item.get("state"), str)
         }
 
     async def key(self, wg_id: str) -> tuple[int, bytes] | None:
@@ -1227,6 +1264,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     deps = Deps(
         start_request=HubLink(context).start_request,
         guest_links=lambda: guest_links_named(service.env.desired),
+        guest_links_unreadable=lambda: guest_links_unreadable(service.env.desired),
         guest_link=HubLink(context).guest_link,
         guest_end=HubLink(context).guest_end,
         guest_states=HubLink(context).guest_states,

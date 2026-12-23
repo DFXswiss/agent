@@ -224,8 +224,15 @@ def test_the_ask_signs_in_with_a_real_key_starts_the_unit_and_answers_like_the_h
 @needs_openssl
 @pytest.mark.parametrize(
     "answer",
-    [b"[]", b"not json", {"link": LINK}, {"link": LINK, "report_s": 0}, refusal(404, "not_found")],
-    ids=["no-object", "no-json", "no-period", "zero-period", "refused"],
+    [
+        b"[]",
+        b"not json",
+        {"link": LINK},
+        {"link": LINK, "report_s": 0},
+        {"link": LINK, "report_s": True},
+        refusal(404, "not_found"),
+    ],
+    ids=["no-object", "no-json", "no-period", "zero-period", "boolean-period", "refused"],
 )
 def test_a_sign_in_the_hub_does_not_answer_right_still_answers_the_ask(guest: Guest, answer: Any) -> None:
     guest.transport.answers["/v1/guest/enroll"] = [answer]
@@ -264,6 +271,26 @@ def test_a_report_is_signed_over_the_hubs_text_and_numbered_across_restarts(gues
         request = HealthRequest.model_validate(body)
         guest.public_key().verify(_b64u_decode(request.sig), store.health_text(request))
         assert (request.helper_ok, request.jobs_running) == (True, 2)
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "answer",
+    [{}, {"report_s": 0}, {"report_s": True}, {"report_s": "45"}, {"report_s": 45.0}],
+    ids=["missing", "zero", "boolean", "text", "float"],
+)
+def test_a_report_answer_without_a_valid_period_keeps_the_hubs_figure_and_says_so(
+    guest: Guest, capsys: pytest.CaptureFixture[str], answer: dict[str, object]
+) -> None:
+    """Review 2 of #2235 at fb6ceffa (E-76, ADR-820 §4 and §5): the contract requires `report_s`; an answer without a
+    valid one keeps the figure the hub named before (kept with the link), and the guest says so as `decision_missing`
+    instead of taking it silently."""
+    guest.ask(GRANT)
+    link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    capsys.readouterr()
+    guest.transport.answers["/v1/guest/health"] = [answer]
+    assert guest.program.report(link) == 30
+    assert "workvm-guestlink: report_s_unreadable cause=decision_missing" in capsys.readouterr().err
 
 
 @needs_openssl

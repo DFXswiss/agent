@@ -104,19 +104,54 @@ def test_the_states_are_read_per_vm_with_their_enrollment() -> None:
         "links": [
             {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True},
             {"vm_id": "wvm-1b2c3d4e", "link": "b", "state": "pending", "enrolled": False},
-            {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent"},  # an older hub's answer: not enrolled
-            {"vm_id": 7, "state": "live"},  # malformed entries are left out
-            "live",
         ],
         "report_s": 30,
     }
     hub = Hub(**{GET: answer})
-    assert _run(_link(hub).guest_states()) == {
-        "wvm-0a1b2c3d": GuestState(state="live", enrolled=True),
-        "wvm-1b2c3d4e": GuestState(state="pending", enrolled=False),
-        "wvm-2c3d4e5f": GuestState(state="silent", enrolled=False),
+    assert _run(_link(hub).guest_states()) == {  # the answer names no `own_ask_max_s`: reported as missing
+        "wvm-0a1b2c3d": GuestState(state="live", enrolled=True, own_ask_fault="missing"),
+        "wvm-1b2c3d4e": GuestState(state="pending", enrolled=False, own_ask_fault="missing"),
     }
     assert hub.requests == [("GET", "/v1/device/guest-links", None)]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent"},
+        {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent", "enrolled": "yes"},
+        {"vm_id": 7, "state": "live", "enrolled": True},
+        {"vm_id": "wvm-2c3d4e5f", "state": 3, "enrolled": True},
+        "live",
+    ],
+    ids=["no-enrolled", "enrolled-no-boolean", "vm-id-no-text", "state-no-text", "no-object"],
+)
+def test_an_entry_outside_its_form_fails_the_whole_read(entry: object) -> None:
+    """Review 2 of #2235 at fb6ceffa (E-76, ADR-820 §4 and §5): an entry the contract does not allow is never left out
+    silently (its VM would look unlinked and be asked for a new link): the read fails, and the health pass logs it as
+    `guest_states_unread` and asks for no link in that pass."""
+    good = {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True}
+    with pytest.raises(HubTransportError):
+        _run(_link(Hub(**{GET: {"links": [good, entry], "report_s": 30, "own_ask_max_s": 600}})).guest_states())
+
+
+@pytest.mark.parametrize(
+    ("desired", "unreadable"),
+    [
+        (None, False),
+        ({}, False),
+        ({"guest_links": True}, False),
+        ({"guest_links": False}, False),
+        ({"guest_links": "true"}, True),
+        ({"guest_links": 1}, True),
+        ({"guest_links": None}, True),
+    ],
+    ids=["no-state", "absent", "on", "off", "text", "number", "null"],
+)
+def test_a_guest_links_that_is_no_boolean_is_unreadable(desired: Any, unreadable: bool) -> None:
+    """Review 2 of #2235 at fb6ceffa: as `vm.pool.warm_pool_unreadable`, a present `guest_links` that is no boolean is
+    reported (`decision_missing`), never taken as a silent off; an absent one is the switch off."""
+    assert service.guest_links_unreadable(desired) is unreadable
 
 
 def test_each_state_carries_the_hubs_own_ask_bound_of_the_answer() -> None:
@@ -137,19 +172,36 @@ def test_each_state_carries_the_hubs_own_ask_bound_of_the_answer() -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "found"),
-    [(600, 600), (1, 1), (3600, 3600), (0, None), (3601, None), (-5, None), (True, None), (600.0, None), ("600", None)],
-    ids=["hub", "lowest", "highest", "zero", "too-long", "negative", "boolean", "float", "text"],
+    ("value", "found", "fault"),
+    [
+        (600, 600, None),
+        (1, 1, None),
+        (3600, 3600, None),
+        (0, None, "unreadable"),
+        (3601, None, "unreadable"),
+        (-5, None, "unreadable"),
+        (True, None, "unreadable"),
+        (600.0, None, "unreadable"),
+        ("600", None, "unreadable"),
+        (None, None, "unreadable"),
+    ],
+    ids=["hub", "lowest", "highest", "zero", "too-long", "negative", "boolean", "float", "text", "null"],
 )
-def test_an_own_ask_bound_outside_the_contract_is_none(value: object, found: int | None) -> None:
-    """Review 2 of #2235, C2: a value outside the contract's form (`device-guest-links.response.json`: an integer from
-    1 to 3600) is treated as none, as is an answer without it (an older hub), so no state spares a VM its own ask."""
+def test_an_own_ask_bound_outside_the_contract_is_none_and_named_as_unreadable(
+    value: object, found: int | None, fault: str | None
+) -> None:
+    """Review 2 of #2235, C2, and at fb6ceffa: a value outside the contract's form (`device-guest-links.response.json`:
+    an integer from 1 to 3600) is treated as none, as is an answer without it, so no state spares a VM its own ask; the
+    state names why (`unreadable`, `missing`), and the health pass reports it as `decision_missing`."""
     assert service.own_ask_of({"links": [], "own_ask_max_s": value}) == found
+    assert service.own_ask_fault({"links": [], "own_ask_max_s": value}) == fault
     assert service.own_ask_of({"links": []}) is None
+    assert service.own_ask_fault({"links": []}) == "missing"
     live = {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True}
     answer = {"links": [live], "own_ask_max_s": value}
     states = _run(_link(Hub(**{GET: answer})).guest_states())
-    assert states == {"wvm-0a1b2c3d": GuestState(state="live", enrolled=True, own_ask_max_s=found)}
+    expected = GuestState(state="live", enrolled=True, own_ask_max_s=found, own_ask_fault=fault)
+    assert states == {"wvm-0a1b2c3d": expected}
 
 
 def test_states_without_the_route_are_none_and_a_malformed_answer_raises() -> None:
