@@ -140,6 +140,27 @@ def test_a_downgraded_runner_replaces_its_announcement_and_loses_the_placed_runs
     assert stored[0] == sorted(older)
 
 
+def test_the_features_and_the_runner_version_are_read_together(hub: HubHarness) -> None:
+    """`features_and_version` (ADR-1932, amendment of 2026-12-22 point 3): the announced features and the reported
+    runner version of a device in one statement; a runner that named no version reads `None` (unknown, refused gate
+    work), and a device the hub does not know reads no feature and `None`."""
+    device = hub.keys.device().principal.principal_id
+    with hub.pool.connection() as connection:
+        features.record_features(connection, device, ["log.admit", features.READY_HUB])
+        connection.execute("UPDATE hub.device SET runner_version = 7 WHERE id = %s", (device,))
+        assert features.features_and_version(connection, device) == (
+            frozenset({"log.admit", features.READY_HUB}),
+            7,
+        )
+        connection.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", (device,))
+        assert features.features_and_version(connection, device) == (
+            frozenset({"log.admit", features.READY_HUB}),
+            None,
+        )
+        unknown = "01a2a080-0000-7000-8000-000000000000"
+        assert features.features_and_version(connection, unknown) == (frozenset(), None)
+
+
 def test_the_full_announcement_of_a_runner_is_kept_whole() -> None:
     """Every token a fully set up runner announces (its `FEATURES` and the three GitHub ways) survives the parse, with
     room left: a token cut off would read as a missing feature (`409 peer_outdated`)."""

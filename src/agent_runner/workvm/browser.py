@@ -9,8 +9,8 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   browser session per session: `browser.open` returns the open one (`created: false`) and opens its `url`. The operation
   fails only when no browser came up; the tool answers `unavailable` with the reason.
 - **calls** of the fifteen tools (`call`, from `journal.py`): `browser_navigate {query}` becomes the URL of
-  `BROWSER_SEARCH_URL` (or `ok: false` while it is off), `browser_upload` copies the workspace files into the VM
-  (`UPLOADS/<random>/<n>/<name>`, passed as `files`), the helper runs the action (`workvm-browser call`, untrusted
+  `decisions.browser.search_url` (or `ok: false` while it is off), `browser_upload` copies the workspace files into the
+  VM (`UPLOADS/<random>/<n>/<name>`, passed as `files`), the helper runs the action (`workvm-browser call`, untrusted
   answer, `browser_helper`), a download or screenshot is brought into the workspace (`WorkVms.fetch_file`), the
   `browser.action` event records it as text (password text masked, one-time `code`/`state` of a URL redacted -
   `redact_url`; no picture of the page: the hub stores no pictures, ADR-085 amendment of 2026-12-12) and the answer
@@ -123,9 +123,9 @@ def redact_url(url: str) -> str:
 @dataclass(frozen=True)
 class BrowserSettings:
     idle_seconds: int = 600
-    """`BROWSER_IDLE_SECONDS`: idle time of a browser session opened without its own."""
+    """`decisions.idle.browser_s`: idle time of a browser session opened without its own."""
     search_url: str = ""
-    """`BROWSER_SEARCH_URL`: the template of `browser_navigate {query}` (`{q}`); empty = off."""
+    """`decisions.browser.search_url`: the template of `browser_navigate {query}` (`{q}`); empty = off."""
 
 
 class _Failed(Exception):

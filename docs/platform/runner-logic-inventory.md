@@ -120,9 +120,9 @@ are their own tasks already and only referenced here.
 
 - Package: [WP-00](runner-logic-inventory/work-packages.md)
   - Title: Foundation: the `decisions` of the desired state, and the device settings that become its fields
-  - Items: 9
+  - Items: 8
   - Depends on: none
-  - State: planned
+  - State: in review (#1966)
 - Package: [WP-01](runner-logic-inventory/work-packages.md)
   - Title: The hub names the VM of a session and orders the life cycle of session VMs
   - Items: 19
@@ -130,7 +130,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-02](runner-logic-inventory/work-packages.md)
   - Title: The hub names the image version, orders golden switches and updates of the device
-  - Items: 11
+  - Items: 12
   - Depends on: WP-00, WP-01
   - State: planned
 - Package: [WP-03](runner-logic-inventory/work-packages.md)
@@ -1830,6 +1830,7 @@ covers that.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`; `src/agent_runner/pings/note.py` `quiet`).
     The end of an operation the hub names in `quiet_operations` wakes nobody and its pending answer names no wake.
     With `wake_on_stopped_child` false the end of a child the session stopped itself wakes nobody.
+    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so every such end wakes it.
   - Package: WP-12
 - ID: EA-05
   - Risk: medium
@@ -2059,6 +2060,7 @@ covers that.
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
+    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so its case is answered.
   - Package: WP-28
 - ID: GB-07
   - Risk: medium
@@ -4661,6 +4663,7 @@ covers that.
   - Kind: threshold
   - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `STORED_SECONDS` (its ticket's poll is the work VM queue's own `QUEUE_POLL` of `src/agent_runner/workvm/manager.py`, a transport interval of not-decisions.json); `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`
   - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
     Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
     That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; it bounds only `alive`, `refused` and `ended`, while `accepted` and `started`, which decide whether an attempt goes on, are asked until the hub answers (`target.UNTIL_ANSWERED`), so the hub's lease decides.
     Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
@@ -5386,6 +5389,10 @@ covers that.
   - Items: none - test vectors only
 - Module: `src/agent_runner/crypto/wrap.py`
   - Items: none - wrap format only
+- Module: `src/agent_runner/decisions/__init__.py`
+  - Items: none - the one reader of the hub's decisions (ADR-820, WP-00): it holds and checks what the hub sent and keeps it in the home, deciding nothing
+- Module: `src/agent_runner/decisions/reconcile.py`
+  - Items: none - the reconcile step that takes the hub's decisions of each device state, deciding nothing
 - Module: `src/agent_runner/dfxdebug/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/dfxdebug/access.py`
@@ -6236,10 +6243,13 @@ covers that.
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/runplace/__init__.py`
   - Items: none - the package of placed test runs (ADR-1776)
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/runplace/reconcile.py`
   - Items: none - follows the attempts the hub placed on this device from the desired state (ADR-1776 section 1)
+    The hub names them only while its switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/runplace/seal.py`
   - Items: none - sealing and signing of the order, the workspace parts and the result (ADR-1776 section 5)
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/runplace/source.py`
   - Items: WV-51
 - Module: `src/agent_runner/runplace/stream.py`
@@ -6621,6 +6631,7 @@ covers that.
 - Module: `src/agent_runner/workvm/lifetime.py`
   - Items: none - applies the hub's hard lifetime of a test or CI VM and its windows (`run_vm_lifetime` of the device state, ADR-1849) on the host's clock and has no value of its own; a value it cannot read refuses the run or check visibly (`decision_missing run_vm_lifetime`)
     A placed run's target applies it to the run's VM and refuses its attempt `decision_missing` (`agent_runner.runplace.target`, ADR-1776).
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/workvm/manager.py`
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`

@@ -15,6 +15,8 @@ hands it a prompt when the thing it waits for is done:
    requested and wakes for itself (`modes.drivers.wake`, `_driven`). Nor one the hub's turn rules of a mode on for the
    task leave quiet (`runner.task_mode.turns`: an operation it named quiet, a child the session stopped itself;
    `_CANDIDATES`): in the coordinator mode the hub's next job is the session's next turn.
+   A task whose hand-back no job of the hub continues gets no turn rules (ADR-1417 addendum "The hand-back"), so
+   every such ping wakes it as for every task.
 2. **Hand over** (`hand_over`): at once by the notifiers (`expect`, after `subagent_finished.notify` and
    `op_finished.notify` stored the ping) only to an `idle` session; else - and again - by each reconcile run
    (`run_once`), so a `suspended` session is resumed only there and the notifiers' loops (the subagent controller's
@@ -102,7 +104,8 @@ Nor, as the hub's turn rules of a mode on for the task say (`runner.task_mode.tu
 ADR-1417 addendum of 2026-12-21), the end of an operation the hub named quiet (`quiet_operations`) or, with
 `wake_on_stopped_child` false, the end of a child the session stopped itself: in the coordinator mode such a turn
 would only hold back the hub's next job (task 01a2977e, 2026-12-21 07:43Z). The ping stays and the session sees it
-with its next prompt."""
+with its next prompt.
+A task whose hand-back no job of the hub continues gets no turn rules (ADR-1417 addendum "The hand-back")."""
 REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
 """Operation states that did nothing: a refused `subagent.stop` stopped no child."""
 

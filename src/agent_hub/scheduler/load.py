@@ -336,7 +336,7 @@ def _rows(
     placed test run (`class_allows`, ADR-1776)."""
     return connection.execute(
         candidates_sql(by_free=by_free, run=run),
-        (online_after(now, online_seconds), online_seconds, online_seconds, wg_id),
+        {"after": online_after(now, online_seconds), "secs": online_seconds, "wg": wg_id},
     ).fetchall()
 
 
@@ -347,26 +347,29 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
     return (
         # a device a platform operator closed for new sessions counts as offline (`placement_paused_at`, ADR-075
         # addendum 11)
-        "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
+        "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
         " AND d.placement_paused_at IS NULL,"
         # a refusal for lack of capacity since the device's last report: of any workgroup, and of this one
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
-        " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
+        " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %(secs)s) END),"
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
-        " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
+        " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %(secs)s) END),"
         # the pending sessions: an index probe of `session_device_pending`, whose predicate these literals match
         " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.wg_id = a.wg_id AND s.vm_id IS NULL"
         f" AND s.state IN ({_PENDING_STATES})),"
         " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = w.org_id AND o.device_id = d.id"
         " AND o.unassigned_seq IS NULL),"
+        # the current key epochs of the workgroup and of its org, read once for every candidate (V7: named by the
+        # workgroup's ID, not by the row's, so each is an initial plan and not a subquery per device)
         " EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'wg' AND k.scope_id = a.wg_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'wg'"
-        " AND e.scope_id = a.wg_id))"
+        " AND e.scope_id = %(wg)s))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at,"
+        " AND e.scope_id = (SELECT g.org_id FROM hub.wg g WHERE g.id = %(wg)s))),"
+        " d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
         f" {runner_version.meets_sql('d')},"
         # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
@@ -378,7 +381,7 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL"
+        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL"
         # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
         # verifier excludes it then, `PlatformState.excluded`)
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
@@ -394,11 +397,20 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
 
 
 def candidates(
-    connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int, *, run: bool = False
+    connection: Connection,
+    wg_id: UUID | str,
+    now: datetime,
+    online_seconds: int,
+    *,
+    run: bool = False,
+    reserved_now: bool = True,
 ) -> list[Candidate]:
     """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
     and their start failures in the window of `agent_hub.scheduler.health` (module docstring). `run`: the targets of a
-    placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776)."""
+    placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
+    `reserved_now` false: the disk reservations are not read here, every candidate carries none, for a caller that
+    reads them after the placement lock (`refreshed`, at the same hub clock) before anything judges them - `decide`:
+    the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory)."""
     # ML-22: only while the switch `placement_free_figure` is on do the statements read the free figure and the placed
     # sessions (`free_placement`); off, both are the statements of before, byte for byte. A placed test run's targets
     # read the placed sessions' disk as every placement does (`refreshed`), but never the free figure: they are judged
@@ -410,8 +422,10 @@ def candidates(
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
-    reserved = diskroom.reservations(  # #1855, one statement
-        connection, [str(row[0]) for row in found], now, sessions=free
+    reserved = (
+        diskroom.reservations(connection, [str(row[0]) for row in found], now, sessions=free)  # #1855, one statement
+        if reserved_now
+        else {}
     )
     # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
     # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
@@ -756,14 +770,19 @@ def inputs(
     runtime: str | None = None,
     switches: Switches | None = None,
     read: list[Candidate] | None = None,
+    reserved_now: bool = True,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
     devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet);
     `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
     `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
     written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
-    absent: read here."""
-    found = with_owner(connection, candidates(connection, wg_id, now, online_seconds) if read is None else read, owner)
+    absent: read here. `reserved_now` as `candidates` takes it."""
+    found = with_owner(
+        connection,
+        candidates(connection, wg_id, now, online_seconds, reserved_now=reserved_now) if read is None else read,
+        owner,
+    )
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
@@ -901,10 +920,13 @@ def decide(
     model: bool = False,
 ) -> Decision:
     """The scheduler's decision for a new session of the workgroup (module docstring); `task` and `runtime` as for
-    `inputs`; `model`: the task's model is chosen (`task_model`, `with_model`)."""
+    `inputs`; `model`: the task's model is chosen (`task_model`, `with_model`). The disk reservations are read once,
+    after the placement lock (`refreshed`): nothing before it judges them (`reserved_now`)."""
     found = for_model(
         connection,
-        inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner, task=task, runtime=runtime),
+        inputs(
+            connection, wg_id, now, online_seconds, pin=pin, owner=owner, task=task, runtime=runtime, reserved_now=False
+        ),
         model,
     )
     if found.runtime is not None:

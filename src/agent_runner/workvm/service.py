@@ -17,14 +17,14 @@ The lease of the tools with internet egress (`Deps.hub_lease`, ADR-087 section 4
 daemon's hub client and the last desired state.
 
 Test runs (`testruns_for`, KOR-43): the daemon's `testrun.TestRuns` over the same work VMs; the host mirror of a run's
-output keeps at most `LOG_MAX_MIB` (its last part, for the tail). No log leaves the device: the hub stores no full log
-(ADR-080, addendum of 2026-12-12). On a platform device an exhausted organization (`billing.state.exhausted` of the
-last desired state) gets no new VM.
+output keeps at most `decisions.log_max_mib` (its last part, for the tail). No log leaves the device: the hub stores no
+full log (ADR-080, addendum of 2026-12-12). On a platform device an exhausted organization (`billing.state.exhausted` of
+the last desired state) gets no new VM.
 
 The platform browser (`browsers_for`, KOR-44): the daemon's `browser.Browsers` over the same work VMs with
-`BROWSER_IDLE_SECONDS` and `BROWSER_SEARCH_URL`, and its live picture (`browser_live.LiveStreams`, capped by
-`BROWSER_LIVE_MAX_KBPS`) that posts sealed frames to the hub with the device's signed client and the workgroup's
-current key (`HubLink`) and runs the screencast over the slot's `limactl shell`.
+`decisions.idle.browser_s` and `decisions.browser.search_url`, and its live picture (`browser_live.LiveStreams`, capped
+by `decisions.browser.live_max_kbps`) that posts sealed frames to the hub with the device's signed client and the
+workgroup's current key (`HubLink`) and runs the screencast over the slot's `limactl shell`.
 
 Work images: in self mode the stopped image instance in the runner's Lima home is the clone base of every slot. With
 slot accounts each slot keeps its own base `<prefix>wbase-<image hash>` in its Lima home, created from the image's

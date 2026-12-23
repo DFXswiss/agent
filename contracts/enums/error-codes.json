@@ -671,6 +671,12 @@
       "source": "11-agent-access §5"
     },
     {
+      "code": "decision_missing",
+      "statuses": [],
+      "origin": "client",
+      "source": "03-api §11 (client-only)"
+    },
+    {
       "code": "identity_unproven",
       "statuses": [
         404
@@ -845,6 +851,14 @@
       ],
       "origin": "hub",
       "source": "ADR-1750 §5 (G1)"
+    },
+    {
+      "code": "decision_ignored",
+      "statuses": [
+        409
+      ],
+      "origin": "hub",
+      "source": "03-api §4.5, §4.11 (ADR-820)"
     }
   ]
 }

@@ -27,7 +27,7 @@ answers of `get_subagent_result`.
   parent - when it has not ended - gets
   the ping `subagent.finished` with a ping ID stable per child and instruction (`ping_id`; `ref` stays the child). A
   restart pings the last turn again with the same ID, which the guest recognises.
-- **Idle -> suspend**: a child `idle` for the device's idle time (`AGENT_RUNNER_SESSION_IDLE_SECONDS`, as a main
+- **Idle -> suspend**: a child `idle` for the device's idle time (the hub's `idle.session_s`, ADR-820, as a main
   session) whose newest instruction's turn ended gets the guest control `suspend` and becomes `suspended`; never while
   an instruction is waiting or being handed over (the same per-child lock), and never while a person's terminal is on
   its pane (KONZEPT E-56, `terminal.attached`; the idle time counts from when the last one left,

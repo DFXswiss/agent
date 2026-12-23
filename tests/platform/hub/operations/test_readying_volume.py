@@ -19,8 +19,11 @@ each link of the measured pull request. No measured statement reads a table of `
 Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percentile:
 
 - the statements of H3e: the task's own pull request by the hub's records (`readying.OWN`, as H3d reads it, under every
-  key epoch), the mark of its links' auto-merge states (`readying.MARK`), and the one read of the device's features
-  (`features_of`);
+  key epoch), the mark of its links' auto-merge states (`readying.MARK`), the one read of the device's features
+  (`features_of`), and its changed form with the runner version (`features.FEATURES_AND_VERSION`, on `device_pkey`,
+  also with its generic plan), which the registration and auto-merge's report read since ADR-1932's amendment of
+  2026-12-22 point 3, and `readying.decide` refusing a runner below `GATE_WORK_MINIMUM` with that read, asserted below
+  `BOUND_S` in every run;
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST`, `readying.SHOWN` and
   `readying.COUNTS` (`failed`, `attempts`), `readying.COUNT` (`ordered`), and the fallback compensation's
   `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and `readying.SEEN_READY` (`revert`) - the set-based ones for
@@ -38,8 +41,9 @@ Every statement above, and `readying.revert`, is measured once more with `plan_c
 measured pull request, and asserted below `BOUND_S` in every run as well.
 
 `readying.decide`, `readying.ordered`, `readying.failed` and `readying.revert` as a whole and the registration route
-(`ROUTE`) - an update that wants no Ready (the comparison), one accepted and one refused by H3e - are measured and
-printed, the route not asserted (the registration route's own deferral, `test_dispatch_volume.py`); the hub's
+(`ROUTE`) - an update that wants no Ready (the comparison), one accepted and one refused by H3e, and an update of a
+runner of version 6 refused `runner_outdated` (with how many runs went over the bound) - are measured and printed, the
+route not asserted (the registration route's own deferral, `test_dispatch_volume.py`); the hub's
 statement budget of the test session (`tests/platform/hub/statement_budget.py`) holds every statement of them to
 100 ms all the same.
 """
@@ -59,7 +63,9 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import hubfacts
-from agent_hub.device.features import features_of
+from agent_hub.automerge.rules.policy import GATE_WORK_MINIMUM
+from agent_hub.device.features import FEATURES_AND_VERSION as VERSIONED
+from agent_hub.device.features import features_and_version, features_of
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
 from agent_hub.prflow import live
@@ -349,6 +355,59 @@ def generic_plans(connection: Any, statements: dict[str, tuple[str, Any]], repo:
     return over
 
 
+def versioned_figures(connection: Any, ops: Ops, device: Any, owner: tuple[str, str]) -> list[str]:
+    """The changed statement of the registration and of auto-merge's report (ADR-1932, amendment of 2026-12-22 point
+    3): the features and the runner version of the device in one probe of `device_pkey`, with its custom and its generic
+    plan, and `readying.decide` refusing a runner below `GATE_WORK_MINIMUM` after that read; the runs over the bound."""
+    task, wg = owner
+    text = plan(connection, VERSIONED, (device,))
+    assert "using device_pkey" in text, text
+    found = figures("statement features_and_version", timed(lambda: features_and_version(connection, device)))
+    over = [f"features_and_version: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+    generic = functools.partial(connection.execute, VERSIONED, (device,), prepare=True)
+    connection.execute("SET plan_cache_mode = force_generic_plan")
+    try:
+        found = figures("generic statement features_and_version", timed(generic))
+    finally:
+        connection.execute("RESET plan_cache_mode")
+    over += [f"generic features_and_version: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+
+    def outdated() -> None:
+        # the registration's one read of the device, then H3e for a runner of version 6 (the fixture's device reports
+        # the release's version; the refused route of `outdated_route` reports 6 itself)
+        features, _version = features_and_version(connection, device)
+        found = readying.decide(
+            connection,
+            TYPE,
+            None,
+            org=UUID(ops.desk.org),
+            wg_id=UUID(wg),
+            task_id=UUID(task),
+            announced=lambda: readying.FEATURE in features,
+            version=lambda: GATE_WORK_MINIMUM - 1,
+        )
+        assert found == readying.Decision(code=readying.RUNNER_OUTDATED), found
+
+    found = figures("readying.decide (runner_outdated, with features_and_version)", timed(outdated))
+    return over + [f"decide runner_outdated: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+
+
+def outdated_route(ops: Ops, session: str, hub_time: HubTime) -> None:
+    """The registration route refused `runner_outdated` for a runner of version 6 (ADR-1932, amendment of 2026-12-22
+    point 3), measured at the hub; its figures and how many runs went over the bound are printed (module docstring)."""
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", GATE_WORK_MINIMUM - 1, ops.device.id)
+
+    def refused() -> None:
+        answer = ops.register(ops.request(session, TYPE, ready_target=None)).json()
+        assert answer["state"] == "rejected", answer
+        assert answer["error_code"] in (readying.RUNNER_OUTDATED, "params_invalid"), answer
+
+    timed(refused)
+    found = figures("route update refused runner_outdated (H3e, runner 6) at the hub", hub_time.take())
+    over = [ms for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+    print(f"route runner_outdated over {BOUND_S * 1000:.0f} ms: {len(over)} of {len(found['all_ms'])}")
+
+
 @pytest.mark.timing
 def test_the_hubs_ready_holds_the_bound_at_production_volume(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
@@ -440,6 +499,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             device = ops.device.id
             found = figures("statement features_of", timed(lambda: features_of(connection, device)))
             over += [f"features_of: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+            over += versioned_figures(connection, ops, device, (task, wg))
             pull = pull_store.read_pull(connection, repo, 7)
             assert pull is not None
             assessed = prflow_facts.FactsAssessor().assess(connection, pull)
@@ -480,6 +540,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
         for name, run in cases.items():
             timed(run)
             figures(f"{name} at the hub", hub_time.take())
+        outdated_route(ops, session, hub_time)
         assert not over, f"over {BOUND_S * 1000:.0f} ms at {ROWS} rows: {', '.join(over)}"
     finally:
         monkeypatch.undo()  # the writers of the organizations as before

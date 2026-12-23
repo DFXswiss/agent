@@ -245,9 +245,9 @@ check by then on the host's clock, bounds the collection of its output and delet
 names it null and the runner works as before. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
-addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
-`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
-back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
+names `warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and
+gives back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
 without the field (an older hub) counts as off. No route is behind it."""
 ORG_SUBSCRIPTIONS = "org_subscriptions"
 """Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
@@ -308,7 +308,9 @@ device that announced `run.placed` (`agent_hub.runplace.device_state`), `POST /v
 `run`, the routes `POST /v1/device/run-placements/report` and `/cancel` exist and the device socket admits the frames
 of a run's stream. Off, nothing of the placement runs and the behaviour is develop's before it: no section, so every
 runner keeps its own test runs on its own path; a work start of the kind `run` is `request_invalid` (only a close of a
-ticket from before the switch went off is answered); no route (`404`); no stream end admitted. The physical acceptance
+ticket from before the switch went off is answered); no route (`404`); no stream end admitted; the job
+`runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
+can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
 V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
 FEATURES = (

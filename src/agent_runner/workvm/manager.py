@@ -4,8 +4,8 @@
 
 - **request** (`workvm.request` executor): the live VM of the scope is returned (`created:false`, started again when it
   was stopped); otherwise the formal limits are checked (size cap, per task / organization / owner), the request waits
-  FIFO for a free slot and RAM (at most `WORKVM_QUEUE_SECONDS`, then `timeout`, retryable, with the device's name, its
-  place and an estimate; the place belongs to the task or session and is kept for the next request, `Place`), and a
+  FIFO for a free slot and RAM (at most `decisions.queue.workvm_s`, then `timeout`, retryable, with the device's name,
+  its place and an estimate; the place belongs to the task or session and is kept for the next request, `Place`), and a
   new VM is
   cloned from the slot's base of the ready work image and started (`.cpus`, `.memory`, `.disk`, `.ssh.localPort` = the
   slot's pinned port, `.dns` = Cloudflare's public resolvers, reached through the tunnel). The base has the smallest
@@ -95,10 +95,10 @@
   (`agent_runner.metrics.workvm`). A start that waited longer than `SLOW_QUEUE_SECONDS` raises the alarm
   `runner.alert workvm_start_wait` (log line and audit row, `Deps.slow_start`).
 - **idle pass**: a VM without a running job, without a call in progress and without a call for
-  `WORKVM_IDLE_SECONDS` (default 600) is stopped (`workvm.state` `stopped`, reason `idle`): it gives its slot and RAM
-  back and starts again with its disk on the next call or request. A stopped VM is deleted once it stood
-  `WORKVM_KEEP_STOPPED_SECONDS` (default 86400, reason `idle`); a VM whose deletion failed is deleted again, and own
-  `wvm-` instances without a row (left by a failed deletion) are swept.
+  `decisions.idle.workvm_s` (default 600) is stopped (`workvm.state` `stopped`, reason `idle`): it gives its slot and
+  RAM back and starts again with its disk on the next call or request. A stopped VM is deleted once it stood
+  `decisions.idle.workvm_keep_stopped_s` (default 86400, reason `idle`); a VM whose deletion failed is deleted again,
+  and own `wvm-` instances without a row (left by a failed deletion) are swept.
 - **slot pass** (`slot_pass`, every minute): the rows that hold a slot are compared with the instances Lima lists and
   with the sessions of this device: a VM whose instance is gone, a start nobody finishes, a VM that is no longer
   running and a VM whose sessions all ended give their slot back, so no slot stays held.
@@ -255,7 +255,7 @@ build reports `refused` and the hub places just that VM elsewhere (`agent_runner
 ASK_AGAIN_S = 61.0
 """Above the pipeline's 60 s, so the operation is never retried inside it (`operations.pipeline`): the `retry_after`
 of a central time-out and of a capacity refusal of a device-bound VM (05-runner.md section 3.7); a queue time-out of a
-runner without a hub asks for `WORKVM_QUEUE_SECONDS` and this much, the time its place is kept."""
+runner without a hub asks for `decisions.queue.workvm_s` and this much, the time its place is kept."""
 WAIT_LOG_S = 30.0
 """A waiting request logs why it waits when it starts waiting and then every this many seconds (`_log_wait`)."""
 CALL_MARGIN = 5.0
@@ -469,14 +469,15 @@ class Settings:
     """Slot accounts (isolation units; their number follows what the admission admits, `accounts.slot_count`), not a
     limit."""
     max_cpus: int
-    """The cores of the largest work VM of the device (`WORKVM_MAX_CPUS`)."""
+    """The cores of the largest work VM of the device (`decisions.workvm.max_size`)."""
     idle_seconds: int
     queue_seconds: int
     ssh_port_base: int
     test_mode: bool
     pool_size: int = 0
     keep_stopped_seconds: int = 86_400
-    """How long a stopped VM keeps its disk before it is deleted (`WORKVM_KEEP_STOPPED_SECONDS`, ADR-059 addendum 4)."""
+    """How long a stopped VM keeps its disk before it is deleted (`decisions.idle.workvm_keep_stopped_s`, ADR-059
+    addendum 4)."""
     retired: frozenset[int] = frozenset()
     """Slots beyond `slots` that `workvm install` retired (HOT-57: their processes ended, the anchor blocks their
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
@@ -554,8 +555,8 @@ class Place:
     """The place of a task or session in the queue (2026-12-02, owner: under lasting load a request that timed out and
     came again went to the back each time - 34 waited, the oldest 26 minutes, so a task could never get its turn).
     A time-out keeps it (`kept_until`, `WorkVms._kept_seconds`) beyond the wait its answer asks for before the next
-    request (`retry_after`) by another `WORKVM_QUEUE_SECONDS` (2026-12-07: a place kept only as long as that wait was
-    gone when the session asked again): the next request of the task or session goes where the first one stood. A
+    request (`retry_after`) by another `decisions.queue.workvm_s` (2026-12-07: a place kept only as long as that wait
+    was gone when the session asked again): the next request of the task or session goes where the first one stood. A
     request that comes while another one of the same task or session waits gets a place of its own (`WorkVms._place`).
     The place ends when the request gets its VM or fails otherwise, when its session ends or its task closes, when the
     cut of its task's turn withdraws the task's starts (`WorkVms.withdraw`), or when nobody took it up within the kept
@@ -1647,9 +1648,9 @@ class WorkVms:
 
     async def check_new(self, session: LocalSession, *, cpus: int, wait: bool = True) -> str:
         """The formal checks of a new VM (credit, its cores - a size of the table of the device's class,
-        `vm_size_invalid`, and at most the device's `WORKVM_MAX_CPUS`, `limit_exceeded` -, availability); returns the
-        ready image. There is no number of VMs per task, organization or owner: the free resources decide (`_fits`,
-        ADR-075 addendum 2). `wait`: see `_ready_image` (False inside a tool call)."""
+        `vm_size_invalid`, and at most the device's `decisions.workvm.max_size`, `limit_exceeded` -, availability);
+        returns the ready image. There is no number of VMs per task, organization or owner: the free resources decide
+        (`_fits`, ADR-075 addendum 2). `wait`: see `_ready_image` (False inside a tool call)."""
         self._check_credit(session)
         _cores(cpus, self.deps.settings.vm_class)
         if cpus > self.deps.settings.max_cpus:
@@ -1935,10 +1936,10 @@ class WorkVms:
     async def _free_a_slot(self, slot: int | None = None) -> bool:
         """Every slot account is held while the host still has room (or `slot`, the own slot of a stopped VM, is held):
         the slot of the least recently used idle task or session VM (`idle`: no call, no job and not used for
-        `WORKVM_IDLE_SECONDS` or no working session) is given back - the VM is stopped (`idle`), its disk stays (a ready
-        pool entry gave its slot before: `_drop_one_pooled`, `_drop_pooled_in`). The accounts only isolate; they never
-        hold a request back while an idle VM could give way (owner, 2026-12-03, the queue of up to six minutes after a
-        restart). True when a slot was freed."""
+        `decisions.idle.workvm_s` or no working session) is given back - the VM is stopped (`idle`), its disk stays (a
+        ready pool entry gave its slot before: `_drop_one_pooled`, `_drop_pooled_in`). The accounts only isolate; they
+        never hold a request back while an idle VM could give way (owner, 2026-12-03, the queue of up to six minutes
+        after a restart). True when a slot was freed."""
         for vm in await self.idle():
             if slot in (None, vm.slot) and await self.stop(vm, reason="idle", unless_busy=True):
                 self.deps.log(f"runner.workvm gave_slot slot={vm.slot} workvm_id={vm.id}")
@@ -2041,10 +2042,10 @@ class WorkVms:
         self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int
     ) -> WorkVm:
         """Wait in the queue until it is the waiter's turn (`_turn`) and `attempt` finds capacity, at most
-        `WORKVM_QUEUE_SECONDS` (then `timeout`, retryable). The waiter stays in the queue, `granted`, until the caller
-        leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation or a failing step leave it at once.
-        Meanwhile it holds its place in the device's admission (`waiter.admit`): freed room goes to the kind with the
-        fewest active instances first, then to the older request.
+        `decisions.queue.workvm_s` (then `timeout`, retryable). The waiter stays in the queue, `granted`, until the
+        caller leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation or a failing step leave it at
+        once. Meanwhile it holds its place in the device's admission (`waiter.admit`): freed room goes to the kind with
+        the fewest active instances first, then to the older request.
 
         The place belongs to the task or session (`Place`, `waiter.place`): the waiter stands where the first request
         of it stood, and a time-out keeps the place for the next request (its answer names the device, the place, an
@@ -2200,8 +2201,9 @@ class WorkVms:
 
     def _kept_seconds(self) -> float:
         """How long a time-out keeps the place: the wait its answer asks for before the next request (`retry_after`,
-        `WORKVM_QUEUE_SECONDS` + `ASK_AGAIN_S`) and another `WORKVM_QUEUE_SECONDS` for the session to come back - a
-        place kept only as long as that wait is gone when the session asks again after it (2026-12-07: five requests of
+        `decisions.queue.workvm_s` + `ASK_AGAIN_S`) and another `decisions.queue.workvm_s` for the session to come back
+        - a place kept only as long as that wait is gone when the session asks again after it (2026-12-07: five requests
+          of
         one session in 80 minutes, each at the back of a queue of 39 to 68). Bounded: a kept place holds nobody back
         while nobody of it waits, and it ends when nobody took it up in that time."""
         return 2 * self.deps.settings.queue_seconds + ASK_AGAIN_S
@@ -2242,7 +2244,7 @@ class WorkVms:
             del self.places[key]
 
     def _wait_text(self, waiter: Waiter, waited_s: float, where: str) -> str:
-        """The answer of a request that waited `WORKVM_QUEUE_SECONDS` in vain on the device `where` (`_device`): its
+        """The answer of a request that waited `decisions.queue.workvm_s` in vain on the device `where` (`_device`): its
         place, how many wait, an honest estimate from the admissions of the last half hour (`Admission.estimate_s`),
         and that the place is kept and for how long (`_kept_seconds`)."""
         ahead = [other for other in self.queue[: self.queue.index(waiter)] if not other.granted]
@@ -3399,8 +3401,8 @@ class WorkVms:
     async def pause(self, session: LocalSession, *, reason: str, when_idle: bool = False) -> list[str]:
         """Stop the VMs a paused session works in (ADR-080 section 4): its own session VM, and the task VM when no
         other session of the task is active - with `when_idle` only a VM in which no job runs. Their slot, RAM and
-        runtime end; they are deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped unless a call or request of the
-        session starts them again. Returns the stopped IDs."""
+        runtime end; they are deleted after `decisions.idle.workvm_keep_stopped_s` stopped unless a call or request of
+        the session starts them again. Returns the stopped IDs."""
         found: list[WorkVm] = []
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None:
@@ -3432,7 +3434,7 @@ class WorkVms:
         """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM to a workgroup VM that
         needs it - ready pool entries, then the idle task and session VMs, least recently used first: stopped, reason
         `idle`, their disks stay and they start again when there is room. Idle means no job and no call in progress
-        and, besides, either no use for `WORKVM_IDLE_SECONDS` or no working session that may use it (`_unused`: a
+        and, besides, either no use for `decisions.idle.workvm_s` or no working session that may use it (`_unused`: a
         session between two tool calls keeps its services, containers and background processes, HOT-32). Running work
         is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
         off. Run and browser VMs belong to their owner. Returns the MiB given back. Without `pool` the pool entries
@@ -3470,7 +3472,7 @@ class WorkVms:
         return max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
 
     async def _unused(self, vm: WorkVm) -> bool:
-        """No use for `WORKVM_IDLE_SECONDS`, or no working session (not final, not suspended) that may use the VM:
+        """No use for `decisions.idle.workvm_s`, or no working session (not final, not suspended) that may use the VM:
         its own session for a session VM, any session of the task for a task VM."""
         if self.deps.now() - self._last_use(vm) >= timedelta(seconds=self.deps.settings.idle_seconds):
             return True
@@ -3521,7 +3523,7 @@ class WorkVms:
         disk too and `workvm_unavailable` is raised (`_start_stopped`, `_resume_held`: with `NO_VOLUME` when the
         volume is the cause, else `NOT_RESUMED`). Raises `timeout` (retryable) when the slot has no room: with a hub
         at once after one physical check on its device (WORK-START, 13-work-vm.md section 2), without a hub when the
-        slot did not become free within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. Before the queue
+        slot did not become free within `decisions.queue.workvm_s`; the VM stays stopped with its disk. Before the queue
         it waits for the volume of the slot homes as a new start does (`_volume_back`; `wait` False inside a tool
         call): `workvm_unavailable` with `NO_VOLUME` while it stays away, the VM stopped with its disk. The resume
         is a start in flight of the VM (`_resuming`, `_held_by`) until it returns - also after it left the queue -,
@@ -3794,9 +3796,9 @@ class WorkVms:
                     await self._emit_state(current, "deleted", reason=reason)
 
     async def idle_pass(self) -> list[str]:
-        """Stop the VMs idle for `WORKVM_IDLE_SECONDS` - no call and no running job in that time and no call in
+        """Stop the VMs idle for `decisions.idle.workvm_s` - no call and no running job in that time and no call in
         progress, measured in the runner, not by CPU - (`stopped`, reason `idle`: slot and RAM are free, the disk stays,
-        the next call or request starts it again), and delete the VMs stopped for `WORKVM_KEEP_STOPPED_SECONDS`
+        the next call or request starts it again), and delete the VMs stopped for `decisions.idle.workvm_keep_stopped_s`
         (`idle`); run and browser VMs belong to their run or browser session. Returns the IDs of both. Nothing while
         the volume of the slot homes is away (`volume_away`); a VM whose job list cannot be read is stopped only after
         a fresh look at it, and not when a look found it away since the list was asked for (`volume_gone`)."""
@@ -4325,8 +4327,8 @@ class WorkVms:
             return False
         state = "running" if status == "Running" and vm.state != "stopped" else "stopped"
         # the VM keeps its real last use: a VM idle before the restart gives its slot back as it would have without
-        # the restart, instead of holding it for another `WORKVM_IDLE_SECONDS` while every waiting request comes back
-        # at once (owner, 2026-12-03: the queue of up to six minutes after the restart of release 48)
+        # the restart, instead of holding it for another `decisions.idle.workvm_s` while every waiting request comes
+        # back at once (owner, 2026-12-03: the queue of up to six minutes after the restart of release 48)
         fields: dict[str, Any] = {"state": state}
         if state == "stopped" and vm.state != "stopped":
             fields["stopped_at"] = self.deps.now()
@@ -4549,7 +4551,7 @@ class WorkVms:
             return need, self.size_for(need, requested)
         except OperationFailed as failed:
             # a size the device's class does not offer is the size error of the tools, anything else (a size above
-            # `WORKVM_MAX_CPUS`) `params_invalid`; an unreadable cap of the hub (ADR-1836) `unavailable`
+            # `decisions.workvm.max_size`) `params_invalid`; an unreadable cap of the hub (ADR-1836) `unavailable`
             code = TOOL_SIZE_ERROR if failed.code == vm_size.CODE else "params_invalid"
             if failed.code == "workvm_unavailable":
                 code = "unavailable"
@@ -4803,8 +4805,8 @@ class WorkVms:
         """A new start of the scope `key` with the cores of `choice` (`_begin`) - unless the last start of the scope
         failed while no call waited for it (that failure is answered first, once); without a choice (neither `cpus` nor
         a declaration) the cores the hub names as the default (`default_cpus`, 1 core, KONZEPT E-84 point 2), for every
-        guest; without the hub's value, or above the device's `WORKVM_MAX_CPUS`, the tool error `params_invalid` with
-        the sentence. No `await`: concurrent calls never start twice."""
+        guest; without the hub's value, or above the device's `decisions.workvm.max_size`, the tool error
+        `params_invalid` with the sentence. No `await`: concurrent calls never start twice."""
         failed = self.start_failed.pop(key, None)
         if failed is not None:
             self._renew_place(key)  # the session learns of the time-out only now
@@ -5632,7 +5634,7 @@ def _guest_text(code: str) -> str:
 
 def sizes_fit(max_cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> list[int]:
     """The cores a work VM of the device may have (for the harness context): the sizes of its class up to
-    `WORKVM_MAX_CPUS`."""
+    `decisions.workvm.max_size`."""
     return [cpus for cpus in vm_size.offered(vm_class) if cpus <= max_cpus]
 
 

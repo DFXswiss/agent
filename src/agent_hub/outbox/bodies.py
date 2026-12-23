@@ -1184,6 +1184,16 @@ class LogMismatch(Strict):
 class RunnerAlert(Strict):
     alert: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", min_length=1, max_length=64)]
     value: Count | None
+    names: (
+        Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$", min_length=1, max_length=256)]
+        | None
+    ) = None
+    """`config_moved` (ADR-820): the former settings the device still sets, by name; absent for other alerts."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> RunnerAlert:
+        _absent_not_null(self, ("names",))
+        return self
 
 
 class ContextRestored(Strict):
