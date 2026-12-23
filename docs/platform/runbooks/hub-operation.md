@@ -257,6 +257,7 @@ Checked on 2026-12-22 against GitHub's page "Webhook events and payloads" (78 ev
 
 **The owner's steps, each with its check.**
 Take them in this order: an owner whose deliveries so far come only through the App keeps a live `owner` hook through the change, so the devices keep reading it as hooked (the feed names the owners of `owner` hooks only).
+Amended on 2026-12-23: for the production hub as it stood on 2026-12-23, the order of "From the starting state of 2026-12-23" below applies instead of steps 1 to 5, because step 1 is there a rotation of a live secret for the main organization.
 
 1. For every organization that installed the App, its organization webhook (a platform operator and an owner of the organization):
    `agent-platform github webhook create --owner <login>` answers the secret once; at GitHub, the organization's Settings → Webhooks → Add webhook: URL `<hub origin>/v1/github/webhooks`, content type JSON, that secret, "Send me everything".
@@ -280,6 +281,75 @@ Take them in this order: an owner whose deliveries so far come only through the 
    It is part of step 3 and is accepted in step 5; the organization's owner makes these settings at GitHub, and they are verified afterwards: its check is the comparison of the organization webhook's deliveries of package S1 (S1c, behind its switch).
 7. Open decision O-5 of the plan (the webhook of the reader App of ADR-1137): the owner's to decide; nothing of the platform presumes it.
    If decided yes, deactivate that webhook in the reader App's settings once steps 1 to 5 are done; check: no delivery of that hook's target arrives for an hour (the `X-GitHub-Hook-Installation-Target-ID` header of the stored deliveries).
+
+**From the starting state of 2026-12-23 (added 2026-12-23).**
+The state, read at GitHub on 2026-12-23 without a change: the App's webhook is active with one URL, the production hub's webhook route, and is subscribed to ten events (`check_run`, `check_suite`, `issue_comment`, `issues`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `push`, `status`, `workflow_run`).
+The App holds no organization permission yet and is installed on four organizations and on one account of a person.
+The main organization has no organization webhook, and the production hub holds exactly one hook, of kind `owner`, for the main organization.
+So every delivery comes through the App's webhook, signed with that `owner` hook's secret: the main organization's deliveries are stored and handed to the pull reader, and every other installation's deliveries are refused with the reason `owner`.
+The development and staging hubs receive no real delivery (ADR-1937 section 4.10) and hold no key of the App (ADR-1759 section 0); every step below is a step on the production hub and at GitHub.
+
+The rules of the code the order rests on:
+
+- A new `owner` hook keeps the older `owner` hooks of the same owner valid for 86 400 seconds and then retires them (`agent_hub.webhooks.store.ROTATE_GRACE_S`, `ROTATES`).
+  `agent-platform github webhook create` names them in `rotated`, and `agent-platform github webhook list` shows each with its `retired_at`: that time is the deadline of the rotation.
+- A new `app` hook retires only older `app` hooks of the same App, never an `owner` hook (`ROTATES`), and it can be created only while the switch `github_hook_kinds` is on.
+- A delivery is accepted with the secret of any active hook, so while two hooks are active a delivery signed with either secret is accepted, also one in flight or sent again from GitHub's list; after the older hook's `retired_at` its secret is refused with the reason `signature`.
+- A delivery of an `app` hook is stored and fed to the devices but is not handed to the pull reader until package S5 (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`), and only an `owner` hook makes its owner live for the devices (`store.FEED_HOOKS`).
+  So the main organization's events must arrive through its organization webhook, signed with an `owner` hook, before the App's webhook moves to an `app` hook, and that `owner` hook stays active.
+- The switch `github_hook_kinds` changes nothing for a delivery signed with an `owner` hook (`agent_hub.webhooks.routes._app_path`), and every hook of production is one today.
+- A binding of an installation is one per company record of a public organization of the platform (`hub.github_app`), and an `app` hook's delivery of an unbound installation is refused with the reason `installation`.
+
+The checks read stored columns and counts only, never a body, over the hub's read-only owner connection:
+
+- Refusals by reason: `SELECT day, reason, count FROM hub.github_delivery_count WHERE outcome = 'refused' AND day >= current_date - 1 ORDER BY day, reason`.
+- Which webhook delivers through a hook: `SELECT headers ->> 'x-github-hook-installation-target-type' AS target, count(*) FROM hub.github_delivery_raw WHERE hook_id = '<hook id>' AND received_at > now() - interval '1 hour' GROUP BY 1` (`organization` for an organization webhook, `integration` for the App's).
+- A binding: `SELECT app_id, installation_id FROM hub.github_app WHERE app_id = <the App's ID> AND installation_id = <the installation's ID>`.
+
+The order:
+
+0. The switch `github_hook_kinds` is on in production (its activation pull request merged and released): nothing for the owner to do at GitHub.
+   Check: the refusals by reason of the day before and after the release differ by no new reason, and the main organization's `owner` hook keeps a growing `last_delivery_at`.
+   Way back: the switch's production line set back; no `app` hook exists yet, so nothing else changes.
+1. The main organization's binding (an active admin of the platform organization the main organization is connected to, on the production hub): `PUT /v1/github-identities/{id}/installation` with the main organization's installation of the App.
+   Check: the binding query names it.
+   Way back: the same route with both values `null`.
+2. The `app` hook (a platform operator, production hub): `agent-platform github webhook create --owner <login of the account the App belongs to> --app <the App's numeric ID>`; its secret is entered only in step 5.
+   Check: `agent-platform github webhook list` shows the hook of kind `app` with the App's `app_id`, active and without deliveries, and the main organization's `owner` hook still active without `retired_at`.
+   Way back: `agent-platform github webhook retire --id <id of the app hook>`.
+3. The main organization's new `owner` hook (a platform operator, production hub): `agent-platform github webhook create --owner <login of the main organization>`.
+   This is the rotation: `rotated` names today's hook, and its `retired_at` in the list, 86 400 seconds after this step, is the deadline by which step 5 is done.
+   Check: the list shows both `owner` hooks active, the older one with its `retired_at`.
+   Way back: none that stops the deadline; if the order stops here, the App's webhook gets the secret of this step before the deadline, as today's state with a new secret.
+4. The main organization's organization webhook (the organization's owner, at GitHub, the organization's Settings → Webhooks → Add webhook): URL `<hub origin>/v1/github/webhooks`, content type JSON, the secret of step 3, "Send me everything", active.
+   Check: GitHub's `ping` of the new webhook is answered `200`, the list shows the new `owner` hook with a `last_delivery_at`, and the target query of that hook shows `organization`.
+   From here until step 5 the main organization's events arrive twice through two `owner` hooks and both copies reach the pull reader, so step 5 follows at once.
+   Way back: delete the organization webhook at GitHub; the App's webhook still delivers with the older secret until the deadline.
+5. The App's webhook (the owner of the App, at GitHub, the App's settings → Webhook), only after step 4's check holds and before the deadline of step 3: the secret of step 2.
+   Check, within minutes: the `app` hook shows a `last_delivery_at`, the older `owner` hook's `last_delivery_at` stops, the target query shows `integration` for the `app` hook and `organization` for the new `owner` hook, and the refusals show no new `signature`.
+   The refusals then count `installation` for the installations not yet bound, and `handoff_skipped` with the reason `app_hook` counts the App's copies the pull reader does not take.
+   Way back: a new `owner` hook of the main organization (step 3 again, with its own deadline), whose secret goes into the organization webhook and into the App's webhook.
+   If step 0 is not done yet, this step takes the secret of step 3 instead, so the App's webhook stays on an `owner` hook as today; steps 2 and 5 then follow after step 0 without a deadline, because the organization webhook's hook stays active.
+   The older `owner` hook retires by itself at its `retired_at`; it is never retired by hand.
+6. Each further organization, in any order and independent of the switch: `agent-platform github webhook create --owner <its login>`, whose `rotated` is empty because no hook of that owner exists, then its organization webhook as in step 4.
+   Check: as in step 4; its deliveries, refused with the reason `owner` until now, are stored and handed to the pull reader, and the devices count it live.
+   Way back: `agent-platform github webhook retire --id <its hook id>` and the organization webhook deleted at GitHub.
+   The platform organization it is connected to may bind its installation as in step 1, so that the App's copies are stored too; until then they are refused with the reason `installation`, where they were refused with the reason `owner` before.
+7. An account of a person has no organization webhook: its deliveries are stored only once a public organization of the platform binds its installation as in step 1, and until then they are refused, as today.
+8. The permissions of decision O-3 (the owner of the App, in the App's settings, after step 5): the repository permissions of the table above at read, Checks at write as held, the organization permissions Members and Administration at read and "Webhooks" at write.
+   Each organization's owner accepts them (Settings → GitHub Apps → the App → review the request); until an organization accepts, its installation keeps the permissions it has and the App's webhook delivers for it what those cover.
+   Check: the acceptance query of step 5 above names `installation` `new_permissions_accepted` for each bound installation; the hub stores it only for an installation bound in step 1 or 6.
+   "Webhooks" at write is used only by S1c, behind its own switch.
+   Way back: lower the permissions in the App's settings again.
+9. The App's events stay the ten of today until package S3, the first that reads stored deliveries (the projector), is built; the further events of the table are subscribed with S3, and until then they would only add stored rows.
+   The organization webhooks send every event from steps 4 and 6 on.
+
+Never:
+
+- retire or let lapse the `owner` hook the main organization's organization webhook is signed with, and never create another `owner` hook of the main organization without entering its secret in every webhook signed with the older one within 86 400 seconds;
+- move the App's webhook to the `app` hook before step 4's check holds, because the `app` hook's copies do not reach the pull reader before S5;
+- retire the older `owner` hook by hand before step 5's check holds;
+- deactivate the reader App's webhook while O-5 is open.
 
 ### 2.5 The ledger of GitHub's deliveries (ADR-2032 S1a, switch `github_delivery_ledger`)
 
