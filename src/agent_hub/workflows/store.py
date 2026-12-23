@@ -773,8 +773,9 @@ def get_topic(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dic
     """`GET /v1/orgs/{org}/topics/{topic}/work`: what the hub holds about a topic of the organization - the workflow
     it uses, null for the built-in default workflow, whether its keys were started (`keys`, null before; ADR-906
     section 2), and the state of the move of its tasks a change of its workflow or an archive left to the job
-    (`move_state`: `running`, `done` or `failed`, null when it never had one; `agent_hub.workflows.moves`) (`404
-    not_found` for an unknown topic)."""
+    (`move_state`: `running`, `done` or `failed`, null when it never had one, and null for a caller who does not read
+    every workgroup of the organization - a move exists only when a task was left to move, invariant 2;
+    `agent_hub.workflows.moves.visible_state`) (`404 not_found` for an unknown topic)."""
     from agent_hub.workitems.store import topic_keys  # noqa: PLC0415 - the issue types area imports the tasks area
 
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
@@ -784,7 +785,7 @@ def get_topic(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dic
         "topic": {
             **_topic_json(topic, topic_workflow(connection, topic)),
             "keys": topic_keys(connection, topic),
-            "move_state": topic_moves.state(connection, topic),
+            "move_state": topic_moves.visible_state(connection, user, org, topic),
         }
     }
 

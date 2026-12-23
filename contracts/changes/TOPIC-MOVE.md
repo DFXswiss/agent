@@ -20,10 +20,10 @@ A new refusal reason of `409 conflict`, `move_not_failed`, refuses the retry of 
 
 - `api/org-topic-move.request.json`: no parameters.
 - `api/org-topic-move.response.json`: `{topic_id, move}`, `move` null or `{state, requested_at, finished_at, attempts, reason, moved, pending, pending_more}` (`pending` counted up to 100, `pending_more` beyond).
-  `moved`, `pending` and `pending_more` are null together for a caller who does not read every workgroup of the organization (invariant 2 of ADR-906: no count tells of a task a person cannot read).
+  `move` is null for a caller who does not read every workgroup of the organization (invariant 2 of ADR-906: nothing tells of a task a person cannot read; a move exists only when a change left a task to move).
 - `api/org-topic-move-retry.request.json`: the empty body `{}`.
-- `api/org-topic-move-retry.response.json`: the answer of `api/org-topic-move.response.json`, `move` not null.
-- `api/objects.json`: `topic_work` gains the optional `move_state` (`running`, `done`, `failed` or null), answered by `GET /v1/orgs/{org}/topics/{topic}/work`.
+- `api/org-topic-move-retry.response.json`: the answer of `api/org-topic-move.response.json`, `move` not null (an admin reads every workgroup, ADR-058).
+- `api/objects.json`: `topic_work` gains the optional `move_state` (`running`, `done`, `failed` or null; null for a caller who does not read every workgroup of the organization), answered by `GET /v1/orgs/{org}/topics/{topic}/work`.
 - `common.json`: `detail.reason` `move_not_failed` of the error body.
 
 ## Audit

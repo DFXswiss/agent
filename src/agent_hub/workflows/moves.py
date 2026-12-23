@@ -750,41 +750,33 @@ def run(context: Any) -> int:
 
 def reads_every_workgroup(connection: Connection, user: UUID, org: UUID) -> bool:
     """Whether `user` reads every workgroup of `org` (`rights.readable_wgs`: the own access, else the support release):
-    only then the move's figures tell of no task the user cannot read (`answer`). Bounded by the organization's
+    only then the move tells of no task the user cannot read (`answer`, `visible_state`). Bounded by the organization's
     workgroups, never by its tasks."""
     found = [row[0] for row in connection.execute("SELECT id FROM hub.wg WHERE org_id = %s", (org,)).fetchall()]
     return len(rights.readable_wgs(connection, user, found)) == len(found)
 
 
-def answer(connection: Connection, topic: UUID, *, figures: bool) -> dict[str, Any] | None:
-    """The move of `topic` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic never
-    had one: the state, when it was requested and ended, how often a step failed in a row and why it failed - the
-    organization's configuration, its members' to read -, and with `figures` the tasks it moved (`moved`, of this
-    generation) and the topic's tasks still to move (`pending`, counted through the index `task_topic_status` up to
-    `PENDING_MAX`; `pending_more`: more are left).
+def visible_state(connection: Connection, user: UUID, org: UUID, topic: UUID) -> str | None:
+    """The state of the topic's move (`state`) for `user`: None for a caller who does not read every workgroup of the
+    organization (`reads_every_workgroup`), whether the topic had a move or not - invariant 2 (ADR-906 section 12;
+    `answer`)."""
+    if not reads_every_workgroup(connection, user, org):
+        return None
+    return state(connection, topic)
 
-    The figures count the topic's tasks in every workgroup, so they are given only to a caller who reads every
-    workgroup of the organization (`reads_every_workgroup`); every other member gets them null - invariant 2 (ADR-906
-    section 12): no count tells of a task a person cannot read. Counting only the tasks of the workgroups a caller reads
-    would walk the index entries of every other workgroup's tasks of the topic, which grows with the topic."""
-    if not figures:
-        state_only = connection.execute(
-            "SELECT state, requested_at, finished_at, attempts, reason FROM hub.topic_move WHERE topic_id = %s",
-            (topic,),
-        ).fetchone()
-        if state_only is None:
-            return None
-        current, requested, finished, attempts, reason = state_only
-        return {
-            "state": current,
-            "requested_at": format_time(requested),
-            "finished_at": None if finished is None else format_time(finished),
-            "attempts": attempts,
-            "reason": reason,
-            "moved": None,
-            "pending": None,
-            "pending_more": None,
-        }
+
+def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
+    """The move of `topic` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic never
+    had one: the state, when it was requested and ended, how often a step failed in a row and why it failed, the tasks
+    it moved (`moved`, of this generation) and the topic's tasks still to move (`pending`, counted through the index
+    `task_topic_status` up to `PENDING_MAX`; `pending_more`: more are left).
+
+    Only for a caller who reads every workgroup of the organization (`reads_every_workgroup`, `read`): a move exists
+    only when a change left a task to move, so its existence, its state and its times tell of the topic's tasks in every
+    workgroup as much as its figures do - invariant 2 (ADR-906 section 12): nothing tells of a task a person cannot
+    read. Every other member reads null, as for a topic that never had a move. Judging by the tasks of the workgroups a
+    caller reads would walk the index entries of every other workgroup's tasks of the topic, which grows with the
+    topic."""
     found = connection.execute(
         "SELECT m.state, m.requested_at, m.finished_at, m.attempts, m.reason, m.moved,"
         " (SELECT count(*) FROM ("
@@ -816,12 +808,13 @@ def answer(connection: Connection, topic: UUID, *, figures: bool) -> dict[str, A
 
 def read(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/workflow/move` for a member of the organization (`404 not_found` for an
-    unknown topic); the figures only for a reader of every workgroup (`answer`)."""
+    unknown topic); the move only for a reader of every workgroup, null for every other member (`answer`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    figures = reads_every_workgroup(connection, user, org)
-    return {"topic_id": str(topic), "move": answer(connection, topic, figures=figures)}
+    if not reads_every_workgroup(connection, user, org):
+        return {"topic_id": str(topic), "move": None}
+    return {"topic_id": str(topic), "move": answer(connection, topic)}
 
 
 # --- the retry ---
@@ -840,7 +833,9 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
     `GET …/workflow/move` answers it.
 
     The right is the one of the change (`org:admin`), judged before any lock; an unknown topic, and a topic that never
-    had a move, is `404 not_found`; a move that did not end `failed` is `409 conflict` with `MOVE_NOT_FAILED`. Under the
+    had a move, is `404 not_found`; a move that did not end `failed` is `409 conflict` with `MOVE_NOT_FAILED`. An admin
+    reads every workgroup of the organization (ADR-058), so neither answer tells of a task the caller cannot read
+    (invariant 2; `answer`). Under the
     organization's lock of the configuration - which every change takes first - and the move's row, the failed row
     becomes a new running move of the same statuses, due now, the failed steps in a row 0, a new `generation`,
     requested by the admin who retries; then its audit row (`RETRY_ACTION`). No task is written here: the request does
@@ -876,5 +871,4 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
             detail={"reason": done[0], "generation": done[1]},
         ),
     )
-    figures = reads_every_workgroup(connection, user, org)
-    return {"topic_id": str(topic), "move": answer(connection, topic, figures=figures)}
+    return {"topic_id": str(topic), "move": answer(connection, topic)}
