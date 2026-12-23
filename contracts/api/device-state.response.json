@@ -1479,6 +1479,10 @@
               "type": "boolean",
               "description": "PR-2279: the hub's switch pull_page_link; the device's rule of pull request texts skips a first line that is the address of the pull request's page only while it is true. Absent (an older hub): off, the rule as before"
             },
+            "finding_classes": {
+              "type": "boolean",
+              "description": "ADR-2294: the hub's switch finding_classes; the guard's code on the device reads a second review run by its merge_blockers block only while it is true. Absent (an older hub): off, the reading as before"
+            },
             "records_decide": {
               "type": "boolean",
               "description": "pull request records (contracts/changes/PULL-RECORDS-DEVICES.md): the hub's switch records_decide; a place of the device that waits for Review 1 or Review 2 reads the review facts from GET /v1/device/core-reviews/{owner}/{name}/{head} only while it is true. Absent (an older hub): off, the comments decide as before"

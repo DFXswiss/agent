@@ -100,6 +100,7 @@ from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.features import FINDING_CLASSES
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
@@ -721,6 +722,12 @@ def fork_approval(
     }
 
 
+def _named(**flags: bool) -> dict[str, Any]:
+    """The keywords of `flags` that are true, each named `True`: a flag that is off is not named at all, so a callee
+    of another form (a test's) is asked exactly as before the flag existed."""
+    return {name: True for name, on in flags.items() if on}
+
+
 async def build(
     read: Any,
     repo: str,
@@ -730,6 +737,7 @@ async def build(
     now: datetime,
     triage: bool = False,
     fell_back: bool = False,
+    classes: bool = False,
 ) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
@@ -737,7 +745,8 @@ async def build(
     the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`. `fell_back`: a task
     of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
     `agent_hub.agents.review2_fallback.for_pulls`), so `review2` counts a Review 2 of that model as well - the facts of
-    the merge executor, auto-merge and the Ready rule alike."""
+    the merge executor, auto-merge and the Ready rule alike. `classes`: the switch `finding_classes` is on, so the
+    review facts read a v2 block's `merge_blockers` in place of `blocks_merge` (ADR-2294)."""
     rules = _rules()
     pull = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
     head = _obj(pull.get("head")).get("sha")
@@ -789,8 +798,10 @@ async def build(
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
     await _gate_holds(rules, read, repo, number, head, facts=facts)
-    # only named for a fallback, so a guard of another form (a test's) is asked as before
-    guarded = await rules["guard"].guarded(read, repo, number, pull, head, **({"fell_back": True} if fell_back else {}))
+    # only named for a fallback or `finding_classes`, so a guard of another form (a test's) is asked as before
+    guarded = await rules["guard"].guarded(
+        read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes)
+    )
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
     # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
     facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
@@ -1065,6 +1076,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     finished: list[tuple[UUID, int]] = []
     read = AppRead(app, context.clock)
     assessed = merge_inputs.enabled(context.config.features)
+    switches = context.config.features
+    classes = switches is not None and switches.enabled(FINDING_CLASSES)  # ADR-2294; no switches (a test's): off
     kept = 0
     for pull in found:
         org_id = org_of.get(pull.repo_id)
@@ -1081,6 +1094,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 now=now,
                 triage=pull.coordinated,
                 fell_back=(pull.repo_id, pull.number) in fell_back,
+                **_named(classes=classes),
             )
             if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
                 built = await basemerge.with_overlap(read, pull.full_name, built)
