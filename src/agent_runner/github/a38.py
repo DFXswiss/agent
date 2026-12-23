@@ -63,7 +63,8 @@ class GuardApi:
         self.client = client
         self.loop = loop
         # the path of the pull request the comment goes to: GitHub's answer of it is read once per check and handed to
-        # every later read of it in the same operation (`kept`, `Checked.pull`; ADR-2032 pull request B)
+        # every later read of it within the same check (`kept`; ADR-2032 pull request B); the label decision after
+        # the check reads it again at that instant (`comments.label_wanted`)
         self.pull_path = pull_path
         self.kept: tuple[int, Any, dict[str, str]] | None = None
 
@@ -106,9 +107,6 @@ class Checked:
 
     check: CommentCheck
     timings: dict[str, int] = field(default_factory=dict)
-    pull: dict[str, Any] | None = None
-    """GitHub's answer of the pull request the check read (`GuardApi.kept`), for the label decision of the same
-    operation (`comments.label_wanted`); None when the check did not read it."""
 
     def result(self) -> dict[str, Any]:
         found: dict[str, Any] = {"run": self.check.run, "head": self.check.head, "timings_ms": dict(self.timings)}
@@ -173,8 +171,7 @@ async def check(ctx: OperationContext, client: GitHubClient, repo: str, number: 
             + "\n"
         )
         raise OperationFailed("params_invalid", message=refusal(verdict.reasons, timings["check"]))
-    pull = api.kept[1] if api.kept is not None and isinstance(api.kept[1], dict) else None
-    return Checked(verdict, timings, pull)
+    return Checked(verdict, timings)
 
 
 def finish(ctx: OperationContext, checked: Checked, post_began: float) -> dict[str, Any]:

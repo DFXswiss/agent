@@ -41,15 +41,11 @@ async def label_wanted(client: GitHubClient, repo: str, number: int, checked: a3
     """Whether the comment gets the label `ci` first: a defect-free Review 1 comment of the pull request's current head
     on an open draft without `ci` (module docstring). A Review 1 that names an ancestor head (the guard counts it after
     markdown-only commits) gets no label: the gate counts only a comment that names the current head, and ADR-983 lets
-    `ci` through only then. The pull request is GitHub's answer the guard's check of the same operation read moments
-    before (`checked.pull`, ADR-2032 pull request B), else it is read now; a refusal of the read is raised
-    (`ops.executor` maps it), so nothing is posted."""
+    `ci` through only then. A refusal of the read is raised (`ops.executor` maps it), so nothing is posted."""
     data = review_once.block(body)
     if checked.check.run != "first" or data is None or review_once.count(data.get("defects")) != 0:
         return False
-    pull = checked.pull
-    if pull is None:
-        pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+    pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if pull.get("draft") is not True or pull.get("state") != "open" or has_ci(pull.get("labels")):
         return False
     head = pull.get("head")

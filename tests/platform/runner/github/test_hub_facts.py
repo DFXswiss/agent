@@ -299,10 +299,9 @@ def test_the_pre_check_reads_the_pull_request_once_for_all_its_steps(store_dsn: 
     with_env(store_dsn, github, body)
 
 
-def test_the_guard_s_read_is_handed_to_the_label_decision_of_the_same_comment() -> None:
-    """A Review 1 comment's executor reads the pull request once: the guard's check keeps GitHub's answer
-    (`a38.GuardApi.kept`), a repeated read of it within the check is answered from there, and the label decision
-    takes it (`Checked.pull`) instead of reading again."""
+def test_the_guard_reads_once_and_the_label_decision_reads_again_at_its_instant() -> None:
+    """Within the guard's check a repeated read of the pull request is answered from the first (`a38.GuardApi.kept`);
+    the label decision after the check reads GitHub again (ADR-983, ADR-1145): a `ci` set meanwhile is seen."""
     pull = {"draft": True, "state": "open", "labels": [], "head": {"sha": HEAD}}
 
     async def main() -> tuple[bool, list[str]]:
@@ -311,12 +310,46 @@ def test_the_guard_s_read_is_handed_to_the_label_decision_of_the_same_comment() 
         first = await asyncio.to_thread(api.request, "GET", PULL)
         again = await asyncio.to_thread(api.request, "GET", PULL)
         assert first == again == (200, pull, {})
-        assert api.kept is not None
-        handed = a38.Checked(checked().check, pull=api.kept[1])
-        wanted = await comments.label_wanted(client, REPO, 1, handed, review_body())  # type: ignore[arg-type]
+        assert client.calls == [f"GET {PULL}"]
+        client.pull = {**pull, "labels": [{"name": "ci"}]}  # set on GitHub after the guard's read
+        wanted = await comments.label_wanted(client, REPO, 1, checked(), review_body())  # type: ignore[arg-type]
         return wanted, client.calls
 
-    assert asyncio.run(main()) == (True, [f"GET {PULL}"])
+    assert asyncio.run(main()) == (False, [f"GET {PULL}", f"GET {PULL}"])
+
+
+def test_a_label_replacement_that_newly_adds_ci_without_a_text_still_reads_after_the_write(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate of an added `ci` needs the default branch, which the issue answer does not name (`_gate_base`): the
+    read after the write stays."""
+    use(monkeypatch, SWITCH_OFF)
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "number": 1, "labels": ["ci"]}
+        await execute(env, "github.update_pull_request", params, data=MAY_LABEL)
+        assert github.journal()[:3] == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1", f"GET {PULL}"]
+
+    with_env(store_dsn, github, body)
+
+
+def test_the_shared_read_is_reset_after_an_exception_inside_a_pre_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`text_gate._SEEN` lives only within one pre-check: a pre-check that raises leaves nothing behind for the next."""
+    inside: list[object] = []
+
+    async def failing(_request: object) -> frozenset[str]:
+        inside.append(text_gate._SEEN.get())
+        raise RuntimeError("a step of the pre-check failed")
+
+    monkeypatch.setattr(text_gate, "review_models", failing)
+
+    async def main() -> object:
+        with pytest.raises(RuntimeError):
+            await text_gate.checked(SimpleNamespace())  # type: ignore[arg-type]
+        return text_gate._SEEN.get()
+
+    assert asyncio.run(main()) is None
+    assert inside == [{}]
 
 
 # --- github.comment: the label `ci` before a defect-free Review 1 -----------------------------------------------
