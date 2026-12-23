@@ -133,14 +133,20 @@ def overflowed_sessions(connection: Connection, task_id: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+OVERFLOWED_OF_SQL = (
+    "SELECT task_id::text, id::text FROM (SELECT task_id, id, created_at, row_number() OVER (PARTITION BY task_id"
+    " ORDER BY created_at DESC, id DESC) AS n FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = 'failed'"
+    f" AND state_reason = '{CONTEXT_OVERFLOW}') newest WHERE n <= %s ORDER BY task_id, created_at, id"
+)
+"""The statement of `overflowed_sessions_of`. Its condition names the state and the reason as constants, as the
+partial index `session_overflowed` does (hub migration `20261223025214_session_overflowed`): only so does a prepared,
+generic plan read that index alone; through `session_task` it read every session of the device's tasks, one page of
+`hub.session` per session when they were not cached (V1, ADR-1191)."""
+
+
 def overflowed_sessions_of(connection: Connection, task_ids: Sequence[str]) -> dict[str, list[str]]:
     """`overflowed_sessions` of several tasks in one read, by task ID as text (`GET /v1/device/state`, ADR-1191)."""
-    rows = connection.execute(
-        "SELECT task_id::text, id::text FROM (SELECT task_id, id, created_at, row_number() OVER (PARTITION BY task_id"
-        " ORDER BY created_at DESC, id DESC) AS n FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = 'failed'"
-        " AND state_reason = %s) newest WHERE n <= %s ORDER BY task_id, created_at, id",
-        (uuid_array(task_ids), CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
-    ).fetchall()
+    rows = connection.execute(OVERFLOWED_OF_SQL, (uuid_array(task_ids), MAX_REFUSED_SESSIONS)).fetchall()
     found: dict[str, list[str]] = {task: [] for task in task_ids}
     for task, session in rows:
         found.setdefault(task, []).append(session)

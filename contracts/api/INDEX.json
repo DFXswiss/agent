@@ -8408,6 +8408,25 @@
       "owner": "V39"
     },
     {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/follow/retry",
+      "name": "task-follow-retry",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-follow-retry.request.json",
+      "response": "api/task-follow-retry.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "FOLLOW-RETRY"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/issue-types",
       "name": "org-issue-types",

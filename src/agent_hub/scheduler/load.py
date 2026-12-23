@@ -404,13 +404,16 @@ def candidates(
     *,
     run: bool = False,
     reserved_now: bool = True,
+    reads: diskroom.Reads | None = None,
 ) -> list[Candidate]:
     """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
     and their start failures in the window of `agent_hub.scheduler.health` (module docstring). `run`: the targets of a
     placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
     `reserved_now` false: the disk reservations are not read here, every candidate carries none, for a caller that
     reads them after the placement lock (`refreshed`, at the same hub clock) before anything judges them - `decide`:
-    the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory)."""
+    the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory).
+    `reads`: the reservations of a caller that holds the placement lock already and reads each device's once per call
+    (`diskroom.Reads` at `now`, the work start's judgement; V23 of the hub call inventory)."""
     # ML-22: only while the switch `placement_free_figure` is on do the statements read the free figure and the placed
     # sessions (`free_placement`); off, both are the statements of before, byte for byte. A placed test run's targets
     # read the placed sessions' disk as every placement does (`refreshed`), but never the free figure: they are judged
@@ -423,7 +426,7 @@ def candidates(
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
     reserved = (
-        diskroom.reservations(connection, [str(row[0]) for row in found], now, sessions=free)  # #1855, one statement
+        _reservations(connection, [str(row[0]) for row in found], now, sessions=free, reads=reads)  # #1855
         if reserved_now
         else {}
     )
@@ -495,8 +498,24 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
     return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
 
 
+def _reservations(
+    connection: Connection, devices: list[str], now: datetime, *, sessions: bool, reads: diskroom.Reads | None
+) -> dict[str, diskroom.Reserved]:
+    """The disk reservations of `devices` at `now` (`diskroom.reservations`, one statement), or from `reads`, the
+    reservations of the call read after its placement lock at the same clock, which reads only the devices it has not
+    read yet (V23 of the hub call inventory)."""
+    if reads is not None and reads.now == now:
+        return reads.of(devices, sessions=sessions)
+    return diskroom.reservations(connection, devices, now, sessions=sessions)
+
+
 def refreshed(
-    connection: Connection, found: list[Candidate], *, locked: bool = True, run: bool = False
+    connection: Connection,
+    found: list[Candidate],
+    *,
+    locked: bool = True,
+    run: bool = False,
+    reads: diskroom.Reads | None = None,
 ) -> list[Candidate]:
     """`found` with the occupancy and the disk reservations (`diskroom.reservations`, #1855) of every candidate read
     after the placement lock (ADR-1452,
@@ -505,7 +524,9 @@ def refreshed(
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
     (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet. A decision also takes
     its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none. `run`: the targets of a placed
-    test run, whose reservations stay whole (`_reserved`)."""
+    test run, whose reservations stay whole (`_reserved`). `reads`: a caller that took the placement lock before its
+    `candidates` read them (the work start's judgement, `diskroom.Reads`): what they read already is not read again, as
+    nothing could have been promised meanwhile (V23 of the hub call inventory)."""
     if not found:
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
@@ -516,7 +537,7 @@ def refreshed(
     reserved = (
         {}
         if at is None
-        else diskroom.reservations(connection, [item.device_id for item in found], at, sessions=free_placement())
+        else _reservations(connection, [item.device_id for item in found], at, sessions=free_placement(), reads=reads)
     )
     return [
         replace(

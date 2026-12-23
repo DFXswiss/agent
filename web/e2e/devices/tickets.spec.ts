@@ -3,7 +3,7 @@
 // and repository, urgency) creates a task without an agent; the rows show status, urgency, person and topic; the
 // filters (status, urgency, person and topic at the hub, GitHub organisation and repository in the browser); the task
 // page shows the fields, edits them, changes the status and starts the agent with the first prompt.
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, TASK_PATH } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
@@ -11,16 +11,36 @@ import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.t
 import { openPage } from '../helpers/nav.ts';
 
 /**
- * Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. "Tasks" is the calm
- * landing page (ADR-796); its figure "All tasks" leads to the full list with the capture form and every filter.
+ * Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. "Tasks" is the full
+ * list with the capture form and every filter.
  */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
   else await openPage(page, 'tasks');
-  await expect(page.getByTestId('tasks.landing')).toBeVisible();
-  await page.getByTestId('tasks.summary.link.total').click();
+  // the full list itself since the DFX Work design (#1608): no landing page with a figure "All tasks" before it
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
+}
+
+/** The preview of the task `task`, opened by its row's title (beside the table from 1100 px of content, else its
+ *  dialog; the card table of the DFX Work design, #1608). */
+async function preview(page: Page, task: string): Promise<Locator> {
+  await page.locator(`[data-testid="tasks.row"][data-task="${task}"]`).getByTestId('tasks.row.select').click();
+  const shown = page.locator(`[data-testid="tasks.preview"][data-task="${task}"]`);
+  await expect(shown).toBeVisible();
+  return shown;
+}
+
+/** Closes the preview's dialog where it is one (below 1100 px of content). */
+async function closePreview(page: Page): Promise<void> {
+  const cancel = page.getByTestId('tasks.preview-dialog.cancel');
+  if (await cancel.isVisible()) await cancel.click();
+}
+
+/** Opens the task `task` from the list: its preview's "Open task". */
+async function openFromList(page: Page, task: string): Promise<void> {
+  await preview(page, task);
+  await page.getByTestId('tasks.preview.open').filter({ visible: true }).click();
 }
 
 /** The page 375 px wide (a small phone): no layout problem and no horizontal scroll; then the size of before. */
@@ -97,19 +117,21 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const launch = await capture(page, { title: 'Plan the launch', org: 'acme', urgency: 'low' });
   const rows = page.getByTestId('tasks.row');
   // the suite's hub has work management on: each row names its task by the handle before its title (the topic has no
-  // keys; 06-web.md section 12.3a) and shows the ticket parts of WM-06 - the status lozenge, the priority icon, the
-  // person's avatar with the name - instead of the badges of ADR-107 (`ui/work/TicketParts.tsx`)
+  // keys; 06-web.md section 12.3a). The rows are the card table of the DFX Work design (#1608) - the title, the
+  // workgroup, the state, the time -, the fields stand in the preview the title opens
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([LAUNCH, INVOICES]);
   const invoiceRow = rows.filter({ hasText: 'Review the invoices' });
-  await expect(invoiceRow.getByTestId('tasks.row.ticket.status')).toHaveText('Status: To do');
-  await expect(invoiceRow.getByRole('img', { name: 'Priority: High' })).toBeVisible();
-  await expect(invoiceRow.getByTestId('tasks.row.ticket.avatar')).toHaveText('AL');
-  await expect(invoiceRow.getByTestId('tasks.row.ticket.person')).toContainText('Person: Ada Lovelace');
-  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveCount(0);
-  await expect(invoiceRow.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
-  // the one state of the start page: captured, no agent started (never "Idle" or "Ready")
-  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent started');
-  await expect(rows.filter({ hasText: 'Plan the launch' }).getByTestId('tasks.row.topic')).toHaveCount(0);
+  // the one state of the row in the five words of the design (#1608): captured, no agent (never "Idle" or "Ready")
+  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent');
+  await expect(invoiceRow.getByTestId('tasks.row.ticket')).toHaveCount(0);
+  const invoicePreview = await preview(page, invoices);
+  await expect(invoicePreview.getByTestId('tasks.row.status')).toHaveText('To do');
+  await expect(invoicePreview.getByTestId('tasks.row.urgency')).toHaveAttribute('data-urgency', 'high');
+  await expect(invoicePreview.getByTestId('tasks.row.person')).toHaveText('Ada Lovelace');
+  await expect(invoicePreview.getByTestId('tasks.row.topic')).toHaveText('Billing');
+  await closePreview(page);
+  await expect((await preview(page, launch)).getByTestId('tasks.row.topic')).not.toHaveAttribute('data-topic', /.+/);
+  await closePreview(page);
   // the form, the filters and the rows fit the screen with touch targets of 44 px (06-web.md section 12)
   await page.getByTestId('tickets.capture.open').click();
   expect(await layoutProblems(page)).toEqual([]);
@@ -139,30 +161,28 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.getByTestId('tickets.filter.github-org').fill('');
   await page.getByTestId('tickets.filter.github-repo').fill('acme/web');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
-  // the filters behind "More filters" that are set are counted there and are chips of the bar above the list; its
-  // one "Reset" clears them all
+  // the filters set behind "More filters and counts" keep their values there - the DFX Work design has no chips (#1608)
+  // - and the filter card's one "Reset" clears them all
+  await expect(page.getByTestId('tickets.filter.status')).toHaveValue('todo');
   await closeMoreFilters(page);
-  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters (2 active)');
-  await expect(page.getByTestId('calm.filter.chip')).toHaveCount(2);
-  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="status"]')).toContainText('To do');
-  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="githubRepo"]')).toContainText('acme/web');
-  await expect(page.getByTestId('calm.filter.reset')).toHaveCount(1);
-  await page.getByTestId('calm.filter.reset').click();
-  await expect(page.getByTestId('calm.filter.chip')).toHaveCount(0);
-  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters');
+  await expect(page.getByTestId('tasks.filter.reset')).toHaveCount(1);
+  await page.getByTestId('tasks.filter.reset').click();
+  await expect(page.getByTestId('tasks.filter.reset')).toHaveCount(0);
   await expect(rows).toHaveCount(2);
   await openMoreFilters(page);
   await expect(page.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+  await expect(page.getByTestId('tickets.filter.status')).toHaveValue('');
   await closeMoreFilters(page);
 
   // the task page opens on its tab "Details", in two columns while work management is on (06-web.md section 5.2e; the
   // suite's hub has it on): the status button with the agent's state beside it, the detail column (person, creator,
   // urgency, topic, GitHub), the content with the description, "Edit" and "Start agent"
-  await rows.filter({ hasText: 'Review the invoices' }).getByRole('link').click();
+  await openFromList(page, invoices);
   await expect(page).toHaveURL(new RegExp(`/t/${invoices}\\?tab=details$`));
   await expect(page.getByTestId('task.details')).toHaveAttribute('data-layout', 'columns');
   const status = page.getByTestId('task.details.status');
-  const agentState = status.getByTestId('task.details.agent.state');
+  // the agent's state stands in the card "Agent" since the DFX Work design (#1608), the ticket status among the facts
+  const agentState = page.getByTestId('task.agent-lines').getByTestId('task.details.agent.state');
   await expect(agentState).toHaveAttribute('data-state', 'none');
   await expect(agentState).toHaveText('No agent started');
   await expect(status.getByTestId('task.status.lozenge')).toHaveText('To do');
@@ -184,10 +204,12 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   expect(await layoutProblems(page)).toEqual([]);
   await fitsAt375(page);
   const fields = page.getByTestId('task.fields');
-  // the fields panel as the content: no status choice and no person, topic or GitHub of its own (the column has them)
+  // the fields panel as the content: no person, topic or GitHub field of its own (the facts have them)
   await expect(page.getByTestId('task.details.content').getByTestId('task.fields')).toHaveCount(1);
-  // the status button stands beside the content (`task.details.status`), never a second time in the panel
-  await expect(fields.getByTestId('task.status')).toHaveCount(0);
+  // the status button is one fact of the card "About this task" (`task.details.status`, the DFX Work design, #1608),
+  // never a second time on the page
+  await expect(fields.getByTestId('task.status')).toHaveCount(1);
+  await expect(status.getByTestId('task.status')).toHaveCount(1);
   for (const moved of ['person', 'topic', 'github-org', 'github-repo', 'urgency'])
     await expect(fields.getByTestId(`task.fields.${moved}`)).toHaveCount(0);
   await expect(fields.getByTestId('task.fields.description')).toHaveText('Check the totals of October.');
@@ -235,7 +257,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const launchRow = rows.filter({ hasText: 'Plan the launch' });
   await expect(launchRow).toHaveAttribute('data-task', launch);
   const wg = (await launchRow.getByTestId('tasks.row.wg').getAttribute('data-wg'))!;
-  await launchRow.getByRole('link').click();
+  await openFromList(page, launch);
   await expect(page.getByTestId('task.start')).toBeVisible();
   await expect(page.getByTestId('task.detail.github-org').locator('dd')).toHaveText('acme');
   // the workgroup's list is a link of its own: a reload unlocks again with the passkey
@@ -245,11 +267,11 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   // "New task" of the workgroup's landing page holds the composer and "Capture task"
   await page.getByTestId('tasks.new.toggle').click();
   await expect(page.getByTestId('composer.prompt')).toBeVisible();
-  await capture(page, { title: 'Write the release notes', topic: 'Billing' });
+  const notes = await capture(page, { title: 'Write the release notes', topic: 'Billing' });
   const listRows = page.getByTestId('tasks.row');
-  await expect(listRows.filter({ hasText: 'Write the release notes' }).getByTestId('tasks.row.topic')).toHaveText(
-    'Topic: Billing',
-  );
+  // the landing page's rows are the card table with the preview as well (#1608): the topic stands in the preview
+  await expect((await preview(page, notes)).getByTestId('tasks.row.topic')).toHaveText('Billing');
+  await closePreview(page);
   // the summary of the workgroup: the hub's counters per ticket status
   await expect(page.getByTestId('tasks.summary.figure.total')).toContainText('3');
   await expect(page.getByTestId('tasks.summary.figure.completed')).toContainText('1');

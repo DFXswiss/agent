@@ -65,6 +65,11 @@ SPA_ROUTES = (
     "/o/{org}/topics",
     "/o/{org}/topics/all",
     "/o/{org}/topics/{topic}",
+    # the organization's configuration of work management (ADR-906 section 10, WM-19a): issue types and resolutions
+    "/o/{org}/settings/issue-types",
+    "/o/{org}/settings/issue-types/all",
+    "/o/{org}/settings/resolutions",
+    "/o/{org}/settings/resolutions/all",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",

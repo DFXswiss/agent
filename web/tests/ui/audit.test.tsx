@@ -745,6 +745,21 @@ describe('agent actors (ADR-095 section 4)', () => {
     expect(screen.getByTestId('audit.filter.period')).toHaveValue('');
   });
 
+  it('keeps the further filters open while the person clears the last of them', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    const { router } = mountScreen(w, `?from=${encodeURIComponent(iso(T0 + 6500))}`);
+    await screen.findAllByTestId('audit.row');
+    const more = screen.getByTestId('audit.filter.more');
+    expect(more).toHaveAttribute('open');
+    // the part is open in the browser (its `toggle` event), the person clears the start to fill in the end next
+    fireEvent(more, new Event('toggle'));
+    fireEvent.change(screen.getByTestId('audit.filter.from'), { target: { value: '' } });
+    expect(router.state.location.search).toBe('');
+    expect(more).toHaveAttribute('open');
+    expect(screen.getByTestId('audit.filter.to')).toBeVisible();
+  });
+
   it('filters by the person an agent acted for', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
