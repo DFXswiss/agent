@@ -1,0 +1,308 @@
+"""ADR-1882 amendment of 2026-12-23 through the real hub: Review 2 falls back to the base's model whenever the preferred
+model cannot be used for the task, and that Review 2 counts.
+
+The owner's decision, in his words: "wenn astra nicht verfügbar, egal welcher grund, dann auf fable zurückfallen, zum
+beispiel wenn zu wenig freies abo kontingent, dann fable".
+
+Each reason of `agent_hub.agents.review2_fallback.REASONS` is produced with the hub's own rows (a log query, no record
+of the family, a used-up mark of the subscription, a reviewer that failed before it worked, no device with the
+program's runtime); the session asks for the preferred model as the coordinator's job tells it, and the registration
+starts the reviewer on the base's model, keeps the fallback, names it in the device state, and every gate counts that
+Review 2 for the task's pull request. `test_a_required_review_2_model_can_always_be_started_for_its_task` is the
+guard the task asked for: it fails as soon as one reason leaves a pull request's task without a reviewer whose Review 2
+counts.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.agents import review2_fallback
+from agent_hub.automerge.rules import policy as hub_policy
+from agent_hub.automerge.rules import review as hub_review
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
+from agent_hub.models import limits
+from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import store as pulls_store
+from agent_runner.github import review_rule
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_pinned import _desk, _obeying, _record
+from tests.platform.hub.models.test_review_child import (
+    ASTRA,
+    CODEX,
+    FABLE,
+    HEAD,
+    _accepted,
+    _features,
+    _instructed,
+    _main,
+    _review,
+    _second,
+)
+from tests.platform.hub.orgs.support import new_id
+
+REASONS = review2_fallback.REASONS
+
+
+def _logs_read(keys: Keys, task: str, session: str) -> None:
+    desk = _desk(keys)
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
+        " logql, range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100, 'backward', 'ok', 3, %s, %s)",
+        new_id(), desk.org, desk.wg, task, session, desk.scene.writer.id, desk.scene.device.id,
+        now - timedelta(hours=1), now, now, now,
+    )  # fmt: skip
+
+
+def _used_up(keys: Keys) -> None:
+    """A provider's wait marks the owner's own subscription of the family used up for three days."""
+    desk = _desk(keys)
+    now = desk.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
+        " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
+        new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
+        now + timedelta(days=3), desk.org, new_id(), desk.scene.device.id, now,
+    )  # fmt: skip
+
+
+def _start_failed(keys: Keys, ops: Any, task: str, session: str) -> None:
+    """A reviewer of the preferred model started for the task and failed before it worked."""
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    desk = _desk(keys)
+    keys.bill.scene.sessions[child] = (task, desk.wg)
+    desk.walk(child, "vm_assigning", device=keys.issuer)
+    desk.transition(child, "failed", "capacity_exhausted", device=keys.issuer)
+
+
+def _no_device(keys: Keys) -> None:
+    """No device announces the program's runtime any more."""
+    _obeying(keys, CAPACITY_MOVE)
+    _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)
+
+
+def _cause(keys: Keys, ops: Any, task: str, session: str, reason: str) -> None:
+    """The scene in which `reason` holds for the task (module docstring); the owner holds a record of the family
+    unless the reason is that nobody does."""
+    if reason != review2_fallback.CREDENTIAL:
+        _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    if reason == review2_fallback.LOGS:
+        _logs_read(keys, task, session)
+    elif reason == review2_fallback.QUOTA:
+        _used_up(keys)
+    elif reason == review2_fallback.START_FAILED:
+        _start_failed(keys, ops, task, session)
+    elif reason == review2_fallback.NO_DEVICE:
+        _no_device(keys)
+
+
+def _fallbacks(keys: Keys, task: str) -> list[tuple[str, str, str, str]]:
+    return [
+        (str(row[0]), str(row[1]), str(row[2]), str(row[3]))
+        for row in keys.rows(
+            "SELECT program, preferred, model, reason FROM hub.review2_fallback WHERE task_id = %s ORDER BY created_at",
+            task,
+        )
+    ]
+
+
+@pytest.mark.parametrize("reason", REASONS)
+def test_review_2_falls_back_to_the_base_model_for_every_reason(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _cause(keys, ops, task, session, reason)
+    # the session asks for the preferred model, as the coordinator's job tells it
+    model, profile = _instructed()
+    assert (model, profile) == (ASTRA, "review")
+    operation, answer = _review(ops, session, model, profile)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    # the reviewer runs the base's model with the task's own pin: no own combination of the second program
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
+    assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", child) == []
+    # the hub kept why, once, with the request it decided
+    assert _fallbacks(keys, task)[-1] == (CODEX, ASTRA, FABLE, reason)
+    assert keys.rows(
+        "SELECT operation_id::text FROM hub.review2_fallback WHERE task_id = %s ORDER BY created_at DESC LIMIT 1", task
+    ) == [(operation,)]
+    # the device state names it for the task
+    found = keys.state(keys.device)["review2_fallbacks"]
+    assert found[task]["reason"] == reason
+    assert (found[task]["model"], found[task]["preferred"]) == (FABLE, ASTRA)
+
+
+def test_without_a_reason_the_preferred_model_runs_and_nothing_is_kept(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The preferred model stays preferred: with a usable record, quota and device the reviewer runs it."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", child) == [(ASTRA,)]
+    assert _fallbacks(keys, task) == []
+    assert keys.state(keys.device)["review2_fallbacks"] == {}
+
+
+def test_the_preferred_model_is_tried_again_once_the_reason_has_passed(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fallback decides one request: once the subscription is usable again, the next reviewer runs the preferred
+    model, and the earlier fallback still lets the base's Review 2 count."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _used_up(keys)
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    assert _fallbacks(keys, task) == [(CODEX, ASTRA, FABLE, review2_fallback.QUOTA)]
+    keys.execute("UPDATE hub.access_limit SET ended_at = until - interval '3 days'")
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", child) == [(ASTRA,)]
+    assert len(_fallbacks(keys, task)) == 1
+
+
+def test_a_parent_device_without_model_access_order_is_refused_as_before(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A parent's runner that does not take the hub's `child_model` would start a kept child on the requested model:
+    the hub refuses instead of falling back there, and keeps no fallback."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CAPACITY_MOVE], keys.device.id)
+    operation, _answer = _review(ops, session, ASTRA)  # no record of the family: a fallback by `credential`
+    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    assert _fallbacks(keys, task) == []
+
+
+# -- the gates ------------------------------------------------------------------------------------------------------
+
+
+def _linked(keys: Keys, task: str) -> UUID:
+    """A core pull request of DFXswiss/agent into `develop` (number 7) linked to `task`; its repository's ID."""
+    desk = _desk(keys)
+    now = desk.hub.clock()
+    repo = UUID(new_id())
+    keys.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues)"
+        " VALUES (%s, %s, 'dfxswiss/agent', %s, %s, 0)",
+        repo, desk.org, now, now,
+    )  # fmt: skip
+    keys.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, 7, %s, 'title', %s)",
+        new_id(), desk.org, repo, task, now,
+    )  # fmt: skip
+    return repo
+
+
+def _counts(models: tuple[str, ...], fallback: str | None) -> dict[str, str]:
+    """The word of both review rules - the hub's (merge executor, auto-merge, Ready) and the device's (merge
+    obligations) - for a Review 2 of `models` while the hub decided the preferred model."""
+    words = {
+        hub_review.review2_of("clear", _second(*models), ASTRA, head=HEAD, fallback=fallback),
+        review_rule.review2_of("clear", _second(*models), ASTRA, head=HEAD, fallback=fallback),
+    }
+    assert len(words) == 1, words
+    return {"word": words.pop()}
+
+
+def test_the_gates_count_the_base_models_review_2_only_for_a_task_that_fell_back(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    repo = _linked(keys, task)
+    # before any fallback: the pull request has none, and only the preferred model counts
+    with keys.hub.pool.connection() as connection:
+        assert review2_fallback.for_pulls(connection, [(repo, 7)]) == frozenset()
+    fallback = hub_policy.load().review2_fallback("DFXswiss/agent", "develop")
+    assert fallback == FABLE
+    assert _counts((FABLE,), None) == {"word": "model"}
+    # nobody holds a record of the family: the reviewer falls back, and the pull request with it
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    with keys.hub.pool.connection() as connection:
+        assert review2_fallback.for_pulls(connection, [(repo, 7), (repo, 8)]) == frozenset({(repo, 7)})
+    assert _counts((FABLE,), fallback) == {"word": "clean"}
+    assert _counts((ASTRA,), fallback) == {"word": "clean"}  # the preferred model still counts
+    assert _counts((ASTRA, FABLE), fallback) == {"word": "model"}  # mixed lanes never count
+    assert _counts(("claude-opus-5-5",), fallback) == {"word": "model"}  # nor a third model
+    # the hub's pull request rows count it as well (`pulls.store.counted_review`)
+    review = a38_reviews.Review(run=2, head=HEAD, result="no_defect", defects=0, model=FABLE)
+    assert not pulls_store.counted_review(review, ASTRA)
+    assert pulls_store.counted_review(review, ASTRA, FABLE)
+
+
+def test_the_newest_fallback_of_a_task_with_a_long_history(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2218: the device state and the merge obligations read the newest fallback of a task
+    (`review2_fallback.of_tasks`) and of a pull request's tasks (`models_of_pulls`) by one probe per task that stops at
+    the newest row, whatever the length of the task's history."""
+    _accepted(monkeypatch, accepted=True)
+    task, _session, _ops = _main(keys)
+    repo = _linked(keys, task)
+    now = _desk(keys).hub.clock()
+    keys.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " SELECT gen_random_uuid(), %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2',"
+        " CASE WHEN n = 500 THEN 'no_device' ELSE 'quota' END, %s - (500 - n) * interval '1 second'"
+        " FROM generate_series(1, 500) n",
+        task,
+        now,
+    )
+    with keys.hub.pool.connection() as connection:
+        found = review2_fallback.of_tasks(connection, [task, UUID(new_id())])
+        assert list(found) == [task]
+        assert found[task]["reason"] == "no_device"
+        assert review2_fallback.models_of_pulls(connection, [(repo, 7), (repo, 8)]) == {(repo, 7): FABLE}
+    # one probe per task that stops at the newest row: a LIMIT per task, never a sort of the task's history
+    assert "LIMIT 1" in review2_fallback.OF_TASKS
+    assert "DISTINCT ON" not in review2_fallback.OF_TASKS
+
+
+def test_a_base_without_a_decided_preferred_model_has_no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`policy.fallback_of`: only while the preferred model is decided does a fallback widen what counts."""
+    _accepted(monkeypatch, accepted=False)
+    loaded = hub_policy.load()
+    assert loaded.review2_model("DFXswiss/agent", "develop") == FABLE
+    assert loaded.review2_fallback("DFXswiss/agent", "develop") is None
+    assert loaded.review2_fallback("DFXswiss/agent", "staging") is None
+
+
+# -- the guard the task asked for -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("reason", REASONS)
+def test_a_required_review_2_model_can_always_be_started_for_its_task(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """Whatever keeps the preferred model from a task, the task gets a reviewer, and the Review 2 of the model it runs
+    counts for the task's pull request: a hub that requires a model it cannot start a reviewer with fails here (the
+    defect of 2026-12-23: `combination_unavailable`, and no Review 2 that counts)."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    repo = _linked(keys, task)
+    _cause(keys, ops, task, session, reason)
+    operation, answer = _review(ops, session, *_instructed())
+    state, code = ops.operation(operation)[:2]
+    assert (state, code) == ("accepted", None), f"{reason}: the reviewer was {state} {code}"
+    child = str(answer["child_session_id"])
+    [(requested,)] = keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child)
+    with keys.hub.pool.connection() as connection:
+        fell_back = (repo, 7) in review2_fallback.for_pulls(connection, [(repo, 7)])
+    fallback = hub_policy.load().review2_fallback("DFXswiss/agent", "develop") if fell_back else None
+    assert _counts((str(requested),), fallback) == {"word": "clean"}, reason
