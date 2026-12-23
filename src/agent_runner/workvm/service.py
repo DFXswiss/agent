@@ -206,6 +206,10 @@ GUEST_LINKS = "/v1/device/guest-links"
 """The hub's route of the guests' own links (ML-06, first part): `POST` asks for one, `GET` reads their state."""
 GUEST_LINKS_END = "/v1/device/guest-links/end"
 """The hub's route that ends the links of a work VM the device deleted (ML-06, D-2020-9)."""
+OWN_ASK_FORM = range(1, 3601)
+"""The values the contract allows for `own_ask_max_s` of `GET /v1/device/guest-links` (its `minimum` and `maximum`,
+`contracts/api/device-guest-links.response.json`): the form of the hub's figure, which `own_ask_of` checks; it decides
+nothing, the figure itself is the hub's."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -218,6 +222,15 @@ def guest_links_named(desired: Mapping[str, Any] | None) -> bool:
     organization's own device, an older hub) and any other value are no, and the device asks every work VM itself as
     before. The hub decides (rule E-76)."""
     return desired is not None and desired.get(GUEST_LINKS_FIELD) is True
+
+
+def own_ask_of(answer: Mapping[str, Any]) -> int | None:
+    """The hub's `own_ask_max_s` of an answer of `GET /v1/device/guest-links` (ML-06, Review 2 of #2235, C2): how many
+    seconds after a VM last answered the device's own ask the device may take the hub's `live` as its answer. None for
+    an answer without it (an older hub) or with a value outside the contract (`OWN_ASK_FORM`, also a boolean or a
+    float): then no state spares a VM its own ask, and the device asks every VM itself as before the feature."""
+    found = answer.get("own_ask_max_s")
+    return found if type(found) is int and found in OWN_ASK_FORM else None
 
 
 class HubLink:
@@ -296,9 +309,9 @@ class HubLink:
                 raise
 
     async def guest_states(self) -> Mapping[str, GuestState]:
-        """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`): the state
-        and whether the VM's guest signed in; empty while the hub has no such route (`404`). The hub decides the state;
-        this only reads it."""
+        """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`): the state,
+        whether the VM's guest signed in, and the answer's `own_ask_max_s` (`own_ask_of`); empty while the hub has no
+        such route (`404`). The hub decides the state and the bound; this only reads them."""
         try:
             answer = await self._env().hub.request("GET", GUEST_LINKS)
         except HubRefusal as exc:
@@ -308,8 +321,11 @@ class HubLink:
         links = answer.get("links")
         if not isinstance(links, list):
             raise HubTransportError("guest_links_invalid")
+        own_ask = own_ask_of(answer)
         return {
-            str(item["vm_id"]): GuestState(state=str(item["state"]), enrolled=item.get("enrolled") is True)
+            str(item["vm_id"]): GuestState(
+                state=str(item["state"]), enrolled=item.get("enrolled") is True, own_ask_max_s=own_ask
+            )
             for item in links
             if isinstance(item, dict) and isinstance(item.get("vm_id"), str) and isinstance(item.get("state"), str)
         }

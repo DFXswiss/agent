@@ -18,14 +18,15 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    one that finds it held is `429` with `Retry-After: 1`, and the guest asks again after it.
 3. **Health.** The guest reports every `REPORT_S` seconds (`health`, `POST /v1/guest/health`): whether its job helper
    answers, how many of its jobs run and its uptime, signed with its key over `health_text` and numbered by `seq`.
-   The hub takes a report only with a valid signature (`signature_invalid`), a time within `TIME_WINDOW` of its own
-   (`time_skew`) and a `seq` above the last one (`nonce_replayed`), so a report is never taken twice; an unknown or not
-   yet enrolled link is `key_unknown`.
+   The hub takes a report only with a valid signature (`signature_invalid`), a time within the signature gate's
+   window of its own (`agent_hub.auth.gate.TIME_WINDOW_SECONDS`, `time_skew`) and a `seq` above the last one
+   (`nonce_replayed`), so a report is never taken twice; an unknown or not yet enrolled link is `key_unknown`.
 4. **State.** The device reads the state of its recent links (`states`, `GET /v1/device/guest-links`): `live` when the
    guest was heard within `LIVE` and its job helper answered, else `pending` (no report yet, within `LIVE` of the
-   link or of its enrollment) or `silent`. The hub decides the state (E-76); the device takes `live` as the VM's
-   answer between its own asks of the VM every `manager.LIVE_ASK_SECONDS` and asks every other VM itself as before, so
-   a link that fails never hides a VM that does not answer. Per work VM the answer names one link: its newest enrolled
+   link or of its enrollment) or `silent`. The hub decides the state (E-76), and the answer names how long after the
+   VM last answered the device's own ask the device may take `live` as the VM's answer (`OWN_ASK_MAX_S`); after it the
+   device asks the VM itself again, and it asks every other VM itself as before, so a link that fails never hides a VM
+   that does not answer. Per work VM the answer names one link: its newest enrolled
    one, else its newest one, so a code a restarted device asked for again and that is never used (a VM that holds a
    link signs in no more) never hides the VM's live link; `enrolled` tells the device that the VM holds a link, and it
    asks for no new one then.
@@ -52,6 +53,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
@@ -80,8 +82,11 @@ whether or not its VM still runs. A backstop of the end the device reports (`end
 bounds the life of a task's work VM below its task's, so a VM older than this only loses its link and is asked by its
 device itself as before (13-work-vm.md section 7) - the bound costs no VM its health, and it bounds how long a key that
 was copied out of a VM whose end the hub never learned can report."""
-TIME_WINDOW = timedelta(seconds=120)
-"""How far a report's `sent_at` may be from the hub's time: the window of the signature gate (03-api.md section 1)."""
+OWN_ASK_MAX_S = 600
+"""How long after a work VM last answered its device's own ask the device may take the hub's `live` as the VM's answer,
+in seconds; after it the device asks the VM itself again (13-work-vm.md section 7). The hub names it in every answer of
+`states` (`own_ask_max_s`, E-76: the hub decides, the device applies it), so a guest that reports while its VM hangs, or
+a copied key, keeps a hung VM out of the alarm for at most this plus the alarm's delay."""
 CODE_BYTES = 32
 ENROLL_CONTEXT = "agent-guest-enroll/v1"
 HEALTH_CONTEXT = "agent-guest-health/v1"
@@ -234,7 +239,7 @@ def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dic
         sent_at = None
     if sent_at is None:
         raise HubError("request_invalid")
-    if abs(sent_at - now) > TIME_WINDOW:
+    if abs(sent_at - now) > timedelta(seconds=TIME_WINDOW_SECONDS):
         raise HubError("time_skew")
     taken = connection.execute(
         _HEALTH,
@@ -276,7 +281,8 @@ class LinkState:
 
 def states(connection: Connection, device: UUID, *, now: datetime) -> dict[str, Any]:
     """The device's live links made or heard within `RECENT`, newest first, one per work VM: its newest enrolled link,
-    else its newest link, chosen in the statement (`_STATES`, module docstring, point 4)."""
+    else its newest link, chosen in the statement (`_STATES`, module docstring, point 4); with how often a guest reports
+    (`REPORT_S`) and how long after a VM's own answer the device may take `live` as its answer (`OWN_ASK_MAX_S`)."""
     values = {"device": device, "recent": now - RECENT, "oldest": now - LINK_AGE_MAX, "limit": LINKS_MAX}
     links = [LinkState(*row) for row in connection.execute(_STATES, values).fetchall()]
     return {
@@ -290,4 +296,5 @@ def states(connection: Connection, device: UUID, *, now: datetime) -> dict[str, 
             for item in links
         ],
         "report_s": REPORT_S,
+        "own_ask_max_s": OWN_ASK_MAX_S,
     }

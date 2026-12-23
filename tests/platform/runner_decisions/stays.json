@@ -267,7 +267,6 @@
       "WATCH_SECONDS": "WV-21"
     },
     "agent_runner.workvm.manager": {
-      "LIVE_ASK_SECONDS": "WV-45",
       "VOLUME_POLL": "WV-19",
       "WorkVms._free_slot": "WV-11"
     },

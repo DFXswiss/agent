@@ -1418,6 +1418,10 @@ of a new conflict by itself - `checked_at` is the time of the last read, `confli
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
 pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
 the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+For a link of a closed task whose pull request the hub's own reader keeps, the platform writes `watch` itself from
+that reader (merged, closed, or `checking` once reopened); `checked_at` is then the time of that write, and `current`
+counts its 15 minutes from it: a `closed` such a link shows stays current for 15 minutes after the write, `merged`
+always.
 `untold` of a link (`pr list` and `pr show`, on each link) says since when and why no session of the task was told of
 the link's current conflict, or nobody read the link, for longer than 15 minutes - for example `device_away` (the
 session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
@@ -1523,6 +1527,21 @@ the newest N. `browser frames --output DIR` watches the session's open browser l
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**The to-do list of a task** (docs/platform/pull-request-records.md; only while the hub has `task_todos` switched on,
+else `hub_refused` `task_todos_off` and nothing is sent).
+An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
+one is open.
+A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
+`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do.
+
+```sh
+agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
+agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
+agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
+agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
+agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
+```
 
 **Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
 with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and

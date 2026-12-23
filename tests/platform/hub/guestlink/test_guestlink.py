@@ -29,6 +29,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from agent_hub import features
+from agent_hub.auth import gate
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.guestlink import device_state, store
@@ -142,7 +143,7 @@ def test_a_report_is_taken_once_with_the_guests_signature(bench: Bench) -> None:
 def test_a_report_of_another_time_or_an_unknown_link_is_refused(bench: Bench) -> None:
     guest = bench.enrolled()
     late = guest.health_body(bench.hub)
-    bench.hub.clock.advance(store.TIME_WINDOW.total_seconds() + 1)
+    bench.hub.clock.advance(gate.TIME_WINDOW_SECONDS + 1)  # the signature gate's window, the only one (Review 2, C3)
     assert bench.guest_client.post(HEALTH, json=late).json()["error"] == "time_skew"
     stranger = Guest(code=guest.code, link=uuid7())
     refused = bench.guest_client.post(HEALTH, json=stranger.health_body(bench.hub))
@@ -187,6 +188,8 @@ def test_a_device_reads_only_its_own_links_and_the_enrolled_one_of_each_vm(bench
         "wvm-00000006": (found["links"][0]["link"], "pending", False),
     }
     assert found["report_s"] == store.REPORT_S
+    # the hub names how long a device may take `live` as a VM's answer after its own (Review 2, C2: E-76)
+    assert found["own_ask_max_s"] == store.OWN_ASK_MAX_S == 600
     assert bench.states(bench.other_client) == {"wvm-00000005": "pending"}
     bench.hub.clock.advance(store.ENROLL_TTL.total_seconds() + 1)  # the unused code lapses: the live link stays
     bench.guest_client.post(HEALTH, json=old.health_body(bench.hub))

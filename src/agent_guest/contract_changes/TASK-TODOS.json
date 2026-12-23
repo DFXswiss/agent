@@ -1,0 +1,9 @@
+{
+  "summary": "The results of the to-do operations of a task (task.todo_list, task.todo_add, task.todo_done, task.todo_drop) and the to-do they carry (pull-request-records.md, switch task_todos).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_task_todo",
+    "contracts/ops/objects.json#/$defs/result_task_todo_list",
+    "contracts/ops/objects.json#/$defs/task_todo"
+  ]
+}

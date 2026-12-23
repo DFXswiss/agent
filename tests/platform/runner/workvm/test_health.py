@@ -15,7 +15,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import manager, service, tasks
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import LIVE_ASK_SECONDS, UNRESPONSIVE_SECONDS, GuestState, WorkVms
+from agent_runner.workvm.manager import UNRESPONSIVE_SECONDS, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import TASK_B, World, session
@@ -179,6 +179,9 @@ class _Snapshot:
 
 
 GRANT = b'{"hub":"https://agent.example.org","code":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}'
+OWN_ASK = 600
+"""The `own_ask_max_s` the hub names in these tests' answers (the hub's `store.OWN_ASK_MAX_S`); the runner has no such
+figure of its own."""
 
 
 def _asks(world: World, vm_id: str) -> list[str]:
@@ -220,7 +223,7 @@ def test_the_first_ask_hands_the_hubs_code_to_the_vm_once(world: World) -> None:
 
 
 def test_a_live_vm_is_asked_itself_every_ten_minutes_and_a_failed_ask_counts_as_before(world: World) -> None:
-    """Decision 6 of Review 1: the hub's `live` spares the asks between two own asks `LIVE_ASK_SECONDS` apart; a
+    """Decision 6 of Review 1: the hub's `live` spares the asks between two own asks the hub's `own_ask_max_s` apart; a
     failed own ask counts as before, the VM is then asked at every pass, and the alarm comes after two minutes."""
     states: dict[str, GuestState] = {}
 
@@ -228,10 +231,10 @@ def test_a_live_vm_is_asked_itself_every_ten_minutes_and_a_failed_ask_counts_as_
         _linking(vms, states)
         vm = await vms.obtain(session(), scope="task", cpus=4)
         world.shell_calls.clear()
-        states[vm.id] = GuestState(state="live", enrolled=True)
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
         counts, alarms = [], []
-        for second in range(0, 2 * LIVE_ASK_SECONDS + 1, 30):
-            if second == LIVE_ASK_SECONDS + 30:
+        for second in range(0, 2 * OWN_ASK + 1, 30):
+            if second == OWN_ASK + 30:
                 world.helper_fail["list"] = ShellResult(124, b"", False)  # it hangs, its guest still reports
             await vms.health_pass()
             counts.append(len(_asks(world, vm.id)))
@@ -240,7 +243,7 @@ def test_a_live_vm_is_asked_itself_every_ten_minutes_and_a_failed_ask_counts_as_
         return vm.id, counts, alarms
 
     vm_id, counts, alarms = world.run(body)
-    passes = LIVE_ASK_SECONDS // 30
+    passes = OWN_ASK // 30
     assert counts[0] == 1  # no own answer yet: asked
     assert counts[passes - 1] == 1  # live and asked less than ten minutes ago: not asked
     assert counts[passes] == 2  # ten minutes after its last answer: asked again
@@ -256,7 +259,7 @@ def test_a_live_vm_that_failed_its_own_ask_is_asked_at_every_pass_until_the_alar
         _linking(vms, states)
         vm = await vms.obtain(session(), scope="task", cpus=4)
         world.shell_calls.clear()
-        states[vm.id] = GuestState(state="live", enrolled=True)
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
         world.helper_fail["list"] = ShellResult(124, b"", False)
         found = []
         for _ in range(5):  # 0, 30, ..., 120 seconds
@@ -282,7 +285,7 @@ def test_a_restarted_runner_asks_no_new_link_for_a_vm_that_holds_one(world: Worl
         _linking(vms, states, asked)
         vm = await vms.obtain(session(), scope="task", cpus=4)
         await vms.health_pass()  # the first ask hands the code
-        states[vm.id] = GuestState(state="live", enrolled=True)
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
         vms.linked.clear()  # a restart of the runner: what it held in memory is gone
         vms.asked.clear()
         world.shell_calls.clear()
@@ -294,6 +297,47 @@ def test_a_restarted_runner_asks_no_new_link_for_a_vm_that_holds_one(world: Worl
     vm_id = world.run(body)
     assert asked == [vm_id]  # the one link of the VM's start, none after the restart
     assert _asks(world, vm_id) == ["list"]  # asked itself once, then answered through the hub
+
+
+@pytest.mark.parametrize("own_ask", [120, 300], ids=["two-minutes", "five-minutes"])
+def test_a_live_vm_is_asked_itself_as_often_as_the_hub_names(world: World, own_ask: int) -> None:
+    """Review 2 of #2235, C2 (E-76): the device takes exactly the `own_ask_max_s` of the hub's answer of the pass; two
+    different figures give two different cadences of the VM's own asks over the same ten minutes."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> str:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=own_ask)
+        for _ in range(20):  # 0, 30, ..., 570 seconds
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return vm.id
+
+    vm_id = world.run(body)
+    # asked at 0 s (no own answer yet) and again each time `own_ask` seconds have passed since its last own answer
+    assert _asks(world, vm_id) == ["list"] * (20 // (own_ask // 30))
+
+
+def test_without_the_hubs_bound_a_live_vm_is_asked_at_every_pass(world: World) -> None:
+    """Review 2 of #2235, C2: an answer that names no `own_ask_max_s` (an older hub, or a value outside the contract,
+    which `service.own_ask_of` reads as none) spares no VM: a `live` VM is asked itself at every pass, as before the
+    feature."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> str:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        states[vm.id] = GuestState(state="live", enrolled=True)  # no figure of the hub
+        for _ in range(5):
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return vm.id
+
+    vm_id = world.run(body)
+    assert _asks(world, vm_id) == ["list"] * 5
 
 
 def test_without_the_hubs_state_every_vm_is_asked_as_before_and_no_link_is_asked_for(world: World) -> None:

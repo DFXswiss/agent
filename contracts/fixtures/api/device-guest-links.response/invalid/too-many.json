@@ -775,5 +775,6 @@
       "enrolled": true
     }
   ],
-  "report_s": 30
+  "report_s": 30,
+  "own_ask_max_s": 600
 }

@@ -19,8 +19,9 @@ really yields `guest_links` (on an organization's own device it is absent with t
   device of the scene (whose lookup also reads its membership), every execution asserted within 100 ms and printed.
 
 What it proves: the section changes which fields the answer has and nothing of the statements behind it, and the key
-lookup with the kind stays within 100 ms at this volume, before and after. The figures are the before and after of
-`docs/platform/hub-call-inventory/M-PR2235.md`, taken from CI.
+lookup with the kind stays within 100 ms at this volume, before and after. It runs only in the heavy suite that runs
+the tests marked `timing`, and it has not run, so no figure of it is recorded and the hub call inventory names the
+calls of ML-06 `not measured`.
 """
 
 from __future__ import annotations

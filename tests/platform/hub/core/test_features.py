@@ -59,6 +59,7 @@ ALL = frozenset(
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_page_link",
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
@@ -97,6 +98,7 @@ ALL = frozenset(
         "finding_classes",
         "records_decide",
         "work_through",
+        "github_mirror_checks_model",
         "guest_hub_link",
     }
 )
@@ -174,6 +176,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_page_link",
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
@@ -212,6 +215,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "finding_classes",
         "records_decide",
         "work_through",
+        "github_mirror_checks_model",
         "guest_hub_link",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -253,6 +257,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.OPEN_PULL_GUARD not in features.KIND_FEATURES.values()
     assert features.PULL_SUPERVISION == "pull_supervision"
     assert features.PULL_SUPERVISION not in features.KIND_FEATURES.values()
+    assert features.PULL_PAGE_LINK == "pull_page_link"
+    assert features.PULL_PAGE_LINK not in features.KIND_FEATURES.values()
     assert features.TESTS_IN_RUN_VM == "tests_in_run_vm"
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ONE_CORE == "work_vm_one_core"
@@ -327,6 +333,14 @@ def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
     assert features.GITHUB_MIRROR == "github_mirror"
     assert features.GITHUB_MIRROR in features.FEATURES
     assert features.GITHUB_MIRROR not in features.KIND_FEATURES.values()
+
+
+def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
+    """ADR-2032 package S4: the mirror's check runs, statuses and workflow runs are a feature of their own beside
+    `github_mirror`; it names no sealed event kind and no route."""
+    assert features.GITHUB_MIRROR_CHECKS_MODEL == "github_mirror_checks_model"
+    assert features.GITHUB_MIRROR_CHECKS_MODEL in features.FEATURES
+    assert features.GITHUB_MIRROR_CHECKS_MODEL not in features.KIND_FEATURES.values()
 
 
 def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
@@ -413,13 +427,14 @@ def test_switches_of_an_environment() -> None:
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror, github_write_echo,"
+            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
+            " github_mirror_checks_model, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
-            " pull_decision_read, pull_records,"
+            " pull_decision_read, pull_page_link, pull_records,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -585,6 +600,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "coordinator_check_triage",
                 "coordinator_light_on_push",
                 "open_pull_guard",
+                "pull_page_link",
                 "pull_supervision",
                 "tests_in_run_vm",
                 "work_vm_one_core",
@@ -623,6 +639,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "finding_classes",
                 "records_decide",
                 "work_through",
+                "github_mirror_checks_model",
                 "guest_hub_link",
             }
         ),

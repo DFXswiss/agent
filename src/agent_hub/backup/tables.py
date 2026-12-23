@@ -771,6 +771,9 @@ EXCLUDED: Mapping[str, str] = {
     "gh_label": _MIRROR_EXCLUDED,
     "gh_comment": _MIRROR_EXCLUDED,
     "gh_a38_review": _MIRROR_EXCLUDED,
+    "gh_check_run": _MIRROR_EXCLUDED,
+    "gh_status": _MIRROR_EXCLUDED,
+    "gh_workflow_run": _MIRROR_EXCLUDED,
     "gh_sync_reason": (
         "the projector's reasons for the mirror's objects (ADR-2032 S3a): no org's data; a restored hub's projector"
         " records them again"

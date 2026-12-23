@@ -119,6 +119,39 @@ def test_the_states_are_read_per_vm_with_their_enrollment() -> None:
     assert hub.requests == [("GET", "/v1/device/guest-links", None)]
 
 
+def test_each_state_carries_the_hubs_own_ask_bound_of_the_answer() -> None:
+    """Review 2 of #2235, C2 (E-76): the hub names `own_ask_max_s` in its answer, and every state of that answer
+    carries exactly it; the device has no figure of its own."""
+    answer = {
+        "links": [
+            {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True},
+            {"vm_id": "wvm-1b2c3d4e", "link": "b", "state": "silent", "enrolled": True},
+        ],
+        "report_s": 30,
+        "own_ask_max_s": 600,
+    }
+    assert _run(_link(Hub(**{GET: answer})).guest_states()) == {
+        "wvm-0a1b2c3d": GuestState(state="live", enrolled=True, own_ask_max_s=600),
+        "wvm-1b2c3d4e": GuestState(state="silent", enrolled=True, own_ask_max_s=600),
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "found"),
+    [(600, 600), (1, 1), (3600, 3600), (0, None), (3601, None), (-5, None), (True, None), (600.0, None), ("600", None)],
+    ids=["hub", "lowest", "highest", "zero", "too-long", "negative", "boolean", "float", "text"],
+)
+def test_an_own_ask_bound_outside_the_contract_is_none(value: object, found: int | None) -> None:
+    """Review 2 of #2235, C2: a value outside the contract's form (`device-guest-links.response.json`: an integer from
+    1 to 3600) is treated as none, as is an answer without it (an older hub), so no state spares a VM its own ask."""
+    assert service.own_ask_of({"links": [], "own_ask_max_s": value}) == found
+    assert service.own_ask_of({"links": []}) is None
+    live = {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True}
+    answer = {"links": [live], "own_ask_max_s": value}
+    states = _run(_link(Hub(**{GET: answer})).guest_states())
+    assert states == {"wvm-0a1b2c3d": GuestState(state="live", enrolled=True, own_ask_max_s=found)}
+
+
 def test_states_without_the_route_are_none_and_a_malformed_answer_raises() -> None:
     assert _run(_link(Hub(**{GET: HubRefusal(404, "not_found")})).guest_states()) == {}
     with pytest.raises(HubTransportError):
@@ -154,6 +187,7 @@ def test_a_deleted_vm_ends_its_links_only_while_the_device_state_names_them(worl
         vms.deps.guest_end = guest_end
         vm = await vms.obtain(session(), scope="task", cpus=4)
         await vms.delete(vm, reason="released")
+        await asyncio.gather(*vms.guest_ends)
         return vm.id
 
     vm_id = world.run(body)
@@ -168,11 +202,46 @@ def test_a_failed_end_is_logged_and_the_deletion_stands(world: World) -> None:
         vms.deps.guest_links = lambda: True
         vms.deps.guest_end = broken
         vm = await vms.obtain(session(), scope="task", cpus=4)
-        return vm.id, await vms.delete(vm, reason="released")
+        deleted = await vms.delete(vm, reason="released")
+        await asyncio.gather(*vms.guest_ends)
+        return vm.id, deleted
 
     vm_id, deleted = world.run(body)
     assert deleted is True
     assert any(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)
+
+
+def test_a_hub_that_does_not_answer_delays_no_deletion_and_the_end_is_still_sent(world: World) -> None:
+    """Review 2 of #2235, L1: the first end is sent in a task of its own as well, so a hub that accepts the connection
+    and does not answer (up to the hub client's deadline) delays neither the deletion nor the end of the VM's runs; the
+    end still reaches the hub once it answers."""
+    calls: list[str] = []
+    sent: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, bool, list[str], list[str], int]:
+        answer = asyncio.Event()
+
+        async def guest_end(vm: WorkVm) -> None:
+            calls.append(vm.id)
+            await answer.wait()  # the hub does not answer until the test lets it
+            sent.append(vm.id)
+
+        vms.deps.guest_links = lambda: True
+        vms.deps.guest_end = guest_end
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        # the deletion returns although the hub has not answered (a wait for it would run into the time-out)
+        deleted = await asyncio.wait_for(vms.delete(vm, reason="released"), timeout=5)
+        await asyncio.sleep(0)  # the end's task starts its call, which hangs
+        called, answered, pending = list(calls), list(sent), len(vms.guest_ends)
+        answer.set()
+        await asyncio.wait_for(asyncio.gather(*vms.guest_ends), timeout=5)
+        return vm.id, deleted, called, answered, pending
+
+    vm_id, deleted, called, answered, pending = world.run(body)
+    assert deleted is True
+    assert (called, answered, pending) == ([vm_id], [], 1)  # the call was under way, unanswered, beside the deletion
+    assert sent == [vm_id]  # and the end was sent once the hub answered
+    assert not any("guest_end_unsent" in line for line in world.logs)
 
 
 def _held(seconds: int | None) -> HubRefusal:

@@ -1180,7 +1180,7 @@ machine-id at first boot (cloud-init new instance-id).
   The link phase ends at the first ask the hub refused or did not answer (a `429` while another link is made).
   What the link phase did not reach is asked for in the next pass, once per pass.
   A pass whose read of the hub's state failed or did not answer within the link phase asks for no link, and every VM is asked as above in that pass.
-  A VM that holds a link and was not asked itself within the last 10 minutes is asked at once.
+  A VM that holds a link and has no answer of an own ask since the runner started, or whose last own ask failed, is asked at once, as no state of the hub spares its ask.
   Only a VM the hub's state could spare, or one that is to carry a code, waits for the link phase's word on it, at most until the phase ends; without a word in time it is asked with `list`.
   So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.
   With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
@@ -1192,12 +1192,15 @@ machine-id at first boot (cloud-init new instance-id).
   A sign-in the hub answers `429` with a `Retry-After` (another sign-in or the end of the VM holds the VM's link lock) is sent again after that wait while the deadline leaves time for it.
   Once the deadline passes, the sign-in is given up for this ask, and the device goes on asking the VM itself as before.
   The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.
-  A VM the hub reads `live` in a state read in time answered through the hub, and the pass starts no process for it until 10 minutes after the VM last answered an ask of the device itself (`LIVE_ASK_SECONDS`).
+  The answer of that read names `own_ask_max_s`, the hub's bound in seconds (`store.OWN_ASK_MAX_S`, 600; 1 to 3600 in the contract) on how long after the VM last answered an ask of the device itself the device may take `live` as its answer (rule E-76: the hub names it, the device applies it).
+  A VM the hub reads `live` in a state read in time answered through the hub, and the pass starts no process for it until `own_ask_max_s` of that same answer after the VM last answered an ask of the device itself.
   Then the VM is asked as above; a failed ask counts as before, and the VM is asked at every pass until it answers.
-  So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay of 2 minutes.
+  An answer without `own_ask_max_s` (an older hub) or with a value outside the contract spares no VM, and every VM is asked as above.
+  So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most the hub's `own_ask_max_s` plus the alarm's delay of 2 minutes.
   Every other VM is asked as above, so the alarm stays as it is.
   Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.
   The link ends with the VM (D-2020-9): when the device deletes the VM it ends the VM's links at the hub (`POST /v1/device/guest-links/end`), and the hub refuses every later report of them (`401 key_revoked`), also of a copied key.
+  The device sends that end in a task of its own beside the deletion, so a deletion never waits for the hub, and only while its device state names `guest_links` when the task sends it.
   A link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
 
 ## 8. Data and events
@@ -1244,7 +1247,7 @@ of the job that names it, never as a key (`ssh_keys`, ADR-904 stage S1d); what t
 business (addendum 1).
 A further exception is the guest's own Ed25519 key of the guest link (ML-06, section 7, health and alarm): the VM creates it itself, the platform never sends it out of the VM, and the session (root in the VM) can read and copy it.
 The key speaks only for that VM's own health reports to the hub, opens nothing and is no key of a device or a person (KONZEPT A25 point 2).
-A copy can keep a hung VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay (section 7).
+A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s` plus the alarm's delay (section 7).
 
 ## 10. Web (agent-core)
 - Operation cards and i18n for `workvm.request` and `workvm.release` (stage a).

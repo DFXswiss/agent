@@ -637,10 +637,10 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112); `manager.py` `LIVE_ASK_SECONDS`
-- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.manager:LIVE_ASK_SECONDS`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
+- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`
 - kind: schedule
-- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, and a work VM the hub reads `live` (ML-06) is still asked by the device itself every 10 minutes (`LIVE_ASK_SECONDS`), so the guest's own reports never replace the device's own look at the VM for longer.
+- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, health every 30 s, and the slots' disk answers (`workvm_disk`, #1855) every 15 s.
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.
