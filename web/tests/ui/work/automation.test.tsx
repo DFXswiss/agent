@@ -1135,6 +1135,80 @@ describe('the page of a rule', () => {
     await ready('automation.rule.page');
     expect(t.client.of(`PUT /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(0);
   });
+
+  it('holds the name while an archive and its re-read are on their way, and sends no name for the archived rule', async () => {
+    const t = await world();
+    const state = hub(t);
+    // the page writes one kind of event, the rule's sealed name and description (rule.profile)
+    const profiles = () => t.client.of('POST /v1/events').length;
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9001 }] }));
+    let archived = () => {};
+    t.client.on(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`, async () => {
+      await new Promise<void>((resolve) => {
+        archived = resolve;
+      });
+      state.one = rule(t, RULE, { state: 'archived', archived_at: AT });
+      return { rule: state.one };
+    });
+    let reread = () => {};
+    let gate = Promise.resolve();
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, async () => {
+      await gate;
+      return { rule: state.one };
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    gate = new Promise<void>((resolve) => {
+      reread = resolve;
+    });
+    tool('automation.rule.archive');
+    fireEvent.click(within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'));
+    // the archive is on its way: the name is held like the switch and the archive
+    await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`)).toHaveLength(1));
+    if (screen.queryByTestId('automation.rule.rename') === null) {
+      fireEvent.click(screen.getByTestId('automation.rule.tools.more'));
+    }
+    expect(screen.getByTestId('automation.rule.rename')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    expect(screen.queryByTestId('automation.profile')).toBeNull();
+    // the archive answered, its re-read has not: still held
+    await act(async () => archived());
+    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is archived'));
+    tool('automation.rule.rename');
+    expect(screen.queryByTestId('automation.profile')).toBeNull();
+    await act(async () => reread());
+    await ready('automation.rule.page');
+    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
+    expect(screen.queryByTestId('automation.profile')).toBeNull();
+    expect(profiles()).toBe(0);
+  });
+
+  it('closes an open name dialog when a re-read finds the rule archived, and sends nothing', async () => {
+    const t = await world();
+    const state = hub(t);
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9001 }] }));
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    // a failed switch reads again, and that read fails: the rule shown is the last one read, and editable
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { rule: state.one };
+    });
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
+    tool('automation.rule.rename');
+    const dialog = await screen.findByTestId('automation.profile');
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Late' } });
+    // meanwhile another admin archived it: the next read finds it archived
+    fail = false;
+    state.one = rule(t, RULE, { state: 'archived', archived_at: AT });
+    fireEvent.click(screen.getByTestId('automation.rule.stale.reload'));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'archived');
+    await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
 });
 
 describe('the runs of a rule', () => {
