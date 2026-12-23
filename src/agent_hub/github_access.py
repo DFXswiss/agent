@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any
 from cryptography.hazmat.primitives import serialization
 
 from agent_hub.features import HEAD_READ_INSTALLATION
+from agent_hub.ghinstall.observed import OBSERVED
 
 if TYPE_CHECKING:
     from agent_hub.pulls.github_app import AppCredentials, GitHubApp
@@ -455,6 +456,7 @@ class InstalledRepositories(_AppHttp):
                 return None
             token = minted[0]
             found: set[str] = set()
+            seen: list[tuple[object, object]] = []
             for page in range(1, MAX_INSTALLED // 100 + 1):
                 answer = self._client.get(
                     "/installation/repositories",
@@ -467,13 +469,15 @@ class InstalledRepositories(_AppHttp):
                 repos = data.get("repositories") if isinstance(data, dict) else None
                 if not isinstance(repos, list):
                     return None
-                found.update(
-                    str(repo["full_name"]).lower()
-                    for repo in repos
-                    if isinstance(repo, dict) and isinstance(repo.get("full_name"), str)
-                )
+                for repo in repos:
+                    if isinstance(repo, dict) and isinstance(repo.get("full_name"), str):
+                        found.add(str(repo["full_name"]).lower())
+                        seen.append((repo.get("id"), repo["full_name"]))
                 if len(repos) < 100:
                     break
+            credentials = self._installation.credentials
+            # the complete answer for the mirror's comparison (ADR-2032 S5a); never raises, kept only while it is on
+            OBSERVED.observe(credentials.app_id, credentials.installation_id, seen, MAX_INSTALLED)
             return frozenset(found)
         except (httpx.HTTPError, ValueError):
             return None

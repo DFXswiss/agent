@@ -810,6 +810,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "the mirror's running totals: at most ghmirror.totals.ROWS_MAX rows, names folded at NAMES_MAX (ADR-2032)",
         ),
+        "gh_owner": ("latest", "one row per GitHub account an App's installation belongs to (ADR-2032 S5a)"),
+        "gh_installation": ("latest", "one row per installation of a GitHub App of the platform (ADR-2032 S5a)"),
+        "gh_installation_repo": (
+            "latest",
+            "one row per installation and repository it held, a removal a flag: bounded by the repositories of the"
+            " platform's installations (ADR-2032 S5a)",
+        ),
+        "gh_installation_position": ("latest", "one row: the position of the walk of the installations (ADR-2032)"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_hook_delivered": (
             "latest",

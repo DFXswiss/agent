@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["seq", "bigint"],
+    ["moved_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the position of the walk of the installations in github_delivery_raw, one row seeded at 0 (ADR-2032 S5a,",
+      "migration 20261223115728_github_mirror_installations)"
+    ],
+    "writer": [
+      "the position is moved forward only; nothing is deleted (E-66, ADR-2032 S5a, migration",
+      "20261223115728_github_mirror_installations)"
+    ]
+  }
+}

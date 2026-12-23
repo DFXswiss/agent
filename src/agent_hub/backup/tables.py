@@ -698,6 +698,11 @@ _MIRROR_EXCLUDED = (
     "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), which no org's export carries until S3b binds"
     " each row to its owner (O-2 decided yes on 2026-12-23); the projector writes it again from github_delivery_raw"
 )
+_MIRROR_INSTALLATIONS = (
+    "GitHub's facts of the installations of the platform's Apps (ADR-2032 S5a), bound to no organization; the walk"
+    " writes them again from github_delivery_raw, which no export carries, and the read of each installation's"
+    " repositories every 300 s"
+)
 
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
@@ -762,6 +767,14 @@ EXCLUDED: Mapping[str, str] = {
         " records them again"
     ),
     "gh_count": "hub-wide counts of the projector's deliveries and of the comparison's differences: no org's data",
+    # the installations and owners of the mirror, ADR-2032 S5a (20261223115728_github_mirror_installations)
+    "gh_owner": _MIRROR_INSTALLATIONS,
+    "gh_installation": _MIRROR_INSTALLATIONS,
+    "gh_installation_repo": _MIRROR_INSTALLATIONS,
+    "gh_installation_position": (
+        "the position of the walk of the installations (ADR-2032 S5a), which no export carries: a restored hub starts"
+        " at 0 against an empty github_delivery_raw"
+    ),
     "gh_position": (
         "the positions of the projector and of the comparison (ADR-2032 S3a), which no export carries: a restored hub"
         " starts at 0 against an empty github_delivery_raw"
@@ -844,9 +857,10 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "gh_installation_position"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
-`20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
+`20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
+`20261223115728_github_mirror_installations`: the position of the walk of the installations): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
 table."""

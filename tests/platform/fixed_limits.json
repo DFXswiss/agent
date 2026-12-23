@@ -2042,6 +2042,12 @@
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghinstall/walk.py": {
+   "PASS_LIMIT": "page"
+  },
+  "src/agent_hub/ghinstall/observed.py": {
+   "MAX_KEYS": "answer"
+  },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },

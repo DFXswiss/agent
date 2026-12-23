@@ -97,6 +97,7 @@ from agent_hub.deliveryledger import listing as ledger_listing
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
+from agent_hub.ghinstall.observed import OBSERVED
 from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
@@ -819,6 +820,7 @@ class DfxAppProvider:
             return None
         owner = login.lower()
         found: set[str] = set()
+        seen: list[tuple[object, object]] = []
         for page in range(1, MAX_INSTALLED // 100 + 1):
             status, _headers, body = self._send(
                 "GET",
@@ -835,9 +837,12 @@ class DfxAppProvider:
                 name = repo.get("full_name") if isinstance(repo, dict) else None
                 if isinstance(name, str) and name.lower().partition("/")[0] == owner:
                     found.add(name.lower())
+                    seen.append((repo.get("id"), name))
             if len(repos) < 100:
                 break
         del token
+        # the complete answer for the mirror's comparison (ADR-2032 S5a); never raises, kept only while it is on
+        OBSERVED.observe(self._app.app_id, installation_id, seen, MAX_INSTALLED)
         return frozenset(found)
 
     # --- the App's own webhook (ADR-2032 S1) -----------------------------------------------------------------------

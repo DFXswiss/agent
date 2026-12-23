@@ -997,6 +997,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the running totals of gh_count, gh_compare and the open reasons of gh_sync_reason, moved with their rows;"
             " agent-hub ghmirror totals counts them again from those rows (ADR-2032 S3a, ghmirror/totals.py)",
         ),
+        # the installations and owners of the mirror, ADR-2032 S5a (20261223115728_github_mirror_installations)
+        "gh_owner": (
+            "3c",
+            "a GitHub account as the newest stored delivery of its App's installation names it; the deliveries stay in"
+            " the append-only github_delivery_raw, from which the walk writes it again (ghinstall/walk.py)",
+        ),
+        "gh_installation": (
+            "3c",
+            "an installation as the newest stored delivery of its App names it, or the installation's read when no"
+            " delivery did; the deliveries stay in github_delivery_raw and the read is asked every 300 s, so an"
+            " overwritten fact is derived again from them (ghinstall/walk.py, ghinstall/compare.py)",
+        ),
+        "gh_installation_repo": (
+            "3c",
+            "whether an installation holds a repository, from its App's deliveries in github_delivery_raw or the"
+            " installation's read every 300 s; a removal is a flag, no row is deleted (ghinstall/walk.py)",
+        ),
+        "gh_installation_position": (
+            "cursor",
+            "the position of the walk of the installations in github_delivery_raw (ADR-2032 S5a, ghinstall/walk.py)",
+        ),
         "gh_sync_reason": (
             "kept",
             "never deleted; closed_at and closed_seq are set once by a newer fact of the object, or as the reason is"

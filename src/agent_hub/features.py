@@ -354,6 +354,15 @@ them with the pull reader's tables and counts each difference by cause, and the 
 `GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
+GITHUB_MIRROR_REFS = "github_mirror_refs"
+"""The installations and owners of the mirror, in comparison (ADR-2032 package S5, its first part,
+`agent_hub.ghinstall`): the job `ghinstall.pass` walks the stored deliveries of the App's installations into
+`hub.gh_owner`, `hub.gh_installation` and `hub.gh_installation_repo`, compares each answer of the hub's existing read of
+the installation's repositories with them and counts each difference that holds through its settling time; the
+textfile shows the figures. Nothing reads these tables to decide anything, and no route is behind it. Off, the job
+reads and writes nothing, the read's answers are not kept and the textfile names none of the figures; the rows stay,
+and the walk goes on from its position when it is on again. The plan names this switch for S5's tables; the removal of
+the installation reads stands behind `github_mirror_installations`, which a later part adds."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -418,6 +427,7 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    GITHUB_MIRROR_REFS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
