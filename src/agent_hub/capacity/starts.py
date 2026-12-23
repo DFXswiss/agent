@@ -236,8 +236,8 @@ def _admit(
     start (idle VMs give way, ADR-364), and its physical check with `refuse` decides (13-work-vm.md section 2). Its
     disk is judged first (`agent_hub.capacity.disk`): a start whose disk does not fit there now gets no grant there, so
     it never takes a grant of the device only to refuse it; beside the grants open there it needs its room by the hub's
-    figures (`_beside`, module docstring "Several grants per device"). `source`: the caller's device as `dispatch` read it, whose
-    capacity also sizes the grant's disk (`disk.clone_mib`)."""
+    figures (`_beside`, module docstring "Several grants per device"). `source`: the caller's device as `dispatch` read
+    it, whose capacity also sizes the grant's disk (`disk.clone_mib`)."""
     caller = str(source.device_id)
     # the disk reservations of this judgement, each device's read once (V23 of the hub call inventory): `dispatch`
     # holds the placement lock already, under which every promise of disk is written, so the first read of a device is
@@ -349,10 +349,10 @@ def _eligible(
 ) -> tuple[list[Candidate], list[Candidate], Eligible]:
     """The workgroup's candidates as read (`load.candidates`), those of the task (its owner, program and model), and,
     in the scheduler's order, the eligible ones a start could go to: the caller, and every other device that offers the
-    size and may take a grant beside its open ones (`_offering`), is not strained and whose disk fits now. `locked`: the judgement may
-    give a grant or ask a move and takes its turn of the scheduler (`load.refreshed`); false for the record of room
-    elsewhere alone, which decides nothing. `reads`: the judgement's disk reservations, read after the placement lock
-    once per device (`disk.Reads`): the candidates and their refresh take the same."""
+    size and may take a grant beside its open ones (`_offering`), is not strained and whose disk fits now. `locked`:
+    the judgement may give a grant or ask a move and takes its turn of the scheduler (`load.refreshed`); false for the
+    record of room elsewhere alone, which decides nothing. `reads`: the judgement's disk reservations, read after the
+    placement lock once per device (`disk.Reads`): the candidates and their refresh take the same."""
     read = load.candidates(db, task.wg_id, now, online, reads=reads)
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id, read=read)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))

@@ -58,7 +58,7 @@ def scene(world: World, fleet: Fleet) -> Moves:
 
 def _measured(scene: Moves, figures: dict[str, int], *sessions: str) -> None:
     """Only the sessions' device online, reporting `figures` measured 30 s ago, so every grant made now counts against
-    its disk (`diskroom.RESERVED_SQL`); the sessions named their session VMs long before, so nothing else is reserved."""
+    its disk (`diskroom.RESERVED_SQL`); the sessions named their session VMs long before: nothing else is reserved."""
     scene.desk.offline(scene.room)
     _settled(scene, *sessions)
     scene.desk.online(scene.short, figures)
