@@ -2339,11 +2339,18 @@ def _fixed(facts: Facts) -> Order | None:
     program, for the relayed family (`google`) `credential` while its owner holds no usable record of the pinned kind
     (`Facts.relay_record`), `relay` while no relay serves it (`Facts.relay_served`), else the relay order
     (`_pinned_order`): the relay is the only access such a session ever gets, never a record a runner could open. None
-    for every other session: the own step of the second program (`_program_order`) or the walk decides."""
+    for every other session: the own step of the second program (`_program_order`) or the walk decides.
+
+    Once the task has read production logs a relayed family - outside the permitted provider families
+    (`combinations.LOG_PROVIDERS`) - gets no access at all, whatever its record and relay (`_logs_bar`, ADR-775 section
+    3 as amended on 2026-12-23): no access with `model_quota_exhausted`, as every step the logs bar (`order_of` with
+    `Outcome.logs`, `_program_order`); the hub fails closed itself and leaves it to no runner's check."""
     if facts.unavailable is not None:
         return Order(reason=combinations.UNAVAILABLE, detail=facts.unavailable)
     if facts.pinned is None or not facts.pinned.relayed:
         return None
+    if _logs_bar(facts):
+        return Order(reason=QUOTA)
     if not facts.relay_record:
         return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
     if not facts.relay_served:

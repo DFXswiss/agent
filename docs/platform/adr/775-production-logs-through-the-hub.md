@@ -228,7 +228,9 @@ production logs (ADR-1882), and it holds for every session.
   `agent_runner.model.provision.LOG_PROVIDERS` (with `LOG_PROGRAMS`, the programs of those families), and
   `tests/platform/test_log_providers.py` keeps both equal.
 - **Still outside, fail closed:** DFX access (`platform`, family `openrouter`), the relayed family `google` and any
-  family or program the list does not name.
+  family or program the list does not name. The hub's own decision bars them, not only a runner's check: a session
+  pinned to the relayed family gets no access (`model_quota_exhausted`) once its task has read production logs,
+  whatever its record and relay (`agent_hub.models.access._fixed` with `_logs_bar`).
 - **Both directions.** A session of the second program's family reads production logs exactly like a first-program
   session (`agent_hub.loki.service` step 4, `OTHER_PROVIDER` by `provider_family`; `agent_runner.loki.access`,
   `loki.reads.task_outside` with `LOG_PROGRAMS`). A task that has read them keeps the second program's access for its

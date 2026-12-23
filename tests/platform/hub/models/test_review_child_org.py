@@ -546,10 +546,13 @@ def test_leaving_an_organization_subscription_that_is_gone_or_replaced(keys: Key
     assert _shown(rows) == [_switch("operator", "subscription", "unusable", None)]
 
 
-def test_the_former_access_of_a_further_family_follows_the_step_the_decision_read(keys: Keys) -> None:
+def test_the_former_access_of_a_further_family_follows_the_step_the_decision_read(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every branch of `Reader._former_program` on the steps a decision keeps (`Reader.program`): the own record used up
     with its release, used up for a time nobody knows (`probe`: no release), not usable, missing; a step the decision
-    did not read; a task that read production logs (fail closed, nothing read); and the first program's rule for a
+    did not read; a task that read production logs (as before the read for the permitted second program's family, fail
+    closed for a family outside the list); and the first program's rule for a
     session of a relayed family and one without a further pin."""
     from agent_hub.agents import combinations  # noqa: PLC0415
     from agent_hub.models import moves  # noqa: PLC0415
@@ -574,12 +577,18 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
         assert reader.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
         reader.program[access.ORG_PROGRAM] = None
         assert reader.former(shared) == moves.Former(access.OPERATOR, moves.REMOVED)
+        # ADR-775 section 3 as amended on 2026-12-23: the second program's family is permitted, so a task that read
+        # production logs is judged by the steps as before the read; a family outside the list fails closed
         logs = access.Reader(
             connection, dataclasses.replace(facts, logs=True), keys.hub.config.model_catalog, facts.org
         )
         logs.program[access.ORG_PROGRAM] = access.Step(access.FREE, source=access.SHARED, key=record)
+        assert logs.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
+        assert logs.former(own) == moves.Former("subscription", moves.RELEASED)
+        monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
         assert logs.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
         assert logs.former(own) == moves.Former("subscription", moves.UNUSABLE)
+        monkeypatch.undo()
         # Review 1 of #1979 at 4387a64: a session that fails whatever is free (`Facts.unavailable`: `_fixed` decides
         # before `_program_order` reads any step, `Reader.program` stays empty) is not released from either record -
         # a session the further program cannot run yet, still pinned, and one whose pin is not read while the feature
@@ -743,9 +752,13 @@ def _kept(keys: Keys, facts: Any, current: tuple[Any, ...]) -> bool:
         return access._holds((*current, None, True, None), access.Order(reason=access.UNAVAILABLE), reader)
 
 
-def test_the_organizations_record_holds_the_order_only_while_its_provider_refuses_exactly_it(keys: Keys) -> None:
+def test_the_organizations_record_holds_the_order_only_while_its_provider_refuses_exactly_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every case of `access._holds_organization` but the hold itself (tested above): no further family, a relayed
-    family, an API key pin and a task that read production logs never hold; nor does a record that is missing, used up
+    family, an API key pin and a task that read production logs while its family is outside the permitted provider
+    families never hold (a read of the permitted second program's family holds as before it); nor does a record that is
+    missing, used up
     rather than refused (the fallback or the wait decides), or replaced by a new login (another ID than the order's)."""
     from agent_hub.agents import combinations  # noqa: PLC0415
 
@@ -761,7 +774,12 @@ def test_the_organizations_record_holds_the_order_only_while_its_provider_refuse
         combinations.find("codex-app-server", "openai", "api_key"),
     ):
         assert _kept(keys, dataclasses.replace(facts, pinned=pinned), current) is False, pinned
+    # ADR-775 section 3 as amended on 2026-12-23: a production log read holds the order of the permitted second
+    # program's family as before the read; a family outside the list never holds (fail closed)
+    assert _kept(keys, dataclasses.replace(facts, logs=True), current) is True
+    monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
     assert _kept(keys, dataclasses.replace(facts, logs=True), current) is False
+    monkeypatch.undo()
     # a new login of the organization replaced the record: the order names another one
     assert _kept(keys, facts, ("subscription", "shared", str(new_id()))) is False
     # used up rather than refused

@@ -199,7 +199,7 @@ class Env:
         self.context: Any = None  # no daemon: `_resolved` keeps nothing (tested below on its own)
         self.catalog = load_catalog(None)
         self.device_kind = "org"
-        self.desired = None
+        self.desired: Any = None
         self.opened = opened
         self.asked: list[str] = []
         self.outside: list[str] = []
@@ -229,6 +229,47 @@ def provide(monkeypatch: pytest.MonkeyPatch) -> Any:
         return asyncio.run(ordered.provide(env, wanted, given, start=start))
 
     return run
+
+
+@pytest.mark.parametrize("kind", ["api_key", "subscription"])
+@pytest.mark.parametrize("read", [False, True], ids=["no-logs", "logs-read"])
+def test_a_family_outside_the_permitted_list_is_checked_on_the_direct_path(
+    monkeypatch: pytest.MonkeyPatch, kind: str, *, read: bool
+) -> None:
+    """`ordered._program_own` with a closed list that does not name the session's family (here: without `openai`):
+    a start makes the real check of production logs (`ordered.outside`, ADR-775 section 3) - with the hub's mark of a
+    read the order is refused `logs_read` and nothing is opened; without it (and with no `outside_claims`) the start
+    provisions the family's own record as before."""
+
+    async def opened(_env: Any, _owner: str, credential: str) -> access.Opened | str:
+        env.asked.append(credential)
+        return env.opened
+
+    async def relayed(_env: Any, _desired: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(provision, "LOG_PROVIDERS", frozenset({provision.CLAUDE}))
+    monkeypatch.setattr(provision, "LOG_PROGRAMS", frozenset({provision.FIRST_PROGRAM}))
+    monkeypatch.setattr(access, "owner_opened", opened)
+    monkeypatch.setattr(ordered, "_relayed", relayed)
+    env = Env(access.Opened(TOKEN, 7, ACCOUNT))
+    wanted = desired()
+    entry = {"session_id": wanted.session_id, "task_id": wanted.task_id, "logs_read": True}
+    env.desired = {"sessions": [entry] if read else []}
+    if read:
+        with pytest.raises(ordered.Refused) as refused:
+            asyncio.run(ordered.provide(env, wanted, order(kind)))
+        assert refused.value.reason == orders.LOGS_READ
+        assert env.asked == []
+    else:
+        found = asyncio.run(ordered.provide(env, wanted, order(kind)))
+        assert found.label == kind
+        assert env.asked == [f"openai_{kind}"]
+    # the permitted list makes no check at all: the same start provisions whatever the mark
+    monkeypatch.undo()
+    monkeypatch.setattr(access, "owner_opened", opened)
+    monkeypatch.setattr(ordered, "_relayed", relayed)
+    assert asyncio.run(ordered.provide(env, wanted, order(kind))).label == kind
 
 
 @pytest.mark.parametrize(

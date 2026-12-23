@@ -52,6 +52,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
 )
 from tests.platform.hub.models.test_binding import _dfx
+from tests.platform.hub.models.test_logs_kept import _read
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
@@ -506,6 +507,30 @@ def test_a_relayed_api_key_gets_the_relay_order_and_binds_its_family(
     [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
     assert entry["access"]["kind"] == "api_key"
     assert entry["agent_program"] == "antigravity-cli"
+
+
+def test_a_served_relayed_pin_gets_no_access_once_the_task_read_production_logs(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3 as amended on 2026-12-23: the relayed family is outside the permitted provider families
+    (`combinations.LOG_PROVIDERS`). With a usable record and a relay that serves it, the session gets the relay order;
+    once its task read production logs the hub's own decision gives it no access with `model_quota_exhausted` -
+    whatever record and relay - before any record is asked, and never leaves that to a runner's check."""
+    desk = _desk(keys)
+    _pooled(keys)
+    assert _put(keys, GOOGLE_KEY).status_code == 200
+    asked = _relay_ready(keys, monkeypatch, "agent.antigravity-cli", relay.RUNNER_FEATURE)
+    _platform(monkeypatch)
+    _task, session = desk.started()
+    assert _order(keys, session)[:3] == ("api_key", "own", None)
+    _read(keys, session, "ok")
+    asked.clear()
+    decided = _decide(keys, session, keys.hub.clock(), trigger=access_module.TIMER)
+    assert decided == Order(reason=access_module.QUOTA)
+    kind, _source, _key, cause = _order(keys, session)
+    assert kind is None
+    assert cause.get("reason") == access_module.QUOTA
+    assert asked == []  # failed closed before any record was asked
 
 
 @pytest.mark.parametrize(
