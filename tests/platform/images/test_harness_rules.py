@@ -201,7 +201,7 @@ MANDATORY = [
     "of its output reaches only you; the complete output goes with the run's VM).",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
-    # ADR-1594: every test of a private repository runs in a test VM of `test.run`, never in the development VM, and
+    # ADR-1594, ADR-552: every test of a repository runs in a test VM of `test.run`, never in the development VM, and
     # the development VM keeps its one core
     "Every test of a public or a private repository runs there, a single targeted test as well",
     "may be refused with `params_invalid` naming `test.run`",

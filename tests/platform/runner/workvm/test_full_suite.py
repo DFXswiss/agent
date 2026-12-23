@@ -241,7 +241,7 @@ def test_a_test_run_of_a_full_suite_after_review_1_goes_on(world: World) -> None
 
 
 def test_the_precheck_is_registered_for_test_run() -> None:
-    assert op_prechecks.PRECHECKS == {"test.run": op_prechecks.run_check}
+    assert {"test.run": op_prechecks.run_check} == op_prechecks.PRECHECKS
 
 
 # -- workvm_exec -------------------------------------------------------------------------------------------------------

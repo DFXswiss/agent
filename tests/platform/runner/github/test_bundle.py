@@ -96,7 +96,7 @@ def a38_run(repo: Path, base: str, out: Path) -> tuple[str, str]:
 
 @needs_git
 def test_a_bundle_of_head_and_base_is_a_clean_clone_for_a38(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github()
+    github = start_github(world=world())
     head, base = sha(github, "feature"), sha(github, "main")
 
     async def body(r: R10) -> None:
