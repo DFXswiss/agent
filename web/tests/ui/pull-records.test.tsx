@@ -9,6 +9,7 @@
 // page.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
 import type { PullRef } from '../../src/core/pulls/address';
 import type { DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
@@ -45,6 +46,7 @@ import {
 import todosEmpty from '../core/records/contract/todos-empty.json';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { held } from './task-page/kit';
 
 const PULL: PullRef = { repo: REPO, number: NUMBER };
 
@@ -96,6 +98,20 @@ describe('the switches', () => {
     expect(await screen.findByTestId('todos.summary')).toBeVisible();
     expect(screen.queryByTestId('records.reviews')).toBeNull();
     expect(t.client.of(PULL_ROUTE(t))).toHaveLength(0);
+    // the section is named for what it shows: the to-dos of the linked tasks, not the records
+    const title = screen.getByTestId('records.section').querySelector('h2');
+    expect(title).toHaveTextContent('To-dos of the linked tasks');
+    expect(title).not.toHaveTextContent('Records of the platform');
+    expect(screen.queryByTestId('records.loading')).toBeNull();
+  });
+
+  it('names the section for the records while pull_records is on', async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
+    features(t, { pull_records: true });
+    show(t);
+    await screen.findByTestId('records.reviews');
+    expect(screen.getByTestId('records.section').querySelector('h2')).toHaveTextContent('Records of the platform');
   });
 });
 
@@ -198,15 +214,38 @@ describe('the stored decision', () => {
     expect(document.body.textContent).not.toMatch(/can merge/i);
   });
 
-  it('names every blocker of a stored decision', async () => {
+  it('names every blocker in the words of the merge requests, its code on request, and when it was assessed', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () =>
-      pullAnswer({ head_records: [], decision: decision('blocked', ['review2_missing', 'checks_failed']) }),
+      pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green', 'review2_missing']) }),
     );
     features(t, { pull_records: true });
     show(t);
     const blockers = await screen.findAllByTestId('records.decision.blocker');
-    expect(blockers.map((item) => item.textContent)).toEqual(['Rule review2_missing', 'Rule checks_failed']);
+    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(['checks_not_green', 'review2_missing']);
+    expect(blockers[0]).toHaveTextContent('The checks of this head are not green, as the workgroup asks.');
+    expect(blockers[0]).toHaveTextContent('Code: checks_not_green');
+    // a code the merge requests have no words for is "another reason", never a bare code
+    expect(blockers[1]).toHaveTextContent('Another reason');
+    expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
+    expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
+    expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
+  });
+
+  it('shows ten blockers and folds the others, which open on request', async () => {
+    const t = await taskWorld();
+    const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks_not_green' : 'approvals_missing'));
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
+    features(t, { pull_records: true });
+    show(t);
+    const table = await screen.findByTestId('records.decision.blockers');
+    expect(within(table).getAllByTestId('records.decision.blocker')).toHaveLength(10);
+    const rest = screen.getByTestId('records.decision.blockers.rest');
+    expect(rest).toHaveTextContent('The other 2 blockers');
+    expect(screen.queryByTestId('records.decision.blockers.more')).toBeNull();
+    fireEvent.click(within(rest).getByTestId('records.decision.blockers.rest.toggle'));
+    const more = await screen.findByTestId('records.decision.blockers.more');
+    expect(within(more).getAllByTestId('records.decision.blocker')).toHaveLength(2);
   });
 
   it('shows no decision the hub marks as not of the head', async () => {
@@ -265,6 +304,35 @@ describe('the tasks and their to-dos', () => {
       head_sha: HEAD,
     });
     expect(t.client.of(PULL_ROUTE(t))).toHaveLength(1);
+  });
+
+  it('shows ten linked tasks and leads to the full list of every link for the others', async () => {
+    const t = await taskWorld();
+    const task = (n: number) => `0190f000-0000-7000-8000-0000000003${String(n).padStart(2, '0')}`;
+    const hits = Array.from(
+      { length: 12 },
+      (_, n) => ({ org: t.org, link: { taskId: task(n), wg: t.wg }, writer: true }) as unknown as DeepLinkHit,
+    );
+    for (let n = 0; n < 12; n += 1) t.client.on(`GET /v1/tasks/${task(n)}/todos`, () => todosEmpty);
+    features(t, { task_todos: true });
+    show(t, hits);
+    await waitFor(() => expect(screen.getAllByTestId('records.task')).toHaveLength(10));
+    const rest = screen.getByTestId('records.tasks.overview.remainder');
+    expect(rest).toHaveTextContent('2 more tasks link this pull request: show every link');
+    expect(rest).toHaveAttribute('href', `/github/${REPO}/pull/${NUMBER}/all`);
+    // only the tasks shown read their to-dos
+    await waitFor(() => expect(screen.getAllByTestId('todos.summary')).toHaveLength(10));
+    expect(t.client.calls.filter((call) => call.target.endsWith('/todos'))).toHaveLength(10);
+  });
+
+  it('leads nowhere else while every linked task is shown', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosEmpty);
+    features(t, { task_todos: true });
+    show(t);
+    await screen.findByTestId('todos.summary');
+    expect(screen.getAllByTestId('records.task')).toHaveLength(1);
+    expect(screen.queryByTestId('records.tasks.overview.remainder')).toBeNull();
   });
 });
 
@@ -346,5 +414,217 @@ describe('a calm page', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('offers a new assessment of the same head without a push or a new record, and nothing while nothing changed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = await taskWorld();
+      let answer = pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green']) });
+      t.client.on(PULL_ROUTE(t), () => answer);
+      features(t, { pull_records: true });
+      show(t);
+      expect(await screen.findByTestId('records.decision')).toHaveAttribute('data-verdict', 'blocked');
+      // the same answer again: nothing is offered
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(t.client.of(PULL_ROUTE(t))).toHaveLength(2);
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
+      // the hub assessed the same head again, with another verdict and no blocker
+      answer = pullAnswer({
+        head_records: [],
+        decision: decision('merge', [], { assessed_at: '2026-11-26T13:00:00.000Z' }),
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(await screen.findByTestId('records.fresh')).toBeVisible();
+      expect(screen.getByTestId('records.decision')).toHaveAttribute('data-verdict', 'blocked');
+      fireEvent.click(screen.getByTestId('records.fresh.show'));
+      await waitFor(() => expect(screen.getByTestId('records.decision')).toHaveAttribute('data-verdict', 'merge'));
+      expect(screen.queryByTestId('records.decision.blocker')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offers a later assessment with the same verdict and blockers, and keeps the page on a failed read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = await taskWorld();
+      let answer: unknown = pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green']) });
+      t.client.on(PULL_ROUTE(t), () => {
+        if (answer instanceof Error) throw answer;
+        return answer;
+      });
+      features(t, { pull_records: true });
+      show(t);
+      await screen.findByTestId('records.decision');
+      answer = new HubError('unavailable', 503);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
+      expect(screen.queryByTestId('records.failed')).toBeNull();
+      answer = pullAnswer({
+        head_records: [],
+        decision: decision('blocked', ['checks_not_green'], { assessed_at: '2026-11-26T13:00:00.000Z' }),
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(await screen.findByTestId('records.fresh')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads nothing again while the page is hidden, and drops a read the hiding overtook', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // the document's own value, shadowed for this test and given back by removing the shadow
+    let visibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    try {
+      const t = await taskWorld();
+      const slow = held<unknown>();
+      let reads = 0;
+      t.client.on(PULL_ROUTE(t), () => {
+        reads += 1;
+        return reads === 1 ? pullAnswer({ head_records: [] }) : slow.promise;
+      });
+      features(t, { pull_records: true });
+      show(t);
+      await screen.findByTestId('records.reviews.none');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(reads).toBe(2);
+      visibility = 'hidden';
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await act(async () => slow.resolve(pullAnswer({ head_records: [reviewRecord(R1, 1, {})] })));
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS * 2);
+      });
+      expect(reads).toBe(2);
+    } finally {
+      delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('failed reads', () => {
+  it('says a failed read of the pull request with "Read again", and reads it again on request', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    t.client.on(PULL_ROUTE(t), () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return pullAnswer({ head_records: [] });
+    });
+    features(t, { pull_records: true });
+    show(t);
+    expect(await screen.findByTestId('records.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('records.reviews')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('records.retry'));
+    expect(await screen.findByTestId('records.reviews.none')).toBeVisible();
+    expect(screen.queryByTestId('records.failed')).toBeNull();
+    expect(t.client.of(PULL_ROUTE(t))).toHaveLength(2);
+  });
+
+  it('says a failed read of the findings with "Read again", and reads them again on request', async () => {
+    const t = await taskWorld();
+    const answer = head(t);
+    t.client.on(PULL_ROUTE(t), () => answer);
+    let fail = true;
+    t.client.on(FINDINGS(t, R1), () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return findingsAnswer(reviewRecord(R1, 1, { merge_blocker: 1, task_todo: 1, hint: 1 }), [
+        { record_id: R1, position: 1, class: 'hint', harm: null, todo_id: null },
+      ]);
+    });
+    features(t, { pull_records: true });
+    show(t);
+    const review = await screen.findByTestId('records.review');
+    fireEvent.click(within(review).getByTestId('records.findings.toggle'));
+    expect(await screen.findByTestId('records.findings.failed')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('records.findings.retry'));
+    expect(await screen.findByTestId('records.finding')).toHaveAttribute('data-class', 'hint');
+    expect(screen.queryByTestId('records.findings.failed')).toBeNull();
+    expect(t.client.of(FINDINGS(t, R1))).toHaveLength(2);
+  });
+
+  it('says a failed first page of the earlier heads with "Read again" and reads it from the start', async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
+    let fail = true;
+    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: null };
+    });
+    features(t, { pull_records: true });
+    show(t);
+    const fold = await screen.findByTestId('records.earlier');
+    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
+    expect(await within(fold).findByTestId('records.earlier.failed')).toHaveAttribute('data-code', 'unavailable');
+    const again = within(fold).getByTestId('records.earlier.more');
+    expect(again).toHaveTextContent('Read again');
+    fail = false;
+    fireEvent.click(again);
+    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(1));
+    expect(within(fold).queryByTestId('records.earlier.failed')).toBeNull();
+    expect(within(fold).queryByTestId('records.earlier.more')).toBeNull();
+    const targets = t.client.of(`GET ${pullPath(t.org, PULL)}/records`).map((call) => call.target);
+    expect(targets.some((target) => target.includes('before='))).toBe(false);
+  });
+
+  it('says a failed later page of the earlier heads, keeps what was read, and loads that page again', async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
+    let fail = true;
+    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, (_body, target) => {
+      if (!target.includes('before=')) return { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: NEXT };
+      if (fail) throw new HubError('unavailable', 503);
+      return { records: [reviewRecord(R4, 2, {}, { head_sha: OLD })], next: null };
+    });
+    features(t, { pull_records: true });
+    show(t);
+    const fold = await screen.findByTestId('records.earlier');
+    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
+    fireEvent.click(await within(fold).findByTestId('records.earlier.more'));
+    expect(await within(fold).findByTestId('records.earlier.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(within(fold).getAllByTestId('records.record')).toHaveLength(1);
+    const more = within(fold).getByTestId('records.earlier.more');
+    expect(more).toHaveTextContent('Load more');
+    fail = false;
+    fireEvent.click(more);
+    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(2));
+    const targets = t.client.of(`GET ${pullPath(t.org, PULL)}/records`).map((call) => call.target);
+    expect(targets.slice(1).every((target) => target.includes(`before=${encodeURIComponent(NEXT)}`))).toBe(true);
+    expect(targets).toHaveLength(3);
+  });
+
+  it('says that no earlier record is loaded yet while the hub has more, and that there is none when it has not', async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, (_body, target) =>
+      target.includes('before=') ? { records: [], next: null } : { records: [reviewRecord(R1, 1, {})], next: NEXT },
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const fold = await screen.findByTestId('records.earlier');
+    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
+    // the first page held only a record of the current head
+    expect(await within(fold).findByTestId('records.earlier.none')).toHaveTextContent(
+      'No record of an earlier head on the pages read so far.',
+    );
+    fireEvent.click(within(fold).getByTestId('records.earlier.more'));
+    await waitFor(() => expect(within(fold).queryByTestId('records.earlier.more')).toBeNull());
+    expect(within(fold).getByTestId('records.earlier.none')).toHaveTextContent('No record is kept at an earlier head.');
   });
 });

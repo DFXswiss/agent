@@ -24,8 +24,8 @@
 //     `…/task-todo-drop.response/valid/basic.json`
 // - The texts: a verified event as the reader stores it (`putEvents`), as the operation tests do: the reader's own
 //   verification is tested where it is written. A review's text is the `operation.params` event of its
-//   `review.verdict`; a person's to-do's text an event `task.todo`, a session's the `operation.params` event of its
-//   `task.todo_add`.
+//   `review.verdict`; a person's to-do's text an event `task.todo` of its creator (`PERSON`, the `created_by` of
+//   `todoRow`), a session's the `operation.params` event of its session's `task.todo_add`.
 import { putEvents, type EventEntry } from '../../../src/core/store/slices/events';
 import { OPERATION_PARAMS, TASK_TODO } from '../../../src/core/records/sealed';
 import type { TaskWorld } from '../tasks/world';
@@ -41,6 +41,12 @@ export const R4 = '0190f000-0000-7000-8000-0000000000d4';
 export const TODO1 = '0190f000-0000-7000-8000-0000000000b1';
 export const TODO2 = '0190f000-0000-7000-8000-0000000000b2';
 export const TODO3 = '0190f000-0000-7000-8000-0000000000b3';
+/** The person who created the person's to-dos of the fixtures (`created_by`, the author of their `task.todo`). */
+export const PERSON = '0190f000-0000-7000-8000-0000000000c1';
+/** Another person, whose events are never the text of a to-do of `PERSON`. */
+export const OTHER_PERSON = '0190f000-0000-7000-8000-0000000000c2';
+/** Another session of the task. */
+export const OTHER_SESSION = '0190f000-0000-7000-8000-0000000000a2';
 export const HEAD = 'a'.repeat(40);
 export const OLD = 'b'.repeat(40);
 export const AT = '2026-12-23T10:00:00.000Z';
@@ -107,16 +113,28 @@ export function putVerdict(
   );
 }
 
-/** The text of the to-do `todo` of the task `task`. */
-export const putTodoText = (t: TaskWorld, todo: string, text: string, task: string = TASK): EventEntry =>
-  putVerified(t, TASK_TODO, { ref: todo, task, author: t.me.id }, { text });
+/** The text of the person's to-do `todo` of the task `task`, the event `task.todo` written by `author`. */
+export const putTodoText = (
+  t: TaskWorld,
+  todo: string,
+  text: string,
+  task: string = TASK,
+  author: string = PERSON,
+): EventEntry => putVerified(t, TASK_TODO, { ref: todo, task, author }, { text });
 
-/** The text of a session's to-do `todo` of the task `task`: the sealed parameters of its `task.todo_add`. */
-export const putTodoAddText = (t: TaskWorld, todo: string, text: string, task: string = TASK): EventEntry =>
+/** The text of a session's to-do `todo` of the task `task`: the sealed parameters of the `task.todo_add` of
+ *  `session`. */
+export const putTodoAddText = (
+  t: TaskWorld,
+  todo: string,
+  text: string,
+  task: string = TASK,
+  session: string = SESSION,
+): EventEntry =>
   putVerified(
     t,
     OPERATION_PARAMS,
-    { ref: todo, session: SESSION, task },
+    { ref: todo, session, task },
     { operation_id: todo, type: 'task.todo_add', params: { text } },
   );
 
@@ -227,7 +245,7 @@ export function todoRow(id: string, position: number, overrides: Record<string, 
     finding_position: null,
     pull: null,
     session_id: null,
-    created_by: null,
+    created_by: PERSON,
     created_at: AT,
     state: 'open',
     state_at: AT,
@@ -245,5 +263,6 @@ export const reviewTodo = (id: string, position: number, overrides: Record<strin
     finding_position: 2,
     pull: { repo: REPO, number: NUMBER },
     session_id: SESSION,
+    created_by: null,
     ...overrides,
   });

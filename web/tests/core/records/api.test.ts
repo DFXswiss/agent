@@ -17,6 +17,7 @@ import {
 } from '../../../src/core/records/api';
 import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy } from '../../../src/core/records/model';
 import { OPERATION_PARAMS, TASK_TODO, todoValid } from '../../../src/core/records/sealed';
+import { putEvents } from '../../../src/core/store/slices/events';
 import { taskWorld } from '../tasks/world';
 import findingsBasic from './contract/findings-basic.json';
 import pullDecision from './contract/pull-decision.json';
@@ -43,6 +44,8 @@ import {
   NO_EVENTS,
   NUMBER,
   OLD,
+  OTHER_PERSON,
+  OTHER_SESSION,
   otherRecord,
   pullAnswer,
   putTodoAddText,
@@ -135,6 +138,21 @@ describe('readPull', () => {
     expect(t.client.calls).toHaveLength(1);
   });
 
+  it('opens no summary when two verdicts of the same session, head and run compete (no operation in the record)', async () => {
+    const t = await taskWorld();
+    // the accepted verdict and a refused one: the record names no operation, so neither is taken
+    putVerdict(t, 'Accepted');
+    putVerdict(t, 'Refused');
+    // the second run has one verdict only: its summary opens
+    putVerdict(t, 'Second run', { run: 2 });
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () =>
+      pullAnswer({ head_records: [reviewRecord(R1, 1, {}), reviewRecord(R2, 2, {})] }),
+    );
+    const view = await readPull(t.context, t.org, REF, () => t.wg);
+    expect(view.head.map((row) => row.text)).toEqual([null, { summary: 'Second run' }]);
+  });
+
   it('reads the events of the reviewing session when the text is not in the store, and leaves it closed', async () => {
     const t = await taskWorld();
     t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
@@ -164,6 +182,8 @@ describe('readPull', () => {
     const answers = [
       pullAnswer({ number: 1 }),
       pullAnswer({ head_records: [reviewRecord(R1, 1, {}, { head_sha: OLD })] }),
+      // a record of another pull request at the same head
+      pullAnswer({ head_records: [reviewRecord(R1, 1, {}, { number: 7 })] }),
       pullAnswer({ head_records: [reviewRecord(R1, 3 as never, {})] }),
       pullAnswer({ head_records: Array.from({ length: HEAD_RECORDS + 1 }, () => otherRecord(R3, 'notice')) }),
       pullAnswer({ head_records: [], counts: { ...counts(0, 0), open_blockers: -1 } }),
@@ -273,7 +293,11 @@ describe('the to-dos of a task', () => {
     putTodoAddText(t, TODO3, 'A session wrote this');
     t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
     t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
-      todosAnswer([todoRow(TODO1, 1), reviewTodo(TODO2, 2), todoRow(TODO3, 3, { origin: 'session' })], 3, 3),
+      todosAnswer(
+        [todoRow(TODO1, 1), reviewTodo(TODO2, 2), todoRow(TODO3, 3, { origin: 'session', session_id: SESSION })],
+        3,
+        3,
+      ),
     );
     const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
     expect(t.client.calls[0]!.target).toBe(`/v1/tasks/${TASK}/todos`);
@@ -312,9 +336,83 @@ describe('the to-dos of a task', () => {
       },
     );
     t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
-    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1), todoRow(TODO2, 2)], 2));
+    const session = { origin: 'session', session_id: SESSION, created_by: null };
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([todoRow(TODO1, 1, session), todoRow(TODO2, 2, session)], 2),
+    );
     const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
     expect(page.rows.map((row) => row.text)).toEqual([null, null]);
+  });
+
+  it("takes a to-do's text only from the writer that created it, the earliest of its events", async () => {
+    const t = await taskWorld();
+    // a person's to-do: an event of another person under the same ID is never its text, also when it is newer
+    putTodoText(t, TODO1, 'The creator wrote this');
+    putTodoText(t, TODO1, 'Someone else wrote this', TASK, OTHER_PERSON);
+    // a session's to-do: the task.todo_add of another session, and a task.todo of a person, are never its text
+    putTodoAddText(t, TODO2, 'Another session wrote this', TASK, OTHER_SESSION);
+    putTodoText(t, TODO2, 'A person wrote this');
+    putTodoAddText(t, TODO2, 'Its session wrote this');
+    // a person's to-do whose only event is a session's task.todo_add has no text
+    putTodoAddText(t, TODO3, 'A session claims this');
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer(
+        [
+          todoRow(TODO1, 1),
+          todoRow(TODO2, 2, { origin: 'session', session_id: SESSION, created_by: null }),
+          todoRow(TODO3, 3),
+        ],
+        3,
+      ),
+    );
+    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
+    expect(page.rows.map((row) => row.text)).toEqual(['The creator wrote this', 'Its session wrote this', null]);
+  });
+
+  it('opens no text of a to-do whose creator wrote it twice with other words, and none without a creator', async () => {
+    const t = await taskWorld();
+    putTodoText(t, TODO1, 'First words');
+    putTodoText(t, TODO1, 'Other words');
+    // the same words twice are one text: the earliest counts
+    putTodoText(t, TODO2, 'Same words');
+    putTodoText(t, TODO2, 'Same words');
+    putTodoText(t, TODO3, 'Nobody created this');
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer(
+        [
+          todoRow(TODO1, 1),
+          todoRow(TODO2, 2),
+          // a person's to-do without its creator, and a session's without its session, have no writer to trust
+          todoRow(TODO3, 3, { created_by: null }),
+        ],
+        3,
+      ),
+    );
+    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
+    expect(page.rows.map((row) => row.text)).toEqual([null, 'Same words', null]);
+    putTodoAddText(t, TODO3, 'A session without a session');
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([todoRow(TODO3, 3, { origin: 'session', session_id: null, created_by: null })], 1),
+    );
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+  });
+
+  it('takes the earliest event of the creator also when the store took the newer one first', async () => {
+    const t = await taskWorld();
+    const newer = putTodoText(t, TODO1, 'Same text');
+    // an earlier event of the same creator read later (an older page): a lower scope sequence, entered after
+    putEvents(t.store, t.wg, [{ ...newer, scopeSeq: newer.scopeSeq - 500 }]);
+    const other = putTodoText(t, TODO2, 'Newer words');
+    putEvents(t.store, t.wg, [{ ...other, scopeSeq: other.scopeSeq - 500, body: { text: 'Older words' } }]);
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1), todoRow(TODO2, 2)], 2));
+    // the same words: that text; other words of the same creator: which one created the to-do is not certain
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows.map((row) => row.text)).toEqual([
+      'Same text',
+      null,
+    ]);
   });
 
   it('refuses a to-do of another task, a state without its facts and an answer without next_after or open_todos', async () => {

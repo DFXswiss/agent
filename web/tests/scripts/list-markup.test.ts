@@ -701,6 +701,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
   },
+  'src/ui/records/TodoList.tsx': {
+    count: 1,
+    reason:
+      'the five cells of one to-do in a row of the full list (the columns of its table, a closed list); the to-dos ' +
+      'themselves are the WindowedList task.todos',
+  },
   'src/ui/milestones/TaskMilestones.tsx': {
     count: 1,
     reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',

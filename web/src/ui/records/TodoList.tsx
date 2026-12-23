@@ -5,8 +5,14 @@
 // - The to-dos in the hub's order (by position, `GET /v1/tasks/{task}/todos`), each with its text as the browser opens
 //   it (a text that does not open says so in words), its origin, its state in words and when it changed. On the page of
 //   a pull request the to-dos that pull request left are marked ("Left by this pull request").
-// - At most ten rows stand on the page (calm pages C3); the rest of the hub's page (50 rows) is in place on request
-//   (`todos.all`), and "Load more" reads the next page with the hub's cursor. Nothing loads by itself.
+// - The list here is the compact overview (calm pages C3): the first page of the hub, at most ten rows of it, then
+//   "Show all {n}" - or "Show all to-dos" while the hub has a further page - to the task's full list, the sub-page
+//   `/o/:org/t/:task/todos` (`TodosScreen`, calm pages C4: the shared `FullListPage` with search, orders, the windowed
+//   list and "Load more" with the hub's cursor). The task's list is the canonical view; on the page of a pull request
+//   the same list is presented with the to-dos that pull request left marked. Nothing loads by itself.
+// - The pages and writes are held by `useTodoPages`, which keeps a read that ends after a write from overwriting it.
+// - The cells of a row, the dialogs and the add form are shared with the sub-page (`TodoCells`, `TodoDialogs`,
+//   `AddForm`), so both say a to-do the same way.
 // - The actions follow the table of the concept for a person: a person with write access to the task's workgroup adds a
 //   to-do, marks an open one done with a pull request and its head (on the page of a pull request: that pull request at
 //   the head the hub keeps; on the task: the pull request the person names, whose head is read from the hub), and drops
@@ -15,7 +21,7 @@
 // - A session of the task marks its to-dos done through the operation of the platform, never here.
 import '../../core/i18n/lazy/records';
 import '../../core/i18n/lazy/merge';
-import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { type FormEvent, useCallback, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { parsePullAddress, pullLabel, type PullRef } from '../../core/pulls/address';
@@ -26,7 +32,6 @@ import {
   dropTodo,
   finishTodo,
   readPull,
-  readTaskTodos,
   TODO_REASONS,
   todoErrorReason,
   type TodoRow,
@@ -37,8 +42,7 @@ import { TODO_MAX, todoValid } from '../../core/records/sealed';
 import { requestErrorCode } from '../../core/requests/client';
 import { SendError } from '../../core/tasks/send';
 import { CARD_FORM, FORM_FIELD, FORM_LABEL } from '../calm/Card';
-import { Disclosure } from '../calm/Disclosure';
-import { OVERVIEW_LIMIT } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import type { RingKind } from '../calm/ring';
 import { RowMenu } from '../calm/RowMenu';
@@ -47,6 +51,7 @@ import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY, ActionDialog } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
+import { useTodoPages } from './useTodoPages';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 const PRIMARY = `${KIT_PRIMARY} self-start`;
@@ -61,27 +66,25 @@ export interface PagePull {
   readonly headSha: string | null;
 }
 
-type Load =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly code: string }
-  | {
-      readonly kind: 'ready';
-      readonly rows: readonly TodoRow[];
-      readonly next: number | null;
-      /** The task's count of open to-dos as the hub's newest answer named it. */
-      readonly open: number;
-    };
+/** The address of the full to-do list of a task (the sub-page, `TodosScreen`). */
+export const todosPath = (org: string, task: string): string =>
+  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/todos`;
+
+/** An action a writer chose on a row: the dialog it opens. */
+export type Acting = { readonly kind: 'done' | 'drop'; readonly row: TodoRow } | null;
 
 /** What a row needs besides its to-do. */
-interface Item {
+export interface TodoItem {
   readonly row: TodoRow;
   readonly left: boolean;
   readonly writer: boolean;
   readonly act: (kind: 'done' | 'drop', row: TodoRow) => void;
 }
 
-const itemKey = (item: Item): string => item.row.todo.id;
-const itemAttributes = (item: Item) => ({
+type Item = TodoItem;
+
+export const todoKey = (item: Item): string => item.row.todo.id;
+export const todoAttributes = (item: Item) => ({
   'data-testid': 'todos.row',
   'data-todo': item.row.todo.id,
   'data-state': item.row.todo.state,
@@ -213,6 +216,47 @@ function useColumns(): readonly Column<Item>[] {
   ];
 }
 
+/** One to-do as a row of the full list (the sub-page's windowed list): the same cells as the compact table, each
+ *  under its column's name, wrapping on a narrow screen. */
+export function TodoCells({ item }: { readonly item: Item }) {
+  const columns = useColumns();
+  return (
+    <div className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-2 text-sm">
+      {columns.map((column) => (
+        <div
+          key={column.id}
+          className={column.kind === 'title' ? 'flex min-w-0 basis-full flex-col md:basis-1/3' : 'flex min-w-0 flex-col'}
+        >
+          {column.kind !== 'menu' && <span className="text-xs text-gray-600">{column.header}</span>}
+          {column.cell(item)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The dialog of the action a writer chose on a row, or nothing. */
+export function TodoDialogs({
+  org,
+  task,
+  pull,
+  acting,
+  onWritten,
+  onClose,
+}: {
+  readonly org: string;
+  readonly task: string;
+  readonly pull: PagePull | null;
+  readonly acting: Acting;
+  readonly onWritten: (written: Written) => void;
+  readonly onClose: () => void;
+}) {
+  if (acting?.kind === 'done')
+    return <DoneDialog org={org} task={task} row={acting.row} pull={pull} onDone={onWritten} onClose={onClose} />;
+  if (acting?.kind === 'drop') return <DropDialog task={task} row={acting.row} onDone={onWritten} onClose={onClose} />;
+  return null;
+}
+
 /** The dialog that marks an open to-do done with a pull request and its head (module comment). */
 function DoneDialog({
   org,
@@ -314,7 +358,7 @@ function DropDialog({
 }
 
 /** The form of a writer that adds a to-do at the end of the list. */
-function AddForm({
+export function AddForm({
   org,
   wg,
   task,
@@ -388,70 +432,10 @@ export function TodoList({
   /** The pull request of the page the list stands on: its to-dos are marked and "Done" names it by default. */
   readonly pull?: PagePull | null;
 }) {
-  const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const columns = useColumns();
-  const [load, setLoad] = useState<Load>({ kind: 'loading' });
-  const [attempt, setAttempt] = useState(0);
-  const [more, setMore] = useState<{ readonly busy: boolean; readonly code: string | null }>({
-    busy: false,
-    code: null,
-  });
-  const [acting, setActing] = useState<{ readonly kind: 'done' | 'drop'; readonly row: TodoRow } | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    readTaskTodos(app.tasks, org, wg, task, null).then(
-      (page) => live && setLoad({ kind: 'ready', rows: page.rows, next: page.nextAfter, open: page.openTodos }),
-      (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, org, wg, task, attempt]);
-
-  const loadMore = async () => {
-    if (load.kind !== 'ready' || load.next === null || more.busy) return;
-    setMore({ busy: true, code: null });
-    try {
-      const page = await readTaskTodos(app.tasks, org, wg, task, load.next);
-      // on what stands now: a write that ended meanwhile keeps its answer
-      setLoad((current) =>
-        current.kind !== 'ready'
-          ? current
-          : { kind: 'ready', rows: [...current.rows, ...page.rows], next: page.nextAfter, open: page.openTodos },
-      );
-      setMore({ busy: false, code: null });
-    } catch (caught) {
-      setMore({ busy: false, code: requestErrorCode(caught) });
-    }
-  };
-
-  /** A to-do as the hub answered a write: in its place, its text kept, with the hub's count of open to-dos. */
-  const replace = useCallback(({ todo, openTodos }: Written) => {
-    setLoad((current) =>
-      current.kind !== 'ready'
-        ? current
-        : {
-            ...current,
-            rows: current.rows.map((row) => (row.todo.id === todo.id ? { ...row, todo } : row)),
-            open: openTodos,
-          },
-    );
-  }, []);
-  /** A new to-do at the end of what is loaded (with a further page it comes with that page instead), with the hub's
-   *  count of open to-dos. */
-  const added = useCallback(({ todo, text, openTodos }: Added) => {
-    setLoad((current) =>
-      current.kind !== 'ready'
-        ? current
-        : {
-            ...current,
-            rows: current.next !== null ? current.rows : [...current.rows, { todo, text }],
-            open: openTodos,
-          },
-    );
-  }, []);
+  const { load, retry, replace, added } = useTodoPages(org, wg, task);
+  const [acting, setActing] = useState<Acting>(null);
   const act = useCallback((kind: 'done' | 'drop', row: TodoRow) => setActing({ kind, row }), []);
 
   const items: Item[] =
@@ -464,9 +448,7 @@ export function TodoList({
         }))
       : [];
   const first = items.slice(0, OVERVIEW_LIMIT);
-  const rest = items.slice(first.length);
-  // the count the hub keeps for the task, of every page, never a count of the loaded rows
-  const open = load.kind === 'ready' ? load.open : 0;
+  const all = todosPath(org, task);
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="todos" data-task={task} data-status={load.kind}>
@@ -478,77 +460,35 @@ export function TodoList({
       {load.kind === 'failed' && (
         <div role="alert" className="flex flex-col gap-2" data-testid="todos.failed" data-code={load.code}>
           <p className="text-sm text-red-800">{t('records.todos.failed')}</p>
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => {
-              setLoad({ kind: 'loading' });
-              setAttempt((value) => value + 1);
-            }}
-            data-testid="todos.retry"
-          >
+          <button type="button" className={BUTTON} onClick={retry} data-testid="todos.retry">
             {t('records.retry')}
           </button>
         </div>
       )}
       {load.kind === 'ready' && (
         <>
-          <p className="m-0 text-sm text-gray-700" data-testid="todos.summary" data-open={open}>
-            {items.length === 0 && open === 0
-              ? t('records.todos.none')
-              : t(open === 1 ? 'records.todos.open.one' : 'records.todos.open', {
-                  count: formatNumber(open, locale),
-                })}
-          </p>
-          {first.length > 0 && (
-            <div className="-mx-4 border-y border-gray-200">
-              <ResponsiveTable<Item>
-                label={t('records.todos.title')}
-                columns={columns}
-                rows={first}
-                getKey={itemKey}
-                rowAttributes={itemAttributes}
-                testId="todos.list"
-              />
-            </div>
-          )}
-          {(rest.length > 0 || load.next !== null) && (
-            <Disclosure
-              summary={t('records.todos.all', { count: formatNumber(items.length, locale) })}
-              hint={load.next !== null ? t('records.more_at_hub') : undefined}
-              testId="todos.all"
-            >
-              {rest.length > 0 && (
-                <div className="-mx-4 border-y border-gray-200">
-                  <ResponsiveTable<Item>
-                    label={t('records.todos.title')}
-                    columns={columns}
-                    rows={rest}
-                    limit={rest.length}
-                    getKey={itemKey}
-                    rowAttributes={itemAttributes}
-                    testId="todos.rest"
-                  />
-                </div>
-              )}
-              {load.next !== null && (
-                <button
-                  type="button"
-                  className={`${BUTTON} mt-2`}
-                  disabled={more.busy}
-                  onClick={() => void loadMore()}
-                  data-testid="todos.more"
-                >
-                  {t('records.load_more')}
-                </button>
-              )}
-              {more.code !== null && (
-                <p role="alert" className="text-sm text-red-800" data-testid="todos.more.failed" data-code={more.code}>
-                  {t('records.todos.failed')}
-                </p>
-              )}
-            </Disclosure>
-          )}
+          <TodoSummary loaded={items.length} open={load.open} />
+          {/* the compact overview: ten rows at most, the whole list on the sub-page (calm pages C3, C4) */}
+          <Overview
+            total={items.length}
+            {...(load.next === null
+              ? { allTo: all }
+              : { remainder: { label: t('records.todos.show_all'), to: all } })}
+            testId="todos.overview"
+          >
+            {first.length > 0 && (
+              <div className="-mx-4 border-y border-gray-200">
+                <ResponsiveTable<Item>
+                  label={t('records.todos.title')}
+                  columns={columns}
+                  rows={first}
+                  getKey={todoKey}
+                  rowAttributes={todoAttributes}
+                  testId="todos.list"
+                />
+              </div>
+            )}
+          </Overview>
           {writer ? (
             <AddForm org={org} wg={wg} task={task} onAdded={added} />
           ) : (
@@ -558,19 +498,27 @@ export function TodoList({
           )}
         </>
       )}
-      {acting?.kind === 'done' && (
-        <DoneDialog
-          org={org}
-          task={task}
-          row={acting.row}
-          pull={pull}
-          onDone={replace}
-          onClose={() => setActing(null)}
-        />
-      )}
-      {acting?.kind === 'drop' && (
-        <DropDialog task={task} row={acting.row} onDone={replace} onClose={() => setActing(null)} />
-      )}
+      <TodoDialogs
+        org={org}
+        task={task}
+        pull={pull}
+        acting={acting}
+        onWritten={replace}
+        onClose={() => setActing(null)}
+      />
     </div>
+  );
+}
+
+/** The task's count of open to-dos as the hub keeps it, of every page - never a count of the loaded rows; "no to-dos"
+ *  only when nothing is loaded and nothing is open. */
+export function TodoSummary({ loaded, open }: { readonly loaded: number; readonly open: number }) {
+  const { t, locale } = useI18n();
+  return (
+    <p className="m-0 text-sm text-gray-700" data-testid="todos.summary" data-open={open}>
+      {loaded === 0 && open === 0
+        ? t('records.todos.none')
+        : t(open === 1 ? 'records.todos.open.one' : 'records.todos.open', { count: formatNumber(open, locale) })}
+    </p>
   );
 }

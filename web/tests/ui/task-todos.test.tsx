@@ -2,8 +2,8 @@
 // `ui/records/TaskTodos.tsx`, `TodoList.tsx`) against a scripted hub in the form of the contracts of DFXswiss/agent#2291
 // (`{todos, next_after, open_todos}`, writes `{todo, open_todos}`; `core/records/fixtures.ts`): nothing is rendered or
 // read while the hub has `task_todos` off; on, the list with its texts taken from the workgroup's events, its states in
-// words, the hub's count of open to-dos, at most ten rows on the page and the rest on request, "Load more" with the
-// hub's `next_after`, and the actions of a person by the rights of the concept's table - add (the text stored through
+// words, the hub's count of open to-dos, at most ten rows of the first page and "Show all" to the task's full list
+// (`task-todos-page.test.tsx`), and the actions of a person by the rights of the concept's table - add (the text stored through
 // the event route first), done with a pull request and its head, drop behind a confirmation -, none for a reader.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -134,25 +134,33 @@ describe('the list', () => {
     expect(read).toContain(`task=${TASK}`);
   });
 
-  it('shows ten rows and the rest on request, and loads the next page with after', async () => {
+  it('shows ten rows of a list the hub answered whole, and "Show all" with its number to the full list', async () => {
     const t = await taskWorld();
     const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
-    const first = Array.from({ length: 12 }, (_, n) => todoRow(id(n), n + 1));
-    t.client.on(TODOS, (_body, target) =>
-      target.includes('after=12') ? todosAnswer([todoRow(id(50), 51)], 13) : todosAnswer(first, 13, 12),
-    );
+    t.client.on(TODOS, () => todosAnswer(Array.from({ length: 12 }, (_, n) => todoRow(id(n), n + 1)), 12));
     feature(t, true);
     show(t);
     await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(10));
-    fireEvent.click(screen.getByTestId('todos.all.toggle'));
-    expect(screen.getAllByTestId('todos.row')).toHaveLength(12);
-    fireEvent.click(screen.getByTestId('todos.more'));
-    await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(13));
-    expect(screen.queryByTestId('todos.more')).toBeNull();
-    expect(t.client.of(TODOS).map((call) => call.target)).toEqual([
-      `/v1/tasks/${TASK}/todos`,
-      `/v1/tasks/${TASK}/todos?after=12`,
-    ]);
+    const all = screen.getByTestId('todos.overview.show-all');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/todos`);
+    expect(all).toHaveTextContent('12');
+    expect(screen.queryByTestId('todos.overview.remainder')).toBeNull();
+    // nothing loads by itself: the first page only
+    expect(t.client.of(TODOS)).toHaveLength(1);
+  });
+
+  it('leads to the full list while the hub has a further page, without a number of the loaded rows', async () => {
+    const t = await taskWorld();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
+    t.client.on(TODOS, () => todosAnswer(Array.from({ length: 3 }, (_, n) => todoRow(id(n), n + 1)), 40, 3));
+    feature(t, true);
+    show(t);
+    await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(3));
+    const rest = screen.getByTestId('todos.overview.remainder');
+    expect(rest).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/todos`);
+    expect(rest).toHaveTextContent('Show all to-dos');
+    expect(screen.queryByTestId('todos.overview.show-all')).toBeNull();
+    expect(t.client.of(TODOS).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/todos`]);
   });
 
   it('says a failed read with "Read again"', async () => {

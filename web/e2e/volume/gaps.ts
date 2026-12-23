@@ -27,6 +27,10 @@ export const UNSEEDABLE: Readonly<Record<string, string>> = {
     'the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none',
   'list:subscriptions.org-waiting':
     'the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting ones of an organization is empty',
+  'route:/o/:org/t/:task/todos':
+    'the switch task_todos is off in every environment of the hub (src/agent_hub/features.json), so the route is not served',
+  'list:task.todos':
+    'the switch task_todos is off in every environment of the hub (src/agent_hub/features.json), so the list is not served',
 };
 
 /** The known gap of `key` in the running test's project, if listed. */

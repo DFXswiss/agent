@@ -10,12 +10,17 @@
 //   `operation.params` event of the workgroup (`contracts/ops/objects.json` `params_review_verdict`), written by the
 //   device of the reviewing session. The record names no operation, so the event is found by what both name: the
 //   session and task of its header, and in its body the type `review.verdict`, repository, number, head and the run of
-//   its `record`. A finding has no words of its own in the sealed parameters (`review_record.findings` holds class,
-//   harm and the reopened to-do only), so the page shows a finding by its clear facts.
+//   its `record`. Those facts do not tell the accepted verdict from a refused one of the same session, head and run:
+//   the record carries no `operation_id` of its verdict. So the page fails closed: when the events it read hold more
+//   than one candidate, the record's text is not opened. A finding has no words of its own in the sealed parameters
+//   (`review_record.findings` holds class, harm and the reopened to-do only), so the page shows a finding by its clear
+//   facts.
 // - The text of a to-do is an event of the workgroup whose `ref` is the to-do and whose `task` is its task
-//   (`contracts/ops/objects.json` `task_todo`): a person's to-do the event `task.todo`, which a person seals here when
-//   adding one (`sealTodo`) and stores through the event route before the to-do itself; a session's to-do the
-//   `operation.params` of its `task.todo_add`, whose operation ID is the to-do's ID.
+//   (`contracts/ops/objects.json` `task_todo`), written by the writer that created the to-do: a person's to-do the
+//   event `task.todo` whose author is the to-do's `created_by`, which a person seals here when adding one (`sealTodo`)
+//   and stores through the event route before the to-do itself; a to-do of a session the `operation.params` of the
+//   `task.todo_add` of the to-do's session, whose operation ID is the to-do's ID. An event of another writer is never
+//   its text; of the creator's events the earliest counts, and when they carry different words the to-do has none.
 //
 // Each read is one bounded walk back over newest-first pages (`TEXT_PAGES` pages of `PAGE_MAX` events at most) and stops
 // as soon as every wanted text is in the store. A record whose text a walk did not find is remembered for the sign-in,
@@ -33,7 +38,7 @@ import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { SendError } from '../tasks/send';
 import { TASK_TODO } from '../work/kinds';
-import type { PullRecord } from './model';
+import type { PullRecord, Todo } from './model';
 
 /** The kind of the sealed parameters of an operation (`review.verdict` among them). */
 export const OPERATION_PARAMS = 'operation.params';
@@ -143,9 +148,15 @@ async function pullUntil(
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value.slice(0, max) : null;
 
-/** The summary of the `review.verdict` that gave `record` of the pull request `repo` among `entries`, the newest. */
+/**
+ * The summary of the `review.verdict` that gave `record` of the pull request `repo` among `entries`, or null. The
+ * record names no operation (the contract has no `operation_id` of the verdict it records), so a refused verdict of the
+ * same session, head and run cannot be told from the accepted one: more than one candidate opens no text (module
+ * comment).
+ */
 function summaryOf(entries: readonly EventEntry[], repo: string, record: PullRecord): string | null {
-  let newest: { seq: number; summary: string } | null = null;
+  let found: string | null = null;
+  let candidates = 0;
   for (const entry of entries) {
     const header = entry.header!;
     if (header.session !== record.session_id || header.task !== record.task_id) continue;
@@ -162,10 +173,10 @@ function summaryOf(entries: readonly EventEntry[], repo: string, record: PullRec
       facts.run !== record.review?.run
     )
       continue;
-    const summary = text(params.summary, TEXT_MAX);
-    if (summary !== null && (newest === null || entry.scopeSeq > newest.seq)) newest = { seq: entry.scopeSeq, summary };
+    candidates += 1;
+    found = text(params.summary, TEXT_MAX);
   }
-  return newest?.summary ?? null;
+  return candidates === 1 ? found : null;
 }
 
 /**
@@ -232,30 +243,49 @@ function missingOf(context: TextContext): Set<string> {
   return ids;
 }
 
-/** The words of a to-do in an opened body: `{text}` of a `task.todo`, or the parameters of a session's
- *  `task.todo_add` (`{operation_id, type, params: {text}}`, the to-do's ID the operation's). */
-function todoWords(entry: EventEntry, ref: string): string | null {
+/**
+ * The words of `todo` in an opened event, only from the writer that created it: a person's to-do the `task.todo` whose
+ * author is the to-do's `created_by`; every other origin the `operation.params` of the `task.todo_add` of the to-do's
+ * session (`{operation_id, type, params: {text}}`, the to-do's ID the operation's). An event of any other writer is no
+ * text of the to-do.
+ */
+function todoWords(entry: EventEntry, todo: Todo): string | null {
+  const header = entry.header!;
   const body = entry.body;
   if (!isRecord(body)) return null;
-  if (entry.header!.kind === TASK_TODO) return text(body.text, TODO_MAX);
-  if (body.type !== TASK_TODO_ADD || !isRecord(body.params)) return null;
-  if (body.operation_id !== undefined && body.operation_id !== ref) return null;
+  if (todo.origin === 'person')
+    return header.kind === TASK_TODO && todo.created_by !== null && header.author === todo.created_by
+      ? text(body.text, TODO_MAX)
+      : null;
+  if (header.kind !== OPERATION_PARAMS || todo.session_id === null || header.session !== todo.session_id) return null;
+  if (body.type !== TASK_TODO_ADD || body.operation_id !== todo.id || !isRecord(body.params)) return null;
   return text(body.params.text, TODO_MAX);
 }
 
-/** The text of each to-do of `todos` of the task `task` among `entries`, the newest event of each. */
-function todoTexts(entries: readonly EventEntry[], task: string, todos: ReadonlySet<string>): Map<string, string> {
-  const newest = new Map<string, { seq: number; text: string }>();
+/**
+ * The text of each to-do of `todos` of the task `task` among `entries`: the words of the earliest event of its writer
+ * (the one that created it, `todoWords`); when an event of the same writer carries other words, which one created the
+ * to-do is not certain and the to-do has no text.
+ */
+function todoTexts(entries: readonly EventEntry[], task: string, todos: ReadonlyMap<string, Todo>): Map<string, string> {
+  const earliest = new Map<string, { seq: number; text: string; other: boolean }>();
   for (const entry of entries) {
     const header = entry.header!;
-    const ref = header.ref as string;
-    if (header.task !== task || !todos.has(ref)) continue;
-    const words = todoWords(entry, ref);
-    const known = newest.get(ref);
-    if (words !== null && (known === undefined || entry.scopeSeq > known.seq))
-      newest.set(ref, { seq: entry.scopeSeq, text: words });
+    const todo = todos.get(header.ref as string);
+    if (header.task !== task || todo === undefined) continue;
+    const words = todoWords(entry, todo);
+    if (words === null) continue;
+    const known = earliest.get(todo.id);
+    if (known === undefined) earliest.set(todo.id, { seq: entry.scopeSeq, text: words, other: false });
+    else
+      earliest.set(todo.id, {
+        ...(entry.scopeSeq < known.seq ? { seq: entry.scopeSeq, text: words } : known),
+        other: known.other || words !== known.text,
+      });
   }
-  return new Map([...newest].map(([ref, value]) => [ref, value.text]));
+  const found = new Map<string, string>();
+  for (const [id, value] of earliest) if (!value.other) found.set(id, value.text);
+  return found;
 }
 
 /** The texts of the to-dos `todos` of the task `task` of the workgroup `wg`, by to-do (module comment). */
@@ -264,9 +294,9 @@ export async function readTodoTexts(
   org: string,
   wg: string,
   task: string,
-  todos: readonly string[],
+  todos: readonly Todo[],
 ): Promise<Map<string, string>> {
-  const wanted = new Set(todos);
+  const wanted = new Map(todos.map((todo) => [todo.id, todo]));
   if (wanted.size === 0) return new Map();
   const of = (state: StoreState) => [...verified(state, wg, TASK_TODO), ...verified(state, wg, OPERATION_PARAMS)];
   const all = (state: StoreState) => todoTexts(of(state), task, wanted).size === wanted.size;

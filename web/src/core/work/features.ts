@@ -201,11 +201,15 @@ export const pullRecordsOn = (state: StoreState): boolean => featureOn(state.con
 
 /** The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): on, the tab "Details"
  *  of a task shows its to-dos with add, done and drop by the person's rights, and the page of a pull request shows the
- *  to-dos of its task with those it left marked (`ui/records/TodoList.tsx`). Off, neither is shown. */
+ *  to-dos of its task with those it left marked (`ui/records/TodoList.tsx`); the full list of a task is the route
+ *  `/o/:org/t/:task/todos` (`TODOS_ROUTE`). Off, none of it is shown and the route is the not-found page. */
 export const TASK_TODOS = 'task_todos';
 
 /** Whether this hub has the to-do list of a task switched on. */
 export const taskTodosOn = (state: StoreState): boolean => featureOn(state.config.config, TASK_TODOS);
+
+/** The `handle` of the route of the full to-do list of a task. */
+export const TODOS_ROUTE: FeatureHandle = { feature: TASK_TODOS };
 
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {

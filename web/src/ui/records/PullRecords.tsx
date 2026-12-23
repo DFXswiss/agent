@@ -19,14 +19,21 @@
 //
 // The page reads only the Agent API (`core/records/api.ts`) and shows what the hub's answers hold; a part the answer
 // does not carry is not shown, and nothing is said that the answer does not say. The texts are opened in the browser.
-// It is calm: while the page is visible it reads the head's records again every `FRESH_MS`; a change (a new record or a
-// new head) does not move the page but shows one line that offers to show it.
+// It is calm: while the page is visible it reads the head's records again every `FRESH_MS`; a change (a new record, a
+// new head or a new stored decision) does not move the page but shows one line that offers to show it. With only
+// `task_todos` on, the section is named for the to-dos of the linked tasks alone.
+//
+// Bounded as a calm page (C3): at most ten blockers of the decision, each in words (the vocabulary of the merge
+// requests, `merge.reason.<code>`, the code on request), the rest folded on request; at most ten tasks, the rest on the
+// sub-page of every link of the pull request (`…/all`, the shared full list of `PullDeepLinkScreen`), each task with the
+// compact to-do list whose whole list is the task's own sub-page (`TodoList`).
 import '../../core/i18n/lazy/records';
+import '../../core/i18n/lazy/merge';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
-import type { DeepLinkHit } from '../../core/pulls/deeplink';
+import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
 import { type PullView, readFindings, readPull, readRecords, type RecordRow } from '../../core/records/api';
 import { blockersFirst, type Decision, type Finding, FINDING_CLASSES } from '../../core/records/model';
 import { HubError } from '../../core/net/signedFetch';
@@ -35,12 +42,13 @@ import { pullRecordsOn, taskTodosOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
-import { OVERVIEW_LIMIT } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { Reason } from '../merges/MergeRequestSection';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -111,8 +119,14 @@ type Load =
   | { readonly kind: 'not_kept' }
   | { readonly kind: 'ready'; readonly view: PullView };
 
-/** What tells two reads of the head apart: the head and the records at it. */
-const signature = (view: PullView): string => [view.headSha, ...view.head.map((row) => row.record.id)].join(' ');
+/** What tells two reads of the head apart: the head, the records at it and the stored decision (its verdict, its
+ *  blockers and when it was assessed), so a new assessment without a push or a record is offered as well. */
+const signature = (view: PullView): string =>
+  JSON.stringify([
+    view.headSha,
+    view.head.map((row) => row.record.id),
+    view.decision === null ? null : [view.decision.verdict, view.decision.blockers, view.decision.assessed_at],
+  ]);
 
 /** The read of the pull request with its head records, and the newer read the page offers without applying it. */
 function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => string | null, on: boolean) {
@@ -135,7 +149,13 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
   useEffect(() => {
     if (!on) return undefined;
     let live = true;
-    void read().then((value) => live && setLoad(value));
+    void read().then((value) => {
+      // what the page shows is new: an offer of an older read is gone with it
+      if (live) {
+        setLoad(value);
+        setFresh(null);
+      }
+    });
     return () => {
       live = false;
     };
@@ -155,15 +175,18 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
       window.clearInterval(timer);
     };
   }, [on, visible, shown, read]);
+  // an offer differs from what the page shows: it is set only then, and dropped whenever the page shows another read
+  // (`apply`, `retry`, the read of the effect above); the line that applies it stands only while there is one
   const apply = () => {
-    if (fresh !== null) setLoad({ kind: 'ready', view: fresh });
+    setLoad({ kind: 'ready', view: fresh! });
     setFresh(null);
   };
   const retry = () => {
     setLoad({ kind: 'loading' });
+    setFresh(null);
     setAttempt((value) => value + 1);
   };
-  return { load, fresh: fresh !== null && shown !== null && signature(fresh) !== shown, apply, retry };
+  return { load, fresh: fresh !== null, apply, retry };
 }
 
 function OrgRecords({
@@ -200,13 +223,13 @@ function OrgRecords({
     <section className={CARD_SECTION} aria-labelledby={heading} data-testid="records.section" data-org={org}>
       <InfoRow
         info={
-          <Info topic={t('records.title')} testId="records.info">
-            {t('records.intro')}
+          <Info topic={t(records ? 'records.title' : 'records.title.todos')} testId="records.info">
+            {t(records ? 'records.intro' : 'records.intro.todos')}
           </Info>
         }
       >
         <h2 id={heading} className={`${CARD_TITLE} flex min-w-0 flex-wrap items-baseline gap-x-2`}>
-          {t('records.title')}
+          {t(records ? 'records.title' : 'records.title.todos')}
           {several && (
             <span className="min-w-0 text-xs font-normal tracking-normal text-gray-500" data-testid="records.org">
               {directory.orgName ?? t('pulls.deeplink.org.unnamed')}
@@ -258,19 +281,27 @@ function OrgRecords({
   );
 }
 
+/** A blocker of the decision by its place (a code may stand more than once in the stored order). */
+interface BlockerItem {
+  readonly code: string;
+  readonly place: number;
+}
+
+const blockerKey = (item: BlockerItem): string => `${item.place} ${item.code}`;
+
 /** The stored decision (module comment, point 1). */
 function DecisionView({ decision }: { readonly decision: Decision }) {
-  const { t } = useI18n();
-  const blockers = decision.blockers.map((code) => ({ code }));
-  const columns: readonly Column<{ readonly code: string }>[] = [
+  const { t, locale } = useI18n();
+  const blockers = decision.blockers.map((code, place) => ({ code, place }));
+  const first = blockers.slice(0, OVERVIEW_LIMIT);
+  const rest = blockers.slice(first.length);
+  // each blocker in the words of the merge requests (`merge.reason.<code>`; another code is "another reason"), its
+  // code on request (calm pages C8, C11)
+  const columns: readonly Column<BlockerItem>[] = [
     {
       id: 'code',
       header: t('records.decision.blocker'),
-      cell: ({ code }) => (
-        <span className="font-mono text-xs [overflow-wrap:anywhere]" data-testid="records.decision.blocker">
-          {t('records.decision.blocker.code', { code })}
-        </span>
-      ),
+      cell: ({ code }) => <Reason code={code} testId="records.decision.blocker" />,
     },
   ];
   return (
@@ -283,17 +314,37 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
         code={decision.verdict}
         testId="records.decision.verdict"
       />
-      {blockers.length > 0 && (
+      <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-gray-700">
+        <span>{t('records.decision.assessed')}</span>
+        <TimeLabel at={Date.parse(decision.assessed_at)} testId="records.decision.assessed" />
+      </p>
+      {first.length > 0 && (
         <div className="-mx-4 border-y border-gray-200">
-          <ResponsiveTable
+          <ResponsiveTable<BlockerItem>
             label={t('records.decision.blockers')}
             columns={columns}
-            rows={blockers}
-            limit={blockers.length}
-            getKey={(row) => row.code}
+            rows={first}
+            getKey={blockerKey}
             testId="records.decision.blockers"
           />
         </div>
+      )}
+      {rest.length > 0 && (
+        <Disclosure
+          summary={t('records.decision.blockers.rest', { count: formatNumber(rest.length, locale) })}
+          testId="records.decision.blockers.rest"
+        >
+          <div className="-mx-4 border-y border-gray-200">
+            <ResponsiveTable<BlockerItem>
+              label={t('records.decision.blockers')}
+              columns={columns}
+              rows={rest}
+              limit={rest.length}
+              getKey={blockerKey}
+              testId="records.decision.blockers.more"
+            />
+          </div>
+        </Disclosure>
       )}
       <p className="m-0 text-xs text-gray-500" data-testid="records.decision.note">
         {t('records.decision.note')}
@@ -524,22 +575,35 @@ function Tasks({
   readonly pull: PullRef;
   readonly headSha: string | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const page = useMemo(() => ({ ref: pull, headSha }), [pull, headSha]);
+  const rest = tasks.length - Math.min(tasks.length, OVERVIEW_LIMIT);
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="records.tasks">
       <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.tasks.title')}</h3>
-      {tasks.slice(0, OVERVIEW_LIMIT).map((item) => (
-        <div
-          key={item.task}
-          className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-3"
-          data-testid="records.task"
-          data-task={item.task}
-        >
-          <TaskName org={org} task={item.task} />
-          <TodoList org={org} wg={item.wg} task={item.task} writer={item.writer} pull={page} />
-        </div>
-      ))}
+      {/* at most ten tasks (calm pages C3); the others are rows of the shared full list of every link of the pull
+          request, each with the way to its task and the task's own to-do list */}
+      <Overview
+        {...(rest > 0 && {
+          remainder: {
+            label: t('records.tasks.rest', { count: formatNumber(rest, locale) }),
+            to: `${deepLinkPath(pull)}/all`,
+          },
+        })}
+        testId="records.tasks.overview"
+      >
+        {tasks.slice(0, OVERVIEW_LIMIT).map((item) => (
+          <div
+            key={item.task}
+            className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-3"
+            data-testid="records.task"
+            data-task={item.task}
+          >
+            <TaskName org={org} task={item.task} />
+            <TodoList org={org} wg={item.wg} task={item.task} writer={item.writer} pull={page} />
+          </div>
+        ))}
+      </Overview>
     </div>
   );
 }

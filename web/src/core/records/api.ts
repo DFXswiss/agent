@@ -133,7 +133,10 @@ export async function readPull(
   const served = records !== undefined;
   if (served && (!Array.isArray(records) || records.length > HEAD_RECORDS || !records.every(isPullRecord)))
     return invalid();
-  const head = (served ? (records as PullRecord[]) : []).filter((record) => record.head_sha === answer.head_sha);
+  // a record of another head or of another pull request is no record of this head: the answer is not used
+  const head = (served ? (records as PullRecord[]) : []).filter(
+    (record) => record.head_sha === answer.head_sha && record.number === ref.number,
+  );
   if (head.length !== (served ? (records as PullRecord[]).length : 0)) return invalid();
   const counts = answer.counts === undefined || answer.counts === null ? null : answer.counts;
   if (counts !== null && !isPullCounts(counts)) return invalid();
@@ -223,13 +226,7 @@ export async function readTaskTodos(
   )
     return invalid();
   const todos: Todo[] = answer.todos;
-  const texts = await readTodoTexts(
-    context,
-    org,
-    wg,
-    task,
-    todos.map((todo) => todo.id),
-  );
+  const texts = await readTodoTexts(context, org, wg, task, todos);
   return {
     rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null })),
     nextAfter: next as number | null,

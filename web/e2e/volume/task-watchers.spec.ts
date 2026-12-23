@@ -10,6 +10,10 @@ export const COVERS = [
   'list:task.watchers',
   'route:/o/:org/t/:task/worklogs',
   'list:task.worklogs',
+  // seeded by no data set yet (gaps.ts UNSEEDABLE): the full to-do list of a task, a route of the switch `task_todos`,
+  // which is off in every environment of the hub, also the local one of the volume lanes
+  'route:/o/:org/t/:task/todos',
+  'list:task.todos',
 ];
 
 test('route:/o/:org/t/:task/watchers', async ({ volume }, info) => {
