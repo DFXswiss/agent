@@ -258,7 +258,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - State: done
 - Action: subscriptions-addresses
   - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
-  - Command: `subscriptions addresses --org` (without `--org` the own subscriptions)
+  - Command: `subscriptions addresses --org` (without the option the own subscriptions)
   - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
@@ -2281,6 +2281,9 @@ persons.
 - Step: next:to
   - Way without a person: `member list --org` (the user IDs of the other members to write to; ADR-1050)
   - Kind: built
+- Step: next:ci_start_action_off
+  - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
+  - Kind: outside
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person
