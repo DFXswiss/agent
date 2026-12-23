@@ -43,6 +43,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
 from agent_core.signing import b64url_decode, b64url_encode, format_time, request_text, response_text, sha256_hex
+from agent_hub import github_echo
 from agent_hub.app import create_app
 from agent_hub.auth.keys import (
     DEVICE_PREFIX,
@@ -174,6 +175,18 @@ def unaudited_since(before: Counter[str]) -> dict[str, int]:
     """The successful writes without an audit row of their own since `before` (a copy of `UNAUDITED`); the routes the
     pipeline tests declare for themselves (`/v1/test/...`) are no product routes."""
     return {key: count for key, count in (UNAUDITED - before).items() if " /v1/test/" not in key}
+
+
+@pytest.fixture(autouse=True)
+def echo_of_own_writes() -> Iterator[None]:
+    """The echo of the hub's own writes (`agent_hub.github_echo.ECHO`, ADR-2032 S1b) is one object of the process, which
+    a relay's pass switches on with the test feature file: every test starts and ends with it off, so no figure of one
+    test reaches another."""
+    github_echo.ECHO.switch(False)
+    clock = github_echo.ECHO.clock
+    yield
+    github_echo.ECHO.switch(False)
+    github_echo.ECHO.clock = clock
 
 
 @pytest.fixture(autouse=True)

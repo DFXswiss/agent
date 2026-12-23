@@ -2174,6 +2174,10 @@
       "group": "read"
     },
     {
+      "action": "task.follow_retry",
+      "group": "task"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },

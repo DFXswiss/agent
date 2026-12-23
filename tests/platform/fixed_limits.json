@@ -93,6 +93,13 @@
   "src/agent_hub/github_calls.py": {
    "MAX_KEYS": "answer"
   },
+  "src/agent_hub/github_echo.py": {
+   "MAX_AGE_SECONDS": "time",
+   "MAX_EARLY": "answer",
+   "MAX_OPEN": "answer",
+   "MAX_OWNERS": "answer",
+   "MAX_SEEN": "answer"
+  },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },

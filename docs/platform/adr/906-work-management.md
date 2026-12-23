@@ -474,6 +474,17 @@ the contract changes `contracts/changes/WM-03.md`).
   sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
   left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
   sub-task has the new topic already).
+  A failed follow can also be taken up again without a move (owner decision: "A retry command of its own for a failed
+  follow job: yes, as a small separate pull request"): `POST /v1/tasks/{task}/follow/retry`, with the right of a move
+  of the task, gives it a new generation, its failed steps 0, no reason and no end, due at once, and the person who
+  retried as its requester (a rule's follow loses its rule and run), all in one statement on its row under
+  `TREE_LOCK`; with no sub-task left off the parent's topic and no frames owed it ends `done` in that request.
+  A follow that runs or is done is refused (`409 conflict`, `follow_not_failed`); the request moves no sub-task, and
+  its audit row `task.follow_retry` names who retried, the reason the follow had failed with and its requester before
+  (`from_kind` `user` or `hub`, and for a rule's follow its `rule_id` and `run_id`, so the rule stays traceable when
+  the hub acted for it); the failed follow stays in the row history (E-66).
+  A follow failed `keys_exhausted` may be retried as well, and fails again after its next step until the topic has
+  numbers for its sub-tasks; the agent tool's `task subtasks-follow-retry` and "Try again" on the task page send it.
   Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
   only while the row still has the generation it read, so a move that commits while the job ends the frames of the
   previous follow is never marked `done` with its sub-tasks off the new topic; the task page and the agent tool never
@@ -487,7 +498,8 @@ the contract changes `contracts/changes/WM-03.md`).
   its parent's topic is the next move of the parent, or a write of that sub-task's topic, which takes `TREE_LOCK`
   before its row.
   The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
-  its read route, the agent tool's `task subtasks-follow` and the line of the task page belong to the feature.
+  its read and retry routes, the agent tool's `task subtasks-follow` and `task subtasks-follow-retry` and the line of
+  the task page belong to the feature.
   A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
   owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
   A move under another epic changes the epic every sub-task derives when its row is read: the request records that
@@ -1823,6 +1835,49 @@ What it settled:
   Only a query the organization's names resolve now is saved, as the agent tool's `task filter save` refuses any other (`query_invalid`): the page offers "Save query as filter" only for an applied query without a refusal whose keys the hub has resolved, and a new query of a filter is checked the same way; a rename or a share keeps the stored query as it is.
 - **Design acceptance.** [design-acceptance/WM-11a](../design-acceptance/WM-11a/README.md).
 - **Left to WM-11b:** the query in the header search of WM-18 (`ui/shell/header`), which does not exist on develop yet.
+
+**Built by the package WM-11b** (pull request #2056; the rest of WM-11: the query in the header search of WM-18, section 10 "Top bar": "a search, which takes a key, a title or a query").
+With it WM-11 is complete: its parser against the shared vectors, the query field with completion, which sends the reader's zone, and the saved filters came with WM-11a; the query in the header search comes here.
+What it settled:
+
+- **No route, no table, no contract, no command, no new hub call.**
+  The header search reads, for a query, the organization's sealed names that the query field of the task overview reads
+  (`GET /v1/scopes/{scope}/events` of the kinds of topics, labels, custom fields, key prefixes, types, workflows,
+  resolutions and the profiles of people and workgroups), each read shared with that field, and the key of a task a
+  query writes through the resolution the field uses; it asks the hub for no task list and no count.
+  These reads start only while the text is a query the parser takes (`QueryResolver`, mounted only then), also one
+  without a mark, whose query option depends on them; a field at rest, a title, a key and a number read none of them.
+- **A query is the fifth kind of a search text** (`classifySearch` of `core/work/search.ts`, beside empty, key, number and title): a text the parser of WM-11a takes, or a text it refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own (`queryMarked`).
+  Any other text the parser refuses is a title, as before; a key or a number keeps its own search.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`, `topic in (Payments)`) may as
+  well be a title, since the parser takes the keywords in lower case too: its title search stays the first option, so
+  Enter does what it did before WM-11b, the query is the second option once the resolver takes it, and a text the
+  resolver refuses is simply a title, never said as a refused query.
+  The rule keeps a title that holds an English word such as "is", "and" or "in" a title first, and says a mistyped
+  marked query as a refused query instead of searching it as a title in silence.
+- **The header search leads a query on, it runs none.**
+  A marked query the resolver takes with the organization's names (`useQuery` of WM-11a) is the one option, "Find the
+  tasks of this query on the task overview" (an unmarked one the second, above), which leads it to the query field of the overview with the text in the fragment
+  (`#query=`, `overviewQueryPath`): the overview is the one place that applies a query - its hub part with the reader's
+  zone, the rest over the loaded rows, one zone for both - and the place of its saved filters, so the header shows no
+  second list of tasks.
+  The text never reaches a request address, a log or storage.
+- **A refused marked query is said and never led on.**
+  The refusal of the parser or the resolver stands in the status of the search with the character or the field it
+  concerns, in the words of the query field ("This is no query: …"), the field is marked invalid, the polite live
+  region of the search says it once the typing rests, and the one option is the title search of the same text, which
+  may have been a title; Escape closes the listbox and nothing else.
+  While the names are read or the keys a query writes are resolved, no query is offered: a query resolved before its
+  names are read would be refused for a name not read yet; the title search of an unmarked text is offered at once,
+  and its status counts it meanwhile.
+  Names that could not be read - a failed read, or a log of the organization the browser refused, which is never
+  verified - end the wait: a marked query says so and offers the title search, an unmarked text stays a title.
+  So does a log not verified yet once the names are read (a failed read of the log is tried again with a pause):
+  the status says that the names are still being checked, beside the title search, and the query is offered once the
+  log is verified.
+- **No completion in the header.**
+  Section 6 puts the completion of fields, operators, values and functions on the task overview; the header search jumps, and a query is completed and changed in the query field it is led to.
+- **Design acceptance.** [design-acceptance/WM-11b](../design-acceptance/WM-11b/README.md).
 
 ### 7. Reports and dashboards
 
@@ -3431,6 +3486,24 @@ reused element of the web client a file of the package imports it and uses it be
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
+
+**Reused and added by WM-11b** (pull request #2056; places as on its branch).
+
+- Reused: the parser of WM-11a, `parsedQuery` and `isProblem` (`web/src/core/query/search.ts:118`, `:129`), with its tokens `tokens` and operators `COMPARE` (`web/src/core/query/parse.ts:167`, `:44`)
+  - For: whether a search text is a query, and the refusal of a text that is none
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`), its words of a refusal `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`) and the query field's key in the fragment `QUERY_TEXT_KEY` (`web/src/core/calm/query.ts:14`)
+  - For: a query resolved with the organization's names and its keys as the query field resolves it, said in the query field's words, and led to that field
+- Reused: the reads of the names `loadTopics` (`web/src/core/tasks/tickets.ts:495`), `loadLabels` (`web/src/core/tasks/labels.ts:83`), `loadFieldDefs` (`web/src/core/tasks/fields.ts:237`),
+  `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
+  and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
+  - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
+- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:191`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
+  - For: the option of a query, the refusal in the status and its announcement, the title search of a refused or an unmarked query, the first option of an unmarked one
+- Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:32`, `:71`): the fifth kind `query`, with `marked`; a key, a number and a title keep their search
+- Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
+- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
+- Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
+  `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
 
 ## 14. Open decisions of the owner
 
