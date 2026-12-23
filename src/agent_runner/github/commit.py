@@ -31,10 +31,12 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 4. checks in this order: paths of added and modified files (`ops/rules.json#/path`, `path_invalid`); at most 500 changed
    files, each changed file at most 10 MiB, together at most 50 MiB (`size_exceeded`); the deterministic secret patterns
    in every added or modified file (`secret_detected`; files that do not change are not scanned - a secret that is
-   already in the parent is not added by this commit); a snapshot without any change is refused with `no_changes`
-   (KOR-10: an empty tree change would reach GitHub, which answers `422`) unless `allow_empty` is true: then the commit
-   keeps the parent's tree (no tree is posted) - the signed initial commit a task opens its draft pull request with
-   before it writes code (docs/pull-request-lifecycle.md, "Draft publication");
+   already in the parent is not added by this commit); a snapshot whose tree (the local root tree SHA) is the parent's
+   tree (the listing's `sha`) is refused with `no_changes` (KOR-10: an empty tree change would reach GitHub, which
+   answers `422`) unless `allow_empty` is true: then the commit writes that tree, its own and the parent's (no tree is
+   posted) - the signed initial commit a task opens its draft pull request with before it writes code
+   (docs/pull-request-lifecycle.md, "Draft publication"). When the comparison of the files and the comparison of the
+   trees disagree, the listing's files do not make the tree it names: an invalid answer (`upstream_error`);
 5. the export is deleted and only the blobs to upload are kept (`snapshot.trim`); plan and scan run in a worker
    thread, so a large repository never blocks the daemon;
 6. dedupe fields `parent_sha` and `tree_sha` (the local root tree SHA); the executor's data: parent, parent tree, tree
@@ -751,9 +753,10 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
-            if found.files_changed == 0 and prep is None and request.params.get("allow_empty") is True:
-                found = Plan(parent_tree, [], 0)
-            elif found.files_changed == 0 and prep is None:
+            unchanged = found.tree_sha == parent_tree  # the tree the commit would write against the parent's
+            if prep is None and unchanged != (found.files_changed == 0):
+                raise ops.invalid()  # the listing's files do not make the tree its `sha` names: nothing is written
+            if prep is None and unchanged and request.params.get("allow_empty") is not True:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
                     f"The workspace directory {checkout.directory(repo)} has no changes{below} against the branch."
@@ -909,7 +912,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     entries: list[dict[str, Any]] = list(data.get("entries", []))
     if entries:
         await _upload(github, repo, data, scratch, tree_sha=tree_sha)
-    elif tree_sha != data["parent_tree"]:  # a merge commit without change keeps the head's tree
+    elif tree_sha != data["parent_tree"]:  # a commit without a changed file writes its own tree, the parent's
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
     merge = data.get("merge_parent")
     parents = [parent] if merge is None else [parent, ops.text(merge, ops.SHA_RE)]

@@ -334,6 +334,7 @@ Notes:
     So `commit._parent_files`, `merge_base.tree_files` and the tip of `github.rebase` send one request per commit and cache key where they sent two.
     The answer is kept like every answer of an object named by its SHA (`quota.immutable`), so a second read of the same commit on the same daemon and key sends nothing, as before.
     An answer whose `sha` is the commit's own ID or of another object format names no tree and is `upstream_error`; nothing is written on it.
+    `github.commit` decides `no_changes` and `allow_empty` by comparing the tree it computed from the files with the answer's `sha`; when that comparison and the comparison of the files disagree, the answer is `upstream_error` as well (#2342).
 21. 2026-12-23 (ADR-2032, #2299), always: `github.get_pull_request` asks GitHub for the pull request once per operation (R-026 or R-027), also while GitHub computes `mergeable`.
     A `mergeable` still unknown is answered `null` and is never read again in the same operation; the waits of 1 s and 2 s end for this operation, and the conflict watch keeps them (B-003 of the background part).
 

@@ -297,7 +297,9 @@ async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) ->
     tree in the answer's `sha`, so no `GET /git/commits/{commit}` comes before it; ADR-2032). The answer is kept by the
     response cache like every answer of an object named by its SHA. A tree ID of another format than `fmt`, or one
     that is the commit's own ID (a tree and a commit never share an ID, so such an answer names no tree), is an invalid
-    answer (`upstream_error`): nothing is written on it."""
+    answer (`upstream_error`): nothing is written on it. Another tree of the same format passes here, so no caller
+    takes the `sha` as a commit's tree unchecked: a tree is written only when it equals the one computed locally from
+    the files (`commit._check` for a commit without a changed file, `commit.upload_tree` for every posted tree)."""
     answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params={"recursive": "1"})
     listing = ops.obj(answer.data)
     tree = ops.text(listing.get("sha"), ops.SHA_RE)
