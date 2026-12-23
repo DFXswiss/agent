@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 import struct
@@ -449,6 +450,60 @@ def verdict(
     return OK, chosen
 
 
+def files_digest(changes: Sequence[Change]) -> str:
+    """The SHA-256 (hex) of the changed baselines in their order: one line `<status> TAB <sha> TAB <path>` each, for a
+    rename with `TAB <previous>`, joined by line breaks (a baseline path holds neither). A visual review record names
+    it in clear beside the count, so the hub keeps the paths sealed and a reader still compares exactly the changed
+    baselines (docs/platform/pull-request-records.md, the kind `visual_review`)."""
+    lines = []
+    for change in sorted(changes):
+        line = f"{change.status}\t{change.sha}\t{change.path}"
+        lines.append(line + (f"\t{change.previous}" if change.previous else ""))
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """The clear half of one visual review record of the hub (`hub.pull_record` of the kind `visual_review`): the head
+    and the reviewed head it names, its result, its defects, the number and digest of its baselines (`files_digest`),
+    when the hub stored it and its ID."""
+
+    head: str
+    base: str
+    result: str
+    defects: int
+    files: int
+    digest: str
+    at: datetime
+    ident: str
+
+
+def recorded_verdict(
+    records: Sequence[Recorded], *, head: str, base: str, committed_at: str, changes: Sequence[Change]
+) -> str:
+    """`verdict` on the hub's visual review records instead of the comments (switch `records_decide`): only a record
+    stored after the head's commit time counts, and of those that name exactly `head` and `base` the newest decides,
+    so a later rejection withdraws an earlier approval. It is `OK` only with `result` `approved`, `defects` 0 and
+    exactly the changed baselines (their number and `files_digest`). The hub admitted its giver as a reviewing session
+    of the pull request, so no poster is read."""
+    since = _stamp(committed_at)
+    if since is None:
+        return MISSING
+    newest: Recorded | None = None
+    for record in records:
+        if record.head != head or record.base != base or record.at.tzinfo is None or record.at <= since:
+            continue
+        if newest is None or (record.at, record.ident) > (newest.at, newest.ident):
+            newest = record
+    if newest is None:
+        return MISSING
+    if newest.result != "approved" or newest.defects != 0:
+        return REJECTED
+    if newest.files != len(changes) or newest.digest != files_digest(changes):
+        return MISMATCH
+    return OK
+
+
 def record_body(head: str, base: str, changes: Sequence[Change], *, approved: bool, defects: int = 0) -> str:
     """The text of a visual review comment for `changes` (the form `parse_record` reads): one visible sentence, the
     record inside `<details>`."""
@@ -516,7 +571,27 @@ def _poster(repo: str, comment: Mapping[str, Any]) -> Generator[str, tuple[int, 
     return COVERED if allowed else STALE
 
 
-def cover(  # noqa: PLR0911, PLR0912
+def _begin(
+    repo: str, reviewed: str, head: str, files: object
+) -> Generator[str, tuple[int, Any], tuple[tuple[Change, ...], str] | str]:
+    """The changed baselines and the head's commit time, or the answer of `cover` when there are none: a file list
+    that is no baseline change costs no read, and the head's commit time is the only read before the reviews are
+    judged."""
+    changes = visual_changes(repo, files)
+    if changes == MIXED:
+        return STALE
+    if not isinstance(changes, tuple):
+        return UNAVAILABLE
+    if not _SHA.fullmatch(reviewed) or not _SHA.fullmatch(head) or repo.count("/") != 1:
+        return UNAVAILABLE
+    status, data = yield f"/repos/{repo}/commits/{head}"
+    committed_at = _committed_at(data) if status == 200 else None
+    if committed_at is None:
+        return UNAVAILABLE
+    return changes, committed_at
+
+
+def cover(
     repo: str,
     reviewed: str,
     head: str,
@@ -536,17 +611,10 @@ def cover(  # noqa: PLR0911, PLR0912
     pull request without a visual review costs one read. The poster of the deciding visual review must be trusted
     (`_poster`), every changed baseline a regular file at both ends (`modes_hold`) and every blob before and after a
     whole PNG (`blob_reads`, `is_png`)."""
-    changes = visual_changes(repo, files)
-    if changes == MIXED:
-        return STALE
-    if not isinstance(changes, tuple):
-        return UNAVAILABLE
-    if not _SHA.fullmatch(reviewed) or not _SHA.fullmatch(head) or repo.count("/") != 1:
-        return UNAVAILABLE
-    status, data = yield f"/repos/{repo}/commits/{head}"
-    committed_at = _committed_at(data) if status == 200 else None
-    if committed_at is None:
-        return UNAVAILABLE
+    begun = yield from _begin(repo, reviewed, head, files)
+    if isinstance(begun, str):
+        return begun
+    changes, committed_at = begun
     found, chosen = verdict(
         comments,
         author_id=author_id,
@@ -561,6 +629,39 @@ def cover(  # noqa: PLR0911, PLR0912
     trusted = yield from _poster(repo, chosen)
     if trusted != COVERED:
         return trusted
+    return (yield from _evidence(repo, reviewed, head, changes, verdicts))
+
+
+def cover_recorded(
+    repo: str,
+    reviewed: str,
+    head: str,
+    files: object,
+    records: Sequence[Recorded],
+    *,
+    verdicts: MutableMapping[str, bool] | None = None,
+) -> Generator[str, tuple[int, Any], str]:
+    """`cover` with the hub's visual review records in place of the comments (switch `records_decide`,
+    docs/platform/pull-request-records.md, the kind `visual_review`): the newest record of exactly `head` and
+    `reviewed` decides (`recorded_verdict`), and the modes and blobs are judged as `cover` judges them."""
+    begun = yield from _begin(repo, reviewed, head, files)
+    if isinstance(begun, str):
+        return begun
+    changes, committed_at = begun
+    if recorded_verdict(records, head=head, base=reviewed, committed_at=committed_at, changes=changes) != OK:
+        return STALE
+    return (yield from _evidence(repo, reviewed, head, changes, verdicts))
+
+
+def _evidence(
+    repo: str,
+    reviewed: str,
+    head: str,
+    changes: Sequence[Change],
+    verdicts: MutableMapping[str, bool] | None,
+) -> Generator[str, tuple[int, Any], str]:
+    """Every changed baseline a regular file at both ends (`modes_hold`) and every blob before and after a whole PNG
+    (`blob_reads`, `is_png`): `COVERED`, `STALE` or `UNAVAILABLE`."""
     trees: dict[tuple[str, str], Mapping[str, tuple[str, str, str]]] = {}
     for side, directory in tree_reads(changes):
         entries = yield from _tree(repo, head if side == HEAD_SIDE else reviewed, directory)

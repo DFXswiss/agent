@@ -68,10 +68,11 @@
       "type": "string",
       "enum": [
         "accepted",
+        "decides",
         "not_core",
         "not_kept"
       ],
-      "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, else the reason it stored none (the verdict is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+      "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, decides when it stored a visual review record while the switch records_decide is on (the record alone counts), else the reason it stored none (the verdict is accepted as without it); a repetition of the registration answers it; missing for every other registration"
     },
     "task_todo": {
       "type": "string",

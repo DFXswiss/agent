@@ -44,3 +44,15 @@ MAX_OPEN_TODOS: Final = 200
 """Open to-dos of one task at most (the count `hub.task` keeps, changed only by `agent_hub.records.store`)."""
 PAGE: Final = 50
 """Rows of one page of records or to-dos."""
+
+VisualResult = Literal["approved", "rejected"]
+VISUAL_RESULTS: Final = ("approved", "rejected")
+"""`hub.pull_record.visual_result` of a visual review record (migration `20261223201500_pull_record_visual`)."""
+MAX_VISUAL_DEFECTS: Final = 50
+"""`hub.pull_record.visual_defects`: the defects of one visual review, 0 to this many."""
+MAX_VISUAL_FILES: Final = 100
+"""`hub.pull_record.visual_files`: the changed baselines of one visual review, 1 to this many (the carry's own bound,
+`agent_cli.a38_visual.MAX_BASELINES`)."""
+MAX_VISUAL_PER_HEAD: Final = 20
+"""The newest visual review records of one head the hub's facts build reads (`store.visual_of_heads`); an older one
+counts for nothing, so a carry whose record is older fails closed."""

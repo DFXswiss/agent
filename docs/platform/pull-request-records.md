@@ -185,7 +185,8 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   The rule itself does not change: no check with a runner before Review 1 of the current head.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
-  The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown and the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)) do not apply to a head the record decides: it waits for its own reviews.
+  The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
+  The one carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader builds them again; until then the decision names the missing facts.
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
@@ -197,6 +198,28 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
 - The switch `records_decide` is one line for the hub, like every switch, and acts per repository: only on a repository whose Ready, CI and merge the hub decides, a listed one marked `hub.core_repo.coordinated` (an entry of `core_repos.json`), the scope of the hub's flow and of the stored decision.
   A repository the hub reads only for the overview keeps deciding by its comments, also with the switch on.
   The switch is never turned on before the registration of review records is merged: the reader stops parsing review comments and the claim of the one review comment stops, so without records no review would count.
+
+### The visual review as a record
+
+The visual review of screenshot baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)) is the second kind that leaves GitHub (`agent_hub.operations.review_records`, check H3f, and `agent_hub.automerge.visual_carry`).
+The owner decided on 2026-12-23 that it has no phase of comparison, only one hard switch: with both switches off everything is as before; with `pull_records` the record is stored and the comment is still posted; with `records_decide` the record alone counts, no visual review comment is posted, and every reader of the carry reads the record.
+
+- Who gives it: the reviewing session, with the rights profile `review`, through the existing operation `review.verdict` and its new optional parameter `visual` (the reviewed head, the defects and the changed baselines as `agent a38 visual-record` lists them).
+  The verdict's outcome is its result: `passed` is an approval without a defect, `rejected` names at least one.
+  A verdict names `record` or `visual`, never both.
+- The clear half: the head, the reviewed head whose code reviews it carries, `approved` or `rejected`, the number of defects, the number of changed baselines and their SHA-256 digest (`agent_cli.a38_visual.files_digest`), in five columns of `hub.pull_record`.
+  The paths and the blob SHAs stay in the sealed half, the verdict's sealed parameters; the runner computes the digest from them, so the hub compares exactly the changed baselines without seeing a path.
+  No file content and no image is kept anywhere ([E-67](KONZEPT.md#e-67)).
+- The duplicate rule: no uniqueness per head.
+  A later rejection must withdraw an earlier approval, as the newest visual review comment of a reviewed head decides today, so any number of visual records stand at a head and the newest of a head and reviewed head decides (by time, then ID).
+  The same verdict of the same session and head under a new operation ID is the dedupe slot's `duplicate`, as for every verdict.
+- The hub checks: a listed coordinated core repository (else `not_core`, accepted without a record), a kept pull request (`not_kept`), exactly its head (`stale_head`), a link of the session's task (`not_reviewer`), and the facts (`visual_facts`: another head as the reviewed head, an approval exactly without a defect, at most 50 defects, 1 to 100 baselines).
+  An accepted record moves `hub.core_pull.changed_at`, so the kept facts of the head are built again.
+- While `records_decide` is on, the answer is `{accepted: true, decides: true}` and the session posts no visual review comment; a `github.comment` whose text is a visual review record names `visual_comment` and is refused with `visual_recorded` on a listed coordinated core repository.
+- The carry while `records_decide` is on: the facts build of a head that has visual records adds the fact `visual_carried`, each reviewed head the carry keeps with the ID of its deciding record, judged as ADR-1525 judges the comments (descendants, only baselines changed, the newest record approved for exactly those baselines, every baseline a regular file and a whole PNG at both ends).
+  The review columns count a run without defects of such a reviewed head for the head while that record is still the newest of the two heads, so a later rejection withdraws the carry at once, before the next build.
+- The page shows a visual record among the records of its head with its result, its number of baselines and defects and the reviewed head, for members only like every record.
+- The devices that read Review 1 from the hub ([DFXswiss/agent#2345](https://github.com/DFXswiss/agent/pull/2345)) read the review records of exactly the head; they see no carried review yet, so a carried head waits there for its own Review 1 until they read the review columns.
 
 ### What stays on GitHub
 
@@ -493,6 +516,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
   Its counts per class follow from the findings; the hub computes them.
   The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
 - A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models`, `counts` by class and the auto-merge class it confirms (null for none).
+  A visual review record also names `visual` (null for every other kind, absent from an older hub) with `base_sha`, `result`, `defects`, `files` (the number of baselines) and `digest`.
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.
@@ -540,6 +564,7 @@ Each step is complete in itself and behind its own switch.
   A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
+The kind `visual_review` has no switch of its own: it follows `pull_records` and `records_decide` (section "The visual review as a record").
 
 ## What ends when the comments end
 

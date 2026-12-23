@@ -252,7 +252,9 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
     if op.type == review_record.TYPE:
         # H3f: whether the hub stored the review record; the verdict's result names it (`review_record.result`)
-        kept.update(review_record.kept(decision.review_record, decision.record_refused))
+        kept.update(
+            review_record.kept(decision.review_record, decision.record_refused, decided=decision.record_decides)
+        )
     return kept
 
 
@@ -1006,6 +1008,7 @@ class Pipeline:
                         review_records=review_record.hub_takes(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
+                        visual_records=review_record.hub_takes_visual(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1193,7 +1196,7 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
             # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
             text = ready_target.message(decision.ready_refused)
-        elif decision.record_refused is not None and op.type == review_record.TYPE:
+        elif decision.record_refused is not None and op.type in (review_record.TYPE, review_record.COMMENT_TYPE):
             # the hub's check H3f (pull request records): the review record it refused, by its reason
             text = review_record.message(decision.record_refused)
         else:

@@ -67,6 +67,8 @@
   "record.col.at": "When",
   "record.by.hub": "Given by the hub",
   "record.by.session": "Given by a session",
+  "visual.approved": "Approved {files} changed screenshot baselines against {base}",
+  "visual.rejected": "Rejected {files} changed screenshot baselines against {base}: {defects} defects",
   "others.title": "Other records of the head",
   "others.none": "No other record is kept at this head.",
   "earlier.title": "Earlier heads",

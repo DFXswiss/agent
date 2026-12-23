@@ -291,9 +291,51 @@ def _record(value: object) -> bool:
     )
 
 
+VISUAL_STATUSES = frozenset({"added", "modified", "removed", "renamed"})
+VISUAL_DEFECTS = 50
+VISUAL_FILES = 100
+"""`contracts/ops/objects.json#/$defs/visual_review` (pull request records, ADR-1525): the defects and the changed
+baselines of a visual review, the limits of `agent_hub.records.lists`."""
+_BLOB_RE = re.compile(r"[0-9a-f]{40}")
+_VISUAL_PATH_MAX = 1024
+
+
+def _visual_file(item: object) -> bool:
+    if not isinstance(item, dict) or "status" not in item:
+        return False
+    renamed = item["status"] == "renamed"
+    keys = {"status", "path", "sha"} | ({"previous"} if renamed else set())
+    return (
+        set(item) == keys
+        and item["status"] in VISUAL_STATUSES
+        and all(
+            isinstance(item[name], str) and 1 <= len(item[name]) <= _VISUAL_PATH_MAX
+            for name in ("path", "previous")
+            if name in item
+        )
+        and isinstance(item["sha"], str)
+        and _BLOB_RE.fullmatch(item["sha"]) is not None
+    )
+
+
+def _visual(value: object) -> bool:
+    """`review.verdict` `visual` (`contracts/ops/objects.json#/$defs/visual_review`): the reviewed head, the defects and
+    the changed baselines, each path once."""
+    if not isinstance(value, dict) or set(value) != {"base_sha", "defects", "files"}:
+        return False
+    files = value["files"]
+    if not SHA(value["base_sha"]) or type(value["defects"]) is not int or not 0 <= value["defects"] <= VISUAL_DEFECTS:
+        return False
+    if not isinstance(files, list) or not 1 <= len(files) <= VISUAL_FILES or not all(map(_visual_file, files)):
+        return False
+    paths = [item["path"] for item in files] + [item["previous"] for item in files if "previous" in item]
+    return len(set(paths)) == len(paths)
+
+
 EVIDENCE: Rule = _evidence
 FINDINGS: Rule = _findings
 RECORD: Rule = _record
+VISUAL: Rule = _visual
 TOOL: Rule = lambda value: isinstance(value, str) and _TOOL_RE.fullmatch(value) is not None  # noqa: E731
 RUN_ID: Rule = lambda value: isinstance(value, str) and _RUN_ID_RE.fullmatch(value) is not None  # noqa: E731
 UUID: Rule = lambda value: isinstance(value, str) and _UUID_RE.fullmatch(value) is not None  # noqa: E731
@@ -491,6 +533,7 @@ TYPES: Mapping[str, TypeRules] = {
             "summary": _text(1, 4000),
             "evidence": EVIDENCE,
             "record": RECORD,
+            "visual": VISUAL,
         },
         ("repo", "number", "head_sha", "outcome", "summary"),
     ),
@@ -1086,7 +1129,33 @@ def _issue_read_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _verdict_check(params: Mapping[str, Any]) -> None:
+    """`review.verdict` names a code review (`record`) or a visual review (`visual`), never both; a visual review
+    carries the reviews of another head, and its outcome is its result: `passed` without a defect, `rejected` with at
+    least one (`contracts/ops/objects.json#/$defs/visual_review`)."""
+    visual = params.get("visual")
+    if visual is None:
+        return
+    if "record" in params:
+        raise CheckFailed(
+            "params_invalid", pointers=[_pointer("visual")], message="A verdict names record or visual, not both."
+        )
+    if str(visual["base_sha"]).lower() == str(params["head_sha"]).lower():
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("visual")],
+            message="visual.base_sha names the reviewed head, never head_sha itself.",
+        )
+    if (params["outcome"] == "passed") != (visual["defects"] == 0):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("visual")],
+            message="A passed visual review names no defect, a rejected one at least one.",
+        )
+
+
 BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
+    "review.verdict": _verdict_check,
     "github.get_pull_request": _pull_read_check,
     "github.get_issue": _issue_read_check,
     "github.update_issue": _update_check,

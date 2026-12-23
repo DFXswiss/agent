@@ -4730,6 +4730,9 @@
         },
         "record": {
           "$ref": "#/$defs/review_record"
+        },
+        "visual": {
+          "$ref": "#/$defs/visual_review"
         }
       },
       "required": [
@@ -4738,6 +4741,65 @@
         "head_sha",
         "outcome",
         "summary"
+      ],
+      "additionalProperties": false
+    },
+    "visual_review": {
+      "type": "object",
+      "description": "review.verdict (docs/platform/pull-request-records.md, \"The visual review as a record\"; ADR-1525): the visual review of the changed screenshot baselines of head_sha against the reviewed head base_sha, given by the reviewing session as a record; the outcome of the verdict is its result (passed: approved, rejected: rejected), so passed names no defect and rejected at least one; files the changed baselines exactly as agent a38 visual-record lists them, each with its GitHub status, path, blob SHA and, for a rename, the earlier path. Never beside record. Its runner names the reviewed head, the result, the defects, the number of files and their digest in clear in the registration (visual_record); the paths stay sealed. While the hub's switch pull_records is on the hub stores the visual review record or refuses it with its reason; while records_decide is on the record alone counts (the result's review_record names decides) and no visual review comment is posted",
+      "properties": {
+        "base_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "defects": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "added",
+                  "modified",
+                  "removed",
+                  "renamed"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "sha": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "previous": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "status",
+              "path",
+              "sha"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "base_sha",
+        "defects",
+        "files"
       ],
       "additionalProperties": false
     },
@@ -4840,12 +4902,16 @@
           "description": "the name of the session's effective rights profile when it gave the verdict, null without (ADR-094 section 5)"
         },
         "review_record": {
-          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization; not_kept: the hub keeps no row of the pull request), the review stays a comment, with the sentence review_record=<reason>: ...",
+          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization; not_kept: the hub keeps no row of the pull request), the review stays a comment, with the sentence review_record=<reason>: ...; for a verdict that named visual the same, and decides true while the hub's switch records_decide is on: the visual review record alone counts, so the session posts no visual review comment",
           "oneOf": [
             {
               "type": "object",
               "properties": {
                 "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "decides": {
                   "type": "boolean",
                   "const": true
                 }

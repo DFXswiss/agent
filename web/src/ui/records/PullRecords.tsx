@@ -673,7 +673,21 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
       id: 'facts',
       header: t('records.record.col.facts'),
       cell: ({ row }) =>
-        row.record.review === null ? (
+        row.record.visual ? (
+          // a visual review: its result, the baselines it reviewed and the reviewed head whose reviews it carries
+          <span
+            data-testid="records.record.visual"
+            data-result={row.record.visual.result}
+            data-defects={row.record.visual.defects}
+            data-files={row.record.visual.files}
+          >
+            {t(`records.visual.${row.record.visual.result}`, {
+              files: formatNumber(row.record.visual.files, locale),
+              defects: formatNumber(row.record.visual.defects, locale),
+              base: row.record.visual.base_sha.slice(0, SHORT),
+            })}
+          </span>
+        ) : row.record.review === null ? (
           <span className="text-gray-600">
             {t(row.record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
           </span>

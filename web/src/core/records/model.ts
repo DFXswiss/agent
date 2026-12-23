@@ -49,6 +49,22 @@ export interface ReviewFacts {
   readonly counts: Readonly<Record<FindingClass, number>>;
 }
 
+/** `hub.pull_record.visual_result` and the limits of a visual review record (`agent_hub.records.lists`). */
+export const VISUAL_RESULTS = ['approved', 'rejected'] as const;
+export type VisualResult = (typeof VISUAL_RESULTS)[number];
+export const MAX_VISUAL_DEFECTS = 50;
+export const MAX_VISUAL_FILES = 100;
+
+/** The clear facts of a visual review record: the reviewed head whose code reviews it carries, its result, its defects
+ *  and the number and digest of the changed baselines (their paths stay sealed). */
+export interface VisualFacts {
+  readonly base_sha: string;
+  readonly result: VisualResult;
+  readonly defects: number;
+  readonly files: number;
+  readonly digest: string;
+}
+
 /** A record in an answer ("Shapes"). */
 export interface PullRecord {
   readonly id: string;
@@ -61,6 +77,8 @@ export interface PullRecord {
   readonly at: string;
   /** Null for every kind but `review`. */
   readonly review: ReviewFacts | null;
+  /** Only for `visual_review`; null or absent (an older hub) for every other kind. */
+  readonly visual?: VisualFacts | null;
 }
 
 /** A finding in an answer ("Shapes"). */
@@ -151,10 +169,27 @@ function isReview(value: unknown): value is ReviewFacts {
   return isRecord(counts) && FINDING_CLASSES.every((name) => isCount(counts[name]));
 }
 
+const DIGEST = /^[0-9a-f]{64}$/;
+const VISUAL_KEYS = ['base_sha', 'defects', 'digest', 'files', 'result'];
+
+function isVisual(value: unknown, head: unknown): value is VisualFacts {
+  if (!isRecord(value) || Object.keys(value).length !== VISUAL_KEYS.length) return false;
+  if (!VISUAL_KEYS.every((key) => key in value)) return false;
+  if (!isSha(value.base_sha) || value.base_sha === head || !among(VISUAL_RESULTS, value.result)) return false;
+  if (!isCount(value.defects) || (value.defects as number) > MAX_VISUAL_DEFECTS) return false;
+  if (!isNumber(value.files) || (value.files as number) > MAX_VISUAL_FILES) return false;
+  // an approval names no defect, a rejection at least one (the CHECK `pull_record_visual_facts`)
+  if (typeof value.digest !== 'string' || !DIGEST.test(value.digest)) return false;
+  return (value.result === 'approved') === (value.defects === 0);
+}
+
+const isAbsent = (value: unknown): boolean => value === null || value === undefined;
+
 export function isPullRecord(value: unknown): value is PullRecord {
   if (!isRecord(value) || !isUuid(value.id) || !isNumber(value.number) || !among(RECORD_KINDS, value.kind))
     return false;
   if (!isSha(value.head_sha) || !isId(value.session_id) || !isId(value.task_id) || !isTime(value.at)) return false;
+  if (value.kind === 'visual_review' ? !isVisual(value.visual, value.head_sha) : !isAbsent(value.visual)) return false;
   return value.kind === 'review' ? isReview(value.review) : value.review === null;
 }
 

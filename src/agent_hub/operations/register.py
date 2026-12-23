@@ -90,7 +90,11 @@ registration runs in one transaction:
      and answers that reason, storing nothing; an accepted one with a record stores it and its findings (step 5) and
      answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
      which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
-     with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;
+     with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`. A visual
+     review record (`review_record` of the kind `visual_review`) is decided alike without `review_recorded`, and with
+     `records_decide` on answers `{accepted: true, decides: true}`; a `github.comment` that names a visual review
+     comment (the kind `visual_comment`) is `rejected` with `visual_recorded` while `records_decide` is on for a listed
+     coordinated core repository;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -357,6 +361,12 @@ class RegistrationRequest(Strict):
     review_record: review_records.RecordFacts | None = None
     """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 12: the
     clear facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
+    visual_record: review_records.VisualFacts | None = None
+    """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 13: the
+    clear facts of the visual review the session recorded (H3f, "The visual review as a record")."""
+    visual_comment: review_records.VisualComment | None = None
+    """For a `github.comment` of a visual review comment that passed the local checks, only from a runner toward a hub
+    of `limits.api` 13: its pull request (H3f), refused while the visual review record decides."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -394,8 +404,11 @@ class RegistrationRequest(Strict):
             self.local_check != "passed" or self.type != readying.TYPE or not self.ready_target.complete()
         ):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
-        if self.review_record is not None and (self.local_check != "passed" or self.type != review_records.TYPE):
-            raise HubError("request_invalid", detail={"pointers": ["/review_record"]})
+        misplaced = review_records.misplaced(
+            self.type, self.local_check, (self.review_record, self.visual_record, self.visual_comment)
+        )
+        if misplaced is not None:
+            raise HubError("request_invalid", detail={"pointers": [misplaced]})
         if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
             raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
@@ -1233,7 +1246,7 @@ def _device_facts(
     recorded = review_records.decide(
         connection,
         decided.type,
-        decided.review_record,
+        review_records.given(decided.review_record, decided.visual_record, decided.visual_comment),
         switches=switches,
         org=task.org_id,
         wg=task.wg_id,

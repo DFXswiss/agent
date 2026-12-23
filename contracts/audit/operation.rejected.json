@@ -71,12 +71,14 @@
         "findings_limit",
         "harm_missing",
         "finding",
+        "visual_facts",
         "stale_head",
         "not_reviewer",
         "review_recorded",
-        "open_todos_limit"
+        "open_todos_limit",
+        "visual_recorded"
       ],
-      "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+      "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a github.comment of a visual review comment rejected while the switch records_decide is on: visual_recorded; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     }
   },
   "required": [

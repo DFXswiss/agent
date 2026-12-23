@@ -12894,6 +12894,51 @@
               "type": "null"
             }
           ]
+        },
+        "visual": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "base_sha": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "approved",
+                    "rejected"
+                  ]
+                },
+                "defects": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 50
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "base_sha",
+                "result",
+                "defects",
+                "files",
+                "digest"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -12907,7 +12952,7 @@
         "review"
       ],
       "additionalProperties": false,
-      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review"
+      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review; visual (20261223201500_pull_record_visual) the clear facts of a visual review record - the reviewed head, approved or rejected, its defects, the number and digest of its baselines - and null for every other kind (absent from an older hub)"
     },
     "pull_finding": {
       "type": "object",

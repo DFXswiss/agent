@@ -1,0 +1,24 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "passed",
+  "summary": "Two changed screenshot baselines approved.",
+  "visual": {
+    "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "defects": 0,
+    "files": [
+      {
+        "status": "modified",
+        "path": "web/e2e/__screenshots__/home.png",
+        "sha": "1111111111111111111111111111111111111111"
+      },
+      {
+        "status": "renamed",
+        "path": "web/e2e/__screenshots__/menu.png",
+        "sha": "2222222222222222222222222222222222222222",
+        "previous": "web/e2e/__screenshots__/nav.png"
+      }
+    ]
+  }
+}

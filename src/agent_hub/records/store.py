@@ -48,6 +48,10 @@ Writes
   (`agent_hub.automerge.hubfacts.fresh`); until then the decision names the missing facts (fail closed). A fixed
   number of statements, each by a key or one index range; no GitHub call and no stored decision in the caller's
   transaction. The caller sends the frame `pulls` after its commit when the answer says `changed`.
+- `insert_visual` (migration `20261223201500_pull_record_visual`): a record of the kind `visual_review` with its clear
+  facts (`Visual`, `check_visual`) in one transaction of at most four statements - the organization of the giver's
+  task, the pull request's row held to the end, the record, the pull request's `changed_at` by its key. Any number of
+  them stand at a head; no count changes.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do of a task of an organization, both named by the
   caller and read by key (`not_found` for another), and the task's count, in one transaction, the task's row before
   the to-do's: `add_todo` four statements (the task's organization, its count, its next position, the to-do),
@@ -69,6 +73,8 @@ Reads (`PAGE` rows a page, keyset pagination)
   not name the organization, so every read of a range first reads the organization of the row that owns the range by
   its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
   reads no range for another organization: two statements, an empty answer in one.
+- `visual_of_heads`: the newest visual review records of the current heads of the pull requests the hub's facts build
+  names, in one statement (`VISUAL_OF_HEADS`); the build names only the reader's own repositories.
 
 Records in addition (switch `pull_records`; the review comment decides, whatever `records_decide` says)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
@@ -96,11 +102,18 @@ from agent_hub.records import lists
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number of a lane, as `hub.core_review.model`."""
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+"""The digest of the changed baselines of a visual review record (`agent_cli.a38_visual.files_digest`)."""
 
 RECORD_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
     " hints"
 )
+VISUAL_COLUMNS: LiteralString = "visual_base_sha, visual_result, visual_defects, visual_files, visual_digest"
+"""The clear facts of a visual review record (migration `20261223201500_pull_record_visual`), NULL on every other
+kind."""
+READ_COLUMNS: LiteralString = RECORD_COLUMNS + ", " + VISUAL_COLUMNS
+"""The columns every read of a record answers (`_record`)."""
 FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
     "id, task_id, position, origin, record_id, record_position, repo_id, number, session_id, created_by, created_at,"
@@ -113,6 +126,32 @@ INSERT_RECORD: LiteralString = (
     " %(hints)s) ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
 )
 """The record; nothing for a second review record of the run and head (`pull_record_review`)."""
+INSERT_VISUAL: LiteralString = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, "
+    + VISUAL_COLUMNS
+    + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, 'visual_review', %(head)s, %(session)s, %(task)s,"
+    " %(at)s, %(base)s, %(result)s, %(defects)s, %(files)s, %(digest)s)"
+)
+"""A visual review record (`insert_visual`); any number of them stand at a head, the newest of a reviewed head
+decides."""
+VISUAL_CHANGED: LiteralString = (
+    "UPDATE hub.core_pull SET changed_at = %(at)s WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND (changed_at IS NULL OR changed_at < %(at)s)"
+)
+"""A visual review record moves the pull request's `changed_at`, as a review row does (trigger
+`core_review_changed`), so the kept facts of its head are built again with it (`agent_hub.automerge.hubfacts`,
+`_CHANGED`); key `core_pull_repo_id_number_key`, the row `LOCK_PULL` holds."""
+VISUAL_OF_HEADS: LiteralString = (
+    "SELECT k.repo_id, k.number, r.head_sha, r.visual_base_sha, r.visual_result, r.visual_defects, r.visual_files,"
+    " r.visual_digest, r.at, r.id FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[]) AS k(repo_id, number)"
+    " JOIN hub.core_pull p ON p.repo_id = k.repo_id AND p.number = k.number"
+    " CROSS JOIN LATERAL (SELECT x.head_sha, " + VISUAL_COLUMNS + ", x.at, x.id FROM hub.pull_record x"
+    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'visual_review'"
+    " ORDER BY x.at DESC, x.id DESC LIMIT %(per)s) r"
+)
+"""The newest `lists.MAX_VISUAL_PER_HEAD` visual review records of the current head of each pull request named (the
+facts build of `agent_hub.automerge.hubfacts.build_due`, at most `PER_PASS` pull requests): one probe of
+`core_pull_repo_id_number_key` and one range of `pull_record_head` each."""
 COUNT_OPEN: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos + %(n)s WHERE id = %(task)s AND open_todos + %(n)s <= %(max)s"
     " RETURNING wg_id"
@@ -215,19 +254,19 @@ COORDINATED: LiteralString = (
 """The record's repository is one whose Ready, CI and merge the hub decides: listed and coordinated, the scope of the
 flow (`agent_hub.prflow.store`) and of the stored decision (`agent_hub.evaluation.decide`); primary key."""
 
-RECORD: LiteralString = "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE id = %s AND org_id = %s"
+RECORD: LiteralString = "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE id = %s AND org_id = %s"
 RECORDS_OF_PULL: LiteralString = (
-    "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s ORDER BY at DESC, id DESC LIMIT %(limit)s"
 )
 RECORDS_OF_PULL_BEFORE: LiteralString = (
-    "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
 )
 """A page of the records of a pull request, newest first (`pull_record_by_pull`, read backwards)."""
 HEAD_RECORDS: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
-    " CROSS JOIN LATERAL (SELECT " + RECORD_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
+    " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
     " AND p.number = %(number)s AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
     " AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
@@ -320,6 +359,28 @@ class NewRecord:
 
 
 @dataclass(frozen=True)
+class Visual:
+    """The clear facts of a visual review record (migration `20261223201500_pull_record_visual`): the reviewed head
+    whose code reviews it carries (`base`), `approved` or `rejected`, its defects, the number of changed baselines and
+    their digest (`agent_cli.a38_visual.files_digest`); the paths stay sealed."""
+
+    base: str
+    result: str
+    defects: int
+    files: int
+    digest: str
+
+    def api(self) -> dict[str, Any]:
+        return {
+            "base_sha": self.base,
+            "result": self.result,
+            "defects": self.defects,
+            "files": self.files,
+            "digest": self.digest,
+        }
+
+
+@dataclass(frozen=True)
 class Record:
     """A row of `hub.pull_record`."""
 
@@ -337,6 +398,7 @@ class Record:
     passes: int | None
     models: tuple[str, ...] | None
     counts: dict[str, int] | None
+    visual: Visual | None = None
 
     def api(self) -> dict[str, Any]:
         """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
@@ -352,6 +414,7 @@ class Record:
             "task_id": None if self.task is None else str(self.task),
             "at": format_time(self.at),
             "review": review,
+            "visual": None if self.visual is None else self.visual.api(),
         }
 
 
@@ -470,7 +533,13 @@ def _record(row: Sequence[Any]) -> Record:
         passes=None if row[11] is None else int(row[11]),
         models=None if row[12] is None else tuple(row[12]),
         counts=counts,
+        visual=_visual(row[16:21]) if row[5] == "visual_review" else None,
     )
+
+
+def _visual(row: Sequence[Any]) -> Visual:
+    """The clear facts of a visual review record: `VISUAL_COLUMNS` in their order."""
+    return Visual(base=row[0], result=row[1], defects=int(row[2]), files=int(row[3]), digest=row[4])
 
 
 def _finding(row: Sequence[Any]) -> FindingRow:
@@ -578,8 +647,11 @@ def _reopen_done(connection: Any, org: UUID, task: UUID, todos: list[UUID], now:
 
 
 def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = None) -> Stored:
-    """Store a record with its findings and the to-dos they open (module docstring)."""
+    """Store a record with its findings and the to-dos they open (module docstring); a visual review record is stored
+    by `insert_visual`."""
     _check(new)
+    if new.kind == "visual_review":
+        raise _refuse("params_invalid", "visual_facts")
     counts = {name: sum(1 for finding in new.findings if finding.cls == name) for name in lists.FINDING_CLASSES}
     review = new.kind == "review"
     record_id = _new_id(new.at)
@@ -685,6 +757,110 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
         counts=counts if review else None,
     )
     return Stored(record, findings, [todo_of[i] for i in opening], reopened)
+
+
+def check_visual(head: str, visual: Visual) -> None:
+    """The clear facts of a visual review record of `head` against the closed list and the limits (`params_invalid`,
+    reason `visual_facts`): another full SHA as the reviewed head, `approved` exactly without a defect, at most
+    `lists.MAX_VISUAL_DEFECTS` defects, 1 to `lists.MAX_VISUAL_FILES` baselines and a SHA-256 in hex."""
+    if SHA_RE.fullmatch(visual.base) is None or visual.base == head or visual.result not in lists.VISUAL_RESULTS:
+        raise _refuse("params_invalid", "visual_facts")
+    if not 0 <= visual.defects <= lists.MAX_VISUAL_DEFECTS or (visual.result == "approved") != (visual.defects == 0):
+        raise _refuse("params_invalid", "visual_facts")
+    if not 1 <= visual.files <= lists.MAX_VISUAL_FILES or DIGEST_RE.fullmatch(visual.digest) is None:
+        raise _refuse("params_invalid", "visual_facts")
+
+
+def insert_visual(connection: Any, new: NewRecord, visual: Visual) -> Record:
+    """Store a visual review record (`new` of the kind `visual_review`, without the facts of a review) in one
+    transaction of at most four statements: the organization of the giver's task (`not_found` for another), the pull
+    request's row held to the end (`not_found` without it or of another organization), the record and the pull
+    request's `changed_at` (`VISUAL_CHANGED`). No uniqueness:
+    a newer visual record of a head stands beside the older one, and the newest of a reviewed head decides (ADR-1525);
+    the operation's dedupe keeps one per session and head."""
+    _check(new)
+    if new.kind != "visual_review" or new.session is None:
+        raise _refuse("params_invalid", "kind")
+    check_visual(new.head, visual)
+    record_id = _new_id(new.at)
+    with connection.transaction():
+        if new.task is not None:
+            _task_of(connection, new.org, new.task)
+        pull = connection.execute(LOCK_PULL, (new.repo, new.number)).fetchone()
+        if pull is None or pull[0] != new.org:
+            raise HubError("not_found")
+        connection.execute(
+            INSERT_VISUAL,
+            {
+                "id": record_id,
+                "org": new.org,
+                "wg": new.wg,
+                "repo": new.repo,
+                "number": new.number,
+                "head": new.head,
+                "session": new.session,
+                "task": new.task,
+                "at": new.at,
+                "base": visual.base,
+                "result": visual.result,
+                "defects": visual.defects,
+                "files": visual.files,
+                "digest": visual.digest,
+            },
+        )
+        connection.execute(VISUAL_CHANGED, {"at": new.at, "repo": new.repo, "number": new.number})
+    return Record(
+        id=record_id,
+        org=new.org,
+        wg=new.wg,
+        repo=new.repo,
+        number=new.number,
+        kind=new.kind,
+        head=new.head,
+        session=new.session,
+        task=new.task,
+        at=new.at,
+        run=None,
+        passes=None,
+        models=None,
+        counts=None,
+        visual=visual,
+    )
+
+
+@dataclass(frozen=True)
+class HeadVisual:
+    """A visual review record of the current head of a pull request (`visual_of_heads`)."""
+
+    repo: UUID
+    number: int
+    head: str
+    visual: Visual
+    at: datetime
+    id: UUID
+
+
+def visual_of_heads(connection: Any, pulls: Sequence[tuple[UUID, int]]) -> dict[tuple[UUID, int], list[HeadVisual]]:
+    """The newest `lists.MAX_VISUAL_PER_HEAD` visual review records of the current head of each pull request of
+    `pulls`, newest first, in one statement (`VISUAL_OF_HEADS`); a pull request without one is absent. For the hub's
+    own facts build (`agent_hub.automerge.hubfacts.build_due`), which names only pull requests of the reader's
+    repositories."""
+    wanted = list(dict.fromkeys(pulls))
+    if not wanted:
+        return {}
+    rows = connection.execute(
+        VISUAL_OF_HEADS,
+        {
+            "repos": [repo for repo, _number in wanted],
+            "numbers": [number for _repo, number in wanted],
+            "per": lists.MAX_VISUAL_PER_HEAD,
+        },
+    ).fetchall()
+    found: dict[tuple[UUID, int], list[HeadVisual]] = {}
+    for row in rows:
+        key = (row[0], int(row[1]))
+        found.setdefault(key, []).append(HeadVisual(row[0], int(row[1]), row[2], _visual(row[3:8]), row[8], row[9]))
+    return found
 
 
 def add_todo(
