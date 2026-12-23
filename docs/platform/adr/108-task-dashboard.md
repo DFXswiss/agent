@@ -75,12 +75,11 @@ Every figure of the answer is a sum over these rows, with the facets of section 
 The start of a day in every time zone of today lies on a quarter hour of UTC; a request whose day starts elsewhere is answered by the present read (below).
 The filters `state`, `status`, `urgency`, `overview`, `situation` and `work_state` and the parameter `tz` are parts of the key or of the quarter hours, so a request with them is answered from the kept counts too.
 
-**What is not kept, and what it does instead:** A request with `assignee`, `topic`, `mine=1`, `query` or `group` is answered by the present read of section 1 (the statement of [V67](../hub-call-inventory/V67.md)), unchanged.
+**What is not kept, and what it does instead:** A request with `query` or `group`, and one with two of `assignee`, `topic`, `mine=1` and `people=1` at once, is answered by the present read of section 1 (the statement of [V67](../hub-call-inventory/V67.md)), unchanged.
 That read stays a violation at 100,000 tasks and is not hidden: the inventory names its cells.
-The second part keeps the counts per person and per topic as further keys (`assignee`, `topic`, `mine`) and answers `people=1` from them; decided on 2026-12-23 as a pull request of its own after this one.
+The second part (#2239, below) keeps the counts per person and per topic and answers `assignee`, `topic`, `mine=1` and `people=1` from them, each alone.
 The third part decides the trees of the query language ([ADR-906](906-work-management.md) section 6, also the ranges over number, creation and last activity of WM-25a): a tree cannot be kept, so its count becomes an indexed bounded read whose answer says truthfully when it stopped at its bound, in a new field of the contract.
 Decided on 2026-12-23 as proposed, to be designed in a pull request of its own later: the web client then says in words that a count stopped at its bound and never shows the partial number as the whole.
-Until the second part, `people=1` keeps its own statement (`agent_hub.tasks.people`), beside the kept counts.
 
 **How the counts are kept:** Not in the writing transaction: every writer of an attention record takes the global audit lock before the record (`agent_hub.attention.store`), while a writer of a task locks the task row first and the audit lock later (`agent_hub.sessions.taskstate`).
 A counter row written by both halves of a task's key would either count a key from two snapshots that never existed together, or need a lock that both halves take and so a new cycle with the audit lock.
@@ -122,6 +121,35 @@ A data-only copy of the tables into another cluster (the volume cache) and a `pg
 
 **Bounds** ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 3): the job holds no lock a request waits for - it reads tasks and records without locks and writes only its own tables; a step is at most `FOLD_BATCH` or `BUILD_BATCH` tasks; the job runs every second.
 The figures are in the inventory ([V67](../hub-call-inventory/V67.md) and the entries of #2196).
+
+**Part 2: per person and per topic (#2239, amendment of 2026-12-23):**
+The migration `20261223162335_task_counts_by` adds one more family of kept counts, `hub.task_count_by` (per workgroup, dimension, value and the key of part 1) and `hub.task_count_by_closed` (per workgroup, dimension, value, quarter hour and state, status and urgency of the closed tasks).
+The dimensions and the value a task counts under in each:
+
+- `assignee`: the task's person (`assignee_id`), `''` for a task without one;
+- `topic`: its topic (`topic_id`), `''` for a task without one;
+- `owner`: who opened it (`owner_id`);
+- `pair`: `<owner>/<assignee>`, only for a task that has a person;
+- `subject`: its responsible person as `agent_hub.tasks.people` reads it, `coalesce(assignee_id, owner_id)`, the ID as stored.
+
+`hub.task_count_by_closed` keeps every dimension but `subject`, which `people` needs only for open tasks.
+`hub.task_count_key` keeps `owner_id`, `assignee_id` and `topic_id` beside the key, so the fold derives the old value of every dimension from the row it already reads, and `task_zcount_mark` also marks a change of `owner_id`, `assignee_id` or `topic_id`.
+Nothing else changes in how the counts are kept: the writers only mark their row, the job is the only writer, a request corrects the counts by the tasks marked since the watermark, the drift check compares every dimension, and nothing is deleted.
+
+What the request reads:
+
+- `assignee=<id>|none` or `topic=<id>|none` alone: the rows of that one value, in place of `hub.task_count`, and its closed tasks from `hub.task_count_by_closed`.
+- `mine=1` alone: the tasks whose owner or person is the caller or an agent account of the caller (`agent_hub.tasks.read.MINE_SQL`) - the rows of `owner` in that set, plus those of `assignee` in it, minus those of `pair` with both halves in it, so a task that is both counts once.
+  The set is read in the same statement as the counts, because an agent gets its user when it is confirmed (`agent_hub.agents.store`), so the IDs stay as stored and are never resolved when counted.
+- `people=1` without any of `assignee`, `topic`, `mine=1` and a query: the rows of `subject`, each value read as its person (an agent as its user) in the statement, summed per person with every other filter of the request applied to the key in SQL (`open`, `active` and `by_work_state` as `agent_hub.tasks.people` counts them), corrected by the marked tasks; the order and `PEOPLE_MAX` as before.
+- Two of them at once take the present read (above).
+
+Every count per person and per topic is read only over the workgroups the caller reads, the same `wgs` the present read takes ([ADR-906](906-work-management.md) invariant 2): a person's tasks of another workgroup are neither counted nor named.
+The migration starts every workgroup again under its next generation (`building`): its requests take the present read until the job has counted it with the new dimensions.
+The guard against kept counts of another cluster covers the new tables: they are read only through the watermark of `hub.task_count_job`, a restart and the first step of a backfill set them to zero with the counts of part 1, and no export carries them.
+The rebuild of projections neither locks nor digests any of the kept tables (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder reads or writes them, and a lock would stop the job's steps for the time of a rebuild, and with them every request of a workgroup whose marks pass `READ_PENDING_MAX` meanwhile.
+The drift check reads the kept rows of the new tables in pages of its `REPEATABLE READ` transaction, so no statement of it reads every row of a large workgroup at once.
+Bounds: a request with one value reads the rows of that value; `people=1` reads the `subject` rows of every counted workgroup, one per person and key, summed in the statement; the figures at 5,000 and 100,000 tasks and 1,000 people are in the inventory ([M-PR2239](../hub-call-inventory/M-PR2239.md)).
 
 ### 1a. The start page's situations as a filter
 The first design used the three coarse groups **In progress**, **Waiting for a question** and **No agent**.
