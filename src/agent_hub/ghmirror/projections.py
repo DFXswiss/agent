@@ -30,7 +30,8 @@ BATCH = 2_000
 PAGE_ROWS = 100
 """Stored deliveries one statement of `PAGE` reads (their bodies are held until they are applied)."""
 CLEAR = {
-    table: f"DELETE FROM hub.{table} WHERE id IN (SELECT id FROM hub.{table} ORDER BY id LIMIT %s)" for table in TABLES
+    table: f"DELETE FROM hub.{table} WHERE id = ANY(ARRAY(SELECT id FROM hub.{table} ORDER BY id LIMIT %s))"
+    for table in TABLES
 }
 PAGE = (
     "SELECT r.seq, r.event, r.body, r.received_at, h.owner FROM hub.github_delivery_raw r"
