@@ -104,6 +104,9 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    kept before this amendment are read and named as before and no older runner meets an unknown value. No migration and
    no contract change.
 3. Every other reason falls back as before: `credential`, `quota`, `start_failed`, `no_device`.
+   This amendment supersedes every sentence of the earlier amendments that says ADR-775 section 3 keeps a task that
+   read production logs from the second program's family or its reviewer (also the one naming `review_child.LOGS_READ`
+   in the amendment "held exactly like the first-program subscriptions", left as written).
 4. The review scope of the reviewer (`review_child.SCOPE`: no `loki.query`, no `dfx.debug`) is the narrow exception's
    own and stays; ADR-775 section 3 is no longer its reason. Widening it is a person's decision.
 5. An older runner still refuses the second program's order for such a task (`access_refused` `logs_read`); the
@@ -129,7 +132,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    The preferred model stays preferred: every reviewer request is decided again, and the reviewer runs the preferred model whenever none of the reasons below holds.
 2. **The reasons.**
    The hub checks them at every `subagent.request` of a review subagent for the preferred model, in this order (`agent_hub.agents.review2_fallback.REASONS`):
-   - `logs_read`: the task has read production logs - no longer decided since the amendment "production logs are no reason" of 2026-12-23 below; the value stays readable for the rows that name it;
+   - `logs_read`: the task has read production logs - no longer decided since the amendment "production logs are no reason" of 2026-12-23 above; the value stays readable for the rows that name it;
    - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
    - `quota`: every subscription of the family the access walk would take (`agent_hub.models.access._program_order`: the organization's, then the owner's own) is used up by the access decision's own rule, and the owner holds no API key of the family;
    - used up means a limit the hub keeps of the subscription (used up, refused by its provider, or refusing the preferred model) or its newest reading; a free own subscription or an API key keeps the preferred model;
@@ -291,7 +294,7 @@ It must work in production as it is now, without the relay.
    So "My subscriptions" (`GET /v1/me/subscriptions` `shared`, `GET /v1/me/subscriptions/summary`) shows it to every member as a subscription of the organization (source `shared`, provider of the family), and never as the person's own subscription ("Dein ChatGPT-Abo", source `program`).
    The session page names it by its ID to such a member, as the organization's other subscriptions (`models.explain`); `agent-platform subscriptions org` lists it under the organization (`program_subscriptions`).
 6. **What stays.**
-   ADR-775 section 3 held unchanged then: a task that read production logs got no session of the family and no reviewer (`review_child.LOGS_READ`, removed on 2026-12-23), whichever record existed; superseded by the amendment "production logs are no reason" of 2026-12-23.
+   ADR-775 section 3 holds unchanged: a task that read production logs gets no session of the family and no reviewer (`review_child.LOGS_READ`), whichever record exists; for such tasks the isolated review of DFXswiss/agent#2221 remains.
    No model, program or credential falls back to another (decision 9).
    The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2227.json` of both packages): an older runner refuses the order `shared` of the family on its direct path (`order_invalid`, the hub then orders the owner's own record or a wait), reads the organization's record only as a central executor and refuses the organization's `program.login` on any other device.
    Since every holder of the organization's key is noticed of a change of the record (decision 2), such an older holder that is no central executor keeps the notice it never clears by a read, lists the organization in `credentials_changed` and refreshes at every reconcile until it is updated; this ends with the roll-out.
