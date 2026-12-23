@@ -6,9 +6,9 @@
 // - the runs of a rule on the tasks of one workgroup (`useRuns`), whose workgroup the page lets the reader choose.
 //
 // Every read is guarded per request: an answer that comes after the page moved on - another organization, rule, topic or
-// workgroup, a newer read of the list - is dropped, so a late answer never overwrites a newer one. A page keys its body
-// by the identity it shows (the organization, the topic, the rule), so its state starts afresh when that identity
-// changes.
+// workgroup, a newer read of the list, an earlier visit of the same workgroup - is dropped, so a late answer never
+// overwrites a newer one. A page keys its body by the identity it shows (the organization, the topic, the rule), so its
+// state starts afresh when that identity changes.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppSession } from '../../../core/account/session';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -124,7 +124,12 @@ export type RunsRead =
 export function useRuns(org: string, rule: string, wg: string | null, limit: number) {
   const { app } = useAppEnv();
   const [round, setRound] = useState(0);
-  const key = `${org} ${rule} ${wg ?? ''} ${limit} ${round}`;
+  // every visit of a workgroup is a request of its own: coming back to one never takes the answer of an earlier visit
+  // or the later pages that followed it
+  const asked = `${org} ${rule} ${wg ?? ''} ${limit}`;
+  const [visit, setVisit] = useState({ asked, n: 0 });
+  if (visit.asked !== asked) setVisit({ asked, n: visit.n + 1 });
+  const key = `${asked} ${visit.n} ${round}`;
   const [first, setFirst] = useState<{ readonly key: string; readonly read: RunsRead } | null>(null);
   useEffect(() => {
     if (wg === null) return;
