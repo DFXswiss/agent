@@ -2,9 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-subscriptions.request.json",
   "title": "GET /v1/orgs/{org}/subscriptions request",
-  "description": "No query parameters.",
+  "description": "records=sealed adds records, every subscription record of the organization sealed under its credential key, in the same answer (ADR-1892 section 6c: an admin's client opens them and writes their addresses for the members with one request); any other value is 400 request_invalid with the pointer /records.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "records": {
+      "type": "string",
+      "enum": [
+        "sealed"
+      ]
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

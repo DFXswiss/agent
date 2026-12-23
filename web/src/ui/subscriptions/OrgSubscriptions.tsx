@@ -1,7 +1,8 @@
 // The subscriptions of the user's organizations that wait for an admin's login or check, on "My subscriptions"
 // (ADR-1892, behind the hub's switch `org_subscriptions`): for every organization the user is an active admin of
 // (`adminOrgIds`), the rows the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions` - exactly the
-// cases the tile "Needs a decision" counts -, each with its name, address, what it needs and since when, and its
+// cases the tile "Needs a decision" counts -, each titled with its address, its own name beside it, what it needs and
+// since when, and its
 // actions: "Log in now" (the login of KOR-69 on a device of the organization's key, automatic with its own mailbox, so
 // the provider's check for humans is shown here and the admin's click goes to the device, `SubscriptionLogin` with
 // `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox` with `org`). A key that waits for
@@ -18,6 +19,7 @@ import {
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
   orgWaiting,
+  syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
@@ -31,6 +33,7 @@ import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
+import { useTexts } from './texts';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
@@ -63,7 +66,13 @@ function useOrgSubscriptions(orgs: readonly string[]): {
     let current = true;
     for (const org of orgs) {
       loadOrgSubscriptions(app.tasks, org).then(
-        (found) => current && setStates((before) => new Map(before).set(org, { kind: 'ready', found })),
+        (found) => {
+          if (!current) return;
+          setStates((before) => new Map(before).set(org, { kind: 'ready', found }));
+          // the members' addresses of the organization's records from the same answer (`syncOrgAddresses`, ADR-1892
+          // section 6c): written in the background, only while this read is still the newest of the page
+          void syncOrgAddresses(app.tasks, found, () => current).catch(() => 0);
+        },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
       );
@@ -93,20 +102,24 @@ function EntryRow({ item }: RowProps<Entry>) {
 
 function Row({ row, now, open, onOpen, onChanged }: Entry) {
   const { t } = useI18n();
+  const { recordTitle } = useTexts();
   const reason = useReason();
   const running = open !== null && open.key === row.key ? open : null;
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
+  // titled with its e-mail address by the one naming rule of every subscription (`recordTitle` of `texts.ts`, the twin
+  // of `orgsubs.py`), its own name as second line; one that did not open or names none says why with its ID
+  const title = recordTitle(row.key, row.email, row.code);
   return (
     <div className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
         <span className="font-medium" data-testid="orgsubs.row.name">
-          {row.name ?? t('subscriptions.unnamed')}
+          {title}
         </span>
-        {row.email !== null && (
-          <span className="text-gray-600" data-testid="orgsubs.row.email">
-            {row.email}
+        {row.name !== null && row.name !== row.email && (
+          <span className="text-gray-600" data-testid="orgsubs.row.detail">
+            {row.name}
           </span>
         )}
         {row.need !== null && row.need.blocker !== null && (

@@ -31,10 +31,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the responsible part of each organisation the user belongs to that names the pull request, and its section ' +
-      '"Merge through the hub" per organisation and workgroup that links it (a handful each, ADR-1660)',
+      'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
+      '"Merge through the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -55,6 +55,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       ' fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
+  'src/ui/screens/deploy/DeployApprovalScreen.tsx': {
+    count: 5,
+    reason:
+      'the lines of one signed deploy request, shown whole before a signature (the text is at most 1024 bytes, ' +
+      'ADR-849 sections 3.3 and 7), its one image artifact (the gate takes at most one), its three time lines, the ' +
+      "result lines of the device's newest status about this request (one run), and the reasons signing is refused " +
+      '(a closed set of eleven); the approval keys go through the shared list',
+  },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,
     reason:
@@ -409,10 +417,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
-      'of the filter "State" (online, limited, offline; closed list), the six fixed VM ' +
+      'of the filter "State" (online, limited, offline; closed list), the seven fixed hardware columns of the sort ' +
+      'select (type, model, chip, variant, cores, memory, disk; closed list), the seven fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
@@ -686,6 +695,18 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
   // milestones (ADR-1049 section 9)
+  'src/ui/records/PullRecords.tsx': {
+    count: 2,
+    reason:
+      'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
+  },
+  'src/ui/records/TodoList.tsx': {
+    count: 1,
+    reason:
+      'the five cells of one to-do in a row of the full list (the columns of its table, a closed list); the to-dos ' +
+      'themselves are the WindowedList task.todos',
+  },
   'src/ui/milestones/TaskMilestones.tsx': {
     count: 1,
     reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',

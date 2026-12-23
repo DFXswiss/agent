@@ -1,34 +1,45 @@
-"""The webhooks whose list of deliveries this hub compares (ADR-2032 S1, open decision O-3 of the plan).
+"""The webhooks whose list of deliveries this hub compares (ADR-2032 S1, decision O-3 of the plan).
 
-Until the owner decides O-3 the hub lists only the webhook of a GitHub App it holds the key of, with that App's JWT,
-which needs no permission (plan section 7, "until decided"):
+The hub lists only the webhook of a GitHub App it holds the key of, with that App's JWT, which needs no permission (plan
+section 7), and asks its redelivery and reads its address the same way (S1c):
 
 - the App of the installation this hub reads with (`github_access.installation_of`, the reader App of the provisioning
   record), through `github_access.AppHookDeliveries` (counted as `github_calls.INSTALLATION`);
 - the one App of DFX Agent while its provider is verified (`dfx_app.shared.current()`, `ready`), through
-  `DfxAppProvider.hook_page` (counted as `github_calls.DFX_APP`), under the provider's rate guard.
+  `DfxAppProvider.hook_page`, `hook_redeliver` and `hook_address` (counted as `github_calls.DFX_APP`), under the
+  provider's rate guard.
 
 **The kinds of a hook, in this one place.** A hook's key is `<kind>:<key>` and its kind is the key's prefix (the
 tables' CHECK holds both together): `app` for the webhook of a GitHub App (`app:<App ID>`; each App has one webhook,
 so two sources of one App are one hook), `owner` for the webhook of an owner on GitHub, an organization
-(`owner:<login>/<hook ID>`, the login in lower case) - the kind the plan and ADR-2032 call the owner's webhook.
+(`owner:<login>/<hook ID>`, the login in lower case) - the kind the plan and ADR-2032 call the owner's webhook. A
+source's `identity` is the bucket GitHub counts its requests against, the App's JWT (`app:<App ID>`; `redelivery`'s
+bounds are per identity).
 
 `organization_hooks` is the one place for the owners' webhooks. It holds none: their list and redelivery need the
-organization permission "Webhooks" (at read and at write), which open decision O-3 asks the owner for and ADR-1759 does
-not grant today. A decision "yes" adds there one source of kind `owner` per webhook, reading
-`GET /orgs/{org}/hooks/{hook_id}/deliveries` with a token of that permission; the job, the tables and the route take an
-`owner:` hook as they take an `app:` hook. A decision "no" leaves it empty, and the owner's webhook stays a second path
-without a proof (plan section 10, O-3).
+organization permission "Webhooks" at write, the credential of an exception from E-62 and KM-36 that is not granted
+(ADR-2032 decision O-3 as amended on 2026-12-23, ADR-1759 section 3); until KONZEPT E-62 names that exception the
+permission is not set and nothing that needs it is built. The job, the tables and the route take an `owner:` hook as
+they take an `app:` hook.
 """
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from agent_hub import github_access
 from agent_hub.deliveryledger import listing
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+
+
+def _provider_call[T](call: Callable[[], T]) -> T:
+    """A call of the provider whose failure is a `listing.Failed` with the provider's code."""
+    try:
+        return call()
+    except DfxAppError as failed:
+        raise listing.Failed(failed.code) from None
 
 
 class ProviderHook:
@@ -43,14 +54,28 @@ class ProviderHook:
     def hook(self) -> str:
         return f"app:{self._provider.identity.app_id}"
 
+    @property
+    def identity(self) -> str:
+        return f"app:{self._provider.identity.app_id}"
+
     def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
-        try:
-            return self._provider.hook_page(cursor)
-        except DfxAppError as failed:
-            raise listing.Failed(failed.code) from None
+        return _provider_call(lambda: self._provider.hook_page(cursor))
+
+    def redeliver(self, attempt_id: int) -> listing.Answered:
+        return _provider_call(lambda: self._provider.hook_redeliver(attempt_id))
+
+    def address(self) -> str | None:
+        return _provider_call(self._provider.hook_address)
 
     def budget(self, now: float) -> int | None:
         return self._provider.hook_budget(now)
+
+
+def webhook_address(config: Any) -> str:
+    """This hub's public webhook address: its public origin and the route's path (`agent_hub.webhooks.routes.PATH`)."""
+    from agent_hub.webhooks.routes import PATH  # noqa: PLC0415 - the webhook route imports the hub's configuration
+
+    return str(config.public.origin) + PATH
 
 
 class _Kept:
@@ -69,7 +94,8 @@ def _reader(installation: github_access.Installation) -> github_access.AppHookDe
 
 
 def organization_hooks(config: Any) -> list[listing.Source]:
-    """The owners' webhooks the hub may list (kind `owner`): none until open decision O-3 (module docstring)."""
+    """The owners' webhooks the hub may list (kind `owner`): none while the exception from E-62 and KM-36 is not granted
+    (module docstring)."""
     del config
     return []
 

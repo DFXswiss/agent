@@ -1,5 +1,6 @@
-# Platform test suite (docs/platform/spec/07-testing.md section 8; ADR-552: the tests of this public repository run on
-# GitHub-hosted runners, never in a work VM). The tests of tests/platform run in shards on ubuntu, each with two xdist
+# Platform test suite (docs/platform/spec/07-testing.md section 8; ADR-552: the required checks of this public
+# repository run on GitHub-hosted runners, and a session runs its own tests in a test VM of `test.run`, #2265).
+# The tests of tests/platform run in shards on ubuntu, each with two xdist
 # workers, except the tests marked `timing`, which run one at a time in the job `timing`, and the tests of
 # tests/platform/tool/realhub, which run in the job `realhub` with two workers per part; the Linux-only guest tests run
 # in the reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of

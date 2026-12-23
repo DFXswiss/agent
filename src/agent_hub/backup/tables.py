@@ -326,6 +326,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
+    # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
+    # pull-request-records.md): after the repository and the task rows, before the review rows that name a record
+    TableRule("pull_record", ORG_ROWS, append_only=True),
+    TableRule("task_todo_item", ORG_ROWS),
+    TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
@@ -386,6 +391,9 @@ RULES: tuple[TableRule, ...] = (
     # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
     # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
     TableRule("session_combination", SESSION_ROWS, append_only=True),
+    # the tasks whose Review 2 fell back to the base's model, with the reason (ADR-1882 amendment of 2026-12-23):
+    # written once, never changed - its migration grants the writer only SELECT and INSERT
+    TableRule("review2_fallback", TASK_ROWS, append_only=True),
     # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
@@ -450,10 +458,14 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the starts of heavy checks as a platform action (20261223180000_ci_start)
+    TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
+    TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -491,6 +503,10 @@ RULES: tuple[TableRule, ...] = (
     # (D-2020-9) and never leave the hub
     TableRule("launcher_order", DEVICE_ROWS, columns={"boot": "NULL::bytea"}),
     TableRule("launcher_report", DEVICE_ROWS),
+    # the guest's own link to the hub of each work VM of the org's devices (ML-06, migration 20261223113814_guest_link):
+    # never deleted; it holds the hash of a single-use code that expired minutes after the link was made and the
+    # guest's public key, no secret
+    TableRule("guest_link", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -551,6 +567,9 @@ RULES: tuple[TableRule, ...] = (
     # read from the item itself (no subquery per row and file)
     TableRule("subscription_transfer", "org_id = %(org)s"),
     TableRule("subscription_transfer_item", "from_owner = %(org)s OR to_owner = %(org)s"),
+    # the addresses of subscriptions sealed for the org's members (ADR-1892 section 6c): every row names the org whose
+    # key seals it
+    TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
@@ -694,6 +713,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("audit_anchor", ALL_ROWS, append_only=True),
 )
 
+_MIRROR_EXCLUDED = (
+    "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), which no org's export carries until S3b binds"
+    " each row to its owner (O-2 decided yes on 2026-12-23); the projector writes it again from github_delivery_raw"
+)
+
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
@@ -739,9 +763,45 @@ EXCLUDED: Mapping[str, str] = {
         "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
         " github_delivery_raw, which no export carries either"
     ),
+    "gh_redelivery": (
+        "the redeliveries the hub asked GitHub for (ADR-2032 S1c): no org's data, like gh_delivery_gap; a restored"
+        " hub asks again what is due on its gaps"
+    ),
+    "gh_redelivery_budget": (
+        "the redeliveries of the current and the last hour per GitHub identity (ADR-2032 S1c): no org's data; a"
+        " restored hub counts from zero, within GitHub's own limits, which its bounds stay far below"
+    ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
+    ),
+    # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, no org's data while no
+    # row is bound to an organization (O-2 decided yes on 2026-12-23; S3b binds the rows), all of it rebuilt from
+    # github_delivery_raw
+    "gh_repo": _MIRROR_EXCLUDED,
+    "gh_pull": _MIRROR_EXCLUDED,
+    "gh_pull_event": _MIRROR_EXCLUDED,
+    "gh_label": _MIRROR_EXCLUDED,
+    "gh_comment": _MIRROR_EXCLUDED,
+    "gh_a38_review": _MIRROR_EXCLUDED,
+    "gh_check_run": _MIRROR_EXCLUDED,
+    "gh_status": _MIRROR_EXCLUDED,
+    "gh_workflow_run": _MIRROR_EXCLUDED,
+    "gh_sync_reason": (
+        "the projector's reasons for the mirror's objects (ADR-2032 S3a): no org's data; a restored hub's projector"
+        " records them again"
+    ),
+    "gh_count": "hub-wide counts of the projector's deliveries and of the comparison's differences: no org's data",
+    "gh_position": (
+        "the positions of the projector and of the comparison (ADR-2032 S3a), which no export carries: a restored hub"
+        " starts at 0 against an empty github_delivery_raw"
+    ),
+    "gh_compare": (
+        "the comparison's result per row of core_pull and core_review (ADR-2032 S3a), recomputed by its next pass"
+    ),
+    "gh_total": (
+        "the running totals of gh_count, gh_compare and the open reasons (ADR-2032 S3a): no org's data; like the rows"
+        " they total no export carries them, so a restored hub starts at none against empty tables"
     ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
@@ -792,6 +852,29 @@ EXCLUDED: Mapping[str, str] = {
         " 20261221211500_device_decision); the decision itself is in device_decision and the audit chain, and a"
         " restored hub's devices ask again at their next start"
     ),
+    "task_count": (
+        "the kept counts per workgroup and key, derived from hub.task and hub.task_attention (ADR-108 section "
+        "1b, migration 20261223094944_task_counts_kept): the job tasks.counts counts a restored hub's "
+        "workgroups again"
+    ),
+    "task_count_closed": (
+        "the kept counts of the closed tasks per quarter hour, derived from hub.task and hub.task_attention "
+        "(ADR-108 section 1b, migration 20261223094944_task_counts_kept): the job tasks.counts counts them "
+        "again"
+    ),
+    "task_count_key": (
+        "the key each task was last counted under, derived from hub.task and hub.task_attention (ADR-108 "
+        "section 1b, migration 20261223094944_task_counts_kept): the job tasks.counts counts every task again"
+    ),
+    "task_count_wg": (
+        "the state of each workgroup's kept counts, derived from hub.task and hub.task_attention (ADR-108 "
+        "section 1b, migration 20261223094944_task_counts_kept): the job tasks.counts enters every restored "
+        "workgroup again"
+    ),
+    "task_count_job": (
+        "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
+        " which the job enters at its first pass: a restored hub's job starts it again"
+    ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
@@ -809,13 +892,14 @@ EXCLUDED: Mapping[str, str] = {
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
-    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start"}
+    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event", "gh_redelivery"}
 )
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay"})
-"""The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0): a
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
+"""The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
+`20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
 table."""
@@ -930,6 +1014,10 @@ def _is_uuids(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, UUID) for item in value)
 
 
+def _is_ints(value: object) -> bool:
+    return isinstance(value, list) and all(_is_int(item) for item in value)
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -958,6 +1046,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "text[]": (_is_texts, _same),
     # the sessions of a vault item's VM use (ADR-904), the orgs a fill could not reach yet: the strings of their IDs
     "uuid[]": (_is_uuids, lambda value: [str(item) for item in value]),
+    # GitHub's IDs of the labels of a pull request of the mirror (ADR-2032 S3a; no export carries the mirror's tables)
+    "int8[]": (_is_ints, _same),
 }
 
 
@@ -1045,6 +1135,12 @@ def _uuids(value: object) -> list[UUID]:
     return [_uuid(item) for item in value]
 
 
+def _integers(value: object) -> list[int]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [_integer(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1062,6 +1158,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "numeric": _decimal,
     "text[]": _texts,
     "uuid[]": _uuids,
+    "int8[]": _integers,
 }
 
 

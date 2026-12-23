@@ -59,6 +59,8 @@ DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
 """The ID of the estate's direct message (ADR-1050)."""
 LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
 """The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
+GUEST_LINK = "01930028-0000-7000-8000-0000000000d3"
+"""The ID of the estate's link of a work VM's guest to the hub (ML-06)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -299,6 +301,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        pull_record, todo_item = new_id(), new_id()
         merge_obligation, release_id = new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
@@ -539,6 +542,39 @@ class Estate:
                 "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
                 " author, at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 0, 'someone', %s, %s)",
                 (new_id(), org, core_repo, "b" * 40, now, now),
+            ),
+            (
+                # the review record of that pull request's head, the to-do its finding opened for the task and the
+                # finding (docs/platform/pull-request-records.md)
+                "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id,"
+                " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 7, 'review', %s, %s, %s, %s,"
+                " 2, 1, '{model-x,model-y}', 0, 1, 0)",
+                (pull_record, org, wg, core_repo, "b" * 40, self.session, self.task, now),
+            ),
+            (
+                "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
+                " record_position, repo_id, number, session_id, created_at, state, state_at, done_repo_id,"
+                " done_number, done_head_sha, done_session_id)"
+                " VALUES (%s, %s, %s, %s, 1, 'review', %s, 1, %s, 7, %s, %s, 'done', %s, %s, 8, %s, %s)",
+                (
+                    todo_item,
+                    org,
+                    wg,
+                    self.task,
+                    pull_record,
+                    core_repo,
+                    self.session,
+                    now,
+                    now,
+                    core_repo,
+                    "c" * 40,
+                    self.session,
+                ),
+            ),
+            (
+                "INSERT INTO hub.pull_finding (record_id, position, org_id, class, harm, todo_id)"
+                " VALUES (%s, 1, %s, 'task_todo', NULL, %s)",
+                (pull_record, org, todo_item),
             ),
             (
                 # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
@@ -959,6 +995,13 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
             ),
             (
+                # a refused start of heavy checks, every column filled (migration 20261223180000_ci_start)
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
+                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
+                " 'refused', 'unknown_check', %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
+            ),
+            (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",
@@ -971,6 +1014,15 @@ class Estate:
                 " turn_at, turn_seq, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, %s, 1, %s"
                 " FROM (SELECT %s::uuid AS c) k",
                 (org, wg, new_id(), new_id(), now, now, new_id()),
+            ),
+            (
+                # a case of the early-stop check, as the guest's report stored it (#2194), with the kind of the early
+                # stop, the `seq` of the turn's end and the reporting device the table's check asks of a `found` row,
+                # and the runner's number of the reported turn (#2310)
+                "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
+                " turn_at, turn_seq, device_id, at, turn) SELECT c, c, %s, %s, %s, %s, 'found', 1, 'question', %s, 1,"
+                " %s, %s, 4 FROM (SELECT %s::uuid AS c) k",
+                (org, wg, new_id(), new_id(), now, new_id(), now, new_id()),
             ),
             (
                 # the merge freeze of the organization (ADR-1660 section 6)
@@ -1158,6 +1210,24 @@ class Estate:
                     Jsonb({"cpus": 8, "memory_mib": 16384}),
                     Jsonb({"ok": True}),
                     Jsonb([]),
+                ),
+            ),
+            # the guest's own link to the hub of a work VM of the device, enrolled and heard once (ML-06, migration
+            # 20261223113814_guest_link)
+            (
+                "INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, public_key,"
+                " created_at, enrolled_at, seen_at, seq, heard_at, uptime_s, jobs_running, helper_ok)"
+                " VALUES (%s, %s, 'work', 'wvm-0a1b2c3d', %s, %s, %s, %s, %s, %s, 1, %s, 120, 0, true)",
+                (
+                    GUEST_LINK,
+                    device.id,
+                    bytes(range(32)),
+                    now + timedelta(minutes=5),
+                    bytes(range(32, 64)),
+                    now,
+                    now,
+                    now,
+                    now,
                 ),
             ),
             (
@@ -1536,6 +1606,12 @@ class Estate:
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
             ),
+            # its address sealed for the org's members (ADR-1892 section 6c)
+            (
+                "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+                " VALUES (%s, %s, 1, %s, 'written', %s, %s)",
+                (self.org_subscription, org, "A" * 496, writer.id, now),
+            ),
             # a further mailbox of the writer and its release (KOR-74, ADR-099)
             (
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -1909,6 +1985,12 @@ class Estate:
                 "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind,"
                 " model_id, created_at) VALUES (%s, 'codex-app-server', 'openai', 'api_key', 'gpt-5.2-codex', %s)",
                 (self.session, now),
+            ),
+            (
+                # a fallback of the task's Review 2 to the base's model (ADR-1882 amendment of 2026-12-23)
+                "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+                " VALUES (%s, %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota', %s)",
+                (new_id(), self.task, now),
             ),
             *self._deploy(now),
             (

@@ -930,7 +930,7 @@ Store wipe: the runner's store is deleted (identity kept); the first new outbox 
 
 ## 8. CI definitions
 
-All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
+All jobs run on GitHub-hosted runners (this repository is public: its required checks run on GitHub Actions,
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
 tests of every test file on one shard, except that the job `runner` of `platform-runner` deals a file above
@@ -1059,10 +1059,12 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`,
     and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9)
 - Workflow: `platform-release-source.yml`
-  - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited, ready)
-  - Jobs: `source`: fails unless the pull request is a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`);
+  - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)
+  - Jobs: `source`: reads the facts of the pull request fresh from GitHub and fails unless the pull request is open and a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`) -
+    and its head is still the commit the run checks (a dispatch also runs on the head branch itself);
     only then it checks out that head without credentials and runs `scripts/release-ancestry.sh`, which fails when head and base have more than one merge base (GitHub would judge the pull request against one of them and may report a false conflict, DFXswiss/app#1854) or, into `main`, when `main` has a commit outside the `staging` head that is no release merge of `staging`;
-    GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state the check has no run (a missing required check blocks; it does not pass), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
+    a dispatched run then posts its result as the commit status `release source branch` on that head, because GitHub does not evaluate the check run of a dispatched run for a required check;
+    GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state only the automation's dispatch judges the head (without it, a missing required check blocks), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
 - Workflow: `platform-web.yml`
   - Trigger: manual on any branch (ADR-889); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of three jobs side by side, each 9 minutes at most, so the runners' spread in speed fits into each (in one job run 50208265573 was cancelled at 9 minutes, about 35 % slower in every step):
@@ -1090,8 +1092,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.
-- The GitHub checks above are the test evidence of a pull request; a work VM of the platform never runs them
-  instead (ADR-552).
+- The GitHub checks above are the test evidence of a pull request; a session's own test run (`test.run`) does not replace
+  them (ADR-552).
   `make platform-ci` (+ `make platform-ci-linux`) stays for a person's own machine.
 - PERF-01 is mandatory for every Claude Code version bump and every change
   of the golden image, managed settings, harness, sandbox code or gateway.

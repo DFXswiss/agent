@@ -75,7 +75,7 @@ from agent_hub.models import explain
 from agent_hub.sessions import controls, rows
 from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
-from agent_hub.tasks import query, query_fields
+from agent_hub.tasks import kept, query, query_fields
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -479,7 +479,13 @@ def count_tasks(
         clauses.append("t.state = %s")
         params.append(state)
     more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic, mine=ticket.mine).clauses()
-    found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today, joins=joins)
+    # ADR-108 section 1b: without a person, a topic, a tree and a grouping the counts the hub keeps answer
+    # (`agent_hub.tasks.kept`); else, or while they cannot answer exactly, the present read of every task
+    plain = not clauses_of and not joins and group is None and not more
+    found = kept.counted_rows(connection, wgs, state=state, today=today) if plain else None
+    grouped: list[tuple[str | None, int]] = []
+    if found is None:
+        found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today, joins=joins)
     by_status = dict.fromkeys(STATUS_KEYS, 0)
     by_urgency = dict.fromkeys(URGENCY_KEYS, 0)
     by_overview = dict.fromkeys(OVERVIEW, 0)
@@ -585,10 +591,12 @@ def get_session(
     *,
     reader: UUID,
     platform: PlatformState | None,
+    admin_on: bool = False,
 ) -> dict[str, Any]:
     """A session with transitions, usage, VM, children and a control that did not arrive (module docstring); the
     caller checked `task:read` for `reader`, who sees the subscriptions of the decision by name only where the pages
-    show them (`agent_hub.models.explain`); `platform`: the verified platform state."""
+    show them (`agent_hub.models.explain`); `platform`: the verified platform state; `admin_on`: the switch
+    `admin_private_accesses` of the request's configuration (ADR-1907, `explain.shown`)."""
     session = rows.session_json(connection, session_id) or {}
     children = connection.execute(
         "SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY created_at, id LIMIT %s",
@@ -610,6 +618,8 @@ def get_session(
                 connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
             ),
             # why it runs on its access: the hub's newest decision (ADR-818 section 8)
-            "decision": explain.decision(connection, session_id, UUID(session["org_id"]), reader, platform),
+            "decision": explain.decision(
+                connection, session_id, UUID(session["org_id"]), reader, platform, admin_on=admin_on
+            ),
         },
     }

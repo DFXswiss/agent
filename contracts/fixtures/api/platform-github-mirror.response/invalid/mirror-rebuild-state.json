@@ -1,0 +1,19 @@
+{
+  "as_of": "2026-12-23T09:00:30.000Z",
+  "hooks": [],
+  "gaps": [],
+  "truncated": false,
+  "budgets": [],
+  "mirror": {
+    "position": 0,
+    "behind": 0,
+    "lag_seconds": 0,
+    "deliveries": [],
+    "deliveries_truncated": false,
+    "ties": [],
+    "reasons": [],
+    "differences": [],
+    "differences_found": [],
+    "rebuild": "running"
+  }
+}

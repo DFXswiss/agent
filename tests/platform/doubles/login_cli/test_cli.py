@@ -62,7 +62,7 @@ def test_setup_token_relay_in_a_pty(login: Login, terminal: Callable[..., Termin
     assert captured == localhost_url(login.auth.page_url, "s")
     assert captured != url
     assert " Browser didn't open? Use the URL below to sign in (c to copy)" in lines
-    assert lines[lines.index(" " + PROMPT) + 1].startswith(" ╭─")
+    assert lines[lines.index(" " + PROMPT) + 1] == " >"  # the input field without a frame, as 2.1.355 draws it
     term.type(login.code_for(url))
     started = time.monotonic()
     assert term.finish() == 0
@@ -170,7 +170,7 @@ class _Out(io.StringIO):
 
     def write(self, text: str) -> int:
         written = super().write(text)
-        if self.fd >= 0 and "╰" in text:
+        if self.fd >= 0 and ">\r\n" in text:  # the frame that ends with the input field ` >`
             if self.stdin is not None:
                 os.write(self.fd, self.stdin)
                 os.close(self.fd)
@@ -415,7 +415,8 @@ def test_exchange_failures(answer: Any, message: str) -> None:
             raise answer
         return answer
 
-    with pytest.raises(cli.LoginError, match=re.escape(message)):
+    # each a technical failure of the exchange, not a refused code (the full login shows no refusal text for it)
+    with pytest.raises(cli.ExchangeFailed, match=re.escape(message)):
         exchange("https://127.0.0.1:1", "s", "code#" + codes.oauth_state("s"), None, urlopen)
 
 

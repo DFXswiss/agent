@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["checks", "ARRAY"],
+    ["actor_id", "uuid"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["device_id", "uuid"]
+  ],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "hub migration 20261223180000_ci_start: a start of heavy checks as a platform action (ADR-889 comment command beside it)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261223180000_ci_start)"
+    ]
+  }
+}

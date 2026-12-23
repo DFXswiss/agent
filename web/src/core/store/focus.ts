@@ -90,6 +90,8 @@ export const OTHER_KINDS: readonly string[] = [
   'workflow.profile',
   // the note of a work log (ADR-906 section 9): one per log a person writes, like `task.fields`
   'task.worklog',
+  // the text of a to-do of a task (pull-request-records.md): one per to-do a person adds
+  'task.todo',
   // the name and goal of a sprint (ADR-906 section 4): one per sprint a member plans
   'sprint.profile',
   // the name and description of an automation rule (ADR-906 section 8): one per save by an admin

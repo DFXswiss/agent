@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, VM_CPUS, announced
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
@@ -32,6 +32,7 @@ from tests.platform.hub.models.test_access import (
     LATER,
     OPUS,
     _candidates,
+    _child,
     _current,
     _decide,
     _file,
@@ -656,6 +657,105 @@ def test_only_the_content_of_a_refusal_refuses_it(keys: Keys, monkeypatch: pytes
     assert failed.status_code == 503
     monkeypatch.undo()
     assert [row[0] for row in _refusals(keys, record)] == ["missing"]
+
+
+UNSERVED, SERVED = "claude-opus-5-6", "claude-opus-5-5"
+"""Two models of one family the hub's catalog serves on every kind: the runner of the device lacks the first in its
+catalog (an older runner during a mixed release) and serves the second."""
+
+
+def _bound(keys: Keys, model: str, device: Actor | None = None) -> str:
+    """A session on `device` bound to `model` of the first program's family, decided now; its runner obeys."""
+    session = _session(keys, device, model_id=model, bound_family="claude", bound_model_id=model)
+    assert _decide(keys, session, _now(keys), applied=True) is not None
+    return session
+
+
+def _again(keys: Keys, session: str) -> tuple[Any, ...]:
+    """Decide again for `session` as the periodic job does; its current order afterwards."""
+    assert _decide(keys, session, _now(keys), trigger=access.TIMER, again=True, after_answer=True) is not None
+    return _current(keys, session)
+
+
+def test_a_refusal_of_the_model_bars_the_access_for_the_refused_session_alone(keys: Keys) -> None:
+    """Second review of #2229, L1: the runner of a device whose catalog lacks the model of one session refuses its
+    order (`model_not_served`). That is a fact of the model on that device, not of the organization's credential: the
+    refused session leaves the access - nothing else serves it, so it gets an order without an access, which its
+    runner ends visibly with `model_access_unavailable` (`agent_runner.model.ordered.attempt`) -, while another session
+    bound to another model on the same access and device keeps it, a new session is placed on it, and the periodic
+    job finds nothing to decide. A refusal for any other reason still holds for every session on the device, as
+    before."""
+    only = _measured(keys, keys.bill.scene.writer.id, 20)
+    refused, kept = _bound(keys, UNSERVED), _bound(keys, SERVED)
+    assert _current(keys, refused)[1:4] == _current(keys, kept)[1:4] == ("subscription", SHARED, only)
+    assert _refuse(keys, refused, "model_not_served") == ("ok", None)
+    until = _now(keys) + timedelta(seconds=300)
+    assert _refusals(keys, only) == [("model_not_served", keys.device.id, until, "1")]
+    # the refused session left the access at once: its only subscription is refused for it, so it has no access
+    assert _current(keys, refused)[:2] == (2, None)
+    assert _candidates(keys, refused)[only]["reason"] == "runner_refused"
+    # the other session keeps its order, decided again, and a new session is placed on the same access
+    assert _again(keys, kept)[:4] == (1, "subscription", SHARED, only)
+    assert _placed(keys)[1] == Order("subscription", SHARED, only)
+    device = UUID(keys.device.id)
+    with keys.hub.pool.connection() as connection:
+        assert limits.refused(connection, only, device, _now(keys), UUID(refused)) == until
+        assert limits.refused(connection, only, device, _now(keys), UUID(kept)) is None
+        assert limits.marks(connection, [only], _now(keys), model=SERVED, device=device, session=UUID(kept)) == {}
+        assert limits.undecided(connection, _now(keys)) == []
+    # the organization's subscription refused for a reason of the record: every session on the device leaves it
+    assert _refuse(keys, kept, "unreadable") == ("ok", None)
+    assert _current(keys, kept)[:2] == (2, None)
+    assert _placed(keys)[1].kind is None
+
+
+def test_a_refusal_of_the_model_keeps_the_owners_own_record_for_the_other_sessions(keys: Keys) -> None:
+    """The same on the owner's own subscription of a platform device - the order a session in the relay form carries,
+    whose refusal the runner reports from the session's device as on the direct path (the runner's own check runs
+    before it chooses the relay form, `agent_runner.model.ordered.provide`; runner test in
+    `tests/platform/runner/model/test_relay.py`); the hub takes both through the same handler. The refused session
+    leaves the record on that device, the session bound to a served model keeps it, and so does a new one."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _record(keys, writer, "claude_subscription")
+    refused, kept = _bound(keys, UNSERVED, device), _bound(keys, SERVED, device)
+    assert _current(keys, refused)[1:3] == _current(keys, kept)[1:3] == ("subscription", "own")
+    assert _refuse(keys, refused, "model_not_served", device=device) == ("ok", None)
+    own = limits.own_key(writer)
+    until = _now(keys) + timedelta(seconds=300)
+    assert _refusals(keys, own) == [("model_not_served", device.id, until, None)]
+    assert _current(keys, refused)[:2] == (2, None)
+    assert _again(keys, kept)[:3] == (1, "subscription", "own")
+    assert _placed(keys, device)[1] == Order("subscription", "own")
+    with keys.hub.pool.connection() as connection:
+        assert limits.refused(connection, own, UUID(device.id), _now(keys), UUID(refused)) == until
+        assert limits.refused(connection, own, UUID(device.id), _now(keys), UUID(kept)) is None
+        assert limits.undecided(connection, _now(keys)) == []
+
+
+def test_a_refusal_of_the_model_makes_a_child_wait_and_keeps_its_parents_order(keys: Keys) -> None:
+    """Second review of #2348, C2: a child whose model the runner of its device does not serve refuses its only
+    subscription (`model_not_served`). The hub decides again for the child alone and answers with the order of a child
+    (`access.order_of`): no access, a wait and `model_quota_exhausted`, not `model_access_unavailable`. Its parent,
+    bound to a served model on the same subscription and device, keeps its order, decided again."""
+    only = _measured(keys, keys.bill.scene.writer.id, 20)
+    parent = _bound(keys, SERVED)
+    child = _child(keys, parent, model_id=UNSERVED, bound_family="claude", bound_model_id=UNSERVED)
+    assert _decide(keys, child, _now(keys), applied=True) is not None
+    assert _current(keys, child)[1:4] == _current(keys, parent)[1:4] == ("subscription", SHARED, only)
+    assert _refuse(keys, child, "model_not_served") == ("ok", None)
+    until = _now(keys) + timedelta(seconds=300)
+    # the child has no access and waits for the next try of its only subscription, spread by its own offset
+    current = _current(keys, child)
+    assert current[:2] == (2, None)
+    assert _now(keys) < parse_time(current[4]["until"]) <= _now(keys) + limits.PROBE + access.SPREAD
+    assert (current[5]["trigger"], current[5]["reason"]) == ("refusal", access.QUOTA)
+    # the parent keeps its order, decided again: the refusal holds for the child alone
+    assert _again(keys, parent)[:4] == (1, "subscription", SHARED, only)
+    device = UUID(keys.device.id)
+    with keys.hub.pool.connection() as connection:
+        assert limits.refused(connection, only, device, _now(keys), UUID(child)) == until
+        assert limits.refused(connection, only, device, _now(keys), UUID(parent)) is None
 
 
 # --- the order of a child session ---

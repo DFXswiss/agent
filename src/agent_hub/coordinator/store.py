@@ -82,6 +82,7 @@ from agent_hub.features import (
     COORDINATOR_LIGHT_ON_PUSH,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_REVIEW_CARRY,
+    RECORDS_DECIDE,
     Switches,
 )
 from agent_hub.modes import store as modes
@@ -246,7 +247,43 @@ _REVIEWS = (
 """Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
 
 
-def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
+def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
+    """The base's `review2_model` where a Review 2 of it counts for the pull request beside the decided model: the
+    preferred model is decided and one of the pull request's tasks fell back (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pull`); None otherwise."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(repo, base)
+    except ValueError:
+        return None
+    if fallback is None or not review2_fallback.for_pull(connection, repo_id, number):
+        return None
+    return fallback
+
+
+def unstartable_model(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
+    """The model the `review_2` job of the pull request names instead of the base's decision (ADR-1882 second amendment
+    of 2026-12-23): the base's `review2_model` while the preferred model is decided and one of the pull request's tasks
+    cannot start it at all (`agent_hub.agents.review2_fallback.unstartable_pulls`); None otherwise, and the job names
+    the base's decision (`texts.review2_model`)."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(repo, base)
+    except ValueError:
+        return None
+    if fallback is None:
+        return None
+    named = review2_fallback.unstartable_pulls(connection, [(repo_id, number)]).get((repo_id, number))
+    return fallback if named == fallback else None
+
+
+def reviews_of(
+    rows: list[tuple[Any, ...]], model: str | None, fallback: str | None = None
+) -> dict[int, machine.Review]:
     """The review of each run the head counts (`_REVIEWS` rows, the newest of each run first): the newest comment of the
     run; for Review 2, where the approval policy names its model for the base (`model`, `texts.review2_model`,
     ADR-1882), only while that newest one is invalid or names the model - a newest valid Review 2 of another model (or
@@ -260,7 +297,15 @@ def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, mach
         if run in seen:
             continue
         seen.add(run)
-        if run == 2 and model is not None and result != machine.INVALID and named != model:
+        # `fallback`: the base's model, which counts as well for a pull request whose task fell back (ADR-1882
+        # amendment of 2026-12-23, `review2_fallback_of`)
+        if (
+            run == 2
+            and model is not None
+            and result != machine.INVALID
+            and named != model
+            and (fallback is None or named != fallback)
+        ):
             continue  # the newest Review 2 names another model: none counts
         found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
     return found
@@ -395,7 +440,14 @@ def _facts_of(
     rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
     # the policy is read only for a head with a Review 2 comment: most decisions have none yet
     model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
-    reviews = reviews_of(rows, model)
+    # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
+    # only while a Review 2 row names another model than the decided one
+    fallback = (
+        review2_fallback_of(connection, repo, str(pull[23]), repo_id, number)
+        if model is not None and any(row[0] == 2 and row[4] != model for row in rows)
+        else None
+    )
+    reviews = reviews_of(rows, model, fallback)
     unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
@@ -442,7 +494,15 @@ def _facts_of(
         branch=str(pull[22]),
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
+        # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"):
+        # the jobs ask for records, and the hub writes no label `ci` and no review comment
+        records=switches is not None and switches.enabled(RECORDS_DECIDE),
         review2_unread=unread,
+        # ADR-1882 second amendment of 2026-12-23: the base's model where the pull request's task cannot start the
+        # preferred one, read only once the head has a Review 1 (a `review_2` job comes only after a clean one)
+        review2_model=(
+            unstartable_model(connection, repo, str(pull[23]), repo_id, number) if reviews.get(1) is not None else None
+        ),
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
         # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before

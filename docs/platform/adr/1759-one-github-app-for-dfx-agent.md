@@ -76,6 +76,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - Amended on 2026-12-22: the App JWT has one more use, the list of the deliveries of the App's own webhook (`GET /app/hook/deliveries`), which needs no permission.
   The job `deliveryledger.compare` of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) S1a sends it through `DfxAppProvider.hook_page` while the provider is verified.
   No token is minted for it and no operation of `dfx_app.json` changes; the redelivery, a write at GitHub, comes with S1c.
+  Amended on 2026-12-23 (#2187): S1c sends the redelivery (`POST /app/hook/deliveries/{id}/attempts`) the same way, through `DfxAppProvider.hook_redeliver`, with the App's JWT and without a token, while the switch `github_delivery_redelivery` is on.
 
 ### 3. Least privilege per operation and repository
 
@@ -97,6 +98,9 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
 - No operation asks for an organization permission, administration, members, secrets, variables, environments or hooks.
   Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes, as its open decision O-3 for the owner, read permissions for the events an App can get and the organization permission "Webhooks" for the list and the redelivery of an organization webhook; nothing changes here before that decision.
+  Amended on 2026-12-23: decision O-3 of ADR-2032 is yes, so this sentence no longer holds for the permissions of that plan's section 7: Members and Administration at read for the organization's events, and "Webhooks" at write for the list and the redelivery of an organization webhook, which the hub's own executor sends.
+  No operation of the catalogue asks for them yet; one that uses "Webhooks" for the access to an organization webhook needs the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it, and is not built before then.
+  "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; it is not set before then.
 - Only the role `approval` writes checks, and no other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
 

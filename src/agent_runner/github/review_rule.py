@@ -105,9 +105,11 @@ PREFIX = "review_rule="
 
 @dataclass(frozen=True)
 class Requirement:
-    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any)."""
+    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any); `fallback` the model
+    it may name instead for a link whose task fell back, as the hub names it (ADR-1882 amendment of 2026-12-23)."""
 
     model: str | None = None
+    fallback: str | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,12 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
+def models_named(payload: Mapping[str, Any], model: str, fallback: str | None = None) -> bool:
+    """Whether every pass lane names `model`, or every pass lane names `fallback` - the model the hub named for a link
+    whose task fell back (ADR-1882 amendment of 2026-12-23); lanes of the two models mixed never count."""
+    return model_named(payload, model) or (fallback is not None and model_named(payload, fallback))
+
+
 def review2_of(
     status: str,
     second: Mapping[str, Any] | None,
@@ -155,13 +163,14 @@ def review2_of(
     *,
     head: str,
     carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
 ) -> str:
     """`review2` of the guard's choice of the newest second run for a merge of `head` (module docstring; no waiver, "No
-    waiver"; "Exactly the merged head"; `carried`: "Visual baselines")."""
+    waiver"; "Exactly the merged head"; `carried`: "Visual baselines"; `fallback`: `Requirement.fallback`)."""
     from agent_cli.a38_review import is_stale_review_reason  # noqa: PLC0415
 
     if status == "clear" and second is not None:
-        return _counted(second, model, head, carried)
+        return _counted(second, model, head, carried, fallback)
     if status == "absent":
         return MISSING
     if status == ANCESTRY_UNAVAILABLE:
@@ -171,7 +180,13 @@ def review2_of(
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: frozenset[str] = frozenset()) -> str:
+def _counted(
+    second: Mapping[str, Any],
+    model: str | None,
+    head: str,
+    carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
+) -> str:
     """`review2` of a second run the guard counts as clear (no blocking defect) for a merge of `head`: its model, its
     defects and its head - the one rule of `github.merge` and auto-merge (`automerge.review2_of`). Defects that are no
     integer are no result (`MISSING`: `false == 0` and `0.0 == 0` in Python); any other count than the integer 0 is
@@ -184,7 +199,7 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: f
         payload = parse_review_block(str(second.get("body") or ""))
     except ReviewError:
         return MISSING
-    if model is not None and not model_named(payload, model):
+    if model is not None and not models_named(payload, model, fallback):
         return MODEL
     defects, named = payload.get("defects"), payload.get("head")
     if isinstance(defects, bool | float):
@@ -196,9 +211,19 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: f
     return CLEAN if named.lower() == head.lower() or named.lower() in carried else STALE
 
 
-def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None = None) -> Reviews:
+def read_sync(
+    api: Any,
+    repo: str,
+    number: int,
+    head: str,
+    *,
+    model: str | None = None,
+    fallback: str | None = None,
+    classes: bool = False,
+) -> Reviews:
     """The review facts of `head` (module docstring) with the guard's interface `api`; `UNREAD_FACTS` when they do not
-    read, `Transient` raised."""
+    read, `Transient` raised. `fallback`: `Requirement.fallback`; `classes`: the hub's switch `finding_classes`
+    (`review_once.held`, ADR-2294), with which the guard's selection reads a second run by `merge_blockers`."""
     from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api
@@ -232,10 +257,12 @@ def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None 
             "covered_at": covered,
             "ancestry_unavailable": unavailable,
             "stale_heads": stale,
+            **({"classes": True} if classes else {}),
         }
         first, reasons = a38_review.select_review_comment(comments, **args)
         status, second = a38_review._second_run_selection(comments, **args)
-        review2 = review2_of(status, second, model, head=head, carried=frozenset(found.lower() for found in visual))
+        carried = frozenset(found.lower() for found in visual)
+        review2 = review2_of(status, second, model, head=head, carried=carried, fallback=fallback)
         named = a38_review._second_run_heads(comments, author_id=snap.author_id, guard_user_id=NO_GUARD)
         if status == "absent" and any(found != head for found in named):
             review2 = STALE  # a second run names another head only (module docstring, "Exactly the merged head")
@@ -283,12 +310,13 @@ GOVERNED_UNKNOWN = "<unknown>"
 on this device yet (`review2_decision.DecisionMissing`); no model number has this form (`approval_policy.MODEL_RE`)."""
 
 
-def governed_model(repo: str, base_ref: str) -> str | None:
+def governed_model(repo: str, base_ref: str, task: str | None = None) -> str | None:
     """The Review 2 model of the centrally governed scope (ADR-1882): for a base of a repository the central approval
-    policy serves that names a Review 2 model, that model - for a base with a preferred one the hub's decision - or
-    `GOVERNED_UNKNOWN` while that decision is not known; None where no central Review 2 model rule applies (a
-    repository the policy does not serve, a base it names no model for, or a policy that does not load), so a review
-    there goes on as before."""
+    policy serves that names a Review 2 model, that model - for a base with a preferred one the hub's decision, for a
+    pull request of `task` the base's model where the hub named the task as one that cannot start the preferred one
+    (`review2_decision.for_task`, second amendment of 2026-12-23) - or `GOVERNED_UNKNOWN` while that decision is not
+    known; None where no central Review 2 model rule applies (a repository the policy does not serve, a base it names no
+    model for, or a policy that does not load), so a review there goes on as before."""
     from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
 
     try:
@@ -299,7 +327,7 @@ def governed_model(repo: str, base_ref: str) -> str | None:
     if base is None or base.reviews != "a38" or base.review2_model is None:
         return None
     try:
-        return review2_decision.model(base_ref, base)
+        return review2_decision.for_task(base_ref, base, task)
     except review2_decision.DecisionMissing:
         return GOVERNED_UNKNOWN
 
@@ -326,11 +354,14 @@ async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Require
 async def facts(client: GitHubClient, repo: str, number: int, head: str, need: Requirement) -> Reviews:
     """The review facts of `head` read with `client` in a worker thread (`read_sync`); a transient failure raises its
     `GitHubError`. No trusted file is read: nothing waives Review 2 (module docstring, "No waiver")."""
-    from agent_runner.github import approval_gate  # noqa: PLC0415 - the gate imports `merge`
+    from agent_runner.github import approval_gate, review_once  # noqa: PLC0415 - the gate imports `merge`
 
     api = approval_gate.GateApi(client, asyncio.get_running_loop())
+    named = {"classes": True} if review_once.held() else {}  # the hub's switch `finding_classes` (ADR-2294)
     try:
-        return await asyncio.to_thread(read_sync, api, repo, number, head, model=need.model)
+        return await asyncio.to_thread(
+            read_sync, api, repo, number, head, model=need.model, fallback=need.fallback, **named
+        )
     except Transient as transient:
         raise transient.error from None
 

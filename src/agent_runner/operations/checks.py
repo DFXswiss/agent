@@ -51,6 +51,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    registration's answer (`child_access`, ADR-818 section 5). Whether the `session_id` of `subagent.instruct` /
    `subagent.stop` names a running child of the session is the subagent area's pre-check
    (`subagents/target_checks.py`).
+8. `human.question` / `human.approval` / `person.request`: the optional `reason` has the form of a reason name (step
+   1, `agent_guest.questions.REASON_RE`); whether it names what only a person can do is the hub's question rule,
+   applied by the rules area's pre-check (`agent_runner.rules.questions`, ADR-2194): no rule of the device judges it.
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
 taken from the settings' `pr_draft_default` when the session left it out. Checks that need GitHub or the workspace
@@ -66,6 +69,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_guest import questions as question_rule
 from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
@@ -249,8 +253,47 @@ def _findings(value: object) -> bool:
     )
 
 
+FINDING_CLASSES = frozenset({"merge_blocker", "task_todo", "hint"})
+FINDING_HARMS = frozenset({"build", "regression", "security", "data", "money", "rule", "false_rule"})
+RECORD_FINDINGS = 100
+"""`contracts/ops/objects.json#/$defs/review_record` (pull request records): the form of the findings; the hub refuses
+more than 50 with its own reason (`findings_limit`), as every other rule of a record (check H3f)."""
+
+
+def _finding(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and "class" in item
+        and set(item) <= {"class", "harm", "reopens"}
+        and isinstance(item["class"], str)
+        and item["class"] in FINDING_CLASSES
+        and ("harm" not in item or (isinstance(item["harm"], str) and item["harm"] in FINDING_HARMS))
+        and ("reopens" not in item or UUID(item["reopens"]))
+    )
+
+
+def _record(value: object) -> bool:
+    """`review.verdict` `record` (`contracts/ops/objects.json#/$defs/review_record`): run, complete passes, the model
+    number of each lane and the findings in their order."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"run", "passes", "models", "findings"}
+        and type(value["run"]) is int
+        and value["run"] in (1, 2)
+        and type(value["passes"]) is int
+        and 1 <= value["passes"] <= 5
+        and isinstance(value["models"], list)
+        and 1 <= len(value["models"]) <= 8
+        and all(MODEL(model) for model in value["models"])
+        and isinstance(value["findings"], list)
+        and len(value["findings"]) <= RECORD_FINDINGS
+        and all(_finding(item) for item in value["findings"])
+    )
+
+
 EVIDENCE: Rule = _evidence
 FINDINGS: Rule = _findings
+RECORD: Rule = _record
 TOOL: Rule = lambda value: isinstance(value, str) and _TOOL_RE.fullmatch(value) is not None  # noqa: E731
 RUN_ID: Rule = lambda value: isinstance(value, str) and _RUN_ID_RE.fullmatch(value) is not None  # noqa: E731
 UUID: Rule = lambda value: isinstance(value, str) and _UUID_RE.fullmatch(value) is not None  # noqa: E731
@@ -447,6 +490,7 @@ TYPES: Mapping[str, TypeRules] = {
             "outcome": _one_of("passed", "rejected"),
             "summary": _text(1, 4000),
             "evidence": EVIDENCE,
+            "record": RECORD,
         },
         ("repo", "number", "head_sha", "outcome", "summary"),
     ),
@@ -643,8 +687,10 @@ TYPES: Mapping[str, TypeRules] = {
         ("purpose",),
     ),
     "mac.release": TypeRules({"scope": _one_of("task", "session")}, ()),
-    "human.question": TypeRules({"question": QUESTION}, ("question",)),
-    "human.approval": TypeRules({"question": QUESTION}, ("question",)),
+    # ADR-2194: `reason` has the form of a reason name here; whether it counts is the hub's question rule, applied by
+    # the rules area's pre-check (`agent_runner.rules.questions`), also for `person.request`
+    "human.question": TypeRules({"question": QUESTION, "reason": _matches(question_rule.REASON_RE)}, ("question",)),
+    "human.approval": TypeRules({"question": QUESTION, "reason": _matches(question_rule.REASON_RE)}, ("question",)),
     # ADR-351: another person of the organization, reached through a task the hub captures for that person
     "person.request": TypeRules(
         {
@@ -652,6 +698,7 @@ TYPES: Mapping[str, TypeRules] = {
             "title": rules.title_valid,
             "text": QUESTION,
             "urgency": _one_of("low", "normal", "high", "urgent"),
+            "reason": _matches(question_rule.REASON_RE),
         },
         ("person", "title", "text"),
     ),
@@ -843,6 +890,13 @@ TYPES: Mapping[str, TypeRules] = {
         {"milestone_id": UUID, "repo": REPO, "number": _number}, ("milestone_id", "repo", "number")
     ),
     "milestone.link_task": TypeRules({"milestone_id": UUID}, ("milestone_id",)),
+    # pull-request-records.md, "The to-do list of a task": the hub does the work when it accepts the registration
+    "task.todo_list": TypeRules({"after": _range(0, MAX_NUMBER)}, ()),
+    "task.todo_add": TypeRules({"text": _text(1, 300)}, ("text",)),
+    "task.todo_done": TypeRules(
+        {"todo_id": UUID, "repo": REPO, "number": _number, "head_sha": SHA}, ("todo_id", "repo", "number", "head_sha")
+    ),
+    "task.todo_drop": TypeRules({"todo_id": UUID}, ("todo_id",)),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
