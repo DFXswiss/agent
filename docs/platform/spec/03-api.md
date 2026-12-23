@@ -4487,7 +4487,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the deliveries it took by outcome in the order `failed`, `unreadable`, `projected`, `skipped`, then by event or action, at most 100 cut from the end - the tail of the skipped names first (`deliveries_truncated` when more were counted); the ties by table; the open reasons by kind and cause;
     the comparison's current differences and every change of a row to a difference counted so far, by subject and cause; the state of a rebuild (`none`, `requested`, `clearing`, `replaying`).
     While `github_mirror` is off, `mirror` is absent and no statement of the mirror runs; nothing of it is served from the mirror's facts, only these counts.
-    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most `totals.ROWS_MAX` rows, 321 since ADR-2032 S4), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
+    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 303 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
+    Since ADR-2032 S4 (#2256) the totals hold at most `totals.ROWS_MAX` rows, 321.
     Since ADR-2032 S4 the ties also name S4's three tables and the reasons its three kinds.
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
