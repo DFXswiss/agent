@@ -3515,6 +3515,15 @@ Otherwise the runner provisions the direct form:
   Without an order the renewal of the owner's own record never changes the installed owner
   (`model.gateways.owner_target`): the gateway keeps what it holds (ADR-818 §7), and a purge of the organization's
   record withdraws it.
+  The stamp of such a provisioning names the record it was opened from (`model.access.Stamp.record`, the own path
+  and the organization's alike): another record of the same owner at the same version - a login moved away and another
+  one moved in before this device renewed - is a new provisioning, never the one the gateway holds.
+  The cache takes a verified record of another ID in the place of the cached one of the kind, also at a lower version,
+  for the kinds a transfer moves (`credentials.cache.fetch`, `cache.ORG_KINDS`; a missed `404` between them), and the
+  fetches of one record run one after the other on the device, so a late answer never brings the former record back.
+  A change of the holder (another owner or another record, `model.gateways.changes_holder`) whose credential the guest
+  refuses or does not confirm withdraws the access at once (`credential_undelivered`): the former login never stays
+  live; a guest that does not confirm the withdrawal either is never paused - the session fails and its guest stops.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it

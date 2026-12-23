@@ -168,6 +168,10 @@ class Stamp:
     grant: str | None = None
     """The session grant of the central model relay the provisioning carried (ADR-538 section 3a, `model.relay`): a
     provisioning in the relay form holds no secret and is renewed when the hub lists another grant."""
+    record: str | None = None
+    """The ID of the record a direct login of a further program's family was opened from (`ordered._program_own`,
+    `ordered._program_org`, `model.gateways._opened_target`): two records of one owner and version - a login moved away
+    and another one moved in - are two provisionings (ADR-1882 amendment). None for every other access."""
 
 
 @dataclass
@@ -303,12 +307,13 @@ async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str,
 
 @dataclass(frozen=True, repr=False)
 class Opened:
-    """An owner's credential as it opened on this device: the secret, the record version (`owner_status`) and, for an
-    `openai_subscription`, the login's account (`provision.owner_account`)."""
+    """An owner's credential as it opened on this device: the secret, the record version (`owner_status`), for an
+    `openai_subscription` the login's account (`provision.owner_account`) and the ID of the record it opened from."""
 
     secret: str
     version: int
     account: str | None = None
+    record: str | None = None
 
     def __repr__(self) -> str:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
@@ -347,9 +352,20 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         if not further:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
+    # the record it opened from: the cached record before and after the opening, when both are the same one; else
+    # none, so the stamp claims no record the gateway may not hold (as `UNKNOWN_VERSION` for the version)
+    record = record_of(found)
+    if before is not None and record_of(before) != record:
+        record = None
     if found is None or (before is not None and before[0] != found[0]):
-        return Opened(secret, UNKNOWN_VERSION, account)
-    return Opened(secret, found[0], account)
+        return Opened(secret, UNKNOWN_VERSION, account, record)
+    return Opened(secret, found[0], account, record)
+
+
+def record_of(found: tuple[int, dict[str, Any]] | None) -> str | None:
+    """The ID of a cached record (`cache.cached`), None without one."""
+    header = None if found is None else found[1].get("header")
+    return str(header["id"]) if isinstance(header, dict) and header.get("id") is not None else None
 
 
 def _select(env: Any, request: selection.Request) -> Choice | None:

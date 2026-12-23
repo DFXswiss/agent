@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 
 from .kit import ALICE, Env, kit_env, make_record, pid
 
@@ -196,5 +196,102 @@ def test_open_record_refuses_what_cannot_be_used(
             await cache.open_record(env.context, ALICE, KIND, make())
         assert failed.value.reason == reason
         assert "access-one" not in env.log()
+
+    run(store_dsn, body)
+
+
+def _ids(rows: list[tuple[Any, ...]]) -> list[tuple[int, str]]:
+    return [(version, row["header"]["id"]) for _owner, _kind, version, row in rows]
+
+
+def test_another_record_of_the_login_at_a_lower_version_takes_the_cached_ones_place(store_dsn: str) -> None:
+    """Second review of #2302, finding 2: the owner's login of version 12 is cached; it moved away, and another login
+    moved to the owner as version 2, while this device missed the `404` between them. The fetch takes the new record
+    in the cached one's place, though its version is lower: another ID is another record, not a rollback - opened for a
+    provisioning and renewed as the new record. An older version of that same record stays refused."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        env.hub.records[(ALICE, KIND)] = make_record(login(token="access-former"), kind=KIND, version=12)
+        await cache.fetch(env.context, ALICE, KIND)
+        moved_in = make_record(login(token="access-moved-in"), kind=KIND, version=2)
+        record_id = moved_in["header"]["id"]
+        env.hub.records[(ALICE, KIND)] = moved_in
+        assert await cache.fetch(env.context, ALICE, KIND) == moved_in
+        assert _ids(await env.cache_rows()) == [(2, record_id)]
+        assert f"runner.credentials record_changed owner={ALICE} kind={KIND} version=2" in env.log()
+        async with cache.opened_header(env.context, ALICE, KIND) as (header, opened):
+            assert (header["id"], opened["token"]) == (record_id, "access-moved-in")
+        env.hub.records[(ALICE, KIND)] = make_record(login(), kind=KIND, version=1, record_id=record_id)
+        with pytest.raises(RecordRefused) as refused:
+            await cache.fetch(env.context, ALICE, KIND)
+        assert refused.value.code == "version_conflict"
+        assert _ids(await env.cache_rows()) == [(2, record_id)]
+        # the renewal of the new record: its next version, cached as that record
+        env.hub.records[(ALICE, KIND)] = moved_in
+        env.hub.renewers.add(ALICE)
+        sealed = await cache.seal(env.context, ALICE, KIND, record_id, version=2, body=login(token="access-three"))
+        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 2) == 3
+        assert _ids(await env.cache_rows()) == [(3, record_id)]
+        async with cache.opened(env.context, ALICE, KIND) as opened:
+            assert opened["token"] == "access-three"
+
+    run(store_dsn, body)
+
+
+def test_a_write_of_another_record_replaces_the_cached_one_whose_move_was_missed(store_dsn: str) -> None:
+    """The same with the device's own write: the cache holds the former login of version 12 and the hub another one of
+    version 2 this device has not fetched; the write of that record's version 3 (`put_renewal`, as `put`) is cached in
+    the former one's place - the guard by version would keep the former login for good."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        env.hub.records[(ALICE, KIND)] = make_record(login(token="access-former"), kind=KIND, version=12)
+        await cache.fetch(env.context, ALICE, KIND)
+        moved_in = make_record(login(token="access-moved-in"), kind=KIND, version=2)
+        env.hub.records[(ALICE, KIND)] = moved_in
+        env.hub.renewers.add(ALICE)
+        record_id = moved_in["header"]["id"]
+        sealed = await cache.seal(env.context, ALICE, KIND, record_id, version=2, body=login(token="access-three"))
+        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 2) == 3
+        assert _ids(await env.cache_rows()) == [(3, record_id)]
+
+    run(store_dsn, body)
+
+
+def test_the_answer_of_an_earlier_fetch_never_replaces_that_of_a_later_one(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fetches of one record run one after the other (`cache._fetch_lock`): a first fetch reads the former login
+    and is held before it caches it; the record changes at the hub and a second fetch starts. The second reads the
+    hub only after the first cached what it read, so the newer record is the one that stays - a fetch whose answer
+    arrives late never puts the former login back in the place of the one that replaced it."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        env.hub.records[(ALICE, KIND)] = make_record(login(token="access-former"), kind=KIND, version=12)
+        real, held, release = cache.verify_record, asyncio.Event(), asyncio.Event()
+        calls: list[str] = []
+
+        async def verify(context: Any, owner: str, kind: str, record: Any) -> Any:
+            calls.append(record["header"]["id"])
+            if len(calls) == 1:
+                held.set()
+                await release.wait()
+            return await real(context, owner, kind, record)
+
+        monkeypatch.setattr(cache, "verify_record", verify)
+        first = asyncio.create_task(cache.fetch(env.context, ALICE, KIND))
+        await held.wait()
+        moved_in = make_record(login(token="access-moved-in"), kind=KIND, version=2)
+        env.hub.records[(ALICE, KIND)] = moved_in
+        second = asyncio.create_task(cache.fetch(env.context, ALICE, KIND))
+        await asyncio.wait({second}, timeout=0.2)
+        assert not second.done()  # it waits for the first fetch's lock, before its read of the hub
+        assert len(calls) == 1
+        release.set()
+        await first
+        assert await second == moved_in
+        assert _ids(await env.cache_rows()) == [(2, moved_in["header"]["id"])]
 
     run(store_dsn, body)

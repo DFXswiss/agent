@@ -481,9 +481,12 @@ async def owner_target(
         found = await cache.cached(conn, owner, credential_kind)
     if found is None:
         return None
-    # the same version of the owner's own record: a gateway that holds the organization's record of the family
-    # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions
-    if known is not None and known.version == found[0] and known.owner_id == owner and known.operator is None:
+    # the same version of the same record of the owner: a gateway that holds the organization's record of the family
+    # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions, and so is
+    # one that holds another record of the owner at that version (a further family's stamp names its record)
+    record = access.record_of(found) if family != provision.CLAUDE else None
+    same = known is not None and known.version == found[0] and known.owner_id == owner and known.record == record
+    if same and known is not None and known.operator is None:
         return known, None
     return await _opened_target(env, session, wanted, family)
 
@@ -498,7 +501,7 @@ async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, fa
         if isinstance(opened, str):
             return KEEP
         body = access.own_body(env, wanted, str(kind), opened, family)
-        return Stamp(access=str(kind), owner_id=owner, version=opened.version), body
+        return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.record), body
     secret_version = await access.owner_secret(env, owner, credential_kind)
     if secret_version is None:
         return KEEP
@@ -628,9 +631,11 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     kind = str(session.model_access)
     family = provision.CLAUDE if kind == "platform" else await family_of_session(env, session)
     upstream = env.upstream_openrouter if kind == "platform" else access.upstream_of(env.context, family, kind)
-    await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
+    delivered = await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
     provisions(env.context).stamps.pop(session.id, None)
-    if await _paused(env, session):
+    # after an undelivered change of the holder (`_renew`) a guest that did not take the withdrawal either may still
+    # hold the former credential: never paused then - the session fails and its guest is stopped
+    if (delivered or cause != UNDELIVERED) and await _paused(env, session):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} paused=true")
         return
     async with env.transaction() as conn:
@@ -728,19 +733,49 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
             assert not isinstance(wanted, str)
             before = found.stamps.get(session.id)
             await _renew(env, session, *wanted)
+            if session.id in found.withdrawn:
+                return  # an undelivered change of the holder withdrew it (`_renew`)
             note_order(env, await taken(env, session, wanted[0], read, before), wanted[0], read)
 
 
+UNDELIVERED = "credential_undelivered"
+"""The cause of a withdrawal after a change of owner or record whose delivery the guest refused or did not confirm
+(`_renew`)."""
+
+
+def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
+    """`stamp` names another owner or another record than the provisioning the gateway holds (`known`): a move between
+    the owner's own login and the organization's, or another record of the same owner (`Stamp.record`) - not a renewal
+    of the same record. The pool's entries (`Stamp.operator`) and the relay form (`Stamp.grant`) keep their rules."""
+    if known is None or known.operator is not None or stamp.operator is not None:
+        return False
+    if known.grant is not None or stamp.grant is not None:
+        return False
+    if known.owner_id != stamp.owner_id:
+        return True
+    return known.record is not None and stamp.record is not None and known.record != stamp.record
+
+
 async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dict[str, Any] | None) -> None:
-    stamps = provisions(env.context).stamps
-    if stamps.get(session.id) == stamp:
+    """Put the provisioning `stamp` to the session's guest. A renewal of the same record whose delivery fails keeps
+    what the gateway holds and the next run tries again. A change of the holder (`changes_holder`) whose delivery the
+    guest refused or did not confirm is fail-closed: the session's access is withdrawn at once (`UNDELIVERED`), so the
+    former owner's or record's credential never stays live under an order that no longer names it."""
+    found = provisions(env.context)
+    known = found.stamps.get(session.id)
+    if known == stamp:
         return
     assert body is not None  # `target` builds the body whenever the stamp changed
     if await put(env, session, body):
-        stamps[session.id] = stamp
+        found.stamps[session.id] = stamp
         orders.provisioned(env.context, session.id, stamp.operator, env.wall())
         revocation.provisioned(env.context, session.id, env.clock())
         _line(env, f"credential_renewed session_id={session.id} access={stamp.access}")
+        return
+    if changes_holder(known, stamp):
+        _line(env, f"credential_undelivered session_id={session.id} access={stamp.access}")
+        found.withdrawn.add(session.id)
+        await _withdraw(env, session, UNDELIVERED)
 
 
 def running_service(context: Any) -> SessionService | None:
