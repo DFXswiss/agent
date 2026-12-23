@@ -103,6 +103,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "ci_placements": lambda: OMIT,  # ML-20: a runner of `ci.placed_check`, switch on or placements open (`ciplace`)
     "ci_place": lambda: OMIT,  # ML-20: with `ci_placements`, true only while `ci_check_anywhere` is on (`ciplace`)
+    "guest_links": lambda: OMIT,  # ML-06: true to a platform device while `guest_hub_link` is on (`guestlink`)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
 }
 """The fields sections provide, with the value of a field no area provides."""
@@ -117,6 +118,9 @@ class StateRequest:
     view: DeviceView
     now: datetime
     config: HubConfig
+    device_kind: str | None = None
+    """The device's kind (`platform` or `org`) as the signature gate read it with the device's key
+    (`keys.resolve_device`), so a section needs no statement for it; None where the caller did not pass it."""
 
 
 @dataclass(frozen=True)
@@ -173,14 +177,19 @@ def pending_state(now: datetime) -> dict[str, Any]:
     return {"state": "pending_certification", "hub_time": format_time(now)}
 
 
-def active_state(connection: Connection, device: UUID, config: HubConfig, now: datetime) -> dict[str, Any]:
-    """The desired state of an active device (module docstring). The device's own row is read once and kept for every
-    section (`agent_hub.device.row`: about twelve probes of it per request before, #2290)."""
+def active_state(
+    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
+) -> dict[str, Any]:
+    """The desired state of an active device (module docstring); `device_kind` is the kind its key names (None for a
+    key without one), required, so no caller leaves a section such as `guest_links` without it. The device's own row is
+    read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before, #2290)."""
     with device_row.kept(device_row.read(connection, device)):
-        return _active_state(connection, device, config, now)
+        return _active_state(connection, device, config, now, device_kind=device_kind)
 
 
-def _active_state(connection: Connection, device: UUID, config: HubConfig, now: datetime) -> dict[str, Any]:
+def _active_state(
+    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
+) -> dict[str, Any]:
     view = device_view(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
         "state": "active",
@@ -193,7 +202,9 @@ def _active_state(connection: Connection, device: UUID, config: HubConfig, now: 
         "rotation_pending": sorted({scope_id for item in view.orgs for scope_id in item.rotation_pending()}),
     }
     answer.update({name: empty() for name, empty in SECTION_FIELDS.items()})
-    request = StateRequest(connection=connection, device_id=device, view=view, now=now, config=config)
+    request = StateRequest(
+        connection=connection, device_id=device, view=view, now=now, config=config, device_kind=device_kind
+    )
     for section in sections():
         provided = dict(section.provide(request))
         if set(provided) != set(section.fields):

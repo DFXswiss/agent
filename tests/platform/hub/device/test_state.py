@@ -132,10 +132,15 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
-    "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
+    "default_models": {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"},
+    "model_guest_changes": {
+        "claude-opus-5-6": "CLI-355-default-models",
+        "claude-sonnet-5-6": "CLI-355-default-models",
+    },
 }
 """The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision), with the
-first program's default models of the test catalog (`agent_hub.models.decisions`, decisions/CLI-355.md decision 9)."""
+first program's default models of the test catalog and the guest changes its models need (`agent_hub.models.decisions`,
+decisions/CLI-355.md decision 9 and its amendment of 2026-12-23)."""
 
 
 def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
@@ -209,6 +214,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "question_rule": question_rule.rule(fleet.hub.config.features),
         # ADR-1824: the warm reserve VMs follow the hub's switch `warm_vm_pool`
         "warm_pool": fleet.hub.config.features.enabled(features.WARM_VM_POOL),
+        # ML-06: a platform device may link its work VMs' guests while `guest_hub_link` is on (the test hub's state)
+        "guest_links": True,
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
