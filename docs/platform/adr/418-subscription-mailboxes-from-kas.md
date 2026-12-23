@@ -157,7 +157,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   Never a device: no device writes this record, so a device that was a reader is no former author.
   Its signature is checked with the signing key it had in the newest such state (`agent_platform.orgsubs.former_reader_key`).
   A key of this path is valid **only for a record under the newest epoch of `OCK` the reading client holds** (`max` of its epochs); a record under an older epoch is `author_not_writer`.
-  `opened_org_record` applies the rule with `former` for the kind `kas` only: in `credentials show-kas`, `reveal-kas`, `--from-kas` and the rotation's own read in `subscriptions org-rotate`; the web client mirrors it (`orgAuthorKey`).
+  `opened_org_record` applies the rule with `former` for the kind `kas` only: in `credentials show-kas`, `reveal-kas`, `--from-kas` and the rotation's own read in `subscriptions org-rotate`; the web client mirrors it (`orgKasAuthorKey` in `web/src/core/credentials/orgkeys.ts`, applied by `openOrgKas`; every other record keeps `orgAuthorKey`).
 - Why: when the admin who stored the KAS login is removed or demoted, its record would otherwise not open any more, and `org-rotate`, which is all or nothing, would be blocked for the whole organization exactly when the rotation must run.
   The rotation then seals the record again, signed by the rotating admin under the new epoch.
 - Why this suffices: every rotation seals every record of the organization again, signed by the rotating admin, so a legitimate record of an author who left lies under the newest epoch until the next rotation.
