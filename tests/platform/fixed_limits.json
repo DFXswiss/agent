@@ -2415,6 +2415,9 @@
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
   },
+  "src/agent_hub/operations/readying.py": {
+   "MAX_ATTEMPTS": "retry"
+  },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",
@@ -2553,6 +2556,10 @@
    "DESCRIPTION_MAX": "external",
    "LIVE_LIMIT": "page"
   },
+  "src/agent_hub/prflow/ready.py": {
+   "CLOCK_SKEW_LIMIT": "time",
+   "LIMIT": "page"
+  },
   "src/agent_hub/prflow/store.py": {
    "KEYS_LIMIT": "page"
   },
@@ -2602,6 +2609,9 @@
   }
  },
  "slices": {
+  "src/agent_hub/prflow/ready.py": {
+   "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
+  },
   "src/agent_runner/ci/central_build.py": {
    "hashlib.sha256(str(order['build_id']).encode()).hexdigest()[:24]": "integer"
   },
@@ -2955,7 +2965,9 @@
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/defects/anyOf/0/maximum": "integer",
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/maxItems": "answer",
    "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
-   "/oneOf/0/properties/merge_target/properties/number/maximum": "integer"
+   "/oneOf/0/properties/merge_target/properties/number/maximum": "integer",
+   "/oneOf/0/properties/ready_target/oneOf/0/properties/actor/properties/id/maximum": "integer",
+   "/oneOf/0/properties/ready_target/oneOf/0/properties/number/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
