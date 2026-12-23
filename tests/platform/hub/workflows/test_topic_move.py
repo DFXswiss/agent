@@ -435,6 +435,63 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     assert _held(desk, tasks) == [own[0]] * 3
 
 
+def _step_held_before_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
+    """One pass of the job whose step stops right before its audit append - every lock it takes for its tasks held,
+    the global audit lock not yet - while `meanwhile` runs; then the step goes on."""
+    reached, release = threading.Event(), threading.Event()
+    real = moves.append_audits
+
+    def append(*args: Any, **kwargs: Any) -> Any:
+        reached.set()
+        assert release.wait(timeout=30.0)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(moves, "append_audits", append)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    worker = threading.Thread(target=lambda: moves.run(_context(desk)))
+    worker.start()
+    try:
+        assert reached.wait(timeout=10.0), "the step did not come to its append"
+        meanwhile()
+    finally:
+        release.set()
+        worker.join(timeout=30.0)
+
+
+def test_a_configuration_request_of_the_organization_waits_for_no_step(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 3: a job holds no lock a call waits for beyond the bound. A step holds the configuration it
+    moves by - the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status change holds
+    them - never the organization's lock of the configuration, so a configuration request of another workflow or topic
+    of the organization goes on while a step runs, also one whose pages are cold (a step of 5 tasks held that lock up to
+    228.5 ms at 100,000 tasks, inventory M-PR2190). A change of the moving topic itself waits for the step's commit
+    (`test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next`)."""
+    subject, tasks, _new, own = _changed(desk, count=2)
+    other, _other_own = _flow(desk)
+    elsewhere = topic(desk)
+    answers: list[int] = []
+
+    def meanwhile() -> None:
+        def write() -> None:
+            other.statuses.append(status(new_id(), "todo"))
+            answers.append(other.put().status_code)
+            answers.append(assign(desk, elsewhere, other.id).status_code)
+
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=5.0)
+        assert not writer.is_alive(), "a configuration request of the organization waited for the step"
+
+    _step_held_before_its_append(desk, monkeypatch, meanwhile)
+    assert answers == [200, 200]
+    assert _held(desk, tasks) == [own[0]] * 2
+    assert _row(desk, subject)[0] == "running"
+    _drain(desk)
+    assert _row(desk, subject)[0] == "done"
+    assert _unannounced(desk) == []
+
+
 def test_a_step_with_its_skipped_list_full_waits_for_no_task(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The skipped tasks a move remembers are bounded (`SKIPPED_MAX`); with the list full a step takes its tasks
     `NOWAIT` and gives the move back for later when one is held - it still never waits."""
