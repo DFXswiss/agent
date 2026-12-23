@@ -1471,7 +1471,7 @@ audit row.
     a later delivery that fails for the object with the same cause supersedes it (closed, one at that delivery opened): the open reason names the newest failing delivery;
     a reason of kind `delivery` (no object readable) names the repository where the payload does and is a recorded event: closed as it is recorded, counted with the delivery's outcome in `gh_count`, and no part of the gauge of open reasons;
     appended, closed once (class `kept`), not exported
-    Since S4 (hub migration `20261223152000_github_mirror_checks`) also the kinds `check_run`, `status` (its `object_id` the status ID) and `workflow_run` (its run and attempt as one number, run ID times 1,000 plus the attempt, as the row is keyed; `checks.reason_object`).
+    Since S4 (hub migration `20261223164829_github_mirror_checks`) also the kinds `check_run`, `status` (its `object_id` the status ID) and `workflow_run` (its run and attempt as one number, run ID times 1,000 plus the attempt, as the row is keyed; `checks.reason_object`).
     Since S4 also `head_sha` NULL: the commit the reason of a delivery of S4's events names where its payload names one, NULL for every other reason; partial index `gh_sync_reason_head` (`repository_id`, `head_sha`) WHERE `head_sha` IS NOT NULL AND (`closed_at` IS NULL OR `kind` = 'delivery'), the reasons that keep a commit `unknown`.
 - Table: `gh_count`
   - Columns: (`day`, `outcome` (`projected`, `skipped`, `failed`, `unreadable`, `tie`, `pull`, `review`), `name`) PK, `count`
@@ -1497,7 +1497,7 @@ audit row.
     an outcome keeps at most `totals.NAMES_MAX` names of events or actions and adds every further one to `other`; `agent-hub ghmirror totals` counts the rows again in one snapshot, page by page by their keys, and names each drift (class `3c`); not exported
 - Table: `gh_check_run` **(new, ADR-2032 S4)**
   - Columns: `id` bigint PK (GitHub's check run ID), `repository_id`, `head_sha`, `name`, `suite_id` NULL, `app_id` NULL, `app_slug` NULL, `status`, `conclusion` NULL, `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; index `gh_check_run_head` (`repository_id`, `head_sha`, `id`)
-  - Notes: a check run of the mirror (hub migration `20261223152000_github_mirror_checks`), from `check_run` deliveries while the switch `github_mirror_checks_model` is on;
+  - Notes: a check run of the mirror (hub migration `20261223164829_github_mirror_checks`), from `check_run` deliveries while the switch `github_mirror_checks_model` is on;
     order rule: the rank of `status` (requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4), then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`), then the larger digest with the reason `tie`; a re-run is a new run with a new ID;
     its output texts are no columns; joined to pull requests by `head_sha`; class `projection`, not exported
 - Table: `gh_status` **(new, ADR-2032 S4)**
@@ -2364,7 +2364,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
   - Tables (ADR-2032 S3a): `gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review` (from `github_delivery_raw`, each row naming its delivery in `seq`, rebuilt by the projector itself on an operator's request, `agent_hub.ghmirror.rebuild`, not by `rebuild-projections`; `20261222201947_github_mirror`)
-  - Tables (ADR-2032 S4): `gh_check_run`, `gh_status`, `gh_workflow_run` (the same way, cleared and replayed by a rebuild only while the switch `github_mirror_checks_model` is on; `20261223152000_github_mirror_checks`)
+  - Tables (ADR-2032 S4): `gh_check_run`, `gh_status`, `gh_workflow_run` (the same way, cleared and replayed by a rebuild only while the switch `github_mirror_checks_model` is on; `20261223164829_github_mirror_checks`)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`

@@ -1,5 +1,5 @@
 """The mirror's tables of a head's check runs, commit statuses and workflow runs and their order rules (ADR-2032 S4;
-plan section 4.1, hub migration `20261223152000_github_mirror_checks`).
+plan section 4.1, hub migration `20261223164829_github_mirror_checks`).
 
 `apply(step, facts)` writes the one fact of a delivery of S4 (`agent_hub.ghmirror.checks.CheckFacts`) in the caller's
 transaction, through the step of `agent_hub.ghmirror.store.apply` (its delivery, time, reasons and replay), each

@@ -19,8 +19,8 @@
   "primary_key": ["id", "attempt"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
-    "columns": ["a GitHub Actions run at one of its attempts, one row per run and attempt (ADR-2032 S4,", "migration 20261223152000_github_mirror_checks)"],
-    "primary_key": ["one row per GitHub run ID and attempt, so the check suite of every attempt stays (ADR-2032 S4,", "migration 20261223152000_github_mirror_checks)"],
-    "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223152000_github_mirror_checks)"]
+    "columns": ["a GitHub Actions run at one of its attempts, one row per run and attempt (ADR-2032 S4,", "migration 20261223164829_github_mirror_checks)"],
+    "primary_key": ["one row per GitHub run ID and attempt, so the check suite of every attempt stays (ADR-2032 S4,", "migration 20261223164829_github_mirror_checks)"],
+    "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223164829_github_mirror_checks)"]
   }
 }

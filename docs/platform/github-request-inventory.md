@@ -788,7 +788,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: differences per day by cause, and the answers to V1, V4 and V5 of [webhook-facts.md](github-request-inventory/webhook-facts.md) from the stored deliveries.
 - Removes: nothing.
 - Switch: `github_mirror_checks_model`.
-- Built on 2026-12-23 by #2256 (`agent_hub.ghmirror.checks`, `.checkstore`, `.ci`, hub migration `20261223152000_github_mirror_checks`): `gh_check_run`, `gh_status` and `gh_workflow_run`, filled by S3a's projector while `github_mirror` and `github_mirror_checks_model` are on.
+- Built on 2026-12-23 by #2256 (`agent_hub.ghmirror.checks`, `.checkstore`, `.ci`, hub migration `20261223164829_github_mirror_checks`): `gh_check_run`, `gh_status` and `gh_workflow_run`, filled by S3a's projector while `github_mirror` and `github_mirror_checks_model` are on.
 - Amended on 2026-12-23 (#2256): only the fields the hub's readers read today are kept; `gh_check_suite`, `gh_workflow_job` and a table of the derived state are not built, since no reader of the hub reads them.
 - Amended on 2026-12-23 (#2256): a consumer reads a head's checks through `agent_hub.ghmirror.ci.head_checks`, which derives the pull reader's own rollup and answers `unknown` while the data is missing or not current; `unknown` never counts as green (E-93).
 - Amended on 2026-12-23 (#2256): a status is written once, keyed by its ID, and a copy of a status already held is nothing whenever it arrived; a workflow run keeps one row per attempt, keyed by its ID and attempt, so the check suite of every attempt finds its workflow file, and a consumer reads each run at its newest attempt.

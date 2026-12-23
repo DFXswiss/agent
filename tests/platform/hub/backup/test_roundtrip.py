@@ -41,7 +41,7 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
 at their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
-`checks_rebuilds` 0 (ADR-2032 S4, migration `20261223152000_github_mirror_checks`)."""
+`checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
