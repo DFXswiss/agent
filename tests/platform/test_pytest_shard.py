@@ -431,7 +431,22 @@ def test_the_platform_listing_is_the_list_the_plan_counts_the_shards_of() -> Non
     listed = shard.listed_files(SuiteConfig(platform, ["tests/platform"], invoked=ROOT))
     assert listed is not None
     assert len(listed) > 1000
-    assert listed == sorted(affected._test_files(ROOT, ["tests/platform"]))
+    assert listed == sorted(affected._shard_files(ROOT, ["tests/platform"]))
+    # the files of the job `realhub` are the plan's, never a shard's
+    realhub = [name for name in affected._test_files(ROOT, ["tests/platform"]) if name.startswith(shard.REALHUB)]
+    assert realhub
+    assert not set(realhub) & set(listed)
+
+
+def test_the_listing_leaves_out_the_files_of_the_job_realhub(suite: Path) -> None:
+    """The shards `--ignore` tests/platform/tool/realhub and run none of its files, so no shard is dealt one: the
+    shards hold the seconds the plan counted without them."""
+    for name in ("tool/realhub/test_real.py", "tool/test_tool.py"):
+        (suite / name).parent.mkdir(parents=True, exist_ok=True)
+        (suite / name).write_text("", encoding="utf-8")
+    assert shard.REALHUB == "tool/realhub/"
+    assert shard.listed_files(SuiteConfig(suite, ["tool"])) == ["tool/test_tool.py"]
+    assert shard.listed_files(SuiteConfig(suite, ["tool/realhub/test_real.py"])) == []
 
 
 def test_ignore_collect_leaves_everything_else_to_pytest(suite: Path, tmp_path: Path) -> None:
