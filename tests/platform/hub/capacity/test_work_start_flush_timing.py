@@ -5,8 +5,9 @@ flush of the write-ahead log (`agent_hub.capacity.starts`, "No wait for the disk
 A synchronous commit returns only once the log is on the disk. A disk that other writes keep busy makes that flush take
 far longer than the commit's own work: single `COMMIT`s of this route took 294.9 and 129.4 ms in the timing runs of
 #1776, and up to 77.5 ms while the server wrote a large file to the same disk (V23.md). How busy the disk is at a given
-moment is the machine's, not the test's, so the test does not wait for such a moment: it asserts that no call of the
-route waits for the flush at all, which holds on every machine, and that each call holds the bound.
+moment is the machine's, not the test's, so the test does not wait for such a moment: it asserts how each call commits,
+which holds on every machine - without the wait, except the close of a run ticket that ends a live attempt, whose end
+must be on the disk before the answer (`starts._close`) - and that each call holds the bound.
 
 The estate is the one of `test_run_placement_timing` (the volume of `test_work_start_timing`, 600 running and 200,000
 ended attempts of placed runs, every device a certified platform device that announced `run.placed`), with no device
@@ -20,8 +21,9 @@ ADR-1191 section 2):
 
 Each call also states how its transaction committed: `starts.dispatch` is wrapped to read the setting
 `synchronous_commit` at its end, inside the request's transaction (one statement more, measured with the call), and
-every call must commit without the wait; on the code before the repair every call read `on`. The hub's own record of
-its statements (`agent_hub.http.timing`) gives the slowest `COMMIT` of the route in each call, which the report prints.
+every call must commit as said above (`WAITS`); on the code before the repair every call read `on`. The hub's own
+record of its statements (`agent_hub.http.timing`) gives the slowest `COMMIT` of the route in each call, which the
+report prints.
 """
 
 from __future__ import annotations
@@ -56,6 +58,8 @@ PATH = "/v1/device/work-start"
 TRIES = 20
 _SETTING = "SELECT pg_catalog.current_setting('synchronous_commit')"
 _COMMIT = timing.command_shape(b"COMMIT")
+WAITS = frozenset({"run close, live attempt"})
+"""The calls whose commit waits for the disk (`agent_hub.capacity.starts`, "No wait for the disk")."""
 
 
 def _uuid7() -> str:
@@ -167,7 +171,7 @@ def _work(session: str, ticket: int, action: str = "poll") -> dict[str, Any]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_the_work_start_answers_within_100_ms_and_never_waits_for_the_disk(
+def test_the_work_start_answers_within_100_ms_and_waits_for_the_disk_only_to_end_a_live_attempt(
     world: World,
     fleet: Fleet,
     estate: tuple[Desk, list[str], dict[str, str]],
@@ -192,5 +196,6 @@ def test_the_work_start_answers_within_100_ms_and_never_waits_for_the_disk(
     calls.report()
     assert set(calls.answers["run admission, placed"]) == {"placed"}, calls.answers
     assert set(calls.answers["work admission, grant"]) == {"grant"}, calls.answers
-    assert all(set(found) == {"off"} for found in calls.stated.values()), calls.stated
+    expected = {name: {"on" if name in WAITS else "off"} for name in calls.stated}
+    assert {name: set(found) for name, found in calls.stated.items()} == expected, calls.stated
     assert all(max(found) < BOUND for found in calls.figures.values()), calls.figures

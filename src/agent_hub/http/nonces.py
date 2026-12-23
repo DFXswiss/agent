@@ -17,13 +17,15 @@ and a write that the purge job does anyway.
 same, but its commit does not wait until PostgreSQL has flushed it to the disk. A synchronous commit made every signed
 request - every read included - wait for one flush of the write-ahead log before its work began; on a slow disk that
 one wait was the request's longest part, and a stall of the disk put single requests far over 100 ms (single
-`COMMIT`s of 157 and 215 ms in a timing run on GitHub's runners). A request that stores anything loses nothing by it:
-its own transaction commits synchronously after the nonce's, and PostgreSQL flushes the log up to that later commit,
-so the nonce is on the disk before that answer leaves. The nonce of a request that stores nothing (a read, a refused
-or unchanged write) reaches the disk with the next flush of the log writer, at most three times `wal_writer_delay`
-later (600 ms by default). Only a crash of the database inside that span forgets it; the request's time window of 120
-s (`agent_hub.auth.gate.TIME_WINDOW_SECONDS`) still bounds a replay of such a request, and a replay needs the signed
-request itself, which only the hub and its TLS reverse proxy received.
+`COMMIT`s of 157 and 215 ms in a timing run on GitHub's runners). A request whose own transaction commits
+synchronously loses nothing by it: PostgreSQL flushes the log up to that later commit, so the nonce is on the disk
+before that answer leaves. The nonce of every other request - a read, a refused or unchanged write, and a write whose
+transaction itself commits without the wait (`agent_hub.db.flush.later`, such as the work start) - reaches the disk
+with the next flush of the log writer, at most three times `wal_writer_delay` later (600 ms by default). Only a crash
+of the database inside that span forgets it; the
+request's time window of 120 s (`agent_hub.auth.gate.TIME_WINDOW_SECONDS`) still bounds a replay of such a request, a
+replay needs the signed request itself, which only the hub and its TLS reverse proxy received, and the write of such a
+request is one that the same crash may lose as well (`agent_hub.db.flush`).
 """
 
 from __future__ import annotations
