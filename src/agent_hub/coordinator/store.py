@@ -148,12 +148,15 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
 
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
     """The light workflows the session starts on push (ADR-1478): those of the repository (`light.workflows_of`) while
-    the switch `coordinator_light_on_push` is on and the hub's last build of the pull request's facts, of any head,
-    says it is no fork's (`fork` false: the head repository does not change with the head); none without a build. The
-    hub's check H4c admits the dispatch only for a task in the mode and an own branch, whatever this says."""
+    the switch `coordinator_light_on_push` is on, unless the hub's last build of the pull request's facts, of any head,
+    says it is a fork's (`fork` true: the head repository does not change with the head). Without a build, or one that
+    does not tell, they are named too (amendment of 2026-12-23: the first head of a new pull request is mostly decided
+    before auto-merge built its facts, and its first `review_1` job, the head's only one naming them, named none in the
+    evidence run of #2149); the hub's check H4c admits the dispatch only for a task in the mode and an own branch of
+    the repository itself, so a fork's branch is refused there, whatever this says."""
     if switches is None or not switches.enabled(COORDINATOR_LIGHT_ON_PUSH):
         return ()
-    if built is None or built.get("fork") is not False:
+    if built is not None and built.get("fork") is True:
         return ()
     return light.workflows_of(repo)
 
