@@ -1063,6 +1063,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "github_hook_delivered": (
+            "additive",
+            "an update only adds a delivery and raises the newest time (20261222203238_github_hook_delivered)",
+        ),
         "github_delivery_relay": (
             "cursor",
             "the relay's position in the stored GitHub deliveries, moved forward only; the deliveries it passed stay in"

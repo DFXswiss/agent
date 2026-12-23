@@ -1,6 +1,7 @@
 """The webhooks and deliveries in the hub database (ADR-798 A1.2, A1.3a; ADR-1937 W1).
 
-Migrations `0100_github_webhooks`, `0102_github_delivery_sealed` and `20261221213000_github_delivery_raw`.
+Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `20261221213000_github_delivery_raw` and
+`20261222203238_github_hook_delivered`.
 
 - `create_hook`: a new hook of a GitHub owner with a fresh random secret (`SECRET_BYTES` from `secrets`); a rotation
   (an active hook of the same owner exists) keeps the older ones valid for `ROTATE_GRACE_S` and then retires them,
@@ -16,12 +17,12 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed` and `2026122121
 - `record`: stores a delivery of `deliveries.EVENTS` once in the feed of the platform devices (`seq` one above the
   highest under `LOCK`, so commit order is `seq` order); a known delivery ID is a replay (None). Its routed fields are
   kept there only sealed for the platform key (`sealed_fields`), as the devices read them; the relay writes it, no
-  longer the request.
+  longer the request. The same statement moves its hook's kept deliveries and newest delivery (`RECORD`).
 - `count`: counts a received delivery per UTC day and event (every event, ADR-1937 section 4.2), a refused one per UTC
   day and reason, and a stored one whose hand-off to the pull reader failed (`HANDOFF_FAILED`,
   `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`).
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
-- `hooks`: the list for an operator (never the secret).
+- `hooks`: the list for an operator (never the secret), its figures read by key (`LISTED_HOOKS`).
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
 """
 
@@ -221,6 +222,19 @@ def sealed_fields(connection: Any, seq: int, found: Delivery) -> tuple[int | Non
     return epoch, platformkey.seal_github_delivery(bytes(newest[1]), epoch=epoch, seq=seq, fields=fields)
 
 
+RECORD = (
+    "WITH fed AS (INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, action, epoch, sealed, sent_at,"
+    " received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING hook_id, received_at)"
+    " INSERT INTO hub.github_hook_delivered AS k (hook_id, deliveries, last_received_at)"
+    " SELECT hook_id, 1, received_at FROM fed ON CONFLICT (hook_id) DO UPDATE SET deliveries = k.deliveries + 1,"
+    " last_received_at = GREATEST(k.last_received_at, EXCLUDED.last_received_at)"
+)
+"""The feed's one write: the row of the feed and, in the same statement, its hook's kept figures
+(`hub.github_hook_delivered`, migration `20261222203238_github_hook_delivered`): one more delivery and the newest time
+of arrival, one keyed upsert, so the operator's list reads them by key (`LISTED_HOOKS`) instead of counting the feed
+(the violation V68 of `docs/platform/hub-call-inventory.md`)."""
+
+
 def record(connection: Any, delivery_id: str, hook: UUID, found: Delivery, now: datetime) -> int | None:
     """Store a verified delivery; its `seq`, None for a delivery ID that is stored already (a replay)."""
     connection.execute(LOCK)
@@ -229,11 +243,7 @@ def record(connection: Any, delivery_id: str, hook: UUID, found: Delivery, now: 
     top = connection.execute("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery").fetchone()
     seq = int(top[0]) + 1
     epoch, sealed = sealed_fields(connection, seq, found)
-    connection.execute(
-        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, action, epoch, sealed, sent_at,"
-        " received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (seq, delivery_id, hook, found.event, found.action, epoch, sealed, found.sent_at, now),
-    )
+    connection.execute(RECORD, (seq, delivery_id, hook, found.event, found.action, epoch, sealed, found.sent_at, now))
     return seq
 
 
@@ -297,15 +307,20 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
     }
 
 
+LISTED_HOOKS = (
+    "SELECT h.id, h.owner, h.created_at, h.retired_at, COALESCE(k.deliveries, 0), k.last_received_at"
+    " FROM hub.github_hook h LEFT JOIN hub.github_hook_delivered k ON k.hook_id = h.id"
+    " ORDER BY h.created_at DESC, h.id DESC LIMIT %s"
+)
+"""The operator's list (`hooks`): each hook's deliveries and newest delivery read by its key from the figures the feed's
+write keeps (`RECORD`), so the list no longer grows with the feed (V68 of `docs/platform/hub-call-inventory.md`; until
+then it counted every feed row of each hook: 126 to 152 ms at 975,000 feed rows)."""
+
+
 def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:
     """The hooks, newest first, at most `MAX_LISTED`, with their deliveries and their last one (never the secret), and
-    whether older ones were left out."""
-    rows = connection.execute(
-        "SELECT h.id, h.owner, h.created_at, h.retired_at, count(d.seq), max(d.received_at) FROM hub.github_hook h"
-        " LEFT JOIN hub.github_delivery d ON d.hook_id = h.id GROUP BY h.id ORDER BY h.created_at DESC, h.id DESC"
-        " LIMIT %s",
-        (MAX_LISTED + 1,),
-    ).fetchall()
+    whether older ones were left out (`LISTED_HOOKS`)."""
+    rows = connection.execute(LISTED_HOOKS, (MAX_LISTED + 1,)).fetchall()
     found = []
     for hook_id, owner, created, retired, count, last in rows[:MAX_LISTED]:
         item: dict[str, Any] = {
