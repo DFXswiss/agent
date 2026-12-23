@@ -1284,6 +1284,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr same --wg <wg_id>                     # count each open pull request once: one linked again after a key rotation is one row with the age of its first open link; --dry-run lists them
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
@@ -1464,7 +1465,8 @@ each task of `involved`.
 same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
-or force-pushes the pull request, and asks your user (`human.question`) when a resolution needs their decision.
+or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
+asks your user (`human.question`, reason `order_conflict`) only when a resolution would change the core they decided.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
@@ -1521,6 +1523,21 @@ the newest N. `browser frames --output DIR` watches the session's open browser l
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**The to-do list of a task** (docs/platform/pull-request-records.md; only while the hub has `task_todos` switched on,
+else `hub_refused` `task_todos_off` and nothing is sent).
+An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
+one is open.
+A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
+`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do.
+
+```sh
+agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
+agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
+agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
+agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
+agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
+```
 
 **Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
 with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and

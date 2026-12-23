@@ -38,7 +38,7 @@ UPDATE = "github.update_pull_request"
 TYPES = frozenset({CREATE, UPDATE})
 DATA = "pull_page"
 """The key of the fact in the registration, of the hub's answer and of the prefix in the operation's `checked`."""
-HUB_API = 10
+HUB_API = 11
 """`limits.api` of a hub that takes `pull_page` in a registration."""
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")
 PREFIX_RE = re.compile(

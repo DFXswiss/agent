@@ -25,18 +25,18 @@ LINE = PREFIX + "12"
 # ------------------------------------------------------------------------------------------------- the pure parts
 
 
-def test_the_fact_is_named_from_limits_api_10_only_while_the_hub_publishes_its_switch_on() -> None:
+def test_the_fact_is_named_from_limits_api_11_only_while_the_hub_publishes_its_switch_on() -> None:
     """Review 2 of a874790: with the switch off the registration is the one before the feature (no repository name)."""
-    assert pull_page.hub_takes({"limits": {"api": 10, "pull_page_link": True}})
     assert pull_page.hub_takes({"limits": {"api": 11, "pull_page_link": True}})
+    assert pull_page.hub_takes({"limits": {"api": 12, "pull_page_link": True}})
     refused: list[dict[str, Any] | None] = [
         None,
         {},
-        {"limits": {"api": 10}},  # switch absent
-        {"limits": {"api": 10, "pull_page_link": False}},  # switch off
-        {"limits": {"api": 10, "pull_page_link": "true"}},  # not exactly true
-        {"limits": {"api": 10, "pull_page_link": 1}},
-        {"limits": {"api": 9, "pull_page_link": True}},  # below 10
+        {"limits": {"api": 11}},  # switch absent
+        {"limits": {"api": 11, "pull_page_link": False}},  # switch off
+        {"limits": {"api": 11, "pull_page_link": "true"}},  # not exactly true
+        {"limits": {"api": 11, "pull_page_link": 1}},
+        {"limits": {"api": 10, "pull_page_link": True}},  # below 11 (10: the to-dos of develop)
         {"limits": {"api": True, "pull_page_link": True}},
         {"limits": {"api": 9}},
         {"limits": {"api": True}},
@@ -314,8 +314,8 @@ def test_the_device_takes_the_switch_the_hub_publishes_and_knows_none_before() -
     (`limits.pull_page_link`); no state, an older hub or any other value is off - the rule as before."""
     try:
         for desired, on in (
-            ({"limits": {"api": 10, "pull_page_link": True}}, True),
-            ({"limits": {"api": 10, "pull_page_link": False}}, False),
+            ({"limits": {"api": 11, "pull_page_link": True}}, True),
+            ({"limits": {"api": 11, "pull_page_link": False}}, False),
             ({"limits": {"api": 9}}, False),
             ({"limits": {"pull_page_link": "true"}}, False),
             ({}, False),

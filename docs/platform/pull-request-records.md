@@ -27,7 +27,7 @@ The reason for the second part is that reviews hold pull requests today which im
 - A merge needs Review 1 and a Review 2 that reports zero defects at the merged head ([a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   The pull request quality rules of [`docs/a38.md`](../a38.md) say that a finding of a review is fixed in the pull request and not deferred.
 - Behind the switch `e93_agent_db_authority`, the hub keeps one stored decision per open pull request of the coordinated core repositories in its own database and recomputes it from that database ([Agent database authority](adr/1869-e93-agent-db-authority-implementation.md)).
-  No consumer reads that decision, the Agent API does not offer it, and it does not judge the conditions of a single merge request, which are judged outside it ([KONZEPT.md, open deviation of E-93](KONZEPT.md#d-offen)).
+  No consumer reads that decision, the Agent API offers it only while `pull_decision_read` is on as well (section "The Agent API"), and it does not judge the conditions of a single merge request, which are judged outside it ([KONZEPT.md, open deviation of E-93](KONZEPT.md#d-offen)).
 - The page `/github/:owner/:repo/pull/:number` exists ([web specification](spec/06-web.md), "Deep link of a pull request").
   It shows the tasks that touched the pull request, each with its one row of state, which includes the newest `review.verdict` of that task as "Review passed" or "Review rejected".
   It shows no A38 review comment, no finding and no record of Review 1 or Review 2.
@@ -249,6 +249,24 @@ Operations, the same for a session, a local agent and the hosted orchestrator, a
 A review does not call `task.todo_add` for its findings: the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (`hub.core_pull_task`, or, outside the core repositories, the task of its row in `hub.pull_record_pull`).
 The reviewer cannot forget it, and the finding and the to-do cannot differ.
 
+### How the to-do list is built
+
+The details this concept left open, decided in its sense when the list was built (switch `task_todos`):
+
+- A session's to-do takes the ID of its `task.todo_add`, so its text is the sealed parameters of that operation; a person's to-do takes the ID the client sealed its text under, the event `task.todo` of the task's workgroup, stored before the to-do itself.
+- A session acts on the list of its own task; a review runs as a subagent of the task whose pull request it reviews, so "every review of one of its pull requests" is a session of that task.
+- `task.todo_add` is in the class `ask`, so a review session, whose profile does not write, may add one; `task.todo_list` is `read`, `task.todo_done` and `task.todo_drop` are `write`.
+- The hub denies `task.todo_drop` to every session (`rights_denied`); a person drops a to-do in the web, with `agent-platform todo drop`, or through the hosted orchestrator, which runs that command for its person.
+- `done` names a pull request of a listed core repository of the organization by `owner/name`, number and head; another repository is not found, because the table names core repositories only until the last step of the work.
+- Answers name a repository by `owner/name`, never by its row ID.
+- A refused session operation answers its reason with an existing operation error: `not_found`, `limit_exceeded` for 200 open to-dos, and `params_invalid` for a to-do that is not open (`todo_state`) or an ID that is taken (`todo_exists`).
+- A repeated registration writes nothing and answers the to-do as it stands.
+- `task.complete` carries an empty clear field to a hub that knows the second condition, which answers the refusal with the count of open to-dos; a device that does not know it is not asked.
+  The hub's own booking holds the task all the same: at the end of the turn, in the report of an outcome (`waiting` `todos_open`) and in the job `contexts.pulls_done`, which takes no task with an open to-do as a candidate.
+- Each of these reads the kept count of the task row, never the rows of the list.
+- No migration: the tables, the kept count and their checks exist.
+- The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
+
 ### What a review does with the list
 
 - It reads the list first.
@@ -326,13 +344,15 @@ Clear columns only; every text is a sealed event.
 | Call | Returns | Read |
 |---|---|---|
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
-| `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, 50 per page; outside the core repositories also its row of `hub.pull_record_pull` | one index range, and one row by key |
-| `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | one index range |
-| `GET …/records/{record}/findings` | the findings of one record, at most 50 | one index range |
-| `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | one index range |
+| `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, 50 per page; outside the core repositories also its row of `hub.pull_record_pull` | the repository's organization by key, then one index range, and one row by key |
+| `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
+| `GET …/records/{record}/findings` | the findings of one record, at most 50 | the record's organization by key, then one index range |
+| `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | the task's organization by key, then one index range |
 
+- The indexes of these ranges do not name the organization, so each read first compares the organization of the row that owns the range, read by key, and reads no range of another organization: that read answers nothing after one row by key.
 - The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
-  No route serves it today; serving it is the change of its own on top of package S12 that [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) names, with its contract, rights and read log.
+  While the switches `pull_decision_read` and `e93_agent_db_authority` are both on, the answer of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries it as the field `decision`, read by its key in that route's one statement, with that route's contract, right `org:member` and read log `read.org.pull`.
+  With either off, the answer has no `decision`: without `e93_agent_db_authority` nothing keeps the rows fresh ([ADR-1869](adr/1869-e93-agent-db-authority-implementation.md)).
   Until the decision carries the conditions of a single merge request (ADR-1869 section 3: origin, the workgroup's kept constraints, grant, freeze, scope and pin), the page words a stored `merge` as "the pull request's own rules pass", never as "can merge".
 - The route of the first row serves listed core repositories only (`contracts/api/pull.request.json`).
   From the last step on, the page of a pull request outside them reads its head and counts from its row of `hub.pull_record_pull` by key, returned with the first page of `…/records`, and its records, findings and to-dos through the other calls of this table: each call is one row by key and at most one index range; such a pull request has no stored decision.
@@ -376,6 +396,11 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
   The route names a repository by `owner/name`.
 - A change of a to-do (done, dropped, open again) and a new one name the organization and the task beside the to-do; a to-do of another task or organization is not found.
 - A page holds 50 rows and the cursor of the next one: the time and ID of the last record, the position of the last to-do of a task, the ID of the last to-do a pull request left.
+- The stored decision in an answer (`decision`, built, `contracts/api/pull.response.json`): null without a row, else `head_sha`, `assessed_sha`, `verdict`, `blockers`, `rule_version`, `assessed_at`, `facts_built_at`, `source_changed_at`, `on_head` and `covers`.
+  `verdict` is the stored word (`merge`, `person`, `wait`, `blocked`, `unknown`, `ended`), `blockers` every code in stored order.
+  `on_head` is true only when `head_sha` is the head of the same answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; `assessed_at` gives the time of the assessment.
+  `covers` is always `pull_request_rules`: the decision covers the pull request's own rules and the hub-wide gates.
+  A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed, never "can merge"; no verdict word is added or renamed.
 
 ## Order of the work
 
@@ -401,7 +426,7 @@ Each step is complete in itself and behind its own switch.
   In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
   A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
 
-Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
+Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
 
 ## What must be shown when it is built
 

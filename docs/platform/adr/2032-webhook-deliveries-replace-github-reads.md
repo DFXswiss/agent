@@ -237,6 +237,9 @@ With S2 alone the deliveries of owners without a hook of their own are stored fo
 Amended on 2026-12-23 (#2177): S1b measures the echo of the hub's own writes in comparison only, behind the switch `github_write_echo`, in the hub process and without a statement ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 The missing echoes of section 3's health are measured so for the hub's writes only: a session's write runs on a device with its parameters sealed, so the hub cannot know its object.
 Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are decided, but the list and the redelivery of the organization webhooks need the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; S1c builds nothing that needs it before then.
+Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
+A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
+This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
 
 ## 10. Open decisions of the owner
 

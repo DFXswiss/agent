@@ -178,13 +178,16 @@ def test_get_pull_request_returns_the_pull_request_files_and_comments(store_dsn:
         assert "patch" in result["files"][0]
         assert [(c["author"], c["body"]) for c in result["comments"]] == [("other-user", "Looks good.")]
         assert result["truncated"] is False
-        assert (result["mergeable"], result["mergeable_state"]) == (True, "clean")
+        # GitHub starts computing `mergeable` on the first read: the operation asks once and answers it unknown
+        assert (result["mergeable"], result["mergeable_state"]) == (None, "unknown")
         assert github.journal() == [
-            f"GET /repos/{REPO}/pulls/1",  # mergeable null: GitHub starts computing it
             f"GET /repos/{REPO}/pulls/1",
             f"GET /repos/{REPO}/pulls/1/files?per_page=100",
             f"GET /repos/{REPO}/issues/1/comments?per_page=100",
         ]
+        again = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1, "brief": False})
+        assert (again["mergeable"], again["mergeable_state"]) == (True, "clean")  # a later operation reads it
+        assert github.journal()[3] == f"GET /repos/{REPO}/pulls/1"
         assert (await fails(env, "github.get_pull_request", {"repo": REPO, "number": 99})).code == "not_found"
 
     with_env(store_dsn, github, body)
@@ -759,12 +762,15 @@ def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store
             False,
             "feature",
         )
-        assert (result["mergeable"], result["mergeable_state"]) == (True, "clean")
+        # GitHub starts computing `mergeable` on the first read: one query, the answer unknown
+        assert (result["mergeable"], result["mergeable_state"]) == (None, "unknown")
         assert result["checks"]["state"] in ("success", "failure", "pending", "none")
+        again = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1})
+        assert (again["mergeable"], again["mergeable_state"]) == (True, "clean")  # a later operation reads it
         journal = github.journal()
         assert not any("/files" in line or "/comments" in line for line in journal)
-        # the pull request and its head's checks with one GraphQL query (`pullquery`), no REST read of them
-        assert any(line.startswith("POST /graphql") for line in journal)
+        # the pull request and its head's checks with one GraphQL query (`pullquery`) per operation, no REST read
+        assert [line for line in journal if line.startswith("POST /graphql")] == ["POST /graphql"] * 2
         assert not any("/pulls/1" in line or "/check-runs" in line for line in journal)
         assert not any(line.partition("?")[0].endswith("/status") for line in journal)
 
@@ -784,8 +790,10 @@ def test_a_brief_pull_request_without_its_query_reads_with_rest(
 
     async def body(env: Env) -> None:
         result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1})
-        assert (result["mergeable"], result["mergeable_state"], result["brief"]) == (True, "clean", True)
+        # one read of the pull request, `mergeable` as GitHub first answers it (unknown), not read again
+        assert (result["mergeable"], result["mergeable_state"], result["brief"]) == (None, "unknown", True)
         journal = github.journal()
+        assert [line for line in journal if line == f"GET /repos/{REPO}/pulls/1"] == [f"GET /repos/{REPO}/pulls/1"]
         assert any("/check-runs" in line for line in journal)
         # the combined status, asked with `per_page` (ADR-871)
         assert any(line.partition("?")[0].endswith("/status") for line in journal)

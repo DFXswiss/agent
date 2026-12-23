@@ -77,7 +77,7 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   refusal (`Decision.ready_refused`).
 - `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
   that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
-  hub with `limits.api` 10 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
+  hub with `limits.api` 11 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
   `page_facts`, `pull_page.hub_takes`): with the switch off the registration names nothing more. The hub answers the
   address of the pull request's page without its number while its switch is on and it coordinates the repository
   (`Decision.pull_page`), which the pipeline keeps with the checks; the executor puts that line first in the text it
@@ -199,6 +199,9 @@ class Decision:
     names none (a hub before the field, or a runner that did not announce `vm.cpus`)."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
+    todo: dict[str, Any] | None = None
+    """`task.todo_*` (pull-request-records.md): the hub's answer, the result the executor returns (or its error); for
+    `task.complete` the hub's refusal while a to-do of the task is open, None otherwise."""
     merge_request: dict[str, Any] | None = None
     """`github.merge` (ADR-1905): the hub's answer - its merge request, or the refusal - which the executor returns."""
     mac_booking: dict[str, Any] | None = None
@@ -315,6 +318,7 @@ async def build(
     dispatch_facts: bool = False,
     merge_targets: bool = False,
     ready_targets: bool = False,
+    todo_facts: bool = False,
     page_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
@@ -326,8 +330,9 @@ async def build(
     the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
     `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`); `merge_targets`: the hub takes `merge_target` and asks
     its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905); `ready_targets`:
-    the hub takes `ready_target` (`github.ready_target.hub_takes`); `page_facts`: the hub takes `pull_page` and
-    publishes its switch `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279)."""
+    the hub takes `ready_target` (`github.ready_target.hub_takes`); `todo_facts`: the hub takes `task_todo` in a
+    `task.complete` (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch
+    `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -410,6 +415,7 @@ async def build(
             milestone_fields(op.type, params, workgroup_key=key, epoch=epoch)
             | dispatch_fields(op.type, params, noted, workgroup_key=key, epoch=epoch, enabled=dispatch_facts)
             | ready_field(op.type, noted, workgroup_key=key, epoch=epoch, enabled=ready_targets)
+            | todo_fields(op.type, params, complete=todo_facts)
             | page_field(op.type, params, enabled=page_facts)
         )
     body["params_event"] = sealed
@@ -492,12 +498,24 @@ def mac_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
     return {MAC_BOOKING: {"duration_minutes": minutes} if isinstance(minutes, int) else {}}
 
 
+REASON_LINE = "\n\nWhy only a person can settle it (ADR-2194): {reason}"
+"""The line that carries the `reason` of a `person.request` to the person it asks: the end of the captured task's
+description, so the recipient sees why only a person can answer (ADR-2194, "Question gate"). The reason's name as the
+session gave it; which names count is the hub's rule, the device names none of its own (rule E-76)."""
+
+
+def described(params: Mapping[str, Any]) -> str:
+    """The description of the task captured for the person: the request's text, then its reason when it names one."""
+    text, reason = str(params["text"]), params.get("reason")
+    return text if not isinstance(reason, str) else text + REASON_LINE.format(reason=reason)
+
+
 async def person_request(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
     """The `person_request` of a checked `person.request` (ADR-351): a new task ID, the person, the urgency and the
-    task's `task.meta` `{title, description}` sealed and signed by this device, written once with the registration so
-    that every retry names the same task."""
+    task's `task.meta` `{title, description}` sealed and signed by this device (the description with the request's
+    reason, `described`), written once with the registration so that every retry names the same task."""
     task_id = uuid7()
     draft = event_draft(
         id=uuid7(),
@@ -508,7 +526,7 @@ async def person_request(
         task=task_id,
         kind="task.meta",
         ts=at,
-        body={"title": params["title"], "description": params["text"]},
+        body={"title": params["title"], "description": described(params)},
     )
     meta = await sealer.seal(conn, draft)
     if meta is None:
@@ -539,6 +557,39 @@ def milestone_fields(op_type: str, params: Mapping[str, Any], *, workgroup_key: 
     if op_type == "milestone.link_pr":
         tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), params["repo"], params["number"])
         return {"milestone_link": {"milestone_id": params["milestone_id"], "epoch": epoch, "tag": tag}}
+    return {}
+
+
+TODO_ANSWER = "todo"
+"""The key of the hub's answer to an accepted `task.todo_*`, and of its refusal of a `task.complete` while a to-do is
+open, in the operation's `checked` (the pipeline stores it, the executor returns it or fails with it)."""
+TODO_HUB_API = 10
+"""The `limits.api` of a hub that takes `task_todo` in a registration of `task.complete` (`hub_takes_todos`)."""
+TODO_FIELDS = {
+    "task.todo_list": ("after",),
+    "task.todo_add": (),
+    "task.todo_done": ("todo_id", "repo", "number", "head_sha"),
+    "task.todo_drop": ("todo_id",),
+}
+"""The to-do types (pull-request-records.md, switch `task_todos` of the hub) with the parameters they carry in clear;
+the text of `task.todo_add` stays sealed, and the to-do's ID is the operation's ID."""
+
+
+def hub_takes_todos(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `task_todo` in a registration of `task.complete` (`limits.api` `TODO_HUB_API` or more)."""
+    found = None if desired is None else desired.get("limits")
+    value = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(value, int) and not isinstance(value, bool) and value >= TODO_HUB_API
+
+
+def todo_fields(op_type: str, params: Mapping[str, Any], *, complete: bool) -> dict[str, Any]:
+    """The clear field `task_todo` of a checked to-do type, and of a `task.complete` towards a hub that takes it
+    (`complete`, `hub_takes_todos`): the hub answers a to-do type from it and refuses the completion while a to-do of
+    the task is open; empty for every other type."""
+    if op_type in TODO_FIELDS:
+        return {"task_todo": {name: params[name] for name in TODO_FIELDS[op_type] if name in params}}
+    if op_type == "task.complete" and complete:
+        return {"task_todo": {}}
     return {}
 
 
@@ -610,6 +661,7 @@ DECISION_FIELDS = frozenset(
         "child_elsewhere",
         "child_vm_cpus",
         "milestone",
+        TODO_ANSWER,
         merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
@@ -648,6 +700,14 @@ def parse_booking(value: object) -> dict[str, Any] | None:
     return {"booking_id": value["booking_id"], "ends_at": ends, "minimum_hours": hours, "holder_seq": seq}
 
 
+def _mapping(value: object) -> Mapping[str, Any] | None:
+    """An answer object of the decision (`milestone`, `todo`, `merge_request`), None when absent; ValueError for one
+    that is no object."""
+    if value is not None and not isinstance(value, Mapping):
+        raise ValueError("decision")
+    return value
+
+
 def parse_decision(data: Mapping[str, object]) -> Decision:
     """The hub's decision (`api/device-operations.response.json`); ValueError for anything else."""
     state = data.get("state")
@@ -664,12 +724,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
-        milestone = data.get("milestone")
-        if milestone is not None and not isinstance(milestone, Mapping):
-            raise ValueError("decision")
-        merged = data.get(merge_release.ANSWER)
-        if merged is not None and not isinstance(merged, Mapping):
-            raise ValueError("decision")
+        milestone, todo, merged = (
+            _mapping(data.get(name)) for name in ("milestone", TODO_ANSWER, merge_release.ANSWER)
+        )
         booked = parse_booking(data.get(MAC_BOOKING))
         cpus = data.get("child_vm_cpus")
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
@@ -686,6 +743,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_elsewhere=elsewhere is not None,
             child_vm_cpus=cpus,
             milestone=None if milestone is None else dict(milestone),
+            todo=None if todo is None else dict(todo),
             merge_request=None if merged is None else dict(merged),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),

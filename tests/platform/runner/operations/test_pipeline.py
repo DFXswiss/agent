@@ -401,12 +401,12 @@ async def page_kit(env: Any, api: int, switch: object = True) -> tuple[OKit, Pul
 PAGE_PARAMS = {"repo": REPO, "head": "refs/heads/feature/x", "base": "main", "title": "Fix", "body": "EN:\nOne."}
 
 
-def test_a_hub_of_limits_api_10_answers_the_page_address_and_the_creation_writes_it_first(rig: Rig) -> None:
+def test_a_hub_of_limits_api_11_answers_the_page_address_and_the_creation_writes_it_first(rig: Rig) -> None:
     """PR-2279: the registration names the repository, the hub's answer is kept with the checks, and the creation
     writes the text a second time with the page address first."""
 
     async def body(env: Any) -> None:
-        kit_, client = await page_kit(env, 10)
+        kit_, client = await page_kit(env, 11)
         sid = await kit_.session()
         op = await kit_.run(sid, "github.create_pull_request", dict(PAGE_PARAMS))
         assert op.state == "succeeded"
@@ -426,13 +426,13 @@ def test_a_hub_of_limits_api_10_answers_the_page_address_and_the_creation_writes
 
 @pytest.mark.parametrize(
     ("api", "switch"),
-    [(9, True), (10, False), (10, ABSENT), (10, "true")],
-    ids=["below_api_10", "switch_off", "switch_absent", "switch_not_exactly_true"],
+    [(10, True), (11, False), (11, ABSENT), (11, "true")],
+    ids=["below_api_11", "switch_off", "switch_absent", "switch_not_exactly_true"],
 )
-def test_without_api_10_and_the_published_switch_no_fact_is_sent_and_the_creation_is_one_write(
+def test_without_api_11_and_the_published_switch_no_fact_is_sent_and_the_creation_is_one_write(
     rig: Rig, api: int, switch: object
 ) -> None:
-    """Review 2 of a874790: below `limits.api` 10, and at 10 while the hub does not publish `pull_page_link` exactly
+    """Review 2 of a874790: below `limits.api` 11, and at 11 while the hub does not publish `pull_page_link` exactly
     true, the registration names no repository: the request is the one it was before the feature."""
 
     async def body(env: Any) -> None:

@@ -15,14 +15,14 @@ fit the contract are left out (`truncated`). Before patches are added the rest i
 (`fit`: the body down to one character, then the newest comments - the last one cut instead of left out -, then the
 last files, then the title). The budget is what a session reads in one answer (`RESULT_BUDGET`), so a long body is
 not lost but continued: the answer starts the body at `body_offset` and names `body_next_offset` for the next one
-(`window`, `follow`); an answer with `body_offset` above 0 continues the body only and reads the pull request once,
-without files, comments, patches or a second read for `mergeable`.
+(`window`, `follow`); an answer with `body_offset` above 0 continues the body only, without files, comments or patches.
 
 `mergeable` and `mergeable_state` (KOR-48, ADR-084 section 2) are passed on as GitHub answers them (`mergeability`;
 `mergeable` true, false or null, `mergeable_state` GitHub's word, e.g. `clean`, `dirty`, `draft`, `unknown`). GitHub
-computes `mergeable` asynchronously and starts on the first read, so `read_pull` reads an open pull request whose
-`mergeable` is still null again after 1 s and, if still null, after another 2 s (`REREAD_DELAYS`, the client's sleep);
-then null is passed on (a client shows it as "being checked", never as "no conflict").
+computes `mergeable` asynchronously and starts on the first read. Every answer of `get_pull_request` asks GitHub for
+the pull request once (ADR-2032): the REST read (`read_pull` with `settled` False) and the brief query
+(`pullquery.brief`) are not repeated while `mergeable` is null, and null is passed on as unknown (a client shows it as
+"being checked", never as "no conflict"; a session reads it again with a later operation).
 
 `create_pull_request`: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` first: an open pull request for
 the same head and base ends the operation with it and `existing:true` (the pipeline answers MCP `duplicate`); otherwise
@@ -87,7 +87,8 @@ FILE_STATUSES = frozenset({"added", "removed", "modified", "renamed", "copied", 
 PATH_RE = re.compile(r"^[^/\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,4095}$")
 EXISTS_TEXT = "a pull request already exists"
 REREAD_DELAYS = (1.0, 2.0)
-"""Seconds before the second and the third read of an open pull request whose `mergeable` is still null."""
+"""Seconds before the second and the third read of an open pull request whose `mergeable` is still null, for a caller
+that reads `read_pull` with `settled` (the conflict watch); `get_pull_request` reads once (module docstring)."""
 MERGEABLE_STATE_RE = re.compile(r"^[a-z_]{1,32}$")
 OWN_SKEW_S = 30.0
 """How far GitHub's `created_at` of the session's own pull request may lie outside the span of the operation that sent
@@ -164,10 +165,10 @@ def _header(pull: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
 
 
 async def read_pull(client: GitHubClient, repo: str, number: int, *, settled: bool = True) -> dict[str, Any]:
-    """`GET /repos/{repo}/pulls/{number}`, read again while the pull request is open and `mergeable` is null (module
-    docstring); the last answer. In a background round the answer of the round's GraphQL query when it has one
-    (`pullbatch.pull`, ADR-809 section 3). `settled` False: the caller does not read `mergeable`, so it is neither read
-    again nor waited for."""
+    """`GET /repos/{repo}/pulls/{number}`, read again while the pull request is open and `mergeable` is null
+    (`REREAD_DELAYS`); the last answer. In a background round the answer of the round's GraphQL query when it has one
+    (`pullbatch.pull`, ADR-809 section 3). `settled` False: one read, `mergeable` neither read again nor waited for -
+    the caller does not use it, or passes a null on as unknown (`get_pull_request`, module docstring)."""
     batched = await pullbatch.pull(client, repo, number, settled=settled, delays=REREAD_DELAYS)
     if batched is not None:
         return batched
@@ -205,12 +206,12 @@ def review2_of(repo: str, result: dict[str, Any]) -> dict[str, str | None]:
 
 async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     """The brief answer (module docstring): the hub's state of a core pull request without a request to GitHub, else
-    one GraphQL query, REST the fallback."""
+    one GraphQL query, REST the fallback; either asks GitHub for the pull request once."""
     kept = await hubpull.brief(ctx, repo, number)
     if kept is not None:
         return {**kept, **review2_of(repo, kept)}
-    queried = await pullquery.brief(client, repo, number, REREAD_DELAYS)
-    pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
+    queried = await pullquery.brief(client, repo, number)
+    pull, state = queried if queried is not None else (await read_pull(client, repo, number, settled=False), None)
     result, cut_title, _cut_body = _header(pull)
     result.update(mergeability(pull))
     result.update(review2_of(repo, result))
@@ -222,8 +223,9 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     if app.brief_read(ctx.params):
         return await _brief_read(ctx, client, repo, number)
     offset = int(ctx.params.get("body_offset", 0))
-    # a continuation of the body reads the pull request once: no files, comments or patches, no wait for `mergeable`
-    pull = await read_pull(client, repo, number, settled=offset == 0)
+    # one read of the pull request, no wait for `mergeable` (module docstring); a continuation reads no files,
+    # comments or patches
+    pull = await read_pull(client, repo, number, settled=False)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
     result.update(review2_of(repo, result))

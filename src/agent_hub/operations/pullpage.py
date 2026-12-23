@@ -8,7 +8,7 @@ registration of the operation, and answers what the device applies.
 
 - The runner names the repository in plaintext (`pull_page: {repo}`, `PullPageFacts`), because the hub never sees the
   parameters: for a `github.create_pull_request`, and for a `github.update_pull_request` that changes `body`, that
-  passed the local checks, only to a hub of `limits.api` 10 (`agent_hub.operations.device_state.API`).
+  passed the local checks, only to a hub of `limits.api` 11 (`agent_hub.operations.device_state.API`).
 - The hub answers `pull_page: {prefix}` (`answer`) to an accepted registration that named it, only while its switch
   `pull_page_link` (`src/agent_hub/features.json`) is on and the repository is a listed, coordinated repository of the
   task's organization (`COORDINATED`, one probe of `hub.core_repo`): the prefix is the hub's public address, `/github/`,
