@@ -138,7 +138,7 @@ def test_a_refused_child_gets_an_attempt_on_another_device(ops: Ops, published: 
 def test_a_repeated_registration_names_the_first_child_never_its_attempt(ops: Ops) -> None:
     """The repetition of the accepted `subagent.request` answers the child it created, the session its parent holds,
     although the next attempt carries the same `origin_operation_id` (`agent_hub.operations.children.child_of`,
-    DFXswiss/intern#787)."""
+    #2220)."""
     other = ops.scene.other_device
     _announce(ops, ops.device, other)
     _room(ops, other, 3)

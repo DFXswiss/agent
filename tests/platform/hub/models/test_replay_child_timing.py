@@ -1,5 +1,5 @@
 """U-HUB-operations (timing, ADR-1191 sections 2 and 6): the repetition of a registration answers within 100 ms each
-at a volume like production's (DFXswiss/intern#787).
+at a volume like production's (#2220, #2307).
 
 A repeated registration answers its original decision (`agent_hub.operations.register._replay`); for an accepted
 `subagent.request` it names the child the registration created (`agent_hub.operations.children.child_of`, `SELECT id
