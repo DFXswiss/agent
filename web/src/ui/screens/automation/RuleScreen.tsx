@@ -314,6 +314,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
     try {
       const done = await switchRule(app.tasks, org, rule, enabled);
       if (done === 'archived') say('failed', t('automation.switch.archived'), true);
+      else if (done === 'former-member') say('failed', t('automation.switch.former-member'), true);
       else if (done === 'already')
         say('done', t(enabled ? 'automation.switch.already-on' : 'automation.switch.already-off'), true);
       else say('done', t(enabled ? 'automation.switch.on-done' : 'automation.switch.off-done', { name: label }), true);

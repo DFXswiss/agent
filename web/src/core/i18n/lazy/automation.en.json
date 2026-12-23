@@ -169,6 +169,7 @@
   "switch.already-off": "The rule was already switched off; the page shows its current state.",
   "switch.archived": "The rule was archived meanwhile, so it cannot be switched any more.",
   "switch.failed": "The rule could not be switched: {reason}",
+  "switch.former-member": "This rule names a person who is no longer a member of the organization, so it cannot be switched here. Archive the rule to stop it for good, or change what it does with the agent tool (\"automation save\") so that it names a member.",
   "archive.title": "Archive \"{name}\"?",
   "archive.text": "An archived rule runs no more and cannot be switched on again. Its runs stay listed.",
   "archive.confirm": "Archive",

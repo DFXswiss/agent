@@ -378,12 +378,26 @@ export function specOf(rule: Rule, enabled: boolean): RuleSpec {
   return { topic_id: rule.topic, trigger: rule.trigger, condition: rule.condition, actions: rule.actions, enabled };
 }
 
-/** Why a switch was not changed: the rule was archived meanwhile, or it already is as asked. */
-export type SwitchRefusal = 'archived' | 'already';
+/** Why a switch was not changed: the rule was archived meanwhile, it already is as asked, or it names a person who is no
+ *  longer an active member of the organization (`former-member`). */
+export type SwitchRefusal = 'archived' | 'already' | 'former-member';
+
+/** The pointers of the people a rule names (`catalog.people` of the hub): the actor of its condition, the person of an
+ *  action (`to`, `who`). */
+const PERSON_POINTER = /^\/(condition\/actor|actions\/[0-9]+\/(to|who))$/;
+
+/** Whether `error` is the hub's refusal of a save because the rule names a person who is no longer an active member:
+ *  every save re-checks the people a rule names (`_check_names`), the save of a switch too. */
+export function namesFormerMember(error: unknown): boolean {
+  if (!(error instanceof HubError) || error.code !== 'request_invalid' || !isRecord(error.detail)) return false;
+  const pointers = error.detail.pointers;
+  return Array.isArray(pointers) && pointers.some((pointer) => typeof pointer === 'string' && PERSON_POINTER.test(pointer));
+}
 
 /**
  * Switches the rule `id` on or off (module comment): reads it right before the write and sends it whole with only
- * `enabled` changed. Refused in words when the rule was archived meanwhile or already is as asked.
+ * `enabled` changed. Refused in words when the rule was archived meanwhile, already is as asked, or names a person who
+ * is no longer a member (the hub re-checks them on every save; the page cannot switch such a rule).
  */
 export async function switchRule(
   context: Pick<TasksContext, 'client'>,
@@ -394,7 +408,12 @@ export async function switchRule(
   const rule = await readRule(context, org, id);
   if (rule.state === 'archived') return 'archived';
   if ((rule.state === 'enabled') === enabled) return 'already';
-  return putRule(context, org, id, specOf(rule, enabled));
+  try {
+    return await putRule(context, org, id, specOf(rule, enabled));
+  } catch (error) {
+    if (namesFormerMember(error)) return 'former-member';
+    throw error;
+  }
 }
 
 /** The name and description of a rule as the reader sees them: sealed, `locked` when the newest event cannot be opened

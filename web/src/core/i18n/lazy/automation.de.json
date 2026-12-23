@@ -169,6 +169,7 @@
   "switch.already-off": "Die Regel war schon ausgeschaltet; die Seite zeigt ihren aktuellen Zustand.",
   "switch.archived": "Die Regel wurde inzwischen archiviert, darum lässt sie sich nicht mehr schalten.",
   "switch.failed": "Die Regel konnte nicht geschaltet werden: {reason}",
+  "switch.former-member": "Diese Regel nennt eine Person, die nicht mehr Mitglied der Organisation ist, darum lässt sie sich hier nicht schalten. Archiviere die Regel, um sie für immer anzuhalten, oder ändere mit dem Agent-Werkzeug (\"automation save\"), was sie tut, sodass sie ein Mitglied nennt.",
   "archive.title": "\"{name}\" archivieren?",
   "archive.text": "Eine archivierte Regel läuft nicht mehr und lässt sich nicht wieder einschalten. Ihre Läufe bleiben aufgelistet.",
   "archive.confirm": "Archivieren",
