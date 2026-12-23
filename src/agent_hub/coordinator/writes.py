@@ -232,7 +232,7 @@ def _pull(connection: Connection, task_id: UUID, state: machine.State) -> tuple[
     row = connection.execute(store._PULL, (task_id,)).fetchone()
     if row is None or (row[1], row[2]) != (state.repo, state.number):
         return None
-    return (row[3], row[4], row[5], row[6], row[23], row[12])
+    return (row[3], row[4], row[5], row[6], row[23], row[12], row[10])
 
 
 PROVIDERS: tuple[tuple[str, str], ...] = (("claude-", "Anthropic"), ("deepseek/", "DeepSeek"), ("gpt-", "OpenAI"))
@@ -252,6 +252,20 @@ def model_fields(model_id: str, catalog: Mapping[str, Mapping[str, Any]]) -> tup
     if _FIELD.fullmatch(model_id) is None:
         return None
     return provider, label, model_id
+
+
+def _fell_back(connection: Connection, state: Any, pull: Any, model_id: str) -> bool:
+    """Whether a Review 2 of `model_id` counts for the task's pull request beside the decided model: it is the base's
+    `review2_model` and a task of the pull request - any task linked to it, as every gate reads it - fell back to it
+    (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback.for_pull`)."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(cast(str, state.repo), str(pull[4]))
+    except ValueError:
+        return False
+    return fallback == model_id and review2_fallback.for_pull(connection, UUID(str(pull[6])), int(state.number))
 
 
 def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REFUSALS`
@@ -291,7 +305,7 @@ def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REF
     if pull is None or str(pull[5] or "").lower() != app_author():
         return "not_app_author"
     wanted = texts.review2_model(cast(str, state.repo), str(pull[4])) if run == 2 else None
-    if wanted is not None and wanted != model[2]:
+    if wanted is not None and wanted != model[2] and not _fell_back(connection, state, pull, model[2]):
         return "not_policy_model"  # ADR-1882: a Review 2 of another model counts for nothing; the session posts it
     if not writes_for(task.org_id):
         return "hub_writer_unavailable"
