@@ -5188,9 +5188,11 @@ Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-hold
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
 not the mint of an App token), background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
-even part of the window (a session's own reads; neither background work for it nor its writes are counted); a held request
+even part of the window (a session's own reads; neither background work for it nor its writes are counted) - while the
+hub's view names the floor of the fair share (`floors.fair`, ADR-1051 addendum of 2026-12-23), only below that floor,
+above which the reads' own demand until the reset is covered; a held request
 is a retryable `rate_limited` failure until its next check, never past the reset - for the fair share until the budget
-is on pace again, below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
+is on pace again (below the hub's `fair` floor at most until the view that named it runs out), below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
 most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`, ADR-1051 addenda of 2026-12-21 and 2026-12-22), when the
 scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
 The repository and the checks of a commit named by its SHA are answered from

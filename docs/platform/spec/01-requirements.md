@@ -1868,6 +1868,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     This rule does not touch the VM of a CI check, which keeps its cores, or a login VM; a test that cannot run on one core and 2 GiB of RAM is an open decision of the owner.
   - Status: gebaut
   - Where: [ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md): `agent_hub.sessions.work_cap`, `agent_hub.capacity.starts`, `agent_runner.workvm.work_cap`, `agent_runner.workvm.session_request`; switch `work_vm_one_core_all` (`src/agent_hub/features.json`)
+- ID: E-98
+  - Ref: [E-98](../KONZEPT.md#e-98)
+  - Rule (short): Where `claude-opus-5-5` was the platform's default for a session without a chosen model, it is `claude-opus-5-6`: the catalog's `first_program_defaults.opus` and DFX's executor and single-session model; the value is the hub's, every explicit or stored choice stays, and the Sonnet, Haiku and Fable defaults stay.
+    The catalog names per model the guest change a VM's golden needs for its program to know the model; the runner passes such a model to no guest without it - a preference is left out, a required model fails the start visibly.
+  - Status: gebaut
+  - Where: [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, amendment of 2026-12-23; [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) (amendment of 2026-12-23); `agent_hub.handling.settings.DEFAULTS`, `agent_hub.config.ModelCatalog.guest_changes`, `agent_hub.models.decisions`, `agent_runner.sessions.start.known_model`
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
