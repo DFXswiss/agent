@@ -229,11 +229,12 @@ and the comparison of a newly read review comment with it."""
 REVIEW_KEPT: LiteralString = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_repo c JOIN hub.pull_record r ON r.repo_id = c.id"
     " AND r.number = %(number)s AND r.head_sha = %(head)s AND r.run = %(run)s AND r.kind = 'review'"
-    " WHERE c.org_id = %(org)s AND c.full_name = lower(%(repo)s) AND c.unlisted_at IS NULL"
+    " WHERE c.org_id = %(org)s AND c.full_name = lower(%(repo)s) AND c.unlisted_at IS NULL AND c.coordinated"
     " AND r.session_id = %(session)s)"
 )
 """Whether a session's review record of a run at a head exists, the repository by its name (`core_repo_listed_name`,
-then `pull_record_review`, one row each): a repeated registration of `review.verdict` answers `accepted` only then."""
+then `pull_record_review`, one row each), coordinated like the repository H3f reads (`REPO` of
+`agent_hub.operations.review_records`): a repeated registration of `review.verdict` answers `accepted` only then."""
 COMMENT_REVIEW: LiteralString = (
     "SELECT result, defects, model FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND run = %s AND comment_id IS NOT NULL ORDER BY at DESC, id DESC LIMIT 1"
