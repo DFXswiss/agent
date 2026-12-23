@@ -163,6 +163,70 @@ CREATE TRIGGER workflow_status_live_again AFTER UPDATE OF archived_at ON hub.wor
   FOR EACH ROW WHEN (OLD.archived_at IS NOT NULL AND NEW.archived_at IS NULL)
   EXECUTE FUNCTION hub.topic_move_live_again();
 
+-- A task that comes into a topic with its own status, or comes to hold one (an insert, another topic, another status),
+-- holds the row of that status's workflow `FOR SHARE` until its commit - as a status change of a task holds it
+-- (`agent_hub.workflows.status`), and for every writer: the follow job of a parent's sub-tasks, a change of the task's
+-- fields, an import, the previous hub code. Every change of where a topic's tasks go holds that row `FOR UPDATE` (the
+-- topic's workflow, both workflows of a change of it, an archive), and records the move of the statuses the topic's
+-- tasks hold by what it can see: without the row, a task that came in uncommitted kept a status no move named, and the
+-- job never found it. So the change waits for the task's commit and sees it, or the task's write waits for the
+-- change's commit and finds its status no live one any more (NULL: the default status of its category). A write that
+-- keeps a task's topic and status takes no lock: the probes see the task as it was. Not during a restore
+-- (`agent_hub.restoring`), which runs alone. Otherwise the function is the one of 20261211180655_workflows.
+CREATE OR REPLACE FUNCTION hub.task_workflow_status() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  kept text;
+  moved boolean;
+  entering boolean;
+BEGIN
+  -- the category as the row will hold it, whichever of this trigger and `task_status` (0044) runs first
+  kept := CASE WHEN NEW.state = 'closed' THEN 'completed'
+                   WHEN NEW.status = 'completed' THEN 'inProgress'
+                   ELSE NEW.status END;
+  IF TG_OP = 'INSERT' THEN
+    moved := true;
+    entering := true;
+  ELSE
+    moved := kept IS DISTINCT FROM OLD.status OR NEW.status_id IS DISTINCT FROM OLD.status_id
+      OR NEW.topic_id IS DISTINCT FROM OLD.topic_id;
+    entering := NEW.status_id IS DISTINCT FROM OLD.status_id OR NEW.topic_id IS DISTINCT FROM OLD.topic_id;
+  END IF;
+  IF moved AND NEW.status_id IS NOT NULL THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.workflow_id = s.workflow_id
+      WHERE s.id = NEW.status_id AND w.topic_id = NEW.topic_id AND s.category = kept
+        AND NOT s.category_default AND s.archived_at IS NULL
+    ) THEN
+      NEW.status_id := NULL;
+    ELSIF entering AND current_setting('agent_hub.restoring', true) IS DISTINCT FROM 'on' THEN
+      PERFORM 1 FROM hub.workflow wf JOIN hub.workflow_status s ON s.workflow_id = wf.id
+        WHERE s.id = NEW.status_id FOR SHARE OF wf;
+      -- read again after the lock: a change that held the row has committed meanwhile
+      IF NOT EXISTS (
+        SELECT 1 FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.workflow_id = s.workflow_id
+        WHERE s.id = NEW.status_id AND w.topic_id = NEW.topic_id AND s.category = kept
+          AND NOT s.category_default AND s.archived_at IS NULL
+      ) THEN
+        NEW.status_id := NULL;
+      END IF;
+    END IF;
+  END IF;
+  IF kept <> 'completed' THEN
+    NEW.resolution_id := NULL;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    NEW.status_at := COALESCE(NEW.status_at, NEW.created_at);
+  ELSIF (kept IS DISTINCT FROM OLD.status OR NEW.status_id IS DISTINCT FROM OLD.status_id)
+      AND NEW.status_at IS NOT DISTINCT FROM OLD.status_at THEN
+    -- a writer that does not time the change itself (the previous hub code, a close, a reopening, the first
+    -- prompt): the time of the state change of the same statement, else the time of the transaction
+    NEW.status_at := CASE WHEN NEW.state IS DISTINCT FROM OLD.state THEN NEW.state_at
+                          ELSE date_trunc('milliseconds', now()) END;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
 INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at)
 SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, now(), 'running', 0, now()
   FROM hub.topic_workflow w
