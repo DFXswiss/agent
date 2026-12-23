@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-run-placements-cancel.response.json",
+  "title": "POST /v1/device/run-placements/cancel response",
+  "description": "The attempt's state after the cancel: cancelled while it lived (its ticket closed), else the state it ended with (03-api.md section 6.1, ADR-1776).",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "placed",
+        "accepted",
+        "running",
+        "ended",
+        "refused",
+        "lost",
+        "cancelled"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

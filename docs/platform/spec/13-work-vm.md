@@ -22,8 +22,12 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> Where this chapter puts a VM on its session's device (§2 capacity, the mirror, §12.2a, §13.2), it describes today's
-> state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
+> A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a) while the
+> feature `placed_test_runs` is on; for it this ends the deviation of E-78 that ML-19 names.
+> The switch ships off in `dev`, `stg` and `prd`; while it is off the test VM stays on the session's device and the
+> deviation stays open.
+> Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
+> today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
 > The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
 > gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
 > binding, with the workspace transfer of ADR-2020 D-2020-13.
@@ -136,6 +140,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A lost runner leaves a bounded lease.
   A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `WORKVM_QUEUE_SECONDS`, then answers `timeout` (`retryable:true`).
   A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  The kind `run` exists only while the feature switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`; off, a start of the kind `run` is `request_invalid` and the runner runs its test run on the session's device as before).
+  A test run (`test.run`, the kind `run`, ADR-1776) is never granted on its caller and needs no session release: the hub places its VM alone on the least loaded eligible device whose class holds the command's declaration, the session's own device judged by the same path, and answers `placed` with the attempt.
+  While no device may take it, the run waits with the reason `ineligible` (bounded by `starts.BACKSTOP`) or `refused` (a device held back for 60 s after it refused or lost the run, not bounded by the backstop); the sentences above on the caller's own grant and the session release are about work and CI requests.
   Commands and workspace data stay on runners.
   Login and local disk resumes can only try immediately on the owning device.
   Central image builds already carry a hub placement.
@@ -1384,6 +1391,9 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - The hub's admission of work starts (`POST /v1/device/work-start`, `agent_hub.capacity.starts`) answers a ticket of
   the kind `work` above one core with `impossible`, the reason `cap`, `cpus`, `max_cpus` and a message that names the
   rule, whatever the device asks; the runner shows it as `workvm_unavailable` with that message, not retryable.
+  So does a ticket of the kind `run` of a placed test run (ADR-1776, `work_cap.CAPPED_KINDS`) none of whose attempts
+  started: the ticket closes and its live attempt ends with it; a run whose attempt started runs on and an ended one
+  answers its outcome, as the rule holds before the test VM starts.
   A ticket of the kind `ci` is judged as before.
 - One core and a request without a size are unchanged; nothing is rounded down.
 - The context line `Work VM size: ...` names the rule and that `test.run` is capped too while the hub names `run`.
@@ -1457,12 +1467,17 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
   ended run_id= state= exit_code= output_bytes=`.
 
-### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-Today's state, an open deviation of E-78 (owner's sharpening of 2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) ends, never a rule:
-a run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
-It is never handed to another device:
-the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
-withdrawn).
+### 12.2a The hub places a run's VM (rule E-92, ADR-1776)
+Only while the feature `placed_test_runs` is on (it ships off in `dev`, `stg` and `prd`; off, the hub sends no
+`run_placements` and the runner runs the `test.run` on the session's device as before, ADR-1776 section 9),
+the hub places a `test.run`'s VM by itself on the least loaded eligible device of the task's workgroup - the session's
+own device judged like every other and reached by the same path (03-api.md WORK-START with the kind `run`); the
+session never moves.
+The order, the exported workspace and the result pass sealed between the two devices as frames on their device
+sockets, which the hub hands on in flight; the hub stores no copy of a workspace, also not encrypted (owner decision
+of 2026-12-12; ADR-631 section 8 is withdrawn).
+For the test run this ends the binding to its session's device, the deviation of E-78 (owner's sharpening of
+2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) names.
 The registration names no `workspace_copy` and the hub answers no `handed_to`.
 A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from one
 (`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is never
@@ -1478,6 +1493,15 @@ it runs on the device whose controller holds its head archive.
   The runner applies it (`workvm/lifetime.py`) and has no value of its own; a value it cannot read refuses the run
   (`workvm_unavailable`) or ends the check `error`, both before any VM is used (`runner.workvm decision_missing
   field=run_vm_lifetime`).
+- A placed `test.run` (§12.2a, ADR-1776) takes its lifetime on its target, which holds its VM: the target reads it
+  before it obtains the VM, the clock starts at the VM's allocation there (so the transfer of the workspace counts as
+  setup), and the result names it; the session's device reads none for it.
+  A value the target cannot read refuses the attempt `decision_missing` before any VM (`runner.runplace refused
+  placement_id=... cause=decision_missing`), and the hub places the run elsewhere (counted toward `RUN_ATTEMPTS`).
+  On the target, setup runs from `accepted` to `started` (the transfer of the workspace included) and ends by
+  `work_until`; a setup the bound ends deletes the VM first and then reports the attempt `refused` with the reason
+  `lifetime` (`runner.runplace lifetime_reached placement_id=... phase=setup`), nothing having run, and the hub places
+  the run elsewhere (counted toward `RUN_ATTEMPTS`); only a job the bound ends after `started` is `timed_out`.
 - It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
   once per run or check before its VM is obtained.
 - The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
@@ -1487,8 +1511,8 @@ it runs on the device whose controller holds its head archive.
 - Setup and job run as one task the host cancels at the deadline minus both windows (`Lifetime.work_until`), also while the
   guest does not answer; the job's limit is the requested one (default 3600 s; a shorter one stays) or what is left
   until then when that is shorter, given to the guest's helper too.
-  A run or check the bound ended is `timed_out` with the reason `lifetime`; one whose setup left no second does not
-  start its job.
+  A run or check the bound ended is `timed_out` with the reason `lifetime` (a placed run's attempt whose setup on its
+  target the bound ended is refused instead, above); one whose setup left no second does not start its job.
 - The tail and the memory timeline take at most `finalize_seconds` and never past the deadline minus
   `teardown_seconds`; what is not read by then
   comes from the host's mirror of the output (§12.2) or is left out.
