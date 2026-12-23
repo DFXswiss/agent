@@ -33,6 +33,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, append_audits, touch
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
 from agent_hub.workflows import moves, store
+from tests.platform.hub import lock_waits
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import World, new_id
@@ -856,6 +857,70 @@ def test_the_jobs_rows_are_no_event_of_a_rule_and_a_status_given_meanwhile_is_ke
 
 
 # --------------------------------------------------------------------------------------------------- the rollout
+
+
+def _beside_an_incoming_task(desk: Desk, task: str, subject: str, change: Any) -> tuple[list[Any], bool]:
+    """`change` - a request - runs while another transaction gives `task` the topic `subject` and keeps its own status
+    (as the follow job of a parent's sub-tasks writes it, `agent_hub.workitems.follow`, and every other writer of a
+    task's topic), not yet committed; that transaction commits once the request waits for a lock or has answered. The
+    request's answers, and whether it waited for the incoming task."""
+    answers: list[Any] = []
+    with desk.hub.pool.connection() as mover, mover.transaction():
+        mover.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (subject, task))
+        worker = threading.Thread(target=lambda: answers.append(change()))
+        worker.start()
+        deadline = time.monotonic() + 10.0
+        while worker.is_alive() and lock_waits.waiting(desk.hub.pool) == 0:
+            assert time.monotonic() < deadline, "the request neither answered nor waited"
+            time.sleep(lock_waits.STEP)
+        waited = worker.is_alive()
+    worker.join(timeout=30.0)
+    assert not worker.is_alive()
+    return answers, waited
+
+
+def _incoming(desk: Desk) -> tuple[Flow, list[str], str, str]:
+    """Two topics of one workflow; a task of the first holds its first own status: the task the other transaction
+    gives the second topic (`_beside_an_incoming_task`)."""
+    flow, own = _flow(desk)
+    source, subject = topic(desk), topic(desk)
+    for found in (source, subject):
+        assert assign(desk, found, flow.id).status_code == 200
+    (task,) = _tasks(desk, source, own[0], 1)
+    return flow, own, subject, task
+
+
+def test_a_change_of_a_topics_workflow_waits_for_a_task_that_comes_in_with_its_own_status(desk: Desk) -> None:
+    """A task that comes into a topic and keeps its own status - a live status of the topic's workflow - holds that
+    workflow's row `FOR SHARE` until its commit (the trigger `task_workflow_status`, as a status change holds it,
+    `agent_hub.workflows.status`): a change of the topic's workflow, which holds the row `FOR UPDATE`, waits for it and
+    then records the task's status in the topic's move. Before, the change's probe could not see the uncommitted task,
+    recorded no move of its status, and the task kept a status of the old workflow that no move named - the job, which
+    reads only the statuses of the moves, never found it."""
+    _flow_a, own, subject, task = _incoming(desk)
+    new, (b1, _b2) = _flow(desk)
+    answers, waited = _beside_an_incoming_task(
+        desk, task, subject, lambda: assign(desk, subject, new.id, {own[0]: b1}).status_code
+    )
+    assert answers == [200]
+    assert waited
+    assert _unannounced(desk) == []
+    _drain(desk)
+    assert _held(desk, [task]) == [b1]
+
+
+def test_an_archive_waits_for_a_task_that_comes_in_with_the_status(desk: Desk) -> None:
+    """The same for the archive of the status the incoming task keeps: the archive waits for the task's commit, and
+    its move names the task's topic."""
+    flow, own, subject, task = _incoming(desk)
+    gone = next(item for item in flow.statuses if item["status_id"] == own[0])
+    gone["archived"], gone["move_to"] = True, own[1]
+    answers, waited = _beside_an_incoming_task(desk, task, subject, lambda: flow.put().status_code)
+    assert answers == [200]
+    assert waited
+    assert _unannounced(desk) == []
+    _drain(desk)
+    assert _held(desk, [task]) == [own[1]]
 
 
 def _old_code(desk: Desk, query: str, *params: object) -> None:
