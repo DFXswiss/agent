@@ -786,6 +786,36 @@ def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_sessi
     run(store_dsn, body)
 
 
+def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_takes_the_owners_path(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`gateways._pool_evidence` on a context with the store but without a pool and without a device identity: no
+    pool can be made there (`operator.ensure`), so an unknown holder gives no evidence - even with an origin on the
+    pool - and `target` renews the session by its stored kind (`owner_target`) without making a pool."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        senv = renewing(monkeypatch, context, [], {"session_id": SID})
+        await holding(env, None, depth=1)
+        async with env.pool.connection() as conn:
+            await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (SID,))
+        monkeypatch.setattr(context, "identity", None)
+        assert operator.pool_for(context) is None
+        session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_access="api_key", depth=1, vm_id=None)
+        assert await gateways._pool_evidence(cast(Any, senv), cast(Any, session), access.UNKNOWN_HOLDER) is False
+        owner = (access.Stamp("api_key", ALICE), None)
+
+        async def owner_target(_env: Any, renewed: Any, _wanted: Any) -> Any:
+            assert renewed is session
+            return owner
+
+        monkeypatch.setattr(gateways, "owner_target", owner_target)
+        assert await gateways.target(cast(Any, senv), cast(Any, session), (None, None)) == owner
+        assert operator.pool_for(context) is None
+
+    run(store_dsn, body)
+
+
 def test_the_end_of_a_token_is_read_from_the_record_or_not_known() -> None:
     assert operator._expiry("2026-12-01T00:00:00.000Z") == 1796083200.0
     # a record without the field, or with a text that is no time: the end is not known, the entry is used as it is
