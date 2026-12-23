@@ -51,6 +51,7 @@ def run(
     sha: str = HEAD,
     action: str | None = None,
     pulls: tuple[int, ...] = (12,),
+    suite: int = 500,
 ) -> dict[str, Any]:
     """A `check_run` payload of GitHub Actions; its output holds a text the mirror must not keep."""
     completed = status == "completed"
@@ -65,7 +66,7 @@ def run(
             "started_at": at(minute - 1 if completed else minute),
             "completed_at": at(minute) if completed else None,
             "app": {"id": ACTIONS_APP, "slug": "github-actions"},
-            "check_suite": {"id": 500, "updated_at": at(minute)},
+            "check_suite": {"id": suite, "updated_at": at(minute)},
             "output": {"title": MARKER, "summary": MARKER, "text": MARKER, "annotations_count": 2},
             "pull_requests": [{"number": number, "id": 1200 + number} for number in pulls],
         },
@@ -92,18 +93,26 @@ def status(
 
 
 def workflow_run(
-    attempt: int, action: str, minute: int, *, conclusion: str | None = None, fork: bool = False
+    attempt: int,
+    action: str,
+    minute: int,
+    *,
+    conclusion: str | None = None,
+    fork: bool = False,
+    run_id: int = 900,
+    path: str = ".github/workflows/ci.yml",
+    suite: int | None = None,
 ) -> dict[str, Any]:
     return {
         "action": action,
         "workflow_run": {
-            "id": 900,
+            "id": run_id,
             "run_attempt": attempt,
-            "path": ".github/workflows/ci.yml",
+            "path": path,
             "event": "pull_request",
             "head_sha": FORK_HEAD if fork else HEAD,
             "head_repository": {"id": 8 if fork else REPO_ID},
-            "check_suite_id": 500 + attempt,
+            "check_suite_id": 500 + attempt if suite is None else suite,
             "status": {"requested": "queued", "in_progress": "in_progress", "completed": "completed"}[action],
             "conclusion": conclusion,
             "created_at": at(0),
@@ -212,7 +221,8 @@ def test_every_order_of_a_head_s_life_over_both_hooks_ends_in_the_same_rows(writ
 @pytest.mark.parametrize(
     ("older", "newer"),
     [
-        (run(1, "completed", 3, conclusion="success"), run(1, "in_progress", 9)),  # a higher rank wins over a later time
+        # a higher rank wins over a later time
+        (run(1, "completed", 3, conclusion="success"), run(1, "in_progress", 9)),
         (run(1, "in_progress", 2), run(1, "queued", 2)),
     ],
 )
@@ -382,3 +392,87 @@ def test_the_consumer_s_switches_are_both_needed() -> None:
     assert ci.enabled_in(Features("github_mirror", "github_mirror_checks_model"))
     assert not ci.enabled_in(Features("github_mirror_checks_model"))
     assert not ci.enabled_in(Features("github_mirror"))
+
+
+def test_runs_of_one_name_in_two_workflows_both_count(writer: Connection) -> None:
+    """The pull reader's rule: a newer run supersedes an older one of its name only in the same workflow, so a job name
+    two workflows share counts in both, and the older one's failure is not hidden by the newer one's success."""
+    with writer.transaction(force_rollback=True):
+        deliver(
+            writer,
+            [
+                Sent("workflow_run", workflow_run(1, "completed", 2, conclusion="failure", run_id=901, suite=501)),
+                Sent("check_run", run(10, "completed", 2, conclusion="failure", name="build", suite=501)),
+                Sent(
+                    "workflow_run",
+                    workflow_run(
+                        1, "completed", 3, conclusion="success", run_id=902, suite=502, path=".github/workflows/rel.yml"
+                    ),
+                ),
+                Sent("check_run", run(11, "completed", 3, conclusion="success", name="build", suite=502)),
+            ],
+        )
+        found = head(writer)
+        assert (found.state, found.counts) == ("failure", {"failure": 1, "success": 1})
+
+
+def test_a_range_taken_with_the_switch_off_is_not_projected_until_a_rebuild_with_it_on(writer: Connection) -> None:
+    """A failing run delivered while the switch was off is not in the mirror, so the head is `unknown` - never the
+    green of the later run - until a rebuild with the switch on replays it."""
+    with writer.transaction(force_rollback=True):
+        stored(writer, Sent("check_run", run(1, "completed", 2, conclusion="failure")), NOW)
+        while projector.project_one(writer, NOW) is not None:  # the switch off
+            pass
+        deliver(writer, [Sent("check_run", run(2, "completed", 3, conclusion="success", name="test"))])
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("not_projected",))
+        cli.request_rebuild(writer, NOW)
+        project_all(writer)
+        assert head(writer).state == "failure"
+
+
+def test_a_failed_first_delivery_of_a_run_leaves_the_repository_s_heads_unknown(writer: Connection) -> None:
+    strange = run(1, "completed", 2, conclusion="failure")
+    strange["check_run"] = {**strange["check_run"], "status": "parked"}
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", strange), Sent("check_run", run(2, "completed", 3, conclusion="success"))])
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+
+
+def test_a_rebuild_with_the_switch_off_leaves_s4_s_tables_as_they_are(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rebuild, "BATCH", 2)
+    with writer.transaction():
+        deliver(writer, life())
+    before = mirror(writer)
+    with writer.transaction():
+        cli.request_rebuild(writer, NOW)
+    steps = []
+    while (step := projector.project_one(writer, NOW)) is not None:  # the switch off
+        steps.append(step)
+    cleared = {step.name for step in steps if step.outcome == "rebuild"}
+    assert not cleared & {"gh_check_run", "gh_status", "gh_workflow_run"}
+    assert mirror(writer) == before
+    assert head(writer, enabled=False).reasons == ("switch_off",)
+
+
+@pytest.mark.parametrize("table", ["gh_check_run", "gh_status", "gh_workflow_run"])
+def test_a_commit_with_more_rows_than_read_is_unknown(writer: Connection, table: str) -> None:
+    rows = {
+        "gh_check_run": "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source) SELECT 1000 + n, %s, %s, 'check-' || n, 'completed', 'success',"
+        " sha256(n::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+        "gh_status": "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, seq, as_of, written_at,"
+        " source) SELECT 1000 + n, %s, %s, 'context-' || n, 'success', 1, %s, %s, 'delivery'"
+        " FROM generate_series(1, %s) n",
+        "gh_workflow_run": "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, status, conclusion,"
+        " pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT 1000 + n, %s, %s, 1, 'completed',"
+        " 'success', '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+    }
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "success", 5))])
+        writer.execute(rows[table], (REPO_ID, HEAD, NOW, NOW, ci.MAX_ROWS + 1))
+        found = head(writer)
+        assert (found.state, found.reasons, found.workflow_runs) == ("unknown", ("too_many",), ())

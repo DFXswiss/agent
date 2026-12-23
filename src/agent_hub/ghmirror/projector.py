@@ -60,6 +60,17 @@ ADVANCE = (
     " replay_until = CASE WHEN replay_until <= %s THEN NULL ELSE replay_until END"
     " WHERE name = 'projector' AND seq < %s"
 )
+ADVANCE_CHECKS = (
+    "UPDATE hub.gh_position SET seq = %(seq)s, moved_at = %(now)s,"
+    " replay_until = CASE WHEN replay_until <= %(seq)s THEN NULL ELSE replay_until END,"
+    " checks_since = CASE WHEN seq = 0 THEN 0 WHEN checks_through = seq THEN checks_since ELSE %(seq)s END,"
+    " checks_through = %(seq)s WHERE name = 'projector' AND seq < %(seq)s"
+)
+"""`ADVANCE` of a step with the switch `github_mirror_checks_model` on (ADR-2032 S4): it also keeps from which `seq`
+S4's events were projected without a gap (`checks_since`, read by `agent_hub.ghmirror.ci`): 0 when the step follows
+the position 0 - a replay from the first stored delivery or a projector that never ran -, unchanged when the step
+before it also ran with the switch on (`checks_through`), else this step's `seq`, since the deliveries before it were
+taken with the switch off. With the switch off `ADVANCE` runs as before and moves neither column."""
 COUNT = (
     "WITH day AS (INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%(day)s, %(outcome)s, %(name)s, %(by)s)"
     " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count)"
@@ -73,7 +84,8 @@ COUNT = (
 totals`) in one statement: a name the outcome's total does not hold yet is added as its own while the outcome holds
 fewer than `totals.NAMES_MAX` names, else to `totals.OTHER`; both reads go by the primary key of `hub.gh_total`."""
 STATEMENTS = (LOCK, STATE, NEXT, ADVANCE, COUNT)
-"""The projector's own statements beside those of `store.STATEMENTS`."""
+"""The projector's own statements beside those of `store.STATEMENTS`; `ADVANCE_CHECKS` of S4 is timed by
+`tests/platform/hub/ghmirror/test_checks_timing.py`."""
 DATABASE_ERRORS: tuple[type[Exception], ...] = (
     psycopg.OperationalError,
     psycopg.InterfaceError,
@@ -199,7 +211,7 @@ def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> S
         connection.execute(rebuild.START, (now,))
         return Step(0, "rebuild", "start")
     if clearing:
-        return Step(0, "rebuild", rebuild.clear_step(connection, now, table, int(after)))
+        return Step(0, "rebuild", rebuild.clear_step(connection, now, table, int(after), checks_on=checks_on))
     row = connection.execute(NEXT, (position,)).fetchone()
     if row is None:
         return None
@@ -209,7 +221,10 @@ def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> S
     outcome, name = _project(connection, delivery, event, body, now, record=not replaying, checks_on=checks_on)
     if not replaying:
         count(connection, outcome, name, now)
-    connection.execute(ADVANCE, (seq, now, seq, seq))
+    if checks_on:
+        connection.execute(ADVANCE_CHECKS, {"seq": seq, "now": now})
+    else:
+        connection.execute(ADVANCE, (seq, now, seq, seq))
     return Step(seq, "replayed" if replaying else outcome, name)
 
 

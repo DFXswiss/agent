@@ -88,6 +88,11 @@ CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sh
 ALTER TABLE hub.gh_sync_reason DROP CONSTRAINT gh_sync_reason_kind_check;
 ALTER TABLE hub.gh_sync_reason ADD CONSTRAINT gh_sync_reason_kind_check CHECK (kind IN ('delivery', 'repository', 'pull',
   'label', 'comment', 'check_run', 'status', 'workflow_run'));
+-- from which `seq` the projector took S4's events with the switch on without a gap (0: from the first stored
+-- delivery), and the last `seq` it took with the switch on (`agent_hub.ghmirror.projector.ADVANCE_CHECKS`); NULL until
+-- the switch is on, so the deliveries stored before count as not projected until a rebuild with the switch on
+ALTER TABLE hub.gh_position ADD COLUMN checks_since bigint CHECK (checks_since >= 0);
+ALTER TABLE hub.gh_position ADD COLUMN checks_through bigint CHECK (checks_through > 0);
 ALTER TABLE hub.gh_position DROP CONSTRAINT gh_position_clear_table_check;
 ALTER TABLE hub.gh_position ADD CONSTRAINT gh_position_clear_table_check CHECK (clear_table IN ('gh_a38_review',
   'gh_comment', 'gh_label', 'gh_pull', 'gh_repo', 'gh_check_run', 'gh_status', 'gh_workflow_run'));

@@ -51,7 +51,9 @@ TABLES = (
     "gh_status",
     "gh_workflow_run",
 )
-"""The mirror's tables the projector rebuilds, emptied in this order; the last three are S4's."""
+"""The mirror's tables the projector rebuilds, emptied in this order; the last three are S4's (`CHECK_TABLES`)."""
+CHECK_TABLES = frozenset({"gh_check_run", "gh_status", "gh_workflow_run"})
+"""S4's tables, cleared only while the switch `github_mirror_checks_model` is on (`clear_step`)."""
 BATCH = 2_000
 """Rows one step of the clearing deletes, each step a transaction of its own."""
 CLEAR = {
@@ -117,11 +119,15 @@ def request(connection: Any, now: datetime) -> dict[str, Any]:
     return {"position": int(seq), "rebuilding": replay_until is not None or bool(clearing)}
 
 
-def clear_step(connection: Any, now: datetime, table: str, after: int) -> str:
+def clear_step(connection: Any, now: datetime, table: str, after: int, *, checks_on: bool = False) -> str:
     """One step of the clearing (module docstring, step 3) from the table `table` on, behind its ID `after` (the
     position row's `clear_table` and `cleared_through`): the table it deleted rows of, or `cleared` when every table is
-    empty and the position went back to 0."""
+    empty and the position went back to 0. S4's tables (`CHECK_TABLES`) are cleared only while the switch
+    `github_mirror_checks_model` is on (`checks_on`): with it off the replay skips their events, so their rows stay as
+    they were, and the projector marks the range as not projected (`projector.ADVANCE_CHECKS`)."""
     for name in TABLES[TABLES.index(table) :]:
+        if name in CHECK_TABLES and not checks_on:
+            continue
         deleted, last = connection.execute(CLEAR[name], (after, BATCH)).fetchone()
         if deleted:
             connection.execute(CLEARED_THROUGH, (name, last, now))

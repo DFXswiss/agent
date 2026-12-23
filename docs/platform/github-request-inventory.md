@@ -775,9 +775,10 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Switch: `github_mirror_checks_model`.
 - Built on 2026-12-23 by #2256 (`agent_hub.ghmirror.checks`, `.checkstore`, `.ci`, hub migration `20261223120050_github_mirror_checks`): `gh_check_run`, `gh_status` and `gh_workflow_run`, filled by S3a's projector while `github_mirror` and `github_mirror_checks_model` are on.
 - Amended on 2026-12-23 (#2256): only the fields the hub's readers read today are kept; `gh_check_suite`, `gh_workflow_job` and a table of the derived state are not built, since no reader of the hub reads them.
-- Amended on 2026-12-23 (#2256): a consumer reads a head's checks through `agent_hub.ghmirror.ci.head_checks`, which derives GitHub's rollup and answers `unknown` while the data is missing or not current; `unknown` never counts as green (E-93).
-- Amended on 2026-12-23 (#2256): a status is written once, keyed by its ID; a workflow run keeps one row at its newest attempt; "the latest check run of a name" is the run with the highest ID of one App and one name.
-- Amended on 2026-12-23 (#2256): deliveries stored while the switch was off are projected by a rebuild of the mirror (`agent-hub ghmirror rebuild`).
+- Amended on 2026-12-23 (#2256): a consumer reads a head's checks through `agent_hub.ghmirror.ci.head_checks`, which derives the pull reader's own rollup and answers `unknown` while the data is missing or not current; `unknown` never counts as green (E-93).
+- Amended on 2026-12-23 (#2256): a status is written once, keyed by its ID; a workflow run keeps one row at its newest attempt.
+- Amended on 2026-12-23 (#2256): "the latest check run of a name" is the pull reader's rule (`agent_hub.pulls.derive.counted_results`): a newer run supersedes an older one of the same name in the same workflow, the workflow being the file of the run's check suite in `gh_workflow_run`, empty when unknown.
+- Amended on 2026-12-23 (#2256): deliveries stored while the switch was off are projected by a rebuild of the mirror with the switch on (`agent-hub ghmirror rebuild`); until then `head_checks` answers `unknown` with the reason `not_projected`, and a rebuild with the switch off leaves S4's tables as they are.
 
 ### S5: refs, commits, installations
 

@@ -4,9 +4,11 @@ its consumer stays within 100 ms on each single call, on a real PostgreSQL, at p
 Seeded beside the volume of `test_timing._seed` (50 repositories, 50 000 pull requests, 160 000 stored deliveries): the
 peak hour had 2 654 `check_run` and 2 134 `workflow_run` deliveries (plan section 9), so `HEADS` commits with
 `RUNS_PER_HEAD` check runs each (75 peak hours of runs), `STATUSES_PER_HEAD` statuses per head and a workflow run per
-head, and `REASONS` reasons of S4's kinds of which every tenth is open. Measured: every statement of
-`checkstore.STATEMENTS`, the consumer's `ci.STATEMENTS` and S4's batches of `rebuild.CLEAR`, each call, never an
-average; the plan of each reads by its index or key and no table whole but `hub.gh_total`."""
+head, and `REASONS` reasons of S4's kinds of which every tenth is open; and the worst case the consumer reads, one
+commit (`WORST_SHA`) with `ci.MAX_ROWS + 1` check runs, statuses and workflow runs. Measured: every statement of
+`checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS`, the consumer's `ci.STATEMENTS` and `ci.head_checks` on an
+ordinary and on the worst commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the plan of each
+reads by its index or key and no table whole but `hub.gh_total`."""
 
 from __future__ import annotations
 
@@ -17,9 +19,9 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import checkstore, ci, rebuild
+from agent_hub.ghmirror import checkstore, ci, projector, rebuild
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
-from tests.platform.hub.ghmirror.test_timing import REPOS, SEEDED, SLOWEST, _each_call, _seed, _uses
+from tests.platform.hub.ghmirror.test_timing import RAW, REPOS, SEEDED, SLOWEST, _each_call, _seed, _uses
 from tests.platform.hub.quiet import quiet
 
 NOW = FIXED_NOW
@@ -61,12 +63,35 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         " FROM generate_series(1, %s) n",
         (NOW, NOW, REASONS),
     )
+    worst = f"{WORST:040x}"
+    owner.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+        " conclusion, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, 'check-' || n, n,"
+        " 15368, 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
+        " FROM generate_series(1, %s) n",
+        (worst, NOW, NOW, ci.MAX_ROWS + 1),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
+        " source) SELECT 10000000 + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s, 'delivery'"
+        " FROM generate_series(1, %s) n",
+        (worst, NOW, NOW, ci.MAX_ROWS + 1),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
+        " conclusion, pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, 1,"
+        " 'ci-' || n || '.yml', n, 'completed', 'success', '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
+        " FROM generate_series(1, %s) n",
+        (worst, NOW, NOW, ci.MAX_ROWS + 1),
+    )
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
 
 MIDDLE = HEADS // 2
 MIDDLE_SHA = f"{MIDDLE:040x}"
 MIDDLE_REPO = (MIDDLE - 1) % REPOS + 1
+WORST = HEADS + 1
+"""The commit of the worst case: `ci.MAX_ROWS + 1` runs, statuses and workflow runs of repository 1."""
 
 
 @pytest.mark.timing
@@ -77,7 +102,8 @@ def test_every_statement_of_s4_stays_within_100_ms(
     _seed_checks(owner)
     quiet(migrated_db, *SEEDED, *S4_TABLES)
     _store(writer)
-    _consumer(writer)
+    _consumer(writer, MIDDLE_REPO, MIDDLE_SHA, "middle")
+    _consumer(writer, 1, f"{WORST:040x}", "worst")
     _clear(writer)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
@@ -90,7 +116,7 @@ def _fetch(writer: psycopg.Connection[Any], statement: str, params: Any, *, rows
 
 
 def _store(writer: psycopg.Connection[Any]) -> None:
-    """S4's reads and writes, each by GitHub's identifier."""
+    """S4's reads and writes, each by GitHub's identifier, and the projector's position with the switch on."""
     run_id, digest, later = MIDDLE * 100 + 1, b"\x01" * 32, NOW + timedelta(days=1)
     finds: dict[str, tuple[Any, str]] = {
         checkstore.FIND_RUN: ((run_id,), "gh_check_run_pkey"),
@@ -114,28 +140,35 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     for statement, params in writes.items():
         _uses(writer, statement, params)
     assert set(checkstore.STATEMENTS) == set(finds) | set(writes)
+    advance = {"seq": RAW - 50, "now": NOW}
+    _uses(writer, projector.ADVANCE_CHECKS, advance, "gh_position_pkey")
     with writer.transaction(force_rollback=True):
         for statement, (params, _) in finds.items():
             _each_call(statement[:40], functools.partial(_fetch, writer, statement, params))
         for statement, params in writes.items():
             _each_call(statement[:40], functools.partial(_fetch, writer, statement, params, rows=False))
+        moved = functools.partial(_fetch, writer, projector.ADVANCE_CHECKS, advance, rows=False)
+        _each_call("projector.ADVANCE_CHECKS", moved)
 
 
-def _consumer(writer: psycopg.Connection[Any]) -> None:
+def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, label: str) -> None:
     """The consumer's reads of one commit: the projector's state by the primary keys of `gh_position` and
-    `github_delivery_raw`, the runs, statuses and workflow runs by the index of the commit."""
-    head = (MIDDLE_REPO, MIDDLE_SHA, ci.MAX_ROWS + 1)
+    `github_delivery_raw`, the runs, statuses and workflow runs by the index of the commit, the repository's open
+    reasons of S4's kinds by the partial index of the open reasons, and `ci.head_checks` with its Python rule."""
+    head = (repository_id, sha, ci.MAX_ROWS + 1)
     reads: dict[str, tuple[Any, tuple[str, ...]]] = {
         ci.POSITION: ((), ("gh_position_pkey", "github_delivery_raw_pkey")),
-        ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open")),
+        ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_head")),
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
+        ci.UNHELD: ({"repository": repository_id}, ("gh_sync_reason_open",)),
         ci.WORKFLOW_RUNS: (head, ("gh_workflow_run_head",)),
     }
     assert set(ci.STATEMENTS) == set(reads)
     for statement, (params, indexes) in reads.items():
         _uses(writer, statement, params, *indexes)
-        _each_call(statement[:40], functools.partial(_fetch, writer, statement, params))
-    _each_call("ci.head_checks", functools.partial(ci.head_checks, writer, MIDDLE_REPO, MIDDLE_SHA, NOW, enabled=True))
+        _each_call(f"{label} {statement[:40]}", functools.partial(_fetch, writer, statement, params))
+    checks = functools.partial(ci.head_checks, writer, repository_id, sha, NOW, enabled=True)
+    _each_call(f"{label} ci.head_checks", checks)
 
 
 def _clear(writer: psycopg.Connection[Any]) -> None:
