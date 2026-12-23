@@ -665,6 +665,11 @@ MOVED_TARGET_RULE = Change("MOVED-TARGET-RULE")
 """The guest change that takes the hub's moved-target rule with a session's start and applies it to the final text of
 each turn (`sessions-create.request.json#/properties/moved_target_rule`, ADR-1316 P9b): an older guest refuses the
 field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.rules.moved_target`)."""
+EARLY_STOP_RULE = Change("EARLY-STOP-RULE")
+"""The guest change that takes the hub's early-stop rule with a session's start and applies it to the last instruction
+of a person and the final text of each turn (`sessions-create.request.json#/properties/early_stop_rule`, #2194): an
+older guest refuses the field (its contract is closed), so it is sent only to a guest with this change
+(`agent_runner.rules.early_stop`)."""
 QUESTION_RULE = Change("QUESTION-RULE")
 """The guest change of the question rule (ADR-2194, the switch `work_through`): it takes the hub's rule with the start
 of a main session (`sessions-create.request.json#/properties/question_rule`) and refuses `AskUserQuestion` of that

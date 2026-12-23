@@ -187,6 +187,7 @@ SPEC_OUTBOX_AUDIT = (
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
+    " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -659,6 +660,9 @@ the free subscription quota of its organization was low, and released it."""
 ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 """The hub decided a case of the moved-target check, or a device reported its answer delivered or a matched turn end
 (ADR-1316 P9b, contracts/changes/ADR-1316-P9b.md)."""
+EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
+"""The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
+(#2194, contracts/changes/EARLY-STOP.md)."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""

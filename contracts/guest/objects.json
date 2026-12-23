@@ -115,6 +115,68 @@
       ],
       "additionalProperties": false
     },
+    "early_stop_pattern": {
+      "type": "string",
+      "description": "pull request #2194: the source of one Python regular expression of the early-stop rule",
+      "minLength": 1,
+      "maxLength": 32768
+    },
+    "early_stop_rule": {
+      "type": "object",
+      "description": "pull request #2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE): its version and the patterns the guest's algorithm applies (agent_guest.early_stop)",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "patterns": {
+          "type": "object",
+          "properties": {
+            "sentences": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "handed": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "negated": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "question": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "announced": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "open": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "platform": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "only": {
+              "$ref": "#/$defs/early_stop_pattern"
+            }
+          },
+          "required": [
+            "sentences",
+            "handed",
+            "negated",
+            "question",
+            "announced",
+            "open",
+            "platform",
+            "only"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "patterns"
+      ],
+      "additionalProperties": false
+    },
     "claude_session_id": {
       "type": "string",
       "description": "Claude Code session ID, or the thread ID of the second agent program codex-app-server (ADR-1027) (UUID of any version)",

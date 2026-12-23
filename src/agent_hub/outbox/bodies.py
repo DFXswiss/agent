@@ -101,6 +101,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "vault.web_request",
     "session.context_fact",
     "session.target_moved",
+    "session.stopped_early",
     "vault.ssh",
     "vault.telegram",
     "mail.write",
@@ -1381,6 +1382,16 @@ class TargetMoved(Strict):
     at: Time
 
 
+class StoppedEarly(Strict):
+    """`session.stopped_early` (#2194): the final text of a main session's turn matched the hub's early-stop rule in
+    its guest - a question in plain text, an announced next step or open work (`cause`); `rule` the version the guest
+    applied, `at` the time of its idle record - never the text."""
+
+    rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    cause: Literal["question", "announced", "open"]
+    at: Time
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1449,6 +1460,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.pr_missing": PrMissing,
     "session.context_fact": ContextFact,
     "session.target_moved": TargetMoved,
+    "session.stopped_early": StoppedEarly,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1502,6 +1514,7 @@ class AuditBody(Strict):
         "vault.web_request",
         "session.context_fact",
         "session.target_moved",
+        "session.stopped_early",
         "vault.ssh",
         "vault.telegram",
         "mail.write",

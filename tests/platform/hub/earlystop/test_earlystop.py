@@ -1,0 +1,510 @@
+"""U-HUB-earlystop: the early-stop check on the hub (pull request #2194, the owner's order of 2026-12-23;
+`agent_hub.earlystop`, `agent_hub.notices.early_stop`), against a real PostgreSQL.
+
+The guest of a main session reports a turn end that stopped early - a question in plain text, an announced next step or
+open work (`session.stopped_early`); the hub decides it from its own state - the session's place, the legitimate reasons
+to stop and the bound of continuations per instruction of a person - and continues the session through its notices,
+only while the switch `work_through` is on and only to a runner of `EARLY_STOP_RUNNER` (21) or later. Red on the old
+state: nothing continued a session that stopped early (`agent_guest.hooks` answered `Stop` with `{}` and nothing else
+looked at the turn end).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from agent_hub import features
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.autofix.delivery import prompt_id
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.device import runner_version
+from agent_hub.device.state import OMIT, StateRequest
+from agent_hub.earlystop import device_state, jobs, routes, rule, store, texts
+from agent_hub.http.routing import served_routes
+from agent_hub.notices import early_stop
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.movedtarget.test_movedtarget import _mode, _operation, _session, _turn
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.tasks.support import audit_rows
+
+ON = features.Switches("dev", frozenset({features.WORK_THROUGH}))
+OFF = features.Switches("prd")
+RAISE_FILE = Path(__file__).resolve().parents[4] / "src" / "agent_hub" / runner_version.RAISES_DIR / "ADR-2194.json"
+"""The raise file of this change (ADR-1299, amendment of 2026-12-22), which gives `EARLY_STOP_RUNNER`."""
+SEQ = [0]
+
+
+@pytest.fixture(autouse=True)
+def _first_pass() -> None:
+    """Every test starts the job at the first case (the cursor is the process's own)."""
+    jobs._after[0] = store.FIRST
+
+
+def _now(ops: Ops) -> datetime:
+    now: datetime = ops.hub.app.state.hub.clock()
+    return now
+
+
+def _runner(ops: Ops, version: int = early_stop.EARLY_STOP_RUNNER) -> None:
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+
+
+def _report(ops: Ops, session: str, at: datetime, cause: str = "question") -> list[tuple[int, str, str | None]]:
+    """The runner's outbox audit of the guest's early stop (`agent_runner.sessions.journal.stopped_early`)."""
+    SEQ[0] = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": cause, "at": format_time(at)}
+    item = ops.outbox.audit(SEQ[0], "session.stopped_early", detail, session_id=session)
+    found: list[tuple[int, str, str | None]] = ops.outbox.statuses(item)
+    return found
+
+
+def _decide(ops: Ops, now: datetime, switches: features.Switches = ON) -> dict[str, int]:
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
+    return jobs.decide_pass(context)
+
+
+def _events(ops: Ops, session: str) -> list[tuple[Any, ...]]:
+    found = ops.desk.rows(
+        "SELECT event, reason, answers FROM hub.early_stop_event WHERE session_id = %s ORDER BY at, id", session
+    )
+    return cast(list[tuple[Any, ...]], found)
+
+
+def _notices(ops: Ops) -> list[dict[str, Any]]:
+    answer = ops.fleet.client(ops.device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    return [item for item in answer.json()["notices"] if item["kind"] == early_stop.KIND]
+
+
+def _post(ops: Ops, key: str, session: str, outcome: str = "delivered") -> Any:
+    body = {"kind": early_stop.KIND, "outcome": outcome, "session_id": session, "covers": [key]}
+    return ops.fleet.client(ops.device).post(f"/v1/device/notices/{key}", json=body)
+
+
+def _case(ops: Ops, cause: str = "question") -> tuple[str, str, datetime]:
+    """A task with an idle main session whose turn, begun by a person's prompt, just ended early, reported: task,
+    session and the time of the turn's end."""
+    now = _now(ops)
+    task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    ended = now - timedelta(minutes=1)
+    assert _report(ops, session, ended, cause) == [(SEQ[0], "ok", None)]
+    return task, session, ended
+
+
+def _continued(ops: Ops, session: str, began: datetime, *, work: bool = True) -> None:
+    """The listed continuation reaches the session: it takes the prompt (`working` with the reason `platform_prompt`),
+    the device reports `delivered`, the session works (an operation, unless `work` is false) and its turn ends."""
+    [notice] = _notices(ops)
+    _session(ops, session, "working", began, "platform_prompt")
+    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    if work:
+        task = ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
+        _operation(ops, (task, session), "github.commit", "succeeded", _now(ops))
+    _session(ops, session, "idle", began + timedelta(seconds=30))
+
+
+def test_an_early_stop_is_continued_once_through_the_notices(ops: Ops, published: MemoryPublisher) -> None:
+    _runner(ops)
+    _task, session, ended = _case(ops, "announced")
+    assert _events(ops, session) == [("found", None, None)]
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert _events(ops, session) == [("found", None, None), ("ordered", None, 1)]
+    assert str(ops.device.id) in [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT]
+    [notice] = _notices(ops)
+    case = UUID(notice["id"])
+    assert notice == {
+        "id": str(case),
+        "kind": "early_stop",
+        "session_id": session,
+        "prompt_id": str(prompt_id(case, UUID(session))),
+        "text": texts.text("announced"),
+        "line": early_stop.LINE,
+        "covers": [str(case)],
+    }
+    assert "an announced next step" in notice["text"]
+    assert "consistent with what exists, and professional" in notice["text"]
+    assert rule.HANDED_LINE in notice["text"]
+    assert _decide(ops, _now(ops)) == {}  # decided once
+    held = _post(ops, notice["id"], session, "held")
+    assert (held.status_code, held.json()) == (200, {"state": "open"})
+    assert _post(ops, notice["id"], str(uuid7())).status_code == 404
+    taken = _post(ops, notice["id"], session)
+    assert (taken.status_code, taken.json()) == (200, {"state": "delivered"}), taken.text
+    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    assert _notices(ops) == []
+    assert [row[0] for row in _events(ops, session)] == ["found", "ordered", "delivered"]
+    # the device's report, the hub's decision and the delivery are in the session's audit; never the text
+    assert [row[3] for row in audit_rows(ops.desk, "session.stopped_early")][-1] == {
+        "rule": rule.VERSION,
+        "cause": "announced",
+        "at": format_time(ended),
+    }
+    assert [row[3] for row in audit_rows(ops.desk, store.AUDIT)][-2:] == [
+        {"case_id": str(case), "step": "ordered", "reason": "announced", "answers": 1},
+        {"case_id": str(case), "step": "delivered", "reason": None, "answers": None},
+    ]
+
+
+@pytest.mark.parametrize("cause", ["question", "announced", "open"])
+def test_each_cause_is_named_in_the_continuation(ops: Ops, cause: str) -> None:
+    _runner(ops)
+    _case(ops, cause)
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    [notice] = _notices(ops)
+    assert notice["text"] == texts.text(cause)
+    assert texts.CAUSES[cause] in notice["text"]
+
+
+def test_an_older_runner_is_listed_no_continuation(ops: Ops) -> None:
+    """An older runner knows no kind `early_stop` and would drop it: the continuation goes only to `EARLY_STOP_RUNNER`
+    or later, the version of the raise file `ADR-2194.json`, and the minimum runner version does not rise for it."""
+    _runner(ops, early_stop.EARLY_STOP_RUNNER - 1)
+    _case(ops)
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert _notices(ops) == []
+    _runner(ops)
+    assert len(_notices(ops)) == 1
+    assert "ADR-2194.json" in runner_version.raise_files()
+    assert runner_version.read_raise(RAISE_FILE).kind == runner_version.RULE
+    assert runner_version.FROZEN_VERSION < early_stop.EARLY_STOP_RUNNER <= runner_version.RELEASE_VERSION
+    assert early_stop.EARLY_STOP_RUNNER not in runner_version.RAISES
+    assert runner_version.MINIMUM < early_stop.EARLY_STOP_RUNNER
+
+
+def test_with_the_switch_off_nothing_is_decided_listed_served_or_named(ops: Ops) -> None:
+    """The switch `work_through` off behaves as before the change: the job reads nothing, no continuation is listed,
+    the route of the rule does not exist and the device state does not name the rule."""
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    assert _decide(ops, _now(ops), OFF) == {}
+    assert _events(ops, session) == [("found", None, None)]
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    with transaction(ops.hub.pool) as connection:
+        device = UUID(str(ops.device.id))
+        assert early_stop.listed(connection, device, 10, _now(ops), OFF) == []
+        assert len(early_stop.listed(connection, device, 10, _now(ops), ON)) == 1
+        assert early_stop.listed(connection, device, 0, _now(ops), ON) == []  # no room left in the answer
+    assert served_routes(routes.router.routes, OFF) == []
+    assert len(served_routes(routes.router.routes, ON)) == 1
+    for switches, value in ((OFF, OMIT), (ON, rule.VERSION)):
+        request = SimpleNamespace(config=SimpleNamespace(features=switches))
+        assert device_state.provide(cast(StateRequest, request)) == {device_state.FIELD: value}
+
+
+def test_the_rule_and_its_version_for_the_device(ops: Ops) -> None:
+    """The test hub's environment has the switch on (`src/agent_hub/features.json`, `local`)."""
+    answer = ops.fleet.client(ops.device).get("/v1/device/early-stop-rule")
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == rule.RULE
+    state = ops.fleet.client(ops.device).get("/v1/device/state")
+    assert state.status_code == 200, state.text
+    assert state.json()[device_state.FIELD] == rule.VERSION
+
+
+# -- legitimate waits and stops ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("op_type", "op_state"),
+    [
+        ("human.question", "executing"),  # an open question a person answers
+        ("human.approval", "succeeded"),  # an approval asked since the person's prompt
+        ("person.request", "succeeded"),
+        ("task.complete", "succeeded"),  # a booked completion
+        ("review.verdict", "succeeded"),
+        ("test.run", "executing"),  # a running test
+        ("github.get_checks", "executing"),  # checks it waits for with wait_seconds
+        ("github.create_pull_request", "received"),  # an operation that answered pending and wakes the session
+    ],
+)
+def test_a_legitimate_wait_is_left_alone(ops: Ops, op_type: str, op_state: str) -> None:
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    _operation(ops, (task, session), op_type, op_state, now - timedelta(seconds=90))
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"legitimate": 1}
+    assert _events(ops, session)[-1] == ("final", "legitimate", None)
+    assert _notices(ops) == []
+
+
+def test_operations_that_did_nothing_count_for_nothing(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    _operation(ops, (task, session), "human.question", "rejected", now - timedelta(seconds=90))
+    _operation(ops, (task, session), "github.get_checks", "succeeded", now - timedelta(seconds=90))
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"ordered": 1}
+
+
+def test_a_subagent_at_work_is_legitimate_and_a_subagents_report_is_refused(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    child = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'working', %s)",
+        child,
+        task,
+        ops.desk.org,
+        ops.desk.wg,
+        ops.desk.scene.writer.id,
+        ops.device.id,
+        session,
+        now,
+    )
+    _turn(ops, session, now - timedelta(minutes=2))
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"legitimate": 1}
+    # a subagent reports to its main agent: its guest never reports, and a report of one is refused
+    assert _report(ops, child, now) == [(SEQ[0], "rejected", "request_invalid")]
+    assert _events(ops, child) == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [("coordinator", store.UNANSWERED), ("monitor", "monitor"), ("auto_merge", None)],
+)
+def test_a_mode_with_its_own_continuation_is_left_alone(ops: Ops, mode: str, reason: str | None) -> None:
+    """The coordinator mode's jobs continue the session (its turn rule `answer_turn_end` false: counted, never
+    answered); a monitor rests until its check wakes it; another mode changes nothing."""
+    _runner(ops)
+    task, session, _ended = _case(ops)
+    _mode(ops, task, mode)
+    assert _decide(ops, _now(ops)) == ({reason: 1} if reason else {"ordered": 1})
+    if reason:
+        assert _events(ops, session)[-1] == ("final", reason, None)
+
+
+def test_a_hosted_orchestrator_and_a_process_analysis_are_left_alone(ops: Ops) -> None:
+    _runner(ops)
+    task, session, _ended = _case(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, now(), 1)",
+        task,
+        str(uuid7()),
+    )
+    assert _decide(ops, _now(ops)) == {"orchestrator": 1}
+    task, session, _ended = _case(ops)
+    ops.desk.execute(
+        'UPDATE hub.task SET analysis = \'{"scope": "wg"}\'::jsonb WHERE id = %s',
+        task,
+    )
+    assert _decide(ops, _now(ops)) == {"analysis": 1}
+    assert _events(ops, session)[-1] == ("final", "analysis", None)
+
+
+def test_a_paused_session_is_left_alone(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    # suspended (the platform paused it)
+    _task, session, _ended = _case(ops)
+    _session(ops, session, "suspended", now - timedelta(seconds=30))
+    assert _decide(ops, now) == {"paused": 1}
+    assert _events(ops, session)[-1] == ("final", "paused", None)
+    # a turn that ended with a reason (a credit, budget or quota pause, a cut of the device)
+    task, session = ops.session()
+    _session(ops, session, "working", now - timedelta(minutes=2))
+    _session(ops, session, "idle", now - timedelta(minutes=1), "credit_exhausted")
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"paused": 1}
+    # held by urgency
+    task, session, _ended = _case(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.urgency_hold (id, session_id, task_id, org_id, urgency, threshold, variant, free_percent,"
+        " measured_at, held_at) VALUES (%s, %s, %s, %s, 'low', 20, 'general', 10, %s, %s)",
+        str(uuid7()),
+        session,
+        task,
+        ops.desk.org,
+        now,
+        now,
+    )
+    assert _decide(ops, now) == {"paused": 1}
+
+
+def _control(ops: Ops, session: str, action: str) -> None:
+    """A person's control of the session, as the hub audits it (`agent_hub.sessions.failover.held` reads it)."""
+    with transaction(ops.hub.pool) as connection:
+        append_audit(
+            connection,
+            AuditRow(
+                at=_now(ops),
+                actor_kind="user",
+                actor_id=UUID(str(ops.desk.scene.writer.id)),
+                action="session.control",
+                result="ok",
+                org_id=UUID(str(ops.desk.org)),
+                wg_id=UUID(str(ops.desk.wg)),
+                task_id=None,
+                session_id=UUID(session),
+                device_id=None,
+                target_kind="session",
+                target_id=session,
+                detail={"action": action},
+            ),
+        )
+
+
+@pytest.mark.parametrize("action", ["interrupt", "stop"])
+def test_a_session_a_person_stopped_or_interrupted_is_left_alone(ops: Ops, action: str) -> None:
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    _control(ops, session, action)
+    assert _decide(ops, _now(ops)) == {"stopped": 1}
+
+
+def test_a_session_that_went_on_or_ended_is_not_continued(ops: Ops) -> None:
+    _runner(ops)
+    _task, session, ended = _case(ops)
+    _turn(ops, session, ended + timedelta(seconds=10))  # a person's prompt (or a wake) came first
+    assert _decide(ops, _now(ops) + timedelta(minutes=5)) == {"newer_turn": 1}
+    _task, other, _ended = _case(ops)
+    ops.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = %s"
+        " WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+        _now(ops),
+        other,
+    )
+    assert _decide(ops, _now(ops)) == {"task_closed": 1}
+    task, _old, _ended = _case(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 0, 'idle', %s)",
+        str(uuid7()),
+        task,
+        ops.desk.org,
+        ops.desk.wg,
+        ops.desk.scene.writer.id,
+        ops.device.id,
+        _now(ops) + timedelta(seconds=1),
+    )
+    assert _decide(ops, _now(ops)) == {"superseded": 1}
+
+
+def test_a_continuation_is_not_listed_once_a_new_turn_began(ops: Ops) -> None:
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    _turn(ops, session, _now(ops) + timedelta(seconds=5))  # a person's prompt came first and its turn ended
+    assert _notices(ops) == []
+
+
+def test_a_session_without_a_persons_prompt_is_not_continued(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2), "platform_prompt")
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"no_person": 1}
+
+
+# -- the bound ------------------------------------------------------------------------------------------------------
+
+
+def test_two_continuations_per_instruction_of_a_person_and_a_new_instruction_starts_over(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    _task, session, _ended = _case(ops)
+    assert _decide(ops, now) == {"ordered": 1}
+    _continued(ops, session, now + timedelta(seconds=10))
+    _report(ops, session, now + timedelta(seconds=40), "open")
+    assert _decide(ops, now + timedelta(minutes=1)) == {"ordered": 1}
+    assert _events(ops, session)[-1] == ("ordered", None, 2)
+    _continued(ops, session, now + timedelta(minutes=2))
+    _report(ops, session, now + timedelta(minutes=3))
+    assert _decide(ops, now + timedelta(minutes=4)) == {store.LIMIT: 1}
+    assert _events(ops, session)[-1] == ("final", store.LIMIT, 2)
+    assert _notices(ops) == []
+    assert [row[3]["reason"] for row in audit_rows(ops.desk, store.AUDIT)][-1] == store.LIMIT  # counted
+    # a new instruction of a person starts the count anew
+    _turn(ops, session, now + timedelta(minutes=5))
+    _report(ops, session, now + timedelta(minutes=6))
+    assert _decide(ops, now + timedelta(minutes=7)) == {"ordered": 1}
+    assert _events(ops, session)[-1] == ("ordered", None, 1)
+
+
+def test_a_continuation_that_changed_nothing_ends_the_row(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    _task, session, _ended = _case(ops)
+    assert _decide(ops, now) == {"ordered": 1}
+    _continued(ops, session, now + timedelta(seconds=10), work=False)
+    _report(ops, session, now + timedelta(seconds=40))
+    assert _decide(ops, now + timedelta(minutes=1)) == {store.NO_PROGRESS: 1}
+    assert _events(ops, session)[-1] == ("final", store.NO_PROGRESS, 1)
+    assert _notices(ops) == []
+
+
+# -- the job and the route's edges ----------------------------------------------------------------------------------
+
+
+def test_a_decision_another_decider_wrote_first_writes_nothing(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    _task, session, _ended = _case(ops)
+    with transaction(ops.hub.pool) as connection:
+        [case] = [found for found in store.undecided(connection, now, 100)[0] if str(found.session_id) == session]
+    with transaction(ops.hub.pool) as connection:
+        assert store.decide(connection, case, now).event == store.ORDERED
+    with transaction(ops.hub.pool) as connection:
+        assert store.decide(connection, case, now) == store.Decided(None, "question", None)
+    assert sorted(row[0] for row in _events(ops, session)) == ["found", "ordered"]
+
+
+def test_a_failing_case_is_logged_and_the_pass_goes_on(ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: Any) -> None:
+    _runner(ops)
+    _case(ops)
+    _case(ops)
+    original = store.decide
+    calls: list[str] = []
+
+    def decide(connection: Any, case: store.Case, now: datetime) -> store.Decided:
+        calls.append(str(case.id))
+        if len(calls) == 1:
+            raise RuntimeError("bug")
+        return original(connection, case, now)
+
+    monkeypatch.setattr(store, "decide", decide)
+    with caplog.at_level("ERROR", logger="agent_hub.earlystop"):
+        assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert f"earlystop.decide case={calls[0]} failed" in caplog.text
+    monkeypatch.setattr(store, "decide", original)
+    assert _decide(ops, _now(ops)) == {"ordered": 1}  # the failed case is decided by the next pass
+
+
+def test_an_outcome_of_other_covers_is_refused(ops: Ops) -> None:
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    _decide(ops, _now(ops))
+    [notice] = _notices(ops)
+    body = {"kind": early_stop.KIND, "outcome": "delivered", "session_id": session, "covers": [str(uuid7())]}
+    answer = ops.fleet.client(ops.device).post(f"/v1/device/notices/{notice['id']}", json=body)
+    assert answer.status_code == 400, answer.text
+
+
+def test_a_report_without_a_session_or_an_unknown_cause_is_refused(ops: Ops) -> None:
+    seq = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": "question", "at": format_time(_now(ops))}
+    assert ops.outbox.statuses(ops.outbox.audit(seq, "session.stopped_early", detail)) == [
+        (seq, "rejected", "request_invalid")
+    ]
+    _task, session = ops.session()
+    _turn(ops, session, _now(ops) - timedelta(minutes=2))
+    other = ops.outbox.audit(seq + 1, "session.stopped_early", {**detail, "cause": "tired"}, session_id=session)
+    assert ops.outbox.statuses(other)[0][1] == "rejected"
+    assert _events(ops, session) == []

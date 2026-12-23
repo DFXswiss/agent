@@ -97,6 +97,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
     "moved_target_rule_version": lambda: OMIT,  # ADR-1316 P9b: always provided by `agent_hub.movedtarget`
+    "early_stop_rule_version": lambda: OMIT,  # #2194: `agent_hub.earlystop`, only while `work_through` is on
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "ci_placements": lambda: OMIT,  # ML-20: a runner of `ci.placed_check`, switch on or placements open (`ciplace`)
     "ci_place": lambda: OMIT,  # ML-20: with `ci_placements`, true only while `ci_check_anywhere` is on (`ciplace`)

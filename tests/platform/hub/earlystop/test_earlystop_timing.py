@@ -1,0 +1,193 @@
+"""U-HUB-earlystop (timing, ADR-1191; #2194): every route of the early-stop check answers each call within 100 ms in
+the hub's process, and so does each decision of the job `earlystop.decide`, on a real PostgreSQL - the pattern of
+`tests/platform/hub/movedtarget/test_movedtarget_timing.py`.
+
+The volume: `OTHER_ROWS` rows of `hub.early_stop_event` of other sessions (found, ordered and delivered cases), and
+`LISTED` idle main sessions on the measured device, each with a continuation the hub ordered. Around the measured
+session the moved-target check's production-shaped seed (`test_movedtarget_timing._seed`): other sessions, their
+transitions, operations and pull request links, and the measured session's own long history. Each timed decision
+reaches the continuation (step 5 of `store`), so every statement of the decision runs. Measured around the hub app's
+whole ASGI stack (`monitorops.test_notices_timing._measure`), `CALLS` calls each after `WARM` ones:
+
+- `GET /v1/device/notices` listing the `LISTED` continuations;
+- `POST /v1/device/notices/{id}` `delivered`, each call for a new ordered continuation (appended outside the timer)
+  and `held`;
+- `POST /v1/device/outbox` with one `session.stopped_early`;
+- `GET /v1/device/early-stop-rule`.
+
+Each decision (`store.decide`, one case in its own transaction) is timed on its own connection, and the plans of the
+reads of the bound name their indexes.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub import features
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.earlystop import jobs, store
+from agent_hub.http import limits
+from agent_hub.notices import early_stop
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, figures, ok
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.earlystop.test_earlystop import _runner
+from tests.platform.hub.monitorops.test_notices_timing import _measure
+from tests.platform.hub.movedtarget.test_movedtarget import _pull, _turn
+from tests.platform.hub.movedtarget.test_movedtarget_timing import _seed
+from tests.platform.hub.operations.support import Ops
+
+ON = SimpleNamespace(features=features.Switches("dev", frozenset({features.WORK_THROUGH})))
+LISTED = 30
+TURN_SEQ = 2**30
+"""The turn end of a case appended by `_order`: after every transition of its session."""
+OTHER_ROWS = 60_000
+VOLUME = """
+INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,
+  turn_seq, reason, answers, device_id, at)
+SELECT c.id, c.case_id, %(org)s, %(wg)s, c.task, c.session, c.event,
+  CASE WHEN c.event = 'found' THEN 1 END, CASE WHEN c.event = 'found' THEN 'question' END,
+  CASE WHEN c.event = 'found' THEN c.at END, CASE WHEN c.event = 'found' THEN 1 END,
+  NULL, CASE WHEN c.event = 'ordered' THEN 1 END,
+  CASE WHEN c.event = 'delivered' THEN %(device)s::uuid END, c.at
+FROM (SELECT CASE WHEN g %% 3 = 0 THEN k.case_id ELSE gen_random_uuid() END AS id, k.case_id, k.task, k.session,
+  (ARRAY['found', 'ordered', 'delivered'])[1 + g %% 3] AS event, %(now)s - make_interval(mins => g / 3) AS at
+  FROM generate_series(0, %(rows)s - 1) g,
+  LATERAL (SELECT md5((g / 3)::text)::uuid AS case_id, md5('t' || (g / 3 %% 500)::text)::uuid AS task,
+    md5('s' || (g / 3 %% 500)::text)::uuid AS session) k) c
+"""
+"""Cases of 500 other sessions, a found, an ordered and a delivered row each, one a minute back from now."""
+
+
+def _order(ops: Ops, session: str, task: str, now: Any) -> str:
+    """A new case of `session` the hub ordered a continuation for, appended outside any timer; its ID."""
+    case = str(uuid7())
+    found = (1, "question", now - timedelta(seconds=30), TURN_SEQ, None)
+    for event, extra in (("found", found), ("ordered", (None, None, None, None, 1))):
+        ops.desk.execute(
+            "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
+            " turn_at, turn_seq, answers, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            case if event == "found" else str(uuid7()),
+            case,
+            ops.desk.org,
+            ops.desk.wg,
+            task,
+            session,
+            event,
+            *extra,
+            now,
+        )
+    return case
+
+
+def _plans(ops: Ops, session: str, now: Any) -> dict[str, list[float]]:
+    """The reads of the bound on the measured session: each plan names its index, and each read is timed."""
+    durations: dict[str, list[float]] = {"ordered": [], "progress": [], "running": []}
+    reads = {
+        "ordered": (store._ORDERED, (session, now - timedelta(days=1)), "early_stop_event_session"),
+        "progress": (store._PROGRESS, (session, now - timedelta(days=4), list(store.REFUSED)), "operation_session"),
+        "running": (store._RUNNING, (session, now - timedelta(days=1), list(store.OPEN_STATES)), "operation_session"),
+    }
+    with transaction(ops.hub.pool) as connection:
+        for name, (statement, params, index) in reads.items():
+            plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + statement, params).fetchall())
+            assert index in plan, plan
+            for _ in range(WARM + CALLS):
+                began = time.perf_counter()
+                connection.execute(statement, params).fetchone()
+                durations[name].append(time.perf_counter() - began)
+    return durations
+
+
+@pytest.mark.timing
+def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  # noqa: PLR0915 - one measured scene
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    now = ops.hub.app.state.hub.clock()
+    _runner(ops)
+    values = {"org": ops.desk.org, "wg": ops.desk.wg, "device": str(ops.scene.other_device.id), "now": now}
+    owner.execute(VOLUME, {**values, "rows": OTHER_ROWS})
+    owner.execute("ANALYZE hub.early_stop_event")
+    sessions: list[tuple[str, str]] = []
+    for index in range(LISTED):
+        task, session = ops.session()
+        if index == 0:  # the measured session: its history and the volume around it, before its newest turn
+            _pull(ops, task)
+            _seed(ops, owner, task, session, now)
+        _turn(ops, session, now - timedelta(minutes=5))
+        _order(ops, session, task, now)
+        sessions.append((task, session))
+    owner.execute("ANALYZE hub.early_stop_event")
+    client = ops.fleet.client(ops.device)
+    listed = [item for item in ok(client.get("/v1/device/notices"))["notices"] if item["kind"] == early_stop.KIND]
+    assert len(listed) == LISTED
+    task, session = sessions[0]
+    current: list[str] = []
+
+    def fresh() -> None:
+        current[:] = [_order(ops, session, task, now)]
+
+    def deliver() -> Any:
+        body = {"kind": early_stop.KIND, "outcome": "delivered", "session_id": session, "covers": current}
+        return ok(client.post(f"/v1/device/notices/{current[0]}", json=body))
+
+    def hold() -> Any:
+        body = {"kind": early_stop.KIND, "outcome": "held", "session_id": session, "covers": current}
+        return ok(client.post(f"/v1/device/notices/{current[0]}", json=body))
+
+    seq = [ops.outbox.position()]
+
+    def report() -> Any:
+        seq[0] += 1
+        detail = {"rule": 1, "cause": "open", "at": format_time(now)}
+        item = ops.outbox.audit(seq[0], "session.stopped_early", detail, session_id=session)
+        return ok(ops.outbox.push(item))
+
+    def nothing() -> None:
+        return None
+
+    _measure(
+        ops,
+        monkeypatch,
+        {
+            "GET notices": (lambda: ok(client.get("/v1/device/notices")), nothing),
+            "POST notice delivered": (deliver, fresh),
+            "POST notice held": (hold, fresh),
+            "POST outbox stopped_early": (report, nothing),
+            "GET early-stop-rule": (lambda: ok(client.get("/v1/device/early-stop-rule")), nothing),
+        },
+    )
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=ON)
+    while jobs.decide_pass(context):  # the routes' cases, untimed
+        pass
+    timed: dict[str, list[float]] = {"undecided": [], "decide": []}
+    for index in range(WARM + CALLS):
+        # a new instruction of a person before each early stop (untimed), so every decision reaches the continuation
+        began = now + timedelta(minutes=5 * (index + 1))
+        _turn(ops, session, began)
+        report()
+        decided_at = began + timedelta(minutes=2)
+        started = time.perf_counter()
+        with transaction(ops.hub.pool) as connection:
+            cases, _cursor = store.undecided(connection, now, jobs.DECIDE_LIMIT)  # the report's window
+        timed["undecided"].append(time.perf_counter() - started)
+        [case] = [found for found in cases if str(found.session_id) == session]
+        started = time.perf_counter()
+        with transaction(ops.hub.pool) as connection:
+            decided = store.decide(connection, case, decided_at)
+        timed["decide"].append(time.perf_counter() - started)
+        assert decided.event == store.ORDERED, decided  # every step ran, up to the continuation's write
+    timed.update(_plans(ops, session, now))
+    for name, durations in timed.items():
+        measured = durations[WARM:]
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(measured)])
+        assert not [value for value in measured if value >= BOUND_SECONDS], name

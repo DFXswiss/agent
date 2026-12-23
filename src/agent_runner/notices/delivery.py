@@ -26,20 +26,24 @@ CAUSES = {
     "pull": "mode",
     "supervision": "branch",
     "moved_target": "branch",
+    "early_stop": "branch",
 }
 """The kinds this device hands, each with the cause of its stored platform prompt (a job of the working mode
 `coordinator` is a mode's prompt, as a driver's wake; so is a notice of the guard of open pull requests, ADR-1517; a
 wake of the hub's supervision of a task's pull requests is a notice about its branches, as the conflict watch's,
-ADR-1490; so is the hub's answer of the moved-target check, ADR-1316 P9b, as the runner's own answer was before)."""
-REPORT_UNLISTED = frozenset({"moved_target"})
+ADR-1490; so is the hub's answer of the moved-target check, ADR-1316 P9b, as the runner's own answer was before, and
+the hub's continuation of an early stop, #2194, which continues the same instruction as that answer does)."""
+REPORT_UNLISTED = frozenset({"moved_target", "early_stop"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
 hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
 lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub: the session's audit would
 lack the delivery, and the hub's bound of two answers in a row would hold a next case for `DELIVERY_HOLD_MAX` before it
-counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). Every other kind is forgotten with
-its listing, as before."""
-TURN_BOUND = frozenset({"moved_target"})
-"""The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b): handed only while the
+counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). The hub's continuation of an early
+stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. Every other kind is
+forgotten with its listing, as before."""
+TURN_BOUND = frozenset({"moved_target", "early_stop"})
+"""The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b, and its continuation of an
+early stop, #2194): handed only while the
 session still rests at a turn's end - its record `idle` or `suspended` and no instruction of a person waiting for it
 (`prompts.wake.instruction_waits`) - else `held`. The wake of the working modes would hand a waiting person's
 instruction first and then the notice anyway (`modes.drivers.deliver`), so an answer to a turn the person's prompt

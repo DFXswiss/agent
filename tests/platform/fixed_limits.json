@@ -41,6 +41,18 @@
   "src/agent_hub/movedtarget/jobs.py": {
    "DECIDE_LIMIT": "page"
   },
+  "src/agent_hub/earlystop/jobs.py": {
+   "DECIDE_LIMIT": "page"
+  },
+  "src/agent_hub/earlystop/store.py": {
+   "MAX_CONTINUATIONS": "retry",
+   "SCAN_PAGE_LIMIT": "page"
+  },
+  "src/agent_guest/early_stop.py": {
+   "PROMPT_MAX": "size",
+   "QUESTION_TAIL": "answer",
+   "TAIL": "answer"
+  },
   "src/agent_hub/movedtarget/store.py": {
    "DELIVERY_HOLD_MAX": "time",
    "MAX_ANSWERS": "retry",
@@ -3196,7 +3208,8 @@
    "/oneOf/1/properties/work_cap_scopes/anyOf/0/maxItems": "answer",
    "/oneOf/1/properties/run_placements/maxItems": "answer",
    "/oneOf/1/properties/work_placements/maxItems": "answer",
-   "/oneOf/1/properties/moved_target_rule_version/maximum": "integer"
+   "/oneOf/1/properties/moved_target_rule_version/maximum": "integer",
+   "/oneOf/1/properties/early_stop_rule_version/maximum": "integer"
   },
   "contracts/api/device-work-start.response.json": {
    "/oneOf/5/properties/cpus/maximum": "integer"
@@ -4202,7 +4215,8 @@
    "/$defs/body_session_state/oneOf/1/properties/details/properties/exit_status/maximum": "integer",
    "/$defs/body_usage/properties/retry_after/maximum": "time",
    "/$defs/body_usage/properties/status/maximum": "integer",
-   "/$defs/body_session_state/oneOf/0/properties/moved_target/maximum": "integer"
+   "/$defs/body_session_state/oneOf/0/properties/moved_target/maximum": "integer",
+   "/$defs/body_session_state/oneOf/0/properties/early_stop/properties/rule/maximum": "integer"
   },
   "contracts/guest/objects.json": {
    "/$defs/context_exclude/properties/picture_suffixes/maxItems": "answer",
@@ -4212,7 +4226,8 @@
    "/$defs/psi_percent/maximum": "integer",
    "/$defs/moved_target_rule/properties/patterns/properties/causes/maxItems": "answer",
    "/$defs/moved_target_rule/properties/version/maximum": "integer",
-   "/$defs/question_rule/properties/reasons/maxItems": "answer"
+   "/$defs/question_rule/properties/reasons/maxItems": "answer",
+   "/$defs/early_stop_rule/properties/version/maximum": "integer"
   },
   "contracts/guest/orchestrator-export.response.json": {
    "/properties/files/maxProperties": "answer"
@@ -5309,6 +5324,12 @@
    "/properties/answers/anyOf/0/maximum": "integer"
   },
   "contracts/audit/session.target_moved.json": {
+   "/properties/rule/maximum": "integer"
+  },
+  "contracts/audit/session.early_stop.json": {
+   "/properties/answers/anyOf/0/maximum": "integer"
+  },
+  "contracts/audit/session.stopped_early.json": {
    "/properties/rule/maximum": "integer"
   },
   "contracts/api/org-rule-runs.response.json": {

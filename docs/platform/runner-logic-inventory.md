@@ -4996,6 +4996,8 @@ covers that.
   - Items: none - one-line work-VM forwarder
 - Module: `src/agent_guest/memory.py`
   - Items: none - own process memory
+- Module: `src/agent_guest/early_stop.py`
+  - Items: none - applies the hub's early-stop rule to the last instruction of a person and a turn's final text and names only the rule's version and the kind (#2194)
 - Module: `src/agent_guest/metrics.py`
   - Items: none - measures and reports
 - Module: `src/agent_guest/moved_target.py`
@@ -6258,6 +6260,8 @@ covers that.
   - Items: MI-44
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/rules/early_stop.py`
+  - Items: none - carries the hub's early-stop rule of the version the device state names to the guests (#2194)
 - Module: `src/agent_runner/rules/moved_target.py`
   - Items: none - carries the hub's moved-target rule of the version the device state names to the guests (ADR-1316 P9b)
 - Module: `src/agent_runner/rules/op_prechecks.py`

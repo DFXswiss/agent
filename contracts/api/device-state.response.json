@@ -235,6 +235,12 @@
           "maximum": 2147483647,
           "description": "ADR-1316 P9b (contracts/changes/ADR-1316-P9b.md): the version of the hub's moved-target text rule; a runner that holds another version fetches the rule with GET /v1/device/moved-target-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub, and then the runner hands no rule"
         },
+        "early_stop_rule_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "Pull request #2194 (contracts/changes/EARLY-STOP.md): the version of the hub's early-stop text rule, only while the switch work_through is on; a runner that holds another version fetches the rule with GET /v1/device/early-stop-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub and while the switch is off, and then the runner hands no rule"
+        },
         "decisions": {
           "type": "object",
           "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS) and declare each here (a closed object)",

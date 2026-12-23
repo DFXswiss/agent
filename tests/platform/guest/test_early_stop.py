@@ -1,0 +1,304 @@
+"""#2194: the guest applies the hub's early-stop rule to the last instruction of a person and the final text of a turn
+(`agent_guest.early_stop` with `agent_hub.earlystop.rule.RULE`), the pattern of the moved-target rule (ADR-1316 D-5).
+
+The rule travels as JSON, so every case runs on the rule after a JSON round trip. The control process names an early
+stop in the `session.state idle` record only by the rule's version and the kind (`early_stop {rule, cause}`), never by
+the text; only for a main session whose last instruction of a person asked for work. Red on the old state: the guest
+read no turn end for an early stop and nothing continued such a session.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_guest import early_stop, moved_target, sessions, tmux
+from agent_guest.control import ControlContext
+from agent_guest.control_routes import control, prompts
+from agent_guest.driver import ClaudeCodeDriver
+from agent_guest.prompts import PromptRegistry
+from agent_hub.earlystop import rule as hub_rule
+from agent_hub.movedtarget import rule as moved_rule
+from tests.platform.guest.conftest import SESSION_ID
+from tests.platform.guest.hooks.conftest import HookClient, hook_body
+from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
+from tests.platform.guest.test_control_actions import CLAUDE_ID, EXCUSE, put, states
+
+
+@pytest.fixture
+def manager(context: ControlContext, tmp_path: Path) -> Iterator[sessions.SessionManager]:
+    """The session manager of the control suite (`test_control_actions.manager`): a fake operating system and tmux."""
+    created = sessions.SessionManager(
+        context=context,
+        system=FakeSystem(),
+        tmux=tmux.Tmux(run=TmuxRunner(), scope=False),
+        driver=ClaudeCodeDriver("2.1.330"),
+        paths=sessions.Paths(meta_dir=str(tmp_path / "meta")),
+    )
+    sessions.install(context, created)
+    try:
+        yield created
+    finally:
+        created.close()
+
+
+RULE = json.loads(json.dumps(hub_rule.RULE))
+COMPILED = early_stop.compiled(RULE)
+assert COMPILED is not None
+PLATFORM = (
+    "agent.dfx.swiss instruction from: the platform (not a person): a subagent this session waits for has finished."
+)
+PERSON = 'agent.dfx.swiss instruction from: "Dev One" (member 01a2091c-67ed-7851-8876-3d89e14e6c59).'
+PROMPT_IDS = iter(f"01a26250-0000-7000-8000-{index:012d}" for index in range(100, 10_000))
+
+
+def cause(text: str) -> str | None:
+    assert COMPILED is not None
+    return early_stop.cause(COMPILED, text)
+
+
+# -- the rule's causes ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        # a question in plain text at the end of the turn
+        ("The fix is pushed and the tests pass. Shall I also update the README?", "question"),
+        ("I found two ways to do it. Which option do you prefer?", "question"),
+        ("Both are possible. Let me know if you want the second one.", "question"),
+        ("Should I open the pull request now", "question"),
+        ("Der Fix ist gepusht. Soll ich auch die Doku anpassen?", "question"),
+        ("Please confirm the migration name before I go on.", "question"),
+        # an announced next step of the session itself
+        ("The draft is open. I'll continue once the CI run finished.", "announced"),
+        ("The draft is open. Next, I will write the tests.", "announced"),
+        ("Done with part one. Next step: the migration.", "announced"),
+        ("Let me start with the hub part in the next turn.", "announced"),
+        ("The checks run. As soon as they are green I will post the review.", "announced"),
+        ("Teil eins ist fertig. Als nächstes schreibe ich die Tests.", "announced"),
+        ("Die Prüfungen laufen. Sobald sie grün sind, werde ich den Review posten.", "announced"),
+        # known open work it names
+        ("The route is built. The timing test is still open.", "open"),
+        ("Pushed the guest part. Remaining work: the runner and the docs.", "open"),
+        ("The migration is not yet done.", "open"),
+        ("TODO: the spec of the route.", "open"),
+        ("Die Route steht. Die Doku ist noch offen.", "open"),
+    ],
+)
+def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
+    assert cause(text) == kind
+    assert cause(text.upper()) == kind  # the text is read casefolded
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "All tests pass, both reviews are posted and the pull request is ready.",
+        "Done. Nothing is open.",
+        "Everything is done; no remaining steps.",
+        "The change is merged. I will not change anything else.",
+        # a point only a person can do, in the one form of the rule
+        "Everything I can do is done.\nOpen for a person: merge into main | only the owner merges into main | "
+        "https://github.com/example-org/example-repo/pull/42",
+        "Alles erledigt.\n- Offen für eine Person: Freigabe | nur der Owner gibt frei | agent task show 42",
+        # a question the text goes on to answer is no question to the reader
+        "Why did the check fail? Because the index was missing. I added it, and the check is green.",
+        "Review 2 found no defect and the checks are green.",
+        "",
+    ],
+)
+def test_a_finished_turn_is_no_early_stop(text: str) -> None:
+    assert cause(text) is None
+
+
+@pytest.mark.parametrize(
+    ("prompt", "only"),
+    [
+        ("Was ist der Stand?", True),
+        ("What does the hub do with a moved target branch?", True),
+        ("Make a plan only.", True),
+        ("Just explain the failure.", True),
+        ("Do not change anything, just review the pull request.", True),
+        ("stop", True),
+        ("Stopp, hör auf.", True),
+        ("Nur analysieren, nichts ändern.", True),
+        ("Fix the bug and open a pull request.", False),
+        ("Bitte implementiere die Route und schreibe die Tests.", False),
+        ("Build part C of pull request #2194 as described.", False),
+    ],
+)
+def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is only
+
+
+def test_the_platforms_sender_line_is_no_persons() -> None:
+    assert COMPILED is not None
+    assert early_stop.from_platform(COMPILED, PLATFORM)
+    assert not early_stop.from_platform(COMPILED, PERSON)
+    assert not early_stop.from_platform(COMPILED, None)  # text typed into the pane is a person's
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [None, {"version": 1}, {"version": 0, "patterns": RULE["patterns"]}, {"version": 1, "patterns": {"only": "("}}],
+)
+def test_a_rule_that_cannot_be_applied_matches_nothing(rule: object) -> None:
+    assert early_stop.compiled(rule) is None
+    broken = {"version": 9, "patterns": {**RULE["patterns"], "question": "("}}
+    assert early_stop.compiled(broken) is None
+
+
+def test_the_check_is_bounded_on_a_long_text() -> None:
+    """A final text without punctuation, at the length the hook passes (`moved_target.TEXT_MAX`): read in well under a
+    second (the turn's end waits for the check)."""
+    started = time.perf_counter()
+    assert cause("word " * (moved_target.TEXT_MAX // 5)) is None
+    assert cause(("next " * 2000 + "? ") * 20) is not None
+    assert time.perf_counter() - started < 1.0
+
+
+# -- the control process ---------------------------------------------------------------------------------------------
+
+
+def write_rules(manager: sessions.SessionManager, depth: object, rule: object, moved: object = None) -> None:
+    identity = {"task_id": "t", "parent_session_id": None if depth == 0 else "p", "depth": depth}
+    meta = {"identity": identity, "stopped_at": None, early_stop.FIELD: rule, moved_target.FIELD: moved}
+    manager._write_meta(SESSION_ID, meta)
+
+
+def prompted(context: ControlContext, text: str, speaker: str | None = None) -> None:
+    """A prompt the session takes: registered with its sender line, or (`speaker` None) typed into the pane."""
+    put(context, "idle")
+    if speaker is not None:
+        PromptRegistry(context.journal, context.state).register(SESSION_ID, next(PROMPT_IDS), text, speaker)
+    assert prompts.check(context, {"session_id": SESSION_ID, "prompt": text})["accepted"] is True
+
+
+def ended(context: ControlContext, text: str | None) -> dict[str, Any]:
+    """The last `session.state` record after a `Stop` with the final `text`."""
+    args: dict[str, Any] = {"session_id": SESSION_ID, "claude_session_id": None, "failed": False}
+    if text is not None:
+        args["final_text"] = text
+    assert control.turn_ended(context, args) == {"state": "idle"}
+    return states(context)[-1]
+
+
+QUESTION = "The fix is pushed. Shall I also update the docs?"
+
+
+@pytest.mark.parametrize("speaker", [None, PERSON], ids=["typed", "registered"])
+def test_an_early_stop_after_a_persons_instruction_names_the_rule_and_the_kind_only(
+    context: ControlContext, manager: sessions.SessionManager, schemas: Any, speaker: str | None
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix the bug and open a pull request.", speaker)
+    assert ended(context, QUESTION) == {"state": "idle", "early_stop": {"rule": hub_rule.VERSION, "cause": "question"}}
+    records, _ = context.journal.read(after=0, limit=100)
+    assert not schemas.errors("guest/journal/session.state.json", records[-1]["body"])
+    journaled = json.dumps([record["body"] for record in records])
+    assert "docs" not in journaled  # neither the final text ...
+    assert "Fix the bug" not in journaled  # ... nor the person's instruction leaves the guest
+
+
+def test_a_platform_prompt_keeps_the_persons_scope(context: ControlContext, manager: sessions.SessionManager) -> None:
+    """A continuation, a wake or a notice of the platform is no instruction of a person: the scope stays."""
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix the bug and open a pull request.")
+    assert "early_stop" in ended(context, QUESTION)
+    prompted(context, "Go on?", PLATFORM)
+    assert ended(context, "I will continue once the checks are green.")["early_stop"]["cause"] == "announced"
+    prompted(context, "What is the state?")  # a person's question: an answer is all that is asked
+    assert ended(context, QUESTION) == {"state": "idle"}
+    prompted(context, "Continue the work, please?", PLATFORM)
+    assert ended(context, QUESTION) == {"state": "idle"}  # the platform's prompt changes nothing of that
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (0, hub_rule.RULE, "Make a plan only.", QUESTION),  # the person asked only for a plan
+        (0, hub_rule.RULE, "Fix it.", "All tests pass and both reviews are posted."),  # finished work
+        (0, hub_rule.RULE, "Fix it.", None),  # no final text
+        (0, None, "Fix it.", QUESTION),  # a session started without the rule (an older runner, the switch off)
+        (0, {"version": 1}, "Fix it.", QUESTION),  # a rule that cannot be applied
+        (1, hub_rule.RULE, "Fix it.", QUESTION),  # a subagent: it reports to its main agent
+    ],
+    ids=["plan-only", "finished", "no-text", "no-rule", "broken-rule", "subagent"],
+)
+def test_no_early_stop_without_a_main_session_a_rule_a_work_instruction_and_an_early_end(
+    context: ControlContext, manager: sessions.SessionManager, case: tuple[int, object, str, str | None]
+) -> None:
+    depth, rule, prompt, text = case
+    write_rules(manager, depth, rule)
+    prompted(context, prompt)
+    assert ended(context, text) == {"state": "idle"}
+
+
+def test_no_instruction_of_a_person_seen_since_the_control_process_started_reports_nothing(
+    context: ControlContext, manager: sessions.SessionManager
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    put(context, "working")
+    assert ended(context, QUESTION) == {"state": "idle"}
+
+
+def test_a_moved_target_end_gets_that_answer_alone(context: ControlContext, manager: sessions.SessionManager) -> None:
+    write_rules(manager, 0, hub_rule.RULE, moved_rule.RULE)
+    prompted(context, "Fix it.")
+    record = ended(context, EXCUSE + " Shall I wait?")
+    assert record == {"state": "idle", "moved_target": moved_rule.VERSION}
+
+
+def test_a_failed_turn_is_never_an_early_stop(context: ControlContext, manager: sessions.SessionManager) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix it.")
+    args = {"session_id": SESSION_ID, "claude_session_id": None, "failed": True, "stop_error": "rate_limit"}
+    assert control.turn_ended(context, args) == {"state": "idle"}
+    assert states(context)[-1] == {"state": "idle", "stop_error": "rate_limit"}
+
+
+def test_a_failing_check_never_holds_up_the_end_of_the_turn_or_the_prompt(
+    context: ControlContext,
+    manager: sessions.SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+
+    def broken(*_args: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(early_stop, "note_prompt", broken)
+    prompted(context, "Fix it.")
+    assert "early-stop scope failed" in capsys.readouterr().err
+    monkeypatch.setattr(early_stop, "matched", broken)
+    put(context, "working")
+    assert ended(context, QUESTION) == {"state": "idle"}
+    assert "early-stop check failed" in capsys.readouterr().err
+
+
+def test_the_stop_hook_passes_the_final_text_to_the_check(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix it.")
+    body = hook_body("Stop", session_id=CLAUDE_ID, last_assistant_message="Next step: the migration.")
+    assert hooks.post("Stop", body).json() == {}  # the answer to Claude Code is unchanged: the hub continues
+    assert states(context)[-1] == {
+        "state": "idle",
+        "claude_session_id": CLAUDE_ID,
+        "early_stop": {"rule": hub_rule.VERSION, "cause": "announced"},
+    }
+
+
+def test_the_session_start_keeps_the_rule_in_its_meta() -> None:
+    assert early_stop.FIELD == "early_stop_rule"
+    assert early_stop.rule_of({early_stop.FIELD: RULE}) == RULE
+    assert early_stop.rule_of({}) is None

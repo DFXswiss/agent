@@ -61,6 +61,10 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   end that names `moved_target` - the version of the hub's rule the final text matched in the guest - also becomes the
   outbox audit `session.target_moved {rule, at}` (`target_moved`); the runner only carries it, never the text, and
   the hub decides and answers (`agent_hub.movedtarget`).
+- The early-stop check (#2194): a `session.state idle` of a main session's normal turn end that names `early_stop
+  {rule, cause}` - the version of the hub's rule the final text matched in the guest and the kind of the early stop -
+  also becomes the outbox audit `session.stopped_early {rule, cause, at}` (`stopped_early`); the runner only carries
+  it, never the text, and the hub decides and continues the session (`agent_hub.earlystop`).
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
 skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
@@ -91,6 +95,10 @@ CONTEXT_FACT = "session.context_fact"
 """The outbox audit action of the facts of a conversation that no longer fits (module docstring)."""
 TARGET_MOVED = "session.target_moved"
 """The outbox audit action of a turn end whose final text matched the hub's moved-target rule (module docstring)."""
+STOPPED_EARLY = "session.stopped_early"
+"""The outbox audit action of a turn end whose final text matched the hub's early-stop rule (module docstring)."""
+EARLY_CAUSES = frozenset({"question", "announced", "open"})
+"""The kinds of an early stop the guest's contract names (`contracts/guest/journal/record.json`)."""
 OVERFLOW = "overflow"
 TURN_FAILED = "turn_failed"
 TURN_FINISHED = "turn_finished"
@@ -206,6 +214,21 @@ async def target_moved(journal: Any, conn: AsyncConnection[Any], session: LocalS
     await _audit(journal, conn, session, action=TARGET_MOVED, result="ok", detail=detail)
 
 
+async def stopped_early(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
+    """The outbox audit `session.stopped_early {rule, cause, at}` of a main session whose guest found that the final
+    text of the turn ended early (module docstring; #2194): the rule's version and the kind the guest named
+    (`early_stop`), `at` the time of its record - never the text. Nothing for a subagent, a failed turn or a record
+    without a usable `early_stop`; the hub decides whether the session is continued (`agent_hub.earlystop`)."""
+    early = record.body.get("early_stop")
+    if session.depth != 0 or record.body.get("stop_error") is not None or not isinstance(early, Mapping):
+        return
+    version, cause = early.get("rule"), early.get("cause")
+    if type(version) is not int or version < 1 or cause not in EARLY_CAUSES:
+        return  # the guest's contract names a positive version and a known kind; the hub checks the rest
+    detail: dict[str, object] = {"rule": version, "cause": cause, "at": _ts(record, journal)}
+    await _audit(journal, conn, session, action=STOPPED_EARLY, result="ok", detail=detail)
+
+
 # -- session.state ---------------------------------------------------------------------------------------------------
 
 
@@ -270,6 +293,7 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
                 ended = TURN_FINISHED if record.body.get("stop_error") is None else TURN_FAILED
                 await context_fact(journal, conn, session, ended, record)
                 await target_moved(journal, conn, session, record)
+                await stopped_early(journal, conn, session, record)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(

@@ -189,6 +189,8 @@ Paths are below `src/agent_runner`, except where a path names its package.
     A separate pull request builds the notice on the hub.
 - **Moved target** (P9b, done, pull request #1970): `github/moved_target.py`, which ran in the task `github_pr_watch` after the watch, is gone; the guest applies the hub's text rule (`agent_guest.moved_target`, decision D-5) and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`, P4).
   - What stays on the device for it is delivery, `execution:session`: the runner fetches the hub's rule (`rules/moved_target.py`, `GET /v1/device/moved-target-rule`), hands it to the guests and carries the guest's match as the outbox audit `session.target_moved`.
+- **Early stop** (#2194, built on the hub from the start): the guest applies the hub's early-stop rule (`agent_guest.early_stop`) and the hub decides and continues the session (`agent_hub.earlystop`, notices of the kind `early_stop`).
+  - What is on the device for it is delivery, `execution:session`: the runner fetches the hub's rule (`rules/early_stop.py`, `GET /v1/device/early-stop-rule`), hands it to the guests and carries the guest's early stop as the outbox audit `session.stopped_early`.
   - The batch reads `github/pullbatch.py` stay in P9: the watch's reads of uncovered links use them.
 - **Repository overview** (P1, done): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
   - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.

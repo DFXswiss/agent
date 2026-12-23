@@ -159,6 +159,7 @@ from agent_guest import (
     antigravity_runtime,
     codex_runtime,
     contexts,
+    early_stop,
     fscrypt,
     harness,
     journalseal,
@@ -862,6 +863,8 @@ class SessionManager:
                 moved_target.FIELD: data.get(moved_target.FIELD),
                 # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
                 questions.FIELD: data.get(questions.FIELD),
+                # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
+                early_stop.FIELD: data.get(early_stop.FIELD),
                 "stopped_at": None,
                 **keys,
             }
@@ -1044,6 +1047,8 @@ class SessionManager:
                 moved_target.FIELD: data.get(moved_target.FIELD),
                 # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
                 questions.FIELD: data.get(questions.FIELD),
+                # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
+                early_stop.FIELD: data.get(early_stop.FIELD),
                 "stopped_at": None,
                 **keys,
             }

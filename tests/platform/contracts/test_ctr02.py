@@ -72,7 +72,7 @@ SPEC_GUEST = {
         # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76); question_rule:
         # src/agent_guest/contract_changes/QUESTION-RULE.json
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
-        " initial_prompt limits profile fs_key tools moved_target_rule question_rule",
+        " initial_prompt limits profile fs_key tools moved_target_rule question_rule early_stop_rule",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -239,8 +239,8 @@ SPEC_JOURNAL = {
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
     # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
-    # moved_target: contracts/changes/ADR-1316-P9b.md
-    "session.state": "harness_version stop_error details moved_target",
+    # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md
+    "session.state": "harness_version stop_error details moved_target early_stop",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
