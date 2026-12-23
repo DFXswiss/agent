@@ -209,6 +209,22 @@ def test_the_reader_app_s_address_of_an_answer_that_is_no_json_is_a_failure(monk
     assert failed.value.code == "invalid_answer"
 
 
+def test_the_reader_app_s_address_nested_too_deep_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A configuration nested deeper than the decoder recurses, well inside the answer's size bound, is no
+    configuration: `invalid_answer`, which the redelivery records as a failed read (L6 of Review 2 at df355cbd)."""
+    reader = github_access.AppHookDeliveries(
+        github_access.Installation("org", installation.credentials(app_id=hubseed.APP_ID), "https://api.github.invalid")
+    )
+    nested = b"[" * 100_000 + b"]" * 100_000
+    try:
+        monkeypatch.setattr(reader, "_request", lambda method, path, params: (200, nested, {}))
+        with pytest.raises(listing.Failed) as failed:
+            reader.address()
+    finally:
+        reader.close()
+    assert failed.value.code == "invalid_answer"
+
+
 def test_the_double_refuses_what_github_refuses(double: GitHubDouble) -> None:  # noqa: F811
     double.hooks.configure(hubseed.APP_ID, "https://hub.invalid/v1/github/webhooks", b"s" * 32)
     sent = double.hooks.send(

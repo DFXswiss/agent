@@ -2770,6 +2770,9 @@
   "src/agent_hub/deliveryledger/askstore.py": {
    "MAX_ASKS": "retry"
   },
+  "src/agent_hub/deliveryledger/listing.py": {
+   "MAX_ATTEMPT_ID": "integer"
+  },
   "src/agent_hub/deliveryledger/redelivery.py": {
    "MAX_HOLD_SECONDS": "time"
   }

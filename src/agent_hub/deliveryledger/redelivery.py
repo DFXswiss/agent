@@ -32,6 +32,8 @@ counted `error` and never stops the comparison).
    (`askstore.take`): the gap's ask (due again after `WAITS[asks]` - 2 minutes, 15 minutes, 2 hours, 12 hours, about
    14.3 hours in all, inside GitHub's three days -, a `signature` gap through step 4; after `askstore.MAX_ASKS` = 5
    never again) and its identity's ask in the rolling hour. Then the request, then its answer (`askstore.answered`).
+   The request leaves only before the pass's deadline and while the reading that found this hub's address is
+   younger than `ADDRESS_SECONDS`; an ask taken after either ended is taken back (`not_sent`) and nothing leaves.
 6. **GitHub's answer** (`listing.asked`). `asked` (`202`), `refused` (another `4XX`) and a request without an answer
    (`no_answer`: `SENT_CODES`, GitHub may have executed it) keep the gap's ask; `gone` (`404`, `422`) closes the gap
    `expired`. `rate_limited`, `unauthorized`, `forbidden` (a `403` that is no rate limit) and `server_error` (`5XX`)
@@ -39,6 +41,7 @@ counted `error` and never stops the comparison).
    until GitHub's `Retry-After` or reset where it names one, else `HOLD_SECONDS` doubling with each hold in a row up to
    `MAX_HOLD_SECONDS` - so nothing is asked every pass. A request the source did not send (its own hold, an unverified
    provider) is counted `not_sent`, its ask taken back, and ends the pass's asks.
+   An ask GitHub accepts clears the hook's holds in a row, also for an answer of the hook later in the same pass.
 
 **The bounds, per identity GitHub counts the asks against** (`Source.identity`, the App's JWT `app:<App ID>`): GitHub's
 secondary limits for content writes are 80 a minute and 500 an hour per identity, shared by every write of that
@@ -130,10 +133,10 @@ def hold_until(answer: listing.Answered | None, holds: int, now: datetime) -> da
     """Until when a hook is held after an answer that is the hook's, its `holds`-th hold in a row before (module
     docstring, step 6)."""
     longest = now + timedelta(seconds=MAX_HOLD_SECONDS)
-    if answer is not None and answer.retry_at is not None:
-        named = datetime.fromtimestamp(answer.retry_at, now.tzinfo)
-        if named > now:
-            return min(named, longest)
+    if answer is not None and answer.retry_at is not None and answer.retry_at > now.timestamp():
+        if answer.retry_at >= longest.timestamp():
+            return longest  # bounded before the conversion: a time no date holds is the longest hold
+        return datetime.fromtimestamp(answer.retry_at, now.tzinfo)
     return min(now + timedelta(seconds=HOLD_SECONDS * 2 ** min(holds, 12)), longest)
 
 
@@ -141,17 +144,17 @@ def _later(first: datetime | None, second: datetime | None) -> datetime | None:
     return second if first is None else first if second is None else max(first, second)
 
 
-def _ours(run: Any, claimed: store.Claimed, address: str | None) -> bool:
-    """Step 2: whether the hook's webhook posts to this hub, read again when the last read, failed
-    or not, is older than `ADDRESS_SECONDS`; an older reading, a failed read and a read the deadline
-    or the budget floor prevents let nothing be asked."""
+def _ours_until(run: Any, claimed: store.Claimed, address: str | None) -> datetime | None:
+    """Step 2: until when the hook's webhook is known to post to this hub, None when it is not; read
+    again when the last read, failed or not, is older than `ADDRESS_SECONDS`; an older reading, a
+    failed read and a read the deadline or the budget floor prevents let nothing be asked."""
     now = run.now_of()
     if address is None:
-        return False
+        return None
     if claimed.address_at is not None and now - claimed.address_at < timedelta(seconds=ADDRESS_SECONDS):
-        return claimed.address_state == OURS
+        return claimed.address_at + timedelta(seconds=ADDRESS_SECONDS) if claimed.address_state == OURS else None
     if run.late() or run.budget() == "low":
-        return False
+        return None
     state: str | None
     try:
         found = run.source.address()
@@ -160,11 +163,12 @@ def _ours(run: Any, claimed: store.Claimed, address: str | None) -> bool:
         state = None
     else:
         state = OURS if found == address else FOREIGN
+    read_at = run.now_of()
     with run.write() as connection:
-        askstore.note_address(connection, run.hook, state, run.now_of())
+        askstore.note_address(connection, run.hook, state, read_at)
     if state == FOREIGN:
         LOG.warning("deliveryledger.compare hook=%s posts elsewhere, no redelivery", run.hook)
-    return state == OURS
+    return read_at + timedelta(seconds=ADDRESS_SECONDS) if state == OURS else None
 
 
 def _arm(run: Any, claimed: store.Claimed, accepted: datetime) -> None:
@@ -225,25 +229,26 @@ def _record(
         LOG.warning("deliveryledger.compare hook=%s redelivery %s, held until %s", run.hook, outcome, hold)
 
 
-def _may_ask(run: Any, claimed: store.Claimed, address: str | None) -> bool:
-    """Steps 1 to 3: record the asks a pass left pending, then whether this pass may ask at all."""
+def _may_ask(run: Any, claimed: store.Claimed, address: str | None) -> datetime | None:
+    """Steps 1 to 3: record the asks a pass left pending, then until when this pass may ask (None: not at all)."""
     with run.write() as connection:
         run.count("asked", "unrecorded", askstore.recover_pending(connection, run.hook))
     if run.stopped or run.walk_open or run.import_pending:
-        return False
+        return None
     if claimed.ask_hold_until is not None and claimed.ask_hold_until > run.now_of():
-        return False
-    return _ours(run, claimed, address)
+        return None
+    return _ours_until(run, claimed, address)
 
 
 def ask(run: Any, claimed: store.Claimed, *, address: str | None, spent: Spent) -> None:
     """Step 5 of a pass (module docstring) for the pass `run` of `ledger.pass_hook`, which started from `claimed`."""
-    if not _may_ask(run, claimed, address):
+    until = _may_ask(run, claimed, address)
+    if until is None:
         return
     accepted = _later(claimed.accepted_at, run.accepted_at)
     if accepted is not None:
         _arm(run, claimed, accepted)
-    _asks(run, claimed, spent)
+    _asks(run, claimed, spent, until)
 
 
 def _next(gap: askstore.Due, now: datetime) -> datetime | None:
@@ -251,10 +256,12 @@ def _next(gap: askstore.Due, now: datetime) -> datetime | None:
     return None if gap.reason == "signature" else next_ask(gap.asks, now)
 
 
-def _asks(run: Any, claimed: store.Claimed, spent: Spent) -> None:
-    """Step 5's loop: the due gaps in their order while the pass's and the hour's bounds have room."""
+def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> None:
+    """Step 5's loop: the due gaps in their order while the pass's and the hour's bounds have room; a request leaves
+    only before the pass's deadline and before `until`, the end of the reading that found this hub's address."""
     identity = run.source.identity
     sent = 0
+    holds = claimed.ask_holds
     while not run.late() and spent.used(identity) < PER_PASS:
         with run.write() as connection:
             found = askstore.due(connection, run.hook, run.now_of(), 1)
@@ -282,9 +289,14 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent) -> None:
             return
         if not taken:
             return
+        if run.late() or run.now_of() >= until:
+            _record(run, gap, None, "not_sent", holds=holds, sent_at=now)  # nothing leaves; the gap's ask is back
+            return
         spent.add(identity)
         sent += 1
         answer, outcome = _send(run, gap)
-        _record(run, gap, answer, outcome, holds=claimed.ask_holds, sent_at=now)
+        _record(run, gap, answer, outcome, holds=holds, sent_at=now)
         if outcome in HOOK_OUTCOMES or outcome == "not_sent":
             return
+        if outcome == "asked":
+            holds = 0  # an accepted ask clears the hook's holds in a row (`askstore.ANSWER_HOOK`)

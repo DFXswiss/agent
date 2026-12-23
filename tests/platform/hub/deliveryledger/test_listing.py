@@ -85,6 +85,18 @@ def test_an_attempt_not_in_github_s_form_is_left_out(fields: dict[str, Any]) -> 
     assert listing.attempt_of("not an object") is None
 
 
+def test_an_attempt_id_beyond_bigint_is_left_out_and_its_page_keeps_the_rest() -> None:
+    """The hub keeps an attempt ID as `bigint`: the largest is kept, the next one is left out like every attempt not
+    in GitHub's form, and the page keeps its other attempts, so one such ID never fails a whole page's comparison
+    (L5 of Review 2 at df355cbd)."""
+    largest = listing.attempt_of(item(id=2**63 - 1))
+    assert largest is not None
+    assert largest.id == 2**63 - 1
+    assert listing.attempt_of(item(id=2**63)) is None
+    page = listing.parse_page(200, json.dumps([item(id=2**63), item(id=6)]).encode(), None)
+    assert [a.id for a in page.attempts] == [6]
+
+
 def test_a_field_that_is_no_name_or_id_is_none() -> None:
     found = listing.attempt_of(item(event="Pull Request", action=None, installation_id=-1, repository_id="22"))
     assert found is not None

@@ -542,7 +542,7 @@ class AppHookDeliveries(_AppHttp):
         status, body, _headers = self._request("GET", listing.CONFIG_PATH, {})
         try:
             found = json.loads(body) if status == 200 else None
-        except ValueError:
+        except (ValueError, RecursionError):
             found = None
         if not isinstance(found, dict):
             raise listing.Failed("invalid_answer")

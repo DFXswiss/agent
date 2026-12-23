@@ -64,6 +64,8 @@ CONFIG_PATH = "/app/hook/config"
 """The configuration of the App's own webhook, its `url` among it."""
 ASKED = ("asked", "gone", "refused", "forbidden", "rate_limited", "unauthorized", "server_error")
 """The outcomes of a redelivery GitHub answered (`asked`)."""
+MAX_ATTEMPT_ID = 2**63 - 1
+"""The largest attempt ID the hub keeps (`bigint` of `hub.gh_delivery_gap.attempt_id`); a larger one is left out."""
 
 
 @dataclass(frozen=True)
@@ -205,6 +207,7 @@ def attempt_of(item: object) -> Attempt | None:
     status = item.get("status_code")
     if (
         attempt_id is None
+        or attempt_id > MAX_ATTEMPT_ID
         or not isinstance(guid, str)
         or _ID_RE.fullmatch(guid) is None
         or at is None

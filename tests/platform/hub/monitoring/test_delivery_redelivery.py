@@ -479,6 +479,43 @@ def test_github_s_failure_for_14_minutes_then_github_back_asks_the_gap_again_and
     assert [row[3] for row in asks(scene)] == ["server_error", "server_error", "asked"]
 
 
+def test_an_accepted_ask_starts_the_holds_in_a_row_again_within_its_pass(scene: Scene) -> None:
+    """After two holds in a row that ended, an ask GitHub accepts clears them, so an answer of the hook later in the
+    same pass is the first hold in a row again: `HOLD_SECONDS`, not four times it (L2 of Review 2 at df355cbd)."""
+    scene.run()
+    scene.watch.desk.execute("UPDATE hub.gh_hook_health SET ask_holds = 2 WHERE hook = %s", HOOK)
+    lost_ones(scene, 2)
+    original = scene.source.redeliver
+
+    def accepted_then_failing(attempt_id: int) -> listing.Answered:
+        answer = original(attempt_id)
+        scene.hooks.refuse = 503
+        return answer
+
+    scene.source.redeliver = accepted_then_failing  # type: ignore[method-assign]
+    scene.later()
+    assert [row[3] for row in asks(scene)] == ["asked", "server_error"]
+    held, holds, _address = hold_of(scene)
+    assert held == scene.watch.hub.clock() + timedelta(seconds=redelivery.HOLD_SECONDS)
+    assert holds == 1
+
+
+def test_a_retry_time_no_date_holds_is_recorded_with_the_longest_hold(scene: Scene) -> None:
+    """GitHub names a time no date holds (a `Retry-After` of twelve digits): the answer is recorded and the hook held
+    for `MAX_HOLD_SECONDS`, never an error that leaves the ask pending and the hook unheld (L4 of Review 2 at
+    df355cbd)."""
+    lost = scene.push(drop=True)
+    scene.hooks.refuse = 503
+    scene.source.answer_headers = {"retry-after": "999999999999"}
+    scene.run()
+    assert asks(scene) == [(lost.delivery.delivery_id, lost.id, 503, "server_error")]
+    assert ledger.STATS.asked == {(HOOK, "server_error"): 1}
+    held, holds, _address = hold_of(scene)
+    assert held == scene.watch.hub.clock() + timedelta(seconds=redelivery.MAX_HOLD_SECONDS)
+    assert holds == 1
+    assert gap_state(scene, lost.delivery.delivery_id)[3] is False
+
+
 def test_the_hold_grows_with_each_hold_in_a_row_up_to_its_longest() -> None:
     now = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
     waits = [(redelivery.hold_until(None, holds, now) - now).total_seconds() for holds in range(6)]
@@ -893,6 +930,59 @@ def test_the_deadline_ends_the_asks(scene: Scene) -> None:
     scene.source.redeliver = slow  # type: ignore[method-assign]
     scene.run()
     assert len(scene.source.redeliveries) == 1
+
+
+def _slow_take(scene: Scene, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+    """Let the first `take` end `seconds` after it started, as a slow transaction would."""
+    original = askstore.take
+    slowed: list[bool] = []
+
+    def slow(connection: Any, hook: str, gap: askstore.Due, **values: Any) -> bool:
+        taken = original(connection, hook, gap, **values)
+        if not slowed:
+            slowed.append(True)
+            scene.watch.hub.clock.advance(seconds)
+        return taken
+
+    monkeypatch.setattr(askstore, "take", slow)
+
+
+def test_a_take_that_ends_after_the_deadline_sends_nothing_and_takes_its_ask_back(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The take of a gap ends after the pass's deadline: no request leaves, the gap's ask is taken back and due again
+    at once, and the next pass asks it (L1 of Review 2 at df355cbd)."""
+    lost_ones(scene, 2)
+    _slow_take(scene, monkeypatch, ledger.DEADLINE_SECONDS)
+    scene.run()
+    assert scene.source.redeliveries == []
+    assert ledger.STATS.asked == {(HOOK, "not_sent"): 1}
+    [[most, pending]] = scene.watch.desk.rows("SELECT max(asks), bool_or(ask_pending) FROM hub.gh_delivery_gap")
+    assert (most, pending) == (0, False)
+    scene.later()
+    assert len(scene.source.redeliveries) == 2
+
+
+def test_a_reading_of_the_address_that_ends_during_the_take_sends_nothing(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass starts a second before its reading of the address ends and its take ends after it: no request leaves
+    on the ended reading, the ask is taken back, and the next pass reads the address again and asks
+    (L1 of Review 2 at df355cbd)."""
+    lost_ones(scene, redelivery.PER_PASS + 1)
+    scene.run()
+    assert len(scene.source.redeliveries) == redelivery.PER_PASS
+    [[read_at]] = scene.watch.desk.rows("SELECT address_at FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    ends = read_at + timedelta(seconds=redelivery.ADDRESS_SECONDS)
+    scene.watch.hub.clock.advance((ends - scene.watch.hub.clock()).total_seconds() - 1)
+    _slow_take(scene, monkeypatch, 2)
+    scene.run()
+    assert len(scene.source.redeliveries) == redelivery.PER_PASS
+    assert ledger.STATS.asked[(HOOK, "not_sent")] == 1
+    assert scene.source.address_reads == 1
+    scene.later()
+    assert scene.source.address_reads == 2
+    assert len(scene.source.redeliveries) == redelivery.PER_PASS + 1
 
 
 # --- what the operator sees ---

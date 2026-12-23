@@ -20,6 +20,8 @@
 -- webhook posts to this hub (`address_state` `ours` or `foreign_address`, read at `address_at`), and the accepted
 -- delivery up to which its `signature` gaps were made due (`armed_through`: the arm runs again only after a newer one).
 -- `address_at` is the last read of the address, also a failed one, whose `address_state` is NULL.
+-- A walk an earlier version left unfinished loses its `walk_accepted_at`: that version took any listed `2XX`, also
+-- one this hub did not store, so the walk's acceptance starts again from the pages it lists after this migration.
 --
 -- `gh_redelivery_budget`: one row per identity GitHub counts the asks against (`app:<App ID>`, the App's JWT): the asks
 -- of the current hour of the hub's clock (`hour_start`, `this_hour`) and of the hour before (`last_hour`), from which
@@ -53,6 +55,7 @@ ALTER TABLE hub.gh_hook_health
   ADD COLUMN address_at     timestamptz,
   ADD COLUMN armed_through  timestamptz,
   ADD CONSTRAINT gh_hook_health_address CHECK (address_state IS NULL OR address_at IS NOT NULL);
+UPDATE hub.gh_hook_health SET walk_accepted_at = NULL WHERE walk_accepted_at IS NOT NULL;
 
 CREATE TABLE hub.gh_redelivery_budget (
   identity   text        PRIMARY KEY CHECK (identity ~ '^app:[1-9][0-9]{0,19}$'),
