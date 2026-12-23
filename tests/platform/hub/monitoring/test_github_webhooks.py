@@ -907,6 +907,18 @@ def test_the_hook_list_shows_the_figures_the_feed_s_write_keeps(watch: Watch, ow
     assert scanned == {"github_hook", "github_hook_delivered"}, planned
 
 
+def test_the_hook_list_shows_the_newest_hook_first(watch: Watch) -> None:
+    """The list's statement (`store.LISTED_HOOKS`) orders by `created_at` newest first: three hooks created in turn are
+    listed in the reverse order."""
+    operator = admin(watch)
+    made = []
+    for owner in ("first-org", "second-org", "third-org"):
+        made.append(create(operator, owner, watch)["id"])
+        watch.hub.clock.advance(5)
+    listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
+    assert [item["id"] for item in listed] == made[::-1]
+
+
 def test_the_feed_s_write_keeps_the_newest_time_of_a_delivery_relayed_out_of_order(
     watch: Watch, owner: psycopg.Connection[Any]
 ) -> None:
@@ -938,9 +950,10 @@ def test_the_migration_fills_the_kept_figures_from_the_feed(watch: Watch, owner:
     feed's write then keeps them."""
     step = fill_step_rows()
     hook = create(admin(watch), "dfx-org", watch)
-    for n in range(2):
+    for n in range(2):  # two times of arrival, so the fill's newest time is pinned
         payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
         assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+        watch.hub.clock.advance(5)
     [(newest,)] = owner.execute("SELECT max(received_at) FROM hub.github_delivery").fetchall()
     other = UUID(uuid7())
     owner.execute(

@@ -114,6 +114,7 @@ def test_the_hook_list_reads_each_hook_s_figures_by_key_at_a_long_feed(
         assert answer.status_code == 200
     listed = answer.json()["hooks"]
     assert len(listed) == store.MAX_LISTED
+    assert [item["owner"] for item in listed] == [f"seed-{i}" for i in range(HOOKS, HOOKS - store.MAX_LISTED, -1)]
     assert answer.json()["truncated"] is True
     assert {item["deliveries"] for item in listed} <= {FEED_ROWS // HOOKS, FEED_ROWS // HOOKS + 1}
     durations = timer.seen[seen:]
