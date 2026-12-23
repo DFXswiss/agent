@@ -40,11 +40,15 @@ Meaning for this concept:
 - What exists:
   - [spec 16 section 8](../spec/16-ci-runners.md#8-macos-ci-profile) researched macOS VMs for CI on 2026-11-25 (licence 8.1, tools 8.2, technique 8.3, the licence limit counter 8.4, the recommendation 8.6, not decided, D-19) and [section 9](../spec/16-ci-runners.md#9-security) the security of CI VMs.
   - [Spec 16 section 13](../spec/16-ci-runners.md#13-open-decisions) (read 2026-12-23) records the owner's change of D-2 of 2026-11-30, verbatim „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“.
-    Its text reads: "CI runs entirely on agent.dfx.swiss: no GitHub Actions workflow runs any more, neither self-hosted nor GitHub-hosted."
+    Its text reads: "CI runs entirely on agent.dfx.swiss: no GitHub Actions workflow runs any more, neither self-hosted nor GitHub-hosted.
+    GitHub is only the place of the code and of the pull requests."
     For D-2 itself it records "no scale set, no runner registration, no JIT configuration", and the platform starts its own check runs as `test.run` on a new pull request head.
-    Section 13 names no repository: it speaks of CI, in a specification whose scope is "the self-hosted GitHub Actions jobs of the DFX organisations" (spec 16, opening paragraph), and whose controller checks the pull requests of "each configured repository" (section 18.1).
-    So D-2 as changed excludes runner registration and JIT configuration for the self-hosted jobs of the DFX organisations.
-    Whether it also forbids a GitHub-hosted release workflow of an app repository, such as the one DFXswiss/btc-wallet still runs, its text does not say; this concept does not assume it and asks it in D-2240-4.
+    So section 13 excludes GitHub-hosted workflows in its own words, not only self-hosted runners.
+  - Spec 16 section 18.2 (read 2026-12-23): the release pull request `develop` → `main` that the platform opens by itself "replaces the release workflows the repositories ran on GitHub Actions before D-2 (e)".
+  - Spec 16 section 18.8 (read 2026-12-23), on the image builds of product repositories: "GitHub Actions stays off (D-2 (e))".
+  - Spec 16 section 9.1 (read 2026-12-23) names DFX's "no hosted" rule, there for fork pull requests of the private product repository on GitHub-hosted runners, which it leaves to D-6.
+  - So the spec applies D-2 (e) to the release workflows of the repositories it configures and to product repositories.
+    Open is only whether this also covers the iOS release workflow DFXswiss/btc-wallet still runs on GitHub-hosted runners, so that it is already a deviation; the owner confirms that in D-2240-4.
   - The dedicated Mac of `mac.request` ([ADR-325](325-dedicated-mac.md), [ADR-1106](1106-whole-mac-mini-booked-24-hours-per-workgroup.md), [E-86](../KONZEPT.md#e-86), [spec 17](../spec/17-dedicated-mac.md), [runbook](../runbooks/dedicated-mac.md)) is a whole Mac mini of a separate stock, booked for at least 24 hours.
   - [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) and [E-96](../KONZEPT.md#e-96): on the macOS of a runner device runs only the launcher, which starts, stops and deletes Lima VMs for the hub.
   - [ADR-538](538-a-runner-is-only-hardware.md) section 4c: a build VM the hub orders receives no credential; the central executor fetches the code and writes the result.
@@ -107,19 +111,19 @@ The ways compared:
 - **B. A tag order at the hub, no workflow at all (recommended).**
   The hub reads the tag from the stored webhook delivery, runs the order of section "Decision" and reports the result as a commit status or check at the tag's commit, written by the central executor ([E-93](../KONZEPT.md#e-93) point 7).
   - For it: no GitHub runner, no label to hijack, no queue to poll, no secret in GitHub and no path by which a pull request reaches a VM that receives the secrets.
-  - For it: it uses no GitHub Actions workflow, so it holds under D-2 as changed however far D-2 reaches, and it fits [E-34](../KONZEPT.md#e-34) (every self-hosted run through agent.dfx.swiss), E-93 (only the central synchronization reads GitHub) and [E-88](../KONZEPT.md#e-88) (the hub coordinates).
+  - For it: it uses no GitHub Actions workflow, so it holds under D-2 as changed and its D-2 (e), and it fits [E-34](../KONZEPT.md#e-34) (every self-hosted run through agent.dfx.swiss), E-93 (only the central synchronization reads GitHub) and [E-88](../KONZEPT.md#e-88) (the hub coordinates).
   - Against it: the release job leaves the repository's workflow file; its log is served by the Agent API instead of GitHub; the repository needs the webhook and the App that writes statuses (Q9).
 - **C. A workflow that asks the hub.**
   A GitHub-hosted workflow on the tag (or a `workflow_dispatch`) calls the Agent API to order the build and waits for it.
   - Against it: a token of the hub in GitHub's secrets and a hosted runner that waits; it adds nothing that B lacks.
-  - Against D-2: it runs a GitHub-hosted workflow, which spec 16 section 13 excludes for CI ("neither self-hosted nor GitHub-hosted"); whether that text covers a release workflow of an app repository is open (section "Context", D-2240-4).
+  - Against D-2: it runs a GitHub Actions workflow, which spec 16 section 13 excludes ("neither self-hosted nor GitHub-hosted") and sections 18.2 and 18.8 exclude as D-2 (e) for the repositories they name (section "Context").
 - **D. Keep GitHub-hosted runners and retry.**
   - For it: nothing to build; it is what DFXswiss/btc-wallet runs today.
   - Against it: the failure of the context is GitHub's capacity, which a retry does not create.
-  - Against D-2: it keeps a GitHub-hosted workflow, so it meets the same open question as C.
+  - Against D-2: it keeps a GitHub Actions workflow on GitHub-hosted runners, which D-2 (e) excludes as for C; whether the existing workflow of DFXswiss/btc-wallet is already a deviation is the owner's confirmation in D-2240-4.
 
 Recommendation: B.
-Reasons: it is the only way in which no code but the tagged commit can reach a VM that receives the signing secrets, and the secrets are never held by GitHub; it adds no GitHub read, no runner registration and no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 whether or not D-2 reaches app repositories; and it needs nothing on a device beyond a VM.
+Reasons: it is the only way in which no code but the tagged commit can reach a VM that receives the signing secrets, and the secrets are never held by GitHub; it adds no GitHub read, no runner registration and no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 and its D-2 (e) whatever the owner confirms in D-2240-4; and it needs nothing on a device beyond a VM.
 
 ## Answers from sources
 
@@ -327,7 +331,7 @@ No legal advice.
 - Confirms: Lima as the first choice (section 8.6), the licence way 2B(iii) for DFX's own software only and the hard counter of two macOS VMs per device (sections 8.1 and 8.4), the IPSW pinned by digest and an image rebuilt with every macOS and Xcode release (section 8.3), signing keys never in pull request VMs and signed releases on a separate way (section 9.6).
 - Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27.3 needs macOS 26.6 or later; Xcode ships as an `.aea`, and 27.3 is the final release supporting the `.xip` format (Q3).
 - Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
-- Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; it needs no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 however far D-2 reaches (section "Context").
+- Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; it needs no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 and its D-2 (e) (section "Context").
 - Adds: the per-order delivery of the signing secrets into the memory of one VM (Decision point 4), built only after the owner's change of E-78 point 5 and of ADR-538 section 4c, the secrets kept in the executor device's secrets socket, and the alternative of signing at the central executor as an owner decision (D-2240-2).
 
 ## Consequences
@@ -342,7 +346,7 @@ No legal advice.
 - The hub's work for an order (the tag rule, the build number, the placement, the retry, the status) runs on the hub ([E-88](../KONZEPT.md#e-88), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); the code archive, the release of the secrets and the state checks in App Store Connect run at the central executor; build, signing and upload run in the VM.
 - The licence limit lowers the macOS parallelism to two per device and binds the image builds too; Linux VMs keep their room except for the packages a macOS VM takes.
 - The release job of DFXswiss/btc-wallet leaves GitHub-hosted runners once the kind runs.
-  Until then its GitHub-hosted workflow and GitHub's queue remain, and whether that workflow fits D-2 as changed is the open question of D-2240-4; the interim of `mac.request` comes in only once the owner decided its secrets (D-2240-2).
+  Until then its GitHub-hosted workflow and GitHub's queue remain, and whether that workflow is already a deviation of D-2 (e) is the owner's confirmation in D-2240-4; the interim of `mac.request` comes in only once the owner decided its secrets (D-2240-2).
 
 ## Decisions the owner must take
 
@@ -376,8 +380,9 @@ No legal advice.
   - Recommendation: a legal review on the original texts before the first production build; until it answers, only DFX's own apps, never another organization's (D-16 of spec 16).
 - **D-2240-4 The trigger.**
   - Options: A, B, C or D of section "How a GitHub workflow uses it".
-  - Question with it: does D-2 as changed on 2026-11-30 (spec 16 section 13, which names no repository) also forbid GitHub-hosted release workflows of app repositories, which would exclude C and D besides A?
-  - Recommendation: B, which holds under either answer.
+  - C and D run a GitHub Actions workflow, which D-2 as changed on 2026-11-30 excludes in spec 16 section 13 and, as D-2 (e), in sections 18.2 and 18.8 (section "Context"); A contradicts D-2 itself.
+  - Confirmation asked of the owner: does D-2 (e) also cover the iOS release workflow DFXswiss/btc-wallet still runs on GitHub-hosted runners, so that it is already a deviation until way B replaces it?
+  - Recommendation: B, which runs no GitHub Actions workflow and so holds whatever the owner confirms.
 - **D-2240-5 The VM kind in the rules and its release.**
   - Questions: does a macOS build VM count as one of the things a runner device does under E-88 (which names Ubuntu VMs), and is it built in the launcher only (after ML-04 and ML-05) with the minimum version raised when it ships?
   - Recommendation: yes to both; no interim in today's runner, because E-96 point 4 forbids to extend it; the interim is `mac.request`, once D-2240-2 decided its secrets.
