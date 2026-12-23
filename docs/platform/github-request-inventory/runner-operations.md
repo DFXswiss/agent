@@ -125,9 +125,12 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
   A window ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
   Amended on 2026-12-23 (measured: 1 672 counted `GET /repos/{r}` in three hours, 11 % of the installation's `core` reads): the answer of `GET /repos/{r}` itself (`quota.REPO_SCOPE`) no longer ends on a `push` event or on a write of content.
   The writes of content are those below `quota.CONTENT_WRITES`: `git`, `pulls`, `issues`, `merges`, `merge-upstream`, `statuses`, `check-runs`, `check-suites`, `actions`, `contents`.
-  Its readers (R-008, R-010, R-011, R-013, R-015, R-058, R-059, R-077 and the pre-checks behind R-011) take only `permissions`, `default_branch`, `private`, `fork`, `parent.full_name`, `allow_forking`, `html_url`, `full_name` and `owner.login`, which neither changes; every other write to the repository and an event about its settings (`events.SETTINGS_EVENTS`, which the hub's feed does not bring today) still end it, and the answers about checks end as before.
+  Its readers (R-008, R-010, R-011, R-013, R-015, R-058, R-059, R-077 and the pre-checks behind R-011) take only `permissions`, `default_branch`, `private`, `fork`, `parent.full_name`, `allow_forking`, `html_url`, `full_name` and `owner.login`, which neither changes.
+  Every other write to the repository and an event about its settings (`events.SETTINGS_EVENTS`, which the hub's feed does not bring today) still end it, and the answers about checks end as before.
+  The one exception is an empty repository: GitHub makes the first branch pushed its `default_branch` (by the task's own `POST .../git/refs` or by a person's push), on which the push pre-check under the merge rules decides (`merge.guarded_push`).
+  So the answer of an empty repository is never fresh (`quota.keeps`: `size` no int above 0, for an App as well); a `size` that lags at 0 after the first push only costs a read.
   The type of `UNFRESH_KINDS` (`github.merge`) never uses a window.
-  The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is always eligible.
+  The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is eligible regardless of `push`, but not for an empty repository either.
 - **Flights**: an identical `GET` already on its way for the same key, write generation and event generation is joined (meter `coalesced`).
 - **Key of the kept answers** (ADR-809, ADR-1052): the token's digest, or for an App `installation_key(app, installation, repository, permission set)`.
   Every App client reads with one read token per installation and repository (`read_with`), so all operation types share one key, one `ETag` and one window.

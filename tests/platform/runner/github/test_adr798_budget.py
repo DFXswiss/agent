@@ -190,11 +190,18 @@ def test_a_repository_answer_is_fresh_only_while_it_grants_push() -> None:
     """Review 2 of ADR-798: after `repo_read_only` a person grants the right; the next pre-check must see it."""
     path = f"/repos/{REPO}"
     assert quota.keeps(f"{path}/pulls/1", b"not even JSON")
-    assert quota.keeps(path, b'{"permissions": {"push": true}}')
-    assert not quota.keeps(path, b'{"permissions": {"push": false}}')
-    assert not quota.keeps(path, b'{"permissions": "push"}')
+    assert quota.keeps(path, b'{"size": 1, "permissions": {"push": true}}')
+    assert not quota.keeps(path, b'{"size": 1, "permissions": {"push": false}}')
+    assert not quota.keeps(path, b'{"size": 1, "permissions": "push"}')
     assert not quota.keeps(path, b"[]")
     assert not quota.keeps(path, b"not JSON")
+    # an empty repository (`size` no int above 0) is never fresh, for an App neither
+    for size in (b"0", b"-1", b'"1"', b"true", b"1.5", b"null"):
+        assert not quota.keeps(path, b'{"size": ' + size + b', "permissions": {"push": true}}')
+        assert not quota.keeps(path, b'{"size": ' + size + b', "permissions": {"push": true}}', app=True)
+    assert not quota.keeps(path, b'{"permissions": {"push": true}}', app=True)
+    assert quota.keeps(path, b'{"size": 1, "permissions": {"push": false}}', app=True)
+    assert not quota.keeps(path, b"[]", app=True)
 
     async def body() -> None:
         sent: list[str] = []
@@ -325,15 +332,15 @@ def test_a_fresh_repository_is_not_asked_again_until_its_window_ends(github: Git
     run(body)
 
 
-def counting_settings(sent: list[str], *, push: bool = True) -> GitHubSettings:
+def counting_settings(sent: list[str], *, push: bool = True, size: object = 1) -> GitHubSettings:
     """A daemon's settings against a GitHub whose repository answer changes with every request (`ETag`, as after
-    every push) and grants `push` as named; every request sent is in `sent`."""
+    every push), grants `push` and has the `size` as named (0: an empty repository); every request sent is in `sent`."""
 
     async def handle(request: httpx.Request) -> httpx.Response:
         sent.append(f"{request.method} {request.url.path}")
         if request.method != "GET":
             return httpx.Response(201, json={})
-        answer = {"full_name": REPO, "default_branch": "main", "permissions": {"push": push}}
+        answer = {"full_name": REPO, "default_branch": "main", "size": size, "permissions": {"push": push}}
         return httpx.Response(200, json=answer, headers={"etag": f'"{len(sent)}"'})
 
     return writing_settings(handle)
@@ -472,6 +479,34 @@ def test_which_writes_are_writes_of_content() -> None:
     assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (2, 1)
     cache.written("/repos/o/r")  # a write without its path: ends both
     assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (3, 2)
+
+
+@pytest.mark.parametrize("company_app", [None, "octo-agent"])
+def test_the_answer_of_an_empty_repository_is_asked_again_after_a_push_and_a_branch(company_app: str | None) -> None:
+    """Review 1: in an empty repository GitHub makes the first branch pushed its default branch - by the task's own
+    `POST .../git/refs` or by a person's push -, and the pre-check of `github.push` under the merge rules refuses a
+    push onto `default_branch` (`merge.guarded_push`). A kept answer with the old name would let such a push pass, so
+    the answer of an empty repository (`size` 0) is never fresh, for an App neither; with `size` 1 it stays fresh."""
+
+    async def body() -> None:
+        for size, asked in ((0, 4), (1, 1)):
+            sent: list[str] = []
+            settings = counting_settings(sent, size=size)
+            repo = quota.repo_of(f"/repos/{REPO}")
+            assert repo is not None
+            async with settings.client(TOKEN, "a") as client:
+                client.company_app = company_app
+                await client.request("GET", f"/repos/{REPO}")
+                settings.cache.touch(repo)  # a person's first push
+                await client.request("GET", f"/repos/{REPO}")
+                ref = {"ref": "refs/heads/main", "sha": SHA}
+                await client.request("POST", f"/repos/{REPO}/git/refs", body=ref)  # the task's own first branch
+                await client.request("GET", f"/repos/{REPO}")
+                await client.request("GET", f"/repos/{REPO}")
+            assert [line for line in sent if line.startswith("GET")] == [f"GET /repos/{REPO}"] * asked
+            assert f"POST /repos/{REPO}/git/refs" in sent
+
+    run(body)
 
 
 def test_a_client_made_on_its_own_and_the_gates_of_a_merge_always_ask(github: GitHub) -> None:

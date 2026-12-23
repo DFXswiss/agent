@@ -88,6 +88,11 @@ never changes - `permissions`, `default_branch`, `private`, `fork`, `parent.full
 `full_name`, `owner.login` -, so a `push` event and a write of content (`CONTENT_WRITES`) leave it fresh within its
 window, while every other write to the repository (its settings, a fork, a transfer, collaborators) and an event about
 its settings (`SETTINGS_EVENTS`, should the feed bring one) end it. The answers about checks end exactly as before.
+The one field a push changes in a reader's eyes is the `default_branch` of an empty repository: GitHub makes the first
+branch pushed its default branch, by the task's own `POST .../git/refs` or by a person's push, and the pre-check of
+`github.push` under the merge rules decides on it (`merge.py`). So the answer of an empty repository is never fresh
+(`keeps`: `size` no int above 0, an App's answer too); once it holds a branch, its default branch changes only by a
+settings write or a rename, which end the answer.
 
 **One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
 same token (another session waiting for the same checks, the conflict watch and a session reading the same pull request)
@@ -180,9 +185,10 @@ FRESH_REPO_S = 300.0
 FRESH_CHECKS_S = 60.0
 FRESH_LIVE_S = 600.0
 """The fresh window of the repository and of the checks of a commit while GitHub's webhooks of the repository's owner
-are live (ADR-798 A1.4): every event that can change such an answer ends it (a push the repository's, a check run,
-check suite, workflow run or status of the commit its checks), so the window is only the slow fallback for a delivery
-that never came."""
+are live (ADR-798 A1.4): every event that can change such an answer ends it (a check run, check suite, workflow run or
+status of the commit its checks; the repository's own answer only an event about its settings, which the feed does not
+bring today, so for that answer the window is the bound), so the window is only the slow fallback for a delivery that
+never came."""
 REPO_SCOPE = "repo"
 """The scope of the repository's own answer (`scope_of`, module docstring "Fresh answers"): ended by a write that is no
 write of content and by an event about the repository's settings, never by a push."""
@@ -387,15 +393,25 @@ def content_write(path: str) -> bool:
 def keeps(path: str, raw: bytes, *, app: bool = False) -> bool:
     """Whether a kept answer may be fresh at all: the repository's answer only while it grants push - a person may grant
     the right after `repo_read_only`, and the next pre-check must see it at once (Review 2 of ADR-798). An `app`
-    client's always: an App writes what its installation grants, never by the answer's `push`
-    (`fork.app_writes_itself`), and its read token holds no `contents: write`."""
-    if app or not _REPO_ONLY_RE.match(path):
+    client's whatever its `push`: an App writes what its installation grants, never by the answer's `push`
+    (`fork.app_writes_itself`), and its read token holds no `contents: write`. The answer of an empty repository (its
+    `size` no int above 0) is never fresh, for an `app` client as well: its first branch pushed - by the task's own
+    `POST .../git/refs`, a write of content, or by a person's push - becomes its `default_branch` (module docstring,
+    "Fresh answers"); a `size` that lags at 0 after the first push only costs a read."""
+    if not _REPO_ONLY_RE.match(path):
         return True
     try:
         found = json.loads(raw)
     except ValueError:
         return False
-    permissions = found.get("permissions") if isinstance(found, dict) else None
+    if not isinstance(found, dict):
+        return False
+    size = found.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        return False
+    if app:
+        return True
+    permissions = found.get("permissions")
     return isinstance(permissions, dict) and permissions.get("push") is True
 
 
