@@ -43,15 +43,18 @@ def link(hub: watch.HubPull | None) -> watch.Link:
 
 def test_the_hubs_end_is_parsed_only_where_the_hub_names_it() -> None:
     older = watch._hub_pull(pull(), REPO, NUMBER)
-    assert older is not None and (older.ends, older.ended_at) == (False, None)  # an older hub or the switch off
+    assert older is not None
+    assert (older.ends, older.ended_at) == (False, None)  # an older hub or the switch off
     named = watch._hub_pull(pull(ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER)
     assert named is not None
     assert (named.ends, named.ended_at) == (True, datetime(2026, 12, 23, 9, 0, tzinfo=UTC))
     timeless = watch._hub_pull(pull(ended_at=None), REPO, NUMBER)
-    assert timeless is not None and (timeless.ends, timeless.ended_at) == (True, None)
+    assert timeless is not None
+    assert (timeless.ends, timeless.ended_at) == (True, None)
     # an open state never carries an end, whatever the field says
     opened = watch._hub_pull(pull("clean", ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER)
-    assert opened is not None and (opened.ends, opened.ended_at) == (True, None)
+    assert opened is not None
+    assert (opened.ends, opened.ended_at) == (True, None)
 
 
 def test_only_a_named_end_is_kept_and_an_open_state_only_while_served() -> None:

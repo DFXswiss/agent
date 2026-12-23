@@ -320,7 +320,7 @@ def test_an_open_state_the_hub_served_lately_spares_the_read(store_dsn: str, sta
 
 
 @pytest.mark.parametrize(
-    ("state", "at", "age_s"),
+    "case",
     [
         ("clean", None, watch.SERVED_FRESH_S + 60),  # an open state served too long ago: outdated
         ("merged", None, 0.0),  # an end without GitHub's time: never taken
@@ -328,11 +328,12 @@ def test_an_open_state_the_hub_served_lately_spares_the_read(store_dsn: str, sta
     ],
 )
 def test_outdated_or_incomplete_served_state_is_never_taken(
-    store_dsn: str, start_github: Any, tmp_path: Path, state: str, at: datetime | None, age_s: float
+    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, datetime | None, float]
 ) -> None:
     """What the hub served is taken only while it is current and whole: an outdated open state or an end without its
     time is never the outcome - the round reads the pull request at GitHub as before the switch, and books what GitHub
     answers."""
+    state, at, age_s = case
     github = start_github(world=world())
     merge(github)
     hub = Hub()
