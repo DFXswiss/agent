@@ -419,9 +419,12 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     assert columns + ", " + review_columns.COLUMNS + scope + " FROM " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.split(" FROM ", 1)[0]
-    assert on.replace(" " + review_columns.NAMED + ",", "").replace(
-        ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head", ""
-    ) == off
+    assert (
+        on.replace(" " + review_columns.NAMED + ",", "").replace(
+            ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head", ""
+        )
+        == off
+    )
 
 
 def test_with_records_a_run_the_columns_name_without_a_record_of_the_head_counts_for_nothing(
