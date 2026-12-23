@@ -290,6 +290,20 @@ def test_a_small_move_of_another_organization_is_not_held_behind_a_large_one(
     assert _row(desk, large)[0] == "done"
 
 
+def test_a_step_commits_with_the_default_durability(desk: Desk) -> None:
+    """A step's commit waits for the disk as every commit of the hub does: whether a commit may skip the flush is the
+    owner's decision still open for the read log (ADR-063 section 3), which this job does not take ahead of it."""
+    _changed(desk, count=1)
+    with desk.hub.pool.connection() as connection:
+        found = moves.due(connection, desk.hub.clock())
+        default = connection.execute("SHOW synchronous_commit").fetchone()
+    assert found is not None
+    with transaction(desk.hub.pool) as connection:
+        assert moves.step(connection, found, desk.hub.clock(), []) == 1
+        assert connection.execute("SHOW synchronous_commit").fetchone() == default
+    assert default == ("on",)
+
+
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
     response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{new_id()}/workflow/move")
     assert refusal(response)[:2] == (404, "not_found")
