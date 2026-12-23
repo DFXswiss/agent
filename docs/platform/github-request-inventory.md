@@ -833,7 +833,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 ### S11: the device's rounds end
 
 - Changes: the conflict watch, the moved-target check, the outcomes and the obligations take their state from the hub, as P3, P8 and P9b plan (the keeper is gone since P9a, #1965); this package removes what those leave: the batches, the device's cache events and the device feed.
-- Status of P8 on 2026-12-23: its first slice (#2178) compares the hub's own outcome of every covered link with the booked one (switch `pr_outcomes_compare`); its second slice (#2242) books it behind the switch `pr_outcomes_book`, with the device's report as the fallback; the device's reads B-032 and B-033 stay until the device code is removed, since the device still reads every link.
+- Status of P8 on 2026-12-23: its first slice (#2178) compares the hub's own outcome of every covered link with the booked one (switch `pr_outcomes_compare`); its second slice (#2242) books it behind the switch `pr_outcomes_book`, with the device's report as the fallback.
+- The device's reads B-032 and B-033 stay until the device code is removed, since the device still reads every link.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.
