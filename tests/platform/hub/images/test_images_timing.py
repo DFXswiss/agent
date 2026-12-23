@@ -309,13 +309,9 @@ class Scene:
         assert response.status_code == 200, response.text
         return response.json()
 
-    def calls(self) -> dict[str, list[float]]:
-        """Every call of the module docstring, by its name."""
-        for kind in limits.PER_MINUTE:  # the routes are measured, not the rate limits of one client
-            limits.PER_MINUTE[kind] = 10_000_000
+    def reads(self, measured: dict[str, list[float]]) -> None:
+        """The device reads of the module docstring, warm and with a cold platform log, into `measured`."""
         bench, ok = self.bench, self.ok
-        device, executor = bench.device.id, bench.executor.id
-        measured: dict[str, list[float]] = {}
         measured["GET /v1/device/images, the build device"] = self.measure(lambda: ok(bench.client.get(IMAGES)))
         kept = self.measure(lambda: ok(bench.executor_client.get(IMAGES)))
         assert len(ok(bench.executor_client.get(IMAGES))["stores"]) == PLACED  # the serving executor reads its part
@@ -330,6 +326,15 @@ class Scene:
             lambda: ok(bench.hub.root.get(LISTING)), logs.PLATFORM_LOGS.clear
         )
         assert ok(bench.client.get(IMAGES))["images"][0]["address"] is not None  # the executor serves, cold or not
+
+    def calls(self) -> dict[str, list[float]]:
+        """Every call of the module docstring, by its name."""
+        for kind in limits.PER_MINUTE:  # the routes are measured, not the rate limits of one client
+            limits.PER_MINUTE[kind] = 10_000_000
+        bench, ok = self.bench, self.ok
+        device, executor = bench.device.id, bench.executor.id
+        measured: dict[str, list[float]] = {}
+        self.reads(measured)
         build = self.seeded[0]
 
         def back() -> None:
