@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from agent_guest import contract_version
 from agent_runner.errors import RunnerError
 
 FIELD = "decisions"
@@ -102,8 +103,6 @@ TOGETHER = (
 program's default models are its Opus and its Sonnet model, never one alone (decisions/CLI-355.md decision 9)."""
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model ID of the contract (`contracts/common.json#/$defs/model_id`)."""
-_CHANGE_RE = re.compile(r"[A-Z0-9][A-Za-z0-9._-]{0,63}")
-"""The name of a guest contract change (`agent_guest.contract_version.NAME_RE`), a value of `model_guest_changes`."""
 MODEL_CHANGES_MAX = 64
 """The most models `model_guest_changes` names (the contract's `maxProperties`)."""
 
@@ -132,7 +131,7 @@ def _fits(leaf: Leaf, value: object) -> bool:
                 isinstance(model, str)
                 and _MODEL_ID_RE.fullmatch(model) is not None
                 and isinstance(change, str)
-                and _CHANGE_RE.fullmatch(change) is not None
+                and contract_version.NAME_RE.fullmatch(change) is not None
                 for model, change in value.items()
             )
         )
