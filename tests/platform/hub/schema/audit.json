@@ -39,6 +39,15 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "seq": 1,
+    "at": {"time": "now"},
+    "actor_kind": "hub",
+    "action": "auth.login",
+    "result": "ok",
+    "prev_hash": null,
+    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
   "notes": {
     "columns": [
       "2.9",

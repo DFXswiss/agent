@@ -7,9 +7,16 @@
     ["created_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["task_combination_fixed", "O", ["row", "before", "update"], "task_combination_fixed"]
+  ],
   "notes": {
     "columns": [
       "the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)"
+    ],
+    "triggers": [
+      "and the combination of a task that never changes, before every update (ADR-1027, migration",
+      "20261212110500_agent_combinations)"
     ]
   }
 }
