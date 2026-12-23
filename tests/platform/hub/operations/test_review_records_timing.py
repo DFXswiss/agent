@@ -28,12 +28,14 @@ Measured, `ROUNDS` times, each on a new head of the measured pull request whose 
 keeps: an accepted record, its repetition, the same verdict under a new operation ID (`duplicate`), a second record of
 the same run and head (`review_recorded`), the repetition of that refusal, an accepted clean Review 2 of the head, which
 writes the Review 2 columns (defect 8 of Review 2 of #2293), a record of an earlier head (`stale_head`), one of a
-pull request the hub keeps no row of (`not_kept`, accepted without a record) and, on a clean head of its own with
-fresh kept facts, an accepted Review 1 without a merge blocker, which records the dispatch intent - every single request
-through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and
-every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). The test
-prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
-"Tests marked `timing`")."""
+pull request the hub keeps no row of (`not_kept`, accepted without a record), a Review 1 comment of the measured pull
+request, which check H3b refuses while the record decides (`agent_hub.operations.reviews.ended`, one probe
+`RECORDED_PULL`), one of a pull request the workgroup does not watch, accepted and claimed (the probe twice) and, on a
+clean head of its own with fresh kept facts, an accepted Review 1 without a merge blocker, which records the dispatch
+intent - every single request through the hub app from the client's call to its answer, and at the hub
+(`agent_hub.http.timing`): every request and every statement of the route must hold the bound, no percentile and no
+second round (ADR-1191 section 2). The test prints the figures of the hub call inventory. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -48,11 +50,15 @@ from agent_hub.prflow import jobs as flow
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import store as pull_store
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_review_records import (
     ACCEPTED,
     DUPLICATE,
+    ENDED,
+    PLAIN,
     REPO,
+    comment_facts,
+    linked,
     refused,
     seed,
     stored_none,
@@ -130,8 +136,14 @@ CASES = (
     "review 2 accepted",
     "stale_head",
     "not_kept",
+    "review comment ended",
+    "review comment of another pull request",
     "review 1 clean accepted",
 )
+ENDED_ANSWER = ("rejected", "params_invalid", None, False)
+"""H3b's end of a review comment while `records_decide` is on (`agent_hub.operations.reviews.ended`)."""
+OTHER = tag(f"{REPO}#8")
+"""A link tag the workgroup does not watch: its review comment is accepted and claimed as before."""
 CLEAN_FACTS = """
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
@@ -206,6 +218,7 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     monkeypatch.setattr(flow, "chains", lambda entries=None: {REPO: Chain.of(["develop", "staging", "main"])})
     task, session = ops.session()
     repo = _seed(owner, ops, task)
+    linked(ops, task, session, repo, ENDED)  # the record decides the review of #7 (`reviews.recorded`)
     quiet(migrated_db, *SEEDED)
     # the warm-up, not measured: one accepted record on a head of its own, and one clean Review 1 on a clean head of
     # its own, so the assessor's and `record_new`'s statements do not run cold in round 0
@@ -265,6 +278,11 @@ def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
     return told(response.json()), took
 
 
+def _comment(ops: Ops, session: str, link: str, head: str) -> dict[str, Any]:
+    """A registration of a clean Review 1 comment of `link` at `head` (check H3b, `reviews.ended` and the claim)."""
+    return ops.request(session, "github.comment", review_once={**comment_facts(link), "head": head})
+
+
 def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connection[Any], repo: Any) -> dict[str, float]:
     """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms; the clean head of
     the last case is set up after the others, so its kept facts are read after their changes (`_clean`)."""
@@ -280,6 +298,8 @@ def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connecti
         ("review 2 accepted", verdict(ops, session, head_sha=head, run=2, findings=[]), ACCEPTED),
         ("stale_head", verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2), refused("stale_head")),
         ("not_kept", verdict(ops, session, number=8, head_sha=head), stored_none("not_kept")),
+        ("review comment ended", _comment(ops, session, ENDED, head), ENDED_ANSWER),
+        ("review comment of another pull request", _comment(ops, session, OTHER, head), PLAIN),
     ]
     took: dict[str, float] = {}
     for case, body, expected in cases:
