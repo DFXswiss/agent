@@ -29,6 +29,7 @@
   "search.query": "Find the tasks of this query on the task overview",
   "search.query-refused": "This is no query: {problem}.",
   "search.query-unread": "The names of the organization could not be read, so the query cannot be checked.",
+  "search.query-unverified": "The names of the organization are still being checked, so the query cannot be checked yet.",
   "search.searching": "Searching …",
   "search.failed": "The search failed: {reason}",
   "search.no-number": "No task #{number} that you can read.",

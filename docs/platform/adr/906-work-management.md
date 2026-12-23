@@ -1826,6 +1826,9 @@ What it settled:
   and its status counts it meanwhile.
   Names that could not be read - a failed read, or a log of the organization the browser refused, which is never
   verified - end the wait: a marked query says so and offers the title search, an unmarked text stays a title.
+  So does a log not verified yet once the names are read (a failed read of the log is tried again with a pause):
+  the status says that the names are still being checked, beside the title search, and the query is offered once the
+  log is verified.
 - **No completion in the header.**
   Section 6 puts the completion of fields, operators, values and functions on the task overview; the header search jumps, and a query is completed and changed in the query field it is led to.
 - **Design acceptance.** [design-acceptance/WM-11b](../design-acceptance/WM-11b/README.md).

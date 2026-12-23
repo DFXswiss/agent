@@ -425,7 +425,7 @@ describe('the header search', () => {
     expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "urgency = high"']);
   });
 
-  it('waits for the verified log of the organization, which names its people, before it resolves a query (WM-11b)', async () => {
+  it('ends the wait for a log not verified yet with the title search, and offers the query once it is (WM-11b)', async () => {
     const { t } = await world();
     const log = t.store.getState().orgs.byId[t.org]!.log!;
     t.store.update('orgs', (orgs) => ({
@@ -434,10 +434,19 @@ describe('the header search', () => {
     }));
     mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
     type('urgency = high');
-    await act(async () => undefined);
-    await act(async () => undefined);
+    // while the names are read the search runs; once they are read and the log is still not verified (its read is
+    // tried again with a pause), the wait ends: the status says why and the title search is offered, never searching
+    // for good
     expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
     expect(options()).toHaveLength(0);
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+        /^The names of the organization are still being checked, so the query cannot be checked yet\. 1 result\./,
+      ),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "urgency = high"']);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('still being checked'));
     // an unmarked text meanwhile offers its title search and counts it, never searching for good
     type('urgency is empty');
     expect(options().map((item) => item.textContent)).toEqual([
@@ -447,7 +456,10 @@ describe('the header search', () => {
     await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('1 result'));
     type('urgency = high');
     act(() => setLog(t.store, t.org, log));
-    await waitFor(() => expect(options()).toHaveLength(1));
+    // the verified log names the people: the query is resolved and offered, the one option
+    await waitFor(() =>
+      expect(options().map((item) => item.textContent)).toEqual(['Find the tasks of this query on the task overview']),
+    );
   });
 
   it('reads no profiles of the organization at rest, for a title, a key or a number - only for a query (WM-11b)', async () => {

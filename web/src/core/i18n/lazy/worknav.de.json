@@ -29,6 +29,7 @@
   "search.query": "Die Tasks dieser Abfrage in der Taskübersicht finden",
   "search.query-refused": "Das ist keine Abfrage: {problem}.",
   "search.query-unread": "Die Namen der Organisation konnten nicht gelesen werden, darum kann die Abfrage nicht geprüft werden.",
+  "search.query-unverified": "Die Namen der Organisation werden noch geprüft, darum kann die Abfrage noch nicht geprüft werden.",
   "search.searching": "Suche läuft …",
   "search.failed": "Die Suche ist fehlgeschlagen: {reason}",
   "search.no-number": "Kein Task #{number}, den du lesen kannst.",

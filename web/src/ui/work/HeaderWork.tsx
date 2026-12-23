@@ -107,15 +107,17 @@ function useNumberLookup(org: string, number: number | null): Numbered | null {
   return number !== null && found?.number === number ? found : null;
 }
 
-/** Whether the names a query is resolved with are read (`read`), still being read, or could not be read (`failed`). */
-type NamesRead = 'reading' | 'read' | 'failed';
+/** Whether the names a query is resolved with are read (`read`), still being read, could not be read (`failed`), or
+ *  are read while the organization's log is not verified yet (`unverified`). */
+type NamesRead = 'reading' | 'read' | 'failed' | 'unverified';
 
 /**
  * Whether the sealed names of `org` that a query reads are read: the same reads as the query field of the task
  * overview starts (`useQuery`), each shared with it (`pullOnce`, `loadKindToStart`), and the verified log of the
  * organization, which names its people. A query resolved before then would be refused for a name not read yet. A log
  * the browser refused (`blocked`) is never verified: the names count as not read, so the search ends with the title
- * search instead of waiting for good.
+ * search instead of waiting for good. A log not verified yet once the reads ended (a failed read of the log is tried
+ * again with a pause, `log-verify`) ends the wait as well (`unverified`), until the log is verified.
  */
 function useNamesRead(org: string): NamesRead {
   const { app } = useAppEnv();
@@ -137,7 +139,7 @@ function useNamesRead(org: string): NamesRead {
   }, [app, org]);
   if (state === null && blocked) return 'failed';
   if (read === null || read.org !== org) return 'reading';
-  return read.result === 'read' && state === null ? 'reading' : read.result;
+  return read.result === 'read' && state === null ? 'unverified' : read.result;
 }
 
 /** How far a query of the header search is resolved: for `text` of `org`, whether its names are read, whether the keys
@@ -221,7 +223,8 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
   const problemText = useProblemText(queryProblem);
   const queryWaits = parsedQuery && (namesRead === 'reading' || (namesRead === 'read' && query.pending));
   const queryReady = parsedQuery && namesRead === 'read' && !query.pending && query.problem === null;
-  const queryUnread = parsedQuery && !unmarked && namesRead === 'failed';
+  // names that could not be read, or a log not verified yet, end the wait of a marked query with its title search
+  const queryUnread = parsedQuery && !unmarked && (namesRead === 'failed' || namesRead === 'unverified');
   const foundRow: TaskRow | null =
     kind.kind === 'key' && lookup.status === 'found' ? lookup.row : kind.kind === 'number' ? numberRow : null;
   const foundWords = useStore(
@@ -284,7 +287,7 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
           ? // the refusal first, then what the person can do instead: the title search of the same text
             `${t('worknav.search.query-refused', { problem: problemText })} ${counted}`
           : queryUnread
-            ? `${t('worknav.search.query-unread')} ${counted}`
+            ? `${t(namesRead === 'unverified' ? 'worknav.search.query-unverified' : 'worknav.search.query-unread')} ${counted}`
             : kind.kind === 'key' && lookup.status === 'missed'
               ? t(`work.key.${lookup.reason}`, { key: lookup.key })
               : kind.kind === 'number' && numbered?.status === 'error'

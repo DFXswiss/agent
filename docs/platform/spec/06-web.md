@@ -5318,7 +5318,8 @@ there.
   running and no query is offered; the title search of an unmarked text is offered at once and the status counts it, so
   the status never says "Searching" beside an option; names that could not be read - a failed read,
   or a log of the organization the browser refused - end the wait: they are said for a marked query, with the title
-  search.
+  search; a log not verified yet once the names are read ends it as well ("The names of the organization are still
+  being checked, so the query cannot be checked yet."), and the query is offered once the log is verified.
   The names are read only while the text is a query the parser takes, also an unmarked one; the field at rest, a title,
   a key and a number read none of the organization's profiles.
 - **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
