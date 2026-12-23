@@ -23,7 +23,7 @@ that of its oldest link that has not ended; its facts (watch, untold, auto-merge
 of its link the conflict watch watches now, else of its newest link that has not ended.
 
 So a closed link never hides an open one of the same pull request, in either direction, and a pull request whose
-links are all closed, or one of which is merged, is not counted. `COUNTED` keeps, of the open links of a workgroup,
+links are all closed, or one of which is merged, is not counted. `counted_link` keeps, of the open links of a workgroup,
 the one that stands for its pull request (`counted`: a watched link before one that is not watched, then the newest);
 `opened` is the age. The open list of a workgroup (`agent_hub.contexts.store.list_links` without a task) shows that
 link with that age as its `created_at`, and `counts` (`open`, `stale`, `conflict`, `untold`, `waiting`),
@@ -68,6 +68,7 @@ change the time of a stored link, so they cannot break the invariant.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -161,8 +162,14 @@ def opened(alias: str) -> str:
     )
 
 
-COUNTED = counted("pr_link")
-"""`counted` of the link `pr_link`, as `agent_hub.contexts.store` names the table in its lists and figures."""
+@functools.cache
+def counted_link() -> str:
+    """`counted` of the link `pr_link`, as `agent_hub.contexts.store` names the table in its lists and figures. Built
+    at the first call, never at import: `watched` reads `agent_hub.contexts.watch`, which reaches this module through
+    its own imports (`agent_hub.sessions.failover`, `agent_hub.contexts.store`), so a condition built at import would
+    break the import of every module that loads the watch first (Review 1 at `7af7f370`)."""
+    return counted("pr_link")
+
 
 _SERIALIZE = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s, 0))"
 

@@ -10,6 +10,8 @@ days before."""
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -919,3 +921,30 @@ def test_a_pull_request_continued_after_its_task_closed_shows_the_watched_link(o
     mine = first_page(ops, person=scene.reader.id)
     assert [row["epoch"] for row in mine["items"]] == [2]
     assert (mine["counts"]["open"], mine["counts"]["conflict"], mine["counts"]["untold"]) == (1, 1, 1)
+
+
+FIRST_IMPORTS = (
+    "agent_hub.contexts.same",
+    "agent_hub.contexts.watch",
+    "agent_hub.contexts.store",
+    "agent_hub.contexts.routes",
+    "agent_hub.contexts.involvement",
+    "agent_hub.automerge.store",
+    "agent_hub.automerge.routes",
+    "agent_hub.tasks.completion",
+    "agent_hub.tasks.routes",
+    "agent_hub.pulls.routes",
+    "agent_hub.pulls.store",
+    "agent_hub.webhooks.jobs",
+)
+"""Modules that load `same` through the watch or the store, each imported first in a new interpreter: the counting
+condition reads the watch (`same.watched`), which reaches `same` through its own imports, so a condition built at import
+broke them (Review 1 at `7af7f370`: `ImportError ... partially initialized module 'agent_hub.contexts.watch'`)."""
+
+
+@pytest.mark.parametrize("name", FIRST_IMPORTS)
+def test_a_module_that_loads_the_counting_rule_imports_first(name: str) -> None:
+    found = subprocess.run(
+        [sys.executable, "-c", f"import {name}"], capture_output=True, text=True, check=False, timeout=120
+    )
+    assert found.returncode == 0, found.stderr[-2000:]
