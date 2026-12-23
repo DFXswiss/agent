@@ -31,7 +31,20 @@ from ..credentials.continued import continued_audits, continued_request, set_tur
 from ..credentials.kit import BOB
 from ..sessions.kit import ORG, desired, session_id, wire
 from .fallback_kit import AT, HOUR, T0, FKit, fallback_kit, listed, on_file, order, state
-from .kit import ALICE, API_KEY, FLASH, OPUS, TOKEN, api_key_body, model_env, store_record
+from .kit import (
+    ALICE,
+    API_KEY,
+    FLASH,
+    OPENAI_TOKEN,
+    OPUS,
+    SECOND,
+    TOKEN,
+    api_key_body,
+    model_env,
+    own_records,
+    program_fields,
+    store_record,
+)
 from .test_operator import pool_dir, put, token
 
 RECORD = "01930060-0000-7000-8000-000000000060"
@@ -1570,6 +1583,63 @@ def test_an_unknown_holder_of_a_bound_session_without_an_order_is_withdrawn_on_a
         assert f"operator_access_revoked session_id={filed}" in found.log()
         assert filed in access.provisions(found.context).withdrawn
         assert f"bound_holder_unknown session_id={filed}" not in found.log()
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("purged", [True, False])
+def test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, purged: bool
+) -> None:
+    """Review 2 of #2311 at 087f9d6f, finding 4, and Review 1 of #2349 at 381cede9, over the real store, the real
+    credential cache and the real resume: a second-program session on its owner's own sealed subscription login
+    (`ordered._program_own`, the stamp names the record) is resumed. The resume opens the cached record, proposes its
+    stamp and asks the guest to create the session; while the guest does so, the owner's record is purged with the
+    cache's own purge (`credentials.cache.purge`: row deleted, listeners called - the gateways' purge listener is not
+    subscribed here, the case in which a purge leaves the session without that stamp alone). Under the session's lock
+    the resume reads the cache (`access.record_present`): the record is gone, so nothing is delivered, the session
+    fails `model_access_unavailable`, the new guest session is stopped and no stamp or proposal is left. While the
+    record is still cached the resume delivers it and installs its stamp."""
+
+    async def body(found: FKit) -> None:
+        own_records(found.env, SECOND)
+        fields = program_fields(SECOND)
+        sid = await started(found, 1, order(1, "subscription"), **fields)
+        kept = access.provisions(found.context)
+        stamp = kept.stamps[sid]
+        assert (stamp.owner_id, stamp.record is not None) == (ALICE, True)
+        await found.state(sid, "suspended")
+        found.guest.calls.clear()
+        create = found.guest.create_session
+
+        async def created_while_purged(request: Any) -> Any:
+            answer = await create(request)
+            if purged:
+                assert await cache.purge(found.context, ALICE, "openai_subscription")
+            return answer
+
+        monkeypatch.setattr(found.guest, "create_session", created_while_purged)
+        outcome = await found.deliverer.resumer.resume(await found.stored(sid))
+        names = [name for name, _value in found.guest.calls]
+        assert "create_session" in names
+        assert sid not in kept.proposed
+        if purged:
+            assert outcome == "ended"
+            assert "put_credential" not in names
+            assert (await found.stored(sid)).state == "failed"
+            assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+            stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
+            assert stops
+            assert all(i > names.index("create_session") for i in stops)
+            assert sid not in kept.stamps
+            assert f"resume_record_gone session_id={sid}" in found.log()
+        else:
+            assert outcome == "resumed"
+            delivered = [credential for session, credential in found.credentials() if session == sid]
+            assert len(delivered) == 1
+            assert delivered[0]["auth_value"] == "Bearer " + OPENAI_TOKEN
+            assert kept.stamps[sid] == stamp
+            assert await held_holder(found, sid) == access.holder_of(stamp)
 
     case(store_dsn, tmp_path, body)
 

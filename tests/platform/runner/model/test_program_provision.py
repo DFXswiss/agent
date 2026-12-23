@@ -878,45 +878,47 @@ def test_after_a_restart_a_purge_is_decided_on_the_kept_holder(
     assert done == ([("s1", "credential_deleted")] if withdrawn_by in ("org", "both") else [])
 
 
-def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: str) -> None:
     """Review 2 of #2311 at 087f9d6f, finding 4 (`access.record_present`, read by the resume under the session's lock
-    before it delivers, `prompts.resume.Resumer._record_present`): a provisioning of a further family's login names
-    its record, and only while this device still caches exactly that record for its owner may it be delivered - a
-    purge deletes the cached row before its listener runs, so a record purged between its opening and the delivery
-    is seen, also when the purge found the session without that stamp. Provisionings that name no record are decided
-    by their own rules; without a stamp nothing is delivered."""
-    from contextlib import asynccontextmanager  # noqa: PLC0415
-
+    before it delivers, `prompts.resume.Resumer._record_present`), on the real cache rows of the runner's store: a
+    provisioning of a further family's login names its record, and only while this device still caches exactly that
+    record for its owner may it be delivered - a purge (`credentials.cache.purge`) deletes the cached row before its
+    listener runs, so a record purged between its opening and the delivery is seen, also when the purge found the
+    session without that stamp. Provisionings that name no record are decided by their own rules; without a stamp
+    nothing is delivered. The whole resume over the real store: `test_orders.py`
+    `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached`."""
     from agent_runner.credentials import cache  # noqa: PLC0415
 
-    rows: dict[tuple[str, str], Any] = {}
+    from .kit import model_env  # noqa: PLC0415
 
-    @asynccontextmanager
-    async def session(_pool: Any) -> Any:
-        yield None
-
-    async def row(_conn: Any, owner: str, kind: str) -> Any:
-        return rows.get((owner, kind))
-
-    monkeypatch.setattr(access, "store_session", session)
-    monkeypatch.setattr(cache, "cached", row)
-    env = SimpleNamespace(context=SimpleNamespace(pool=None))
-    org = desired().org_id
+    org = "01930001-0000-7000-8000-0000000000a1"  # the organization as the cache's `owner_id` (a uuid column)
+    kind = "openai_subscription"
     stamp = access.Stamp(access="subscription", owner_id=org, version=5, record=ORG_RECORD)
     second = desired().agent_program
 
-    def present(found: access.Stamp | None, program: str | None = second) -> bool:
-        return asyncio.run(access.record_present(env, found, program))
+    async def body() -> None:
+        async with model_env(store_dsn) as env:
+            found_env = SimpleNamespace(context=env.context)
 
-    rows[(org, "openai_subscription")] = (5, {"header": {"id": ORG_RECORD, "version": 5}})
-    assert present(stamp)
-    rows[(org, "openai_subscription")] = (5, {"header": {"id": OTHER_RECORD, "version": 5}})
-    assert not present(stamp)  # another record moved in meanwhile
-    del rows[(org, "openai_subscription")]
-    assert not present(stamp)  # purged
-    assert not present(None)
-    assert present(replace(stamp, record=None))  # a provisioning that names no record
-    assert present(stamp, None)  # the first program's family: its own rules
+            async def present(found: access.Stamp | None, program: str | None = second) -> bool:
+                return await access.record_present(found_env, found, program)
+
+            async def cached_row(record_id: str) -> None:
+                async with env.pool.connection() as conn:
+                    await cache._store(conn, org, kind, 5, {"header": {"id": record_id, "version": 5}})
+
+            await cached_row(ORG_RECORD)
+            assert await present(stamp)
+            await cached_row(OTHER_RECORD)
+            assert not await present(stamp)  # another record moved in meanwhile
+            await cached_row(ORG_RECORD)
+            assert await cache.purge(env.context, org, kind)
+            assert not await present(stamp)  # purged
+            assert not await present(None)
+            assert await present(replace(stamp, record=None))  # a provisioning that names no record
+            assert await present(stamp, None)  # the first program's family: its own rules
+
+    asyncio.run(body())
 
 
 OTHER_RECORD = "01930001-0000-7000-8000-0000000000r2"
