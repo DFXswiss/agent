@@ -1967,18 +1967,17 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   Off, every range filters the loaded rows as before (invariant 11).
 - **The sorts are not sent yet.**
   Invariant 7 makes a sort over a value the hub holds the hub's, and the hub's order of a query part exists (WM-10);
-  measured at 100,000 tasks in a workgroup it answers every page in about 190 ms (hub-call-inventory `V16`): no
-  index serves it, and the order by a time sorts by `date_trunc('milliseconds', …)`, which PostgreSQL cannot index.
+  no index serves it, so every page reads and sorts every task of the workgroup (about 190 ms at 100,000 tasks in a
+  state of the measurement that #2186 corrected, so an upper bound; hub-call-inventory `V16`), and the order by a time
+  sorts by `date_trunc('milliseconds', …)`, which PostgreSQL cannot index.
   So the table keeps its sorts (three descending hub orders, the rest over the loaded rows) until a hub package
   repairs the order; this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
   history entries and import columns, and the agent tool's list.
 - **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
-  at 5,000 tasks in a workgroup every cell answers within 100 ms; at 100,000 tasks a range that leaves most tasks was
-  over 100 ms, as the same list without any range was, because its own order of the latest activity had no index over
-  a whole workgroup.
-  The index `task_wg_activity` of #2186 repairs that: measured on top of it, every cell of the list and of the counters,
-  eleven kinds of range at 5,000 and at 100,000 tasks, answers within 100 ms (V16), so this package is merged after
-  #2186.
+  eleven kinds of range at 100,000 tasks in a workgroup, without and with the index `task_wg_activity` of #2186, and
+  the list answers within 100 ms in every cell both ways.
+  The counters with a range, as without one, pass 100 ms in single requests at 100,000 tasks (V67): their grouped read
+  of every task is open as a hub change of its own.
 - **Design acceptance.** [design-acceptance/WM-25a](../design-acceptance/WM-25a/README.md).
 
 ### 7. Reports and dashboards
