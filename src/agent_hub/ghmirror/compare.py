@@ -33,6 +33,9 @@ page with the mirror's rows (`PULLS`, `REVIEWS`), the stored results of its rows
 `agent_hub.ghmirror.totals`: each changed row's cause moves from its stored cause to the new one) and the new position
 (`MOVE`). The job runs every
 `PASS_SECONDS` while the switch `github_mirror` is on, at most `PAGES` pages per table.
+
+S4 adds the subjects `check` (`hub.core_check`) and `ci` (the CI state of `hub.core_pull`), compared the same way while
+the switch `github_mirror_checks_model` is on (`agent_hub.ghmirror.checkcompare`).
 """
 
 from __future__ import annotations
@@ -44,7 +47,8 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import GITHUB_MIRROR
+from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
+from agent_hub.ghmirror import checkcompare
 
 PASS_SECONDS = 30.0
 PAGE = 200
@@ -208,9 +212,19 @@ def _page(
         )
 
 
+SUBJECTS: dict[str, tuple[str, Callable[..., Any]]] = {
+    "pull": (PULLS, pull_cause),
+    "review": (REVIEWS, review_cause),
+    "check": (checkcompare.CHECKS, checkcompare.check_cause),
+    "ci": (checkcompare.CIS, checkcompare.ci_cause),
+}
+"""Each subject's page and the cause of a row; `check` and `ci` are S4's (`agent_hub.ghmirror.checkcompare`)."""
+
+
 def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE) -> int:
-    """Compare the next page of `subject` (`pull` or `review`) in the caller's transaction; the rows compared, 0 when
-    another comparison holds the lock (`LOCK`) or the mirror is rebuilt."""
+    """Compare the next page of `subject` (`SUBJECTS`) in the caller's transaction; the rows compared, 0 when another
+    comparison holds the lock (`LOCK`) or the mirror is rebuilt. The result of a `ci` row is kept under its key
+    (`checkcompare.ci_key`), the position is the reader's ID."""
     if not connection.execute(LOCK).fetchone()[0]:
         return 0
     name = f"compare_{subject}"
@@ -218,19 +232,25 @@ def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE)
     if rebuilding:
         return 0  # the mirror is rebuilt (agent_hub.ghmirror.rebuild): nothing is compared until its replay ends
     after = FIRST if found is None else UUID(str(found))
-    statement, cause_of = (PULLS, pull_cause) if subject == "pull" else (REVIEWS, review_cause)
+    statement, cause_of = SUBJECTS[subject]
     rows = connection.execute(statement, (after, page)).fetchall()
     if rows:
-        _page(connection, subject, rows, cause_of, now)
+        keyed = [(checkcompare.ci_key(row[0]), *row[1:]) for row in rows] if subject == "ci" else rows
+        _page(connection, subject, keyed, cause_of, now)
     connection.execute(MOVE, (rows[-1][0] if len(rows) == page else None, now, name))
     return len(rows)
 
 
-def run(context: Any, clock: Callable[[], datetime] | None = None, pages: int = PAGES) -> int:
-    """One pass of every table (module docstring): the rows compared."""
+def run(
+    context: Any,
+    clock: Callable[[], datetime] | None = None,
+    pages: int = PAGES,
+    subjects: Sequence[str] = ("pull", "review"),
+) -> int:
+    """One pass of every table of `subjects` (module docstring): the rows compared."""
     now_of = clock or context.clock
     compared = 0
-    for subject in ("pull", "review"):
+    for subject in subjects:
         for _ in range(pages):
             with transaction(context.pool) as connection:
                 done = compare_page(connection, subject, now_of(), PAGE)
@@ -241,6 +261,8 @@ def run(context: Any, clock: Callable[[], datetime] | None = None, pages: int = 
 
 
 def run_job(context: Any) -> None:
-    """The job `ghmirror.compare`: one pass while the switch `github_mirror` is on."""
+    """The job `ghmirror.compare`: one pass while the switch `github_mirror` is on, of S4's subjects too while
+    `github_mirror_checks_model` is on."""
     if context.config.features.enabled(GITHUB_MIRROR):
-        run(context)
+        checks_on = context.config.features.enabled(GITHUB_MIRROR_CHECKS_MODEL)
+        run(context, subjects=("pull", "review", "check", "ci") if checks_on else ("pull", "review"))

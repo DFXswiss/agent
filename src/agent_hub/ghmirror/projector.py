@@ -42,8 +42,8 @@ from typing import Any
 import psycopg
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import GITHUB_MIRROR
-from agent_hub.ghmirror import facts, rebuild, store, totals
+from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
+from agent_hub.ghmirror import checks, facts, rebuild, store, totals
 
 LOG = logging.getLogger("agent_hub.ghmirror")
 PASS_SECONDS = 1.0
@@ -54,7 +54,12 @@ STATE = (
     "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through"
     " FROM hub.gh_position WHERE name = 'projector'"
 )
-NEXT = "SELECT seq, event, body, received_at FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
+NEXT = (
+    "SELECT r.seq, r.event, r.body, r.received_at, h.kind, h.app_id FROM hub.github_delivery_raw r"
+    " LEFT JOIN hub.github_hook h ON h.id = r.hook_id WHERE r.seq > %s ORDER BY r.seq LIMIT 1"
+)
+"""The next stored delivery by the primary key, with the kind and App of its hook (`hub.github_hook`, by its primary
+key), which the answers of S4 count by (`agent_hub.ghmirror.checks.answers`)."""
 ADVANCE = (
     "UPDATE hub.gh_position SET seq = %s, moved_at = %s,"
     " replay_until = CASE WHEN replay_until <= %s THEN NULL ELSE replay_until END"
@@ -146,7 +151,14 @@ def _failed(
 
 
 def _project(
-    connection: Any, delivery: store.Delivery, event: str, body: bytes, now: datetime, *, record: bool
+    connection: Any,
+    delivery: store.Delivery,
+    event: str,
+    body: bytes,
+    now: datetime,
+    *,
+    record: bool,
+    checks_on: bool = False,
 ) -> tuple[str, str]:
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
     (a rebuild's replay) it writes the rows and the event and counts nothing (`agent_hub.ghmirror.rebuild`); a delivery
@@ -160,17 +172,17 @@ def _project(
         return "unreadable", event
     try:
         with connection.transaction():
-            found = facts.read(event, payload)
+            found = checks.read_all(event, payload, enabled=checks_on)
             applied = store.apply(connection, found, delivery, now, record=record)
     except facts.Missing as missing:
-        subject = store.Subject(missing.kind, missing.object_id, facts.named(event, payload)[2])
+        subject = store.Subject(missing.kind, missing.object_id, checks.named(event, payload)[2])
         _failed(connection, subject, "field_missing", delivery, now=now, detail=missing.field, record=record)
         return "failed", event
     except DATABASE_ERRORS:
         raise
     except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
-        subject = store.Subject(*facts.named(event, payload))
+        subject = store.Subject(*checks.named(event, payload))
         _failed(connection, subject, "failed", delivery, now=now, detail=type(exc).__name__, record=record)
         return "failed", event
     for table in applied.ties:
@@ -180,9 +192,11 @@ def _project(
     return "projected", event
 
 
-def project_one(connection: Any, now: datetime) -> Step | None:
+def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> Step | None:
     """Take the next step in the caller's transaction: a rebuild's start or a batch of its clearing
-    (`agent_hub.ghmirror.rebuild`), else the next stored delivery; None when none waits or another projector runs."""
+    (`agent_hub.ghmirror.rebuild`), else the next stored delivery; None when none waits or another projector runs.
+    `checks_on` (the switch `github_mirror_checks_model`) projects the events of S4 as well and counts their answers
+    (`checks.answers`, outcome `answer`); off, they are skipped as S3a skips them."""
     if not connection.execute(LOCK).fetchone()[0]:
         return None
     position, replay_until, clearing, requested, table, after = connection.execute(STATE).fetchone()  # seeded
@@ -196,9 +210,13 @@ def project_one(connection: Any, now: datetime) -> Step | None:
         return None
     seq, event, body = int(row[0]), str(row[1]), bytes(row[2])
     replaying = replay_until is not None and seq <= replay_until
-    outcome, name = _project(connection, store.Delivery(seq, row[3]), event, body, now, record=not replaying)
+    delivery = store.Delivery(seq, row[3])
+    outcome, name = _project(connection, delivery, event, body, now, record=not replaying, checks_on=checks_on)
     if not replaying:
         count(connection, outcome, name, now)
+        if checks_on and event in checks.EVENTS and (payload := payload_of(body)) is not None:
+            for answer in checks.answers(event, payload, row[4], row[5]):
+                count(connection, "answer", answer, now)
     connection.execute(ADVANCE, (seq, now, seq, seq))
     return Step(seq, "replayed" if replaying else outcome, name)
 
@@ -206,10 +224,11 @@ def project_one(connection: Any, now: datetime) -> Step | None:
 def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] | None = None) -> int:
     """One pass (module docstring): the deliveries it projected."""
     now_of = clock or context.clock
+    checks_on = context.config.features.enabled(GITHUB_MIRROR_CHECKS_MODEL)
     projected = 0
     while projected < limit:
         with transaction(context.pool) as connection:
-            step = project_one(connection, now_of())
+            step = project_one(connection, now_of(), checks_on=checks_on)
         if step is None:
             break
         projected += 1

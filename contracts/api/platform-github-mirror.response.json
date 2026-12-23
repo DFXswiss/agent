@@ -245,7 +245,7 @@
         },
         "ties": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 9,
           "items": {
             "type": "object",
             "properties": {
@@ -254,7 +254,12 @@
                   "gh_repo",
                   "gh_pull",
                   "gh_label",
-                  "gh_comment"
+                  "gh_comment",
+                  "gh_check_suite",
+                  "gh_check_run",
+                  "gh_status",
+                  "gh_workflow_run",
+                  "gh_workflow_job"
                 ]
               },
               "count": {
@@ -272,7 +277,7 @@
         },
         "reasons": {
           "type": "array",
-          "maxItems": 25,
+          "maxItems": 50,
           "description": "Open reasons of the mirror's objects by kind and cause.",
           "items": {
             "type": "object",
@@ -283,7 +288,12 @@
                   "repository",
                   "pull",
                   "label",
-                  "comment"
+                  "comment",
+                  "check_suite",
+                  "check_run",
+                  "status",
+                  "workflow_run",
+                  "workflow_job"
                 ]
               },
               "cause": {
@@ -317,6 +327,30 @@
           "$ref": "#/$defs/differences",
           "description": "Each change of a row to a difference, counted so far by subject and cause."
         },
+        "answers": {
+          "type": "array",
+          "maxItems": 61,
+          "description": "ADR-2032 S4, while the switch github_mirror_checks_model is on (empty while it is off): the stored deliveries of checks and workflow runs and jobs counted by what they answer to V1, V4 and V5 of webhook-facts.md (agent_hub.ghmirror.checks.answers), by name; at most 60 names, every further one under the name other.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.]{0,128}$"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "name",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
         "rebuild": {
           "enum": [
             "none",
@@ -336,6 +370,7 @@
         "reasons",
         "differences",
         "differences_found",
+        "answers",
         "rebuild"
       ],
       "additionalProperties": false
@@ -344,14 +379,16 @@
   "$defs": {
     "differences": {
       "type": "array",
-      "maxItems": 14,
+      "maxItems": 32,
       "items": {
         "type": "object",
         "properties": {
           "subject": {
             "enum": [
               "pull",
-              "review"
+              "review",
+              "check",
+              "ci"
             ]
           },
           "cause": {
@@ -362,7 +399,8 @@
               "core_behind",
               "projection",
               "ended",
-              "tie"
+              "tie",
+              "rule_all"
             ]
           },
           "count": {

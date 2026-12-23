@@ -448,6 +448,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "github_mirror_checks_model": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

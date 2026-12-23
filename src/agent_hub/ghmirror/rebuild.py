@@ -41,8 +41,21 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-TABLES = ("gh_a38_review", "gh_comment", "gh_label", "gh_pull", "gh_repo")
-"""The mirror's tables the projector rebuilds, emptied in this order."""
+TABLES = (
+    "gh_a38_review",
+    "gh_comment",
+    "gh_label",
+    "gh_pull",
+    "gh_repo",
+    "gh_check_suite",
+    "gh_check_run",
+    "gh_status",
+    "gh_workflow_run",
+    "gh_workflow_job",
+)
+"""The mirror's tables the projector rebuilds, emptied in this order; the last five are S4's, and `gh_ci_head` is
+emptied with them: each batch of runs or statuses deletes the CI state of the commits it held, since every row of
+`gh_ci_head` was derived from at least one run or status of its commit."""
 BATCH = 2_000
 """Rows one step of the clearing deletes, each step a transaction of its own."""
 CLEAR = {
@@ -66,8 +79,35 @@ CLEAR = {
         "WITH d AS (DELETE FROM hub.gh_repo WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_repo WHERE id > %s"
         " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
     ),
+    "gh_check_suite": (
+        "WITH d AS (DELETE FROM hub.gh_check_suite WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_check_suite WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
+    ),
+    "gh_check_run": (
+        "WITH d AS (DELETE FROM hub.gh_check_run WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_check_run WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id, repository_id, head_sha AS sha),"
+        " h AS (DELETE FROM hub.gh_ci_head c USING (SELECT DISTINCT repository_id, sha FROM d) x"
+        " WHERE c.repository_id = x.repository_id AND c.head_sha = x.sha) SELECT count(*), max(id) FROM d"
+    ),
+    # a status's ID is unique (gh_status_id), so the clearing goes forward by it
+    "gh_status": (
+        "WITH d AS (DELETE FROM hub.gh_status WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_status WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id, repository_id, sha),"
+        " h AS (DELETE FROM hub.gh_ci_head c USING (SELECT DISTINCT repository_id, sha FROM d) x"
+        " WHERE c.repository_id = x.repository_id AND c.head_sha = x.sha) SELECT count(*), max(id) FROM d"
+    ),
+    # every attempt of a run with its run: a batch takes whole run IDs, so the next one starts behind them
+    "gh_workflow_run": (
+        "WITH d AS (DELETE FROM hub.gh_workflow_run WHERE id = ANY(ARRAY(SELECT DISTINCT id FROM hub.gh_workflow_run"
+        " WHERE id > %s ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
+    ),
+    "gh_workflow_job": (
+        "WITH d AS (DELETE FROM hub.gh_workflow_job WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_workflow_job"
+        " WHERE id > %s ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
+    ),
 }
-"""One batch of each table forward from the last cleared ID, written out, so the scan of the hub's deletes
+"""One batch of each table forward from the last cleared ID, written out (the runs' and the statuses' with the CI
+states of their commits), so the scan of the hub's deletes
 (`tests/platform/hub/storage/test_history.py`) reads each table. Forward by key, the batch starts behind the rows
 deleted before and never passes over them, also while another transaction's snapshot keeps them in the index."""
 REQUEST = (

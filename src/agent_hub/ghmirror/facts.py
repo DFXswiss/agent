@@ -35,11 +35,14 @@ import re
 from collections.abc import Mapping
 from dataclasses import astuple, dataclass, fields
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agent_hub.automerge.declared import Declaration, declaration, layout_of
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls.store import blocks_merge_of
+
+if TYPE_CHECKING:
+    from agent_hub.ghmirror.checks import CheckFacts
 
 PULL_ACTIONS = frozenset(
     {
@@ -288,6 +291,8 @@ class Facts:
     comment: CommentFact | None = None
     skipped: str | None = None
     """The name a skipped delivery is counted by: the event, or `<event>.<action>` for an action not projected."""
+    checks: CheckFacts | None = None
+    """The fact of a check, a status, a workflow run or a job (ADR-2032 S4, `agent_hub.ghmirror.checks`)."""
 
 
 def repository(payload: Mapping[str, Any], *, deleted: bool = False) -> RepoFact | None:

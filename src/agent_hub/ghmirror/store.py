@@ -302,8 +302,19 @@ def _row(connection: Any, statement: str, key: int) -> Found | None:
     return Found(found[0], bytes(found[1]), bool(found[2]))
 
 
-TABLES = {"repository": "gh_repo", "pull": "gh_pull", "label": "gh_label", "comment": "gh_comment"}
-"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`)."""
+TABLES = {
+    "repository": "gh_repo",
+    "pull": "gh_pull",
+    "label": "gh_label",
+    "comment": "gh_comment",
+    "check_suite": "gh_check_suite",
+    "check_run": "gh_check_run",
+    "status": "gh_status",
+    "workflow_run": "gh_workflow_run",
+    "workflow_job": "gh_workflow_job",
+}
+"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`); the last five are S4's
+(`agent_hub.ghmirror.checkstore`)."""
 
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:
@@ -577,4 +588,8 @@ def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, r
         )
     if found.comment is not None:
         _comment(step, found.comment)
+    if found.checks is not None:  # S4's tables, which build on this module's step (agent_hub.ghmirror.checkstore)
+        from agent_hub.ghmirror import checkstore  # noqa: PLC0415 - checkstore imports this module
+
+        checkstore.apply(step, found.checks)
     return step.applied

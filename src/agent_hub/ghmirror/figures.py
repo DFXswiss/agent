@@ -15,6 +15,7 @@ only while the switch `github_mirror` is on (`measured`; no statement of the mir
 | `agent_hub_github_mirror_differences` | gauge | `subject`, `cause` (current differences of the comparison) |
 | `agent_hub_github_mirror_differences_total` | counter | `subject`, `cause` (each change of a row to a difference) |
 | `agent_hub_github_mirror_rebuild` | gauge | `state` (`REBUILD_STATES`; 1 for the state of a rebuild, 0 else; note 2) |
+| `agent_hub_github_mirror_answers_total` | counter | `name` (S4: answers to V1, V4 and V5; note 3) |
 
 Note 1: a reason of kind `delivery` (no object readable) is recorded closed (`agent_hub.ghmirror.store.record_reason`):
 it is counted with its delivery's outcome in `agent_hub_github_mirror_deliveries_total` and is no open reason.
@@ -27,10 +28,15 @@ comparison pauses, so `agent_hub_github_mirror_differences` keeps its values fro
 ended. No alert rule reads these gauges; one that does is held while `agent_hub_github_mirror_rebuild` names a state
 other than `none`.
 
-The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull` or `review`, and the
-projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The operator page
-`GET /v1/platform/github-mirror` of package S1 shows the same `Figures` as its field `mirror` while the switch
-`github_mirror` is on (`as_dict`, `agent_hub.deliveryledger.routes`); there the outcomes by name are cut at
+Note 3 (ADR-2032 S4): while the switch `github_mirror_checks_model` is on, every stored delivery of `check_run`,
+`workflow_run` and `workflow_job` is counted by what it answers to the questions V1, V4 and V5 of webhook-facts.md
+(`agent_hub.ghmirror.checks.answers`, outcome `answer` of `hub.gh_count`), so an operator reads the answers from the
+figures without a query of the stored bodies. The comparison of S4 adds the subjects `check` and `ci`.
+
+The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull`, `review`, `check` or `ci`,
+and the projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The
+operator page `GET /v1/platform/github-mirror` of package S1 shows the same `Figures` as its field `mirror` while the
+switch `github_mirror` is on (`as_dict`, `agent_hub.deliveryledger.routes`); there the outcomes by name are cut at
 `MAX_DELIVERIES` (`deliveries_truncated`), since a skipped delivery is counted by the name of any event GitHub sends.
 
 `measure` runs two statements whatever the mirror holds: the projector's position by the keys of `hub.gh_position` and
@@ -66,7 +72,7 @@ DELIVERY_OUTCOMES = ("failed", "unreadable", "projected", "skipped")
 """The outcomes of a delivery in the order the figures name them: the failures first and the skipped events last, so
 the cut of the operator page (`MAX_DELIVERIES`) takes the tail of the skipped names - a skipped delivery is counted by
 the name of any event GitHub sends - and never a failure."""
-SUBJECTS = ("pull", "review")
+SUBJECTS = ("pull", "review", "check", "ci")
 MAX_DELIVERIES = 100
 """The outcomes by name the operator page shows at most (`Figures.as_dict`), in the order of `DELIVERY_OUTCOMES` and
 then by name; the textfile names every one."""
@@ -86,6 +92,8 @@ class Figures:
     found: tuple[tuple[str, str, int], ...]
     rebuild: str = "none"
     """The state of a rebuild, one of `REBUILD_STATES`."""
+    answers: tuple[tuple[str, int], ...] = ()
+    """The answers to V1, V4 and V5 by name (note 3)."""
 
     def as_dict(self) -> dict[str, Any]:
         """The figures as the operator page shows them, the outcomes by name cut at `MAX_DELIVERIES` - the tail of the
@@ -100,6 +108,7 @@ class Figures:
             "reasons": [{"kind": k, "cause": c, "count": n} for k, c, n in self.reasons],
             "differences": [{"subject": s, "cause": c, "count": n} for s, c, n in self.differences],
             "differences_found": [{"subject": s, "cause": c, "count": n} for s, c, n in self.found],
+            "answers": [{"name": a, "count": n} for a, n in self.answers],
             "rebuild": self.rebuild,
         }
 
@@ -136,6 +145,7 @@ def measure(connection: Any, now: datetime) -> Figures:
         tuple(differences),
         tuple(item for item in counted if item[0] in SUBJECTS),
         rebuild_state(bool(requested), bool(clearing), bool(replaying)),
+        tuple((name, count) for outcome, name, count in counted if outcome == "answer"),
     )
 
 
@@ -197,4 +207,7 @@ def lines(found: Figures | None) -> list[str]:
             f'agent_hub_github_mirror_rebuild{{state="{state}"}} {int(state == found.rebuild)}'
             for state in REBUILD_STATES
         ),
+        "# HELP agent_hub_github_mirror_answers_total Check and workflow deliveries by their answer (V1, V4, V5).",
+        "# TYPE agent_hub_github_mirror_answers_total counter",
+        *(f'agent_hub_github_mirror_answers_total{{name="{name}"}} {count}' for name, count in found.answers),
     ]
