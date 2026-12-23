@@ -66,6 +66,8 @@ Meaning for this concept:
    - **The synchronizer's reconciliation.**
      The central synchronization also compares the release tags of every repository on the release list in its periodic anchor reconciliation (ADR-2032 section 7), which today compares branches and pull requests, not tags; adding tags there is part of MV-04.
      A release tag the reconciliation finds without a stored delivery becomes an order like a delivered one, and the missing delivery is recorded and shown.
+   - **The tag's commit is pinned.**
+     The order pins the commit the tag names when the order is created, also for a tag the reconciliation found; a tag that later names another commit stops the order for a person (section "Security").
 2. **Any device with room.**
    The hub places the order on any runner device with free capacity, by the same placement as every VM ([E-71](../KONZEPT.md#e-71), [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md), D-2020-15), plus the licence counter of point 7.
    No device is prepared for iOS and none has a role ([E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), ADR-1774).
@@ -100,17 +102,21 @@ Meaning for this concept:
    If the device or the VM fails, the hub orders the same build again on another device ([E-78](../KONZEPT.md#e-78) point 6, [E-92](../KONZEPT.md#e-92) point 4).
    Before every attempt after the first, and before the VM of any attempt uploads, the state of the build in App Store Connect is read by bundle ID, version and build number: by the central executor before a repeated attempt is ordered, by the VM right before its upload.
    Before a VM may transmit, the hub records that attempt's authorization to upload, with the identity of its archive (its SHA-256 and the UUIDs of its binaries); every authorized attempt counts as one that may have transmitted.
+   Checking the earlier attempts and recording the new authorization are one atomic step per order: the hub authorizes an attempt only while every other, previously authorized attempt of the same order has a confirmed terminal failure, so the first authorized attempt transmits and a competing attempt cannot.
    After the upload the order records the identifiers App Store Connect returns for the delivery (Q-open 7 settles which); a response that is lost, for example because the device died, leaves the attempt unresolved.
    An attempt is resolved only by a terminal state of its own delivery, Complete or Failed of Apple's build upload statuses; Processing is not terminal (Q6).
    A build with the same bundle ID, version and build number is no proof by itself that this order uploaded it.
+   Below, a build is a delivery with that triple that is Processing or Complete; a Failed delivery of an authorized attempt of this order is that attempt's terminal failure, not a build.
    The cases are checked in this order, and the first that holds applies, so exactly one applies:
    - **This order's build.**
-     A build with that triple exists, is Processing or Complete, and matches an authorized attempt of this order by its delivery identifier or its archive identity: the order is done; no further attempt and no second upload.
+     A build exists, is Complete, and matches an authorized attempt of this order by its delivery identifier or its archive identity: the order is done; no further attempt and no second upload.
+     Only Complete finishes the order successfully.
    - **Another build.**
-     A build with that triple exists but matches no authorized attempt, or the match cannot be shown, or the upload was refused as a duplicate (ITMS-90189, "Redundant Binary Upload"): the hub stops the order for reconciliation by a person and uploads nothing.
+     A build exists but matches no authorized attempt, or the match cannot be shown, or the upload was refused as a duplicate (ITMS-90189, "Redundant Binary Upload"): the hub stops the order for reconciliation by a person and uploads nothing.
    - **Unknown.**
-     The read failed, or an authorized attempt has no confirmed terminal failure: its response was lost, or its delivery is Processing or not visible yet.
-     This is never taken as absence: the hub waits and reads again and never uploads again blindly, because a build is processed before it appears in App Store Connect (Q6).
+     The read failed, or an authorized attempt has no terminal state yet: its response was lost, its delivery is not visible yet, or its matching build is still Processing.
+     The order stays pending without another upload: the hub waits and reads again and never takes this as absence, because a build is processed before it appears in App Store Connect and Processing can still end in Failed (Q6).
+     A matching build that turns from Processing to Complete moves the order to the first case; one that turns to Failed resolves its attempt as failed.
      An unresolved later attempt takes precedence over an earlier failure: a Failed first attempt never frees an upload while a later one is unresolved.
    - **Free to upload.**
      The read succeeded, and every authorized attempt of this order has a confirmed terminal failure (Failed), or there is none: the hub authorizes the next attempt, which uploads with the same number, which App Store Connect allows after a failed upload (Q6).
@@ -297,7 +303,7 @@ No legal advice.
 - Builds can be uploaded with Xcode, `altool`, Transporter or the App Store Connect API (Help "Upload builds"; WWDC25 sessions 324 and 328); the VM uses one of them with the API key of its order, and the API also lets the central executor read a build's state without a Mac.
 - A second upload of a number App Store Connect already holds is refused as ITMS-90189 "Redundant Binary Upload" (secondary sources found by a search on 2026-12-23; Apple's own error list was not read).
 - Upload needs the role Account Holder, Admin, App Manager or Developer (Help "Upload builds").
-- Hence Decision point 5: the number is fixed per order, every upload is authorized and recorded before it transmits, and a build counts as this order's only with a match to an authorized attempt.
+- Hence Decision point 5: the number is fixed per order, every upload is authorized and recorded before it transmits, and a build counts as this order's only with a match to an authorized attempt; only Complete finishes the order, and a matching Processing build keeps it pending.
   A new upload needs a confirmed Failed for every attempt that may have transmitted, an unknown state is waited out and never taken as absence, and a build of the same number that is not shown to be this order's, or a refusal as a duplicate, goes to a person, never to a new number chosen by the hub.
   Which identifiers of a delivery or a build the API returns, and whether they match a recorded archive with certainty, is **open** (Q-open 7).
 
@@ -314,8 +320,11 @@ No legal advice.
 - **Which code runs.**
   A release order runs exactly the tagged commit of an allowed repository, fetched by the central executor (ADR-538 section 4c).
   No pull request, fork, branch or workflow can start a release order: the order comes from the hub's own rule on a tag, not from anything the repository's code asks for (way B).
-  A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, the tag is protected by a ruleset of the repository against creation by others, and its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)).
+  A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, the tag is protected by a ruleset of the repository, and its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)).
   A repository joins the release list only with the rule that its release tags are pushed one at a time (Decision point 1); a tag that still arrives without a delivery is caught by the synchronizer's reconciliation, never by a read of the order.
+  The ruleset of a listed repository restricts creation, update and deletion of tags matching the release pattern to the authorized release actors, its bypass list; GitHub rulesets offer "Restrict creations", "Restrict updates" and "Restrict deletions" for tags as separate rules (GitHub Docs, "Available rules for rulesets", read 2026-12-23).
+  The hub pins the tag's commit when it creates the order.
+  A delivery or a reconciliation that shows the tag at another commit, or the tag deleted, stops the order for a person; it is never treated as a fresh tag or a duplicate delivery, and no build of the new target starts.
 - **Where the secrets live.**
   The secrets are the signing private key and the App Store Connect API private key, DFX's own credentials; the provisioning profile and the certificates are public signing material that the signed product embeds (Decision point 4), kept beside them but not secret.
   Where they are kept is **open** and part of D-2240-2.
@@ -537,7 +546,9 @@ Each package is one pull request; none starts before the owner's decisions it de
     - a test shows that neither the VM's disk nor the device's disk nor the image holds a private key, the `.p12` or the keychain password; the profile and certificates embedded in the signed product are expected there;
     - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its four cases, including a read that fails and a build still processing;
     - a test of the sequence "attempt 1 Failed, attempt 2 authorized, its device dies before the response is recorded, only attempt 1's failure is visible" ends in the case Unknown, never in Free to upload, until attempt 2 reaches a terminal state;
-    - every upload has a recorded authorization before it transmits, and no upload starts while an authorized attempt lacks a confirmed terminal failure;
+    - every upload has a recorded authorization before it transmits, and no upload starts while any other, previously authorized attempt of the same order lacks a confirmed terminal failure;
+    - checking the earlier attempts and recording the new authorization are one atomic step per order: of two competing attempts, the first authorized one transmits and the other is refused;
+    - a matching build that is Processing keeps the order pending without another upload, and the transition Processing to Failed resolves that attempt as failed and only then frees the next upload, while Processing to Complete finishes the order;
     - the identifiers of the delivery and of the build that App Store Connect returns are recorded, and their match to a recorded upload attempt is shown or refuted (Q-open 7);
     - with D-2240-2 (c): the read-only check of section 9a of central-executor.md lists the names of the signing secrets on the executor's socket (Q-open 15);
     - with D-2240-2 (b) instead: the executor signs with `rcodesign` and uploads, and no secret reaches a runner device or a VM.
@@ -545,6 +556,8 @@ Each package is one pull request; none starts before the owner's decisions it de
   - Depends on: MV-04, MV-05.
   - Acceptance:
     - a pull request, a fork, a branch and an unprotected or unlisted tag never start a release order;
+    - a listed repository without a ruleset that restricts creation, update and deletion of its release tags starts no release order;
+    - a release tag moved to another commit, or deleted, after its order was created stops that order for a person, whether the change arrives by a delivery or by the reconciliation; it is never taken as a new tag or a duplicate delivery, and the new commit is not built;
     - a release order never receives code other than its tagged commit;
     - no VM but the one of a release order ever receives a release of the secrets, and none before its build step;
     - the audit names every release of the signing secrets with its order and VM.
@@ -577,6 +590,7 @@ Read on 2026-12-23 unless a date is named.
 - Xcode system requirements: https://developer.apple.com/xcode/system-requirements/
 - Xcode 27.3 release notes, section "Xcode AEA": https://developer.apple.com/documentation/xcode-release-notes/xcode-27_3-release-notes
 - App Store Connect Help, Upload builds: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/
+- GitHub Docs, Available rules for rulesets: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets
 - App Store Connect Help, Build upload statuses: https://developer.apple.com/help/app-store-connect/reference/app-uploads/build-upload-statuses
 - TN3125, Inside Code Signing: Provisioning Profiles: https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles
 - App Store Connect Help, App and compliance information (through a search): https://developer.apple.com/help/app-store-connect/reference/app-information/app-and-compliance-information/
