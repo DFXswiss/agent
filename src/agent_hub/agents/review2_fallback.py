@@ -131,10 +131,13 @@ def record(
 
 
 OF_TASKS = (
-    "SELECT DISTINCT ON (task_id) task_id::text, reason, model, preferred, created_at FROM hub.review2_fallback"
-    " WHERE task_id = ANY(%s::uuid[]) ORDER BY task_id, created_at DESC, id DESC"
+    "SELECT k.task_id::text, f.reason, f.model, f.preferred, f.created_at FROM unnest(%s::uuid[]) AS k(task_id)"
+    " JOIN LATERAL (SELECT r.reason, r.model, r.preferred, r.created_at FROM hub.review2_fallback r"
+    " WHERE r.task_id = k.task_id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) f ON true"
 )
-"""The newest fallback of each of a set of tasks, one statement over the index `review2_fallback_task` (ADR-1191)."""
+"""The newest fallback of each of a set of tasks, one statement: per task one probe of the index
+`review2_fallback_task` (task, newest first) that stops at its first row, whatever the length of the task's history
+(ADR-1191)."""
 
 
 def of_tasks(connection: Connection, tasks: Iterable[UUID | str]) -> dict[str, dict[str, str]]:

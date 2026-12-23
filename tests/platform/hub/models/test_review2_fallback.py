@@ -248,6 +248,32 @@ def test_the_gates_count_the_base_models_review_2_only_for_a_task_that_fell_back
     assert pulls_store.counted_review(review, ASTRA, FABLE)
 
 
+def test_the_newest_fallback_of_a_task_with_a_long_history(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2218: the device state and the merge obligations read the newest fallback of a task
+    (`review2_fallback.of_tasks`) and of a pull request's tasks (`models_of_pulls`) by one probe per task that stops at
+    the newest row, whatever the length of the task's history."""
+    _accepted(monkeypatch, accepted=True)
+    task, _session, _ops = _main(keys)
+    repo = _linked(keys, task)
+    now = _desk(keys).hub.clock()
+    keys.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " SELECT gen_random_uuid(), %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2',"
+        " CASE WHEN n = 500 THEN 'no_device' ELSE 'quota' END, %s - (500 - n) * interval '1 second'"
+        " FROM generate_series(1, 500) n",
+        task,
+        now,
+    )
+    with keys.hub.pool.connection() as connection:
+        found = review2_fallback.of_tasks(connection, [task, UUID(new_id())])
+        assert list(found) == [task]
+        assert found[task]["reason"] == "no_device"
+        assert review2_fallback.models_of_pulls(connection, [(repo, 7), (repo, 8)]) == {(repo, 7): FABLE}
+    # one probe per task that stops at the newest row: a LIMIT per task, never a sort of the task's history
+    assert "LIMIT 1" in review2_fallback.OF_TASKS
+    assert "DISTINCT ON" not in review2_fallback.OF_TASKS
+
+
 def test_a_base_without_a_decided_preferred_model_has_no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     """`policy.fallback_of`: only while the preferred model is decided does a fallback widen what counts."""
     _accepted(monkeypatch, accepted=False)

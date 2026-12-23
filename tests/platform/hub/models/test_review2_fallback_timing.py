@@ -8,7 +8,12 @@ The changed calls, each with its fallback path active:
   (the placement of the reviewer of the program, then of the ordinary child) - which records the fallback;
 - `GET /v1/device/state` of the parent's device, whose task has fallbacks (`review2_fallbacks`);
 - the device's report that it refused a review child for lack of capacity while no device of its program takes the
-  attempt (`child_retry.start` with `_fallback`, `_operation_of`, the attempt on the base's model and its record).
+  attempt (`child_retry.start` with `_fallback`, `_operation_of`, the attempt on the base's model and its record),
+  measured as the outbox of `POST /v1/device/outbox` applies the transition (`Desk.transition`: the handler with every
+  statement in its transaction), as `test_review_child_timing` measures the refusal.
+
+The two HTTP calls are also measured at the hub (ADR-1191 section 2): the hub's line of each request
+(`agent_hub.http.timing.RequestClock`) with its statements, and the slowest statements the hub recorded.
 
 The volume is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of decisions,
 limits and observations, 20,000 review children of their own combination, 50,000 production-log queries) with
@@ -19,6 +24,8 @@ Marked `timing`: CI runs it without coverage tracing.
 
 from __future__ import annotations
 
+import logging
+import re
 import time
 from datetime import timedelta
 from typing import Any
@@ -28,6 +35,7 @@ import pytest
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.http import timing
 from agent_hub.models import limits
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
@@ -52,8 +60,33 @@ INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason
 SELECT gen_random_uuid(), t.task_id, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2',
   (ARRAY['logs_read', 'credential', 'quota', 'start_failed', 'no_device'])[1 + k %% 5],
   %(now)s - k * interval '1 minute'
-FROM (SELECT DISTINCT task_id FROM hub.session ORDER BY task_id LIMIT %(count)s) t CROSS JOIN generate_series(1, 2) k
+FROM (SELECT DISTINCT task_id FROM hub.session WHERE task_id <> %(task)s ORDER BY task_id LIMIT %(count)s) t
+CROSS JOIN generate_series(1, 2) k
 """
+"""The fallbacks of the volume's other tasks: never the measured task (`task`), whose own history the test builds."""
+HUB_LINE = re.compile(
+    r"hub\.request method=(GET|POST) route=(/v1/device/state|/v1/device/operations) kind=\w+ status=\d+"
+    r" ms=([0-9.]+) budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
+)
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`): its time at the hub (ADR-1191 section 2)."""
+
+
+def _seed(keys: Keys, task: str) -> None:
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_FALLBACK_ROWS, {"count": FALLBACKS, "now": keys.hub.clock(), "task": task})
+    assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
+
+
+def _at_hub(caplog: pytest.LogCaptureFixture) -> dict[str, list[tuple[float, int, float]]]:
+    """Per route, every request as the hub timed it: `(ms, statements, db ms)`."""
+    found: dict[str, list[tuple[float, int, float]]] = {}
+    for record in caplog.records:
+        line = HUB_LINE.search(record.getMessage())
+        if line is not None:
+            found.setdefault(f"{line.group(1)} {line.group(2)}", []).append(
+                (float(line.group(3)), int(line.group(4)), float(line.group(5)))
+            )
+    return found
 
 
 def _accepted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -72,8 +105,9 @@ def _print(figures: dict[str, list[float]]) -> None:
 
 @pytest.mark.usefixtures("estate")
 def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
     _accepted(monkeypatch)
     desk = _desk(keys)
     _pooled(keys)
@@ -83,8 +117,7 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)
     now = keys.hub.clock()
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(_FALLBACK_ROWS, {"count": FALLBACKS, "now": now})
+    _seed(keys, task)
     ops = keys.bill.meter.ops
     review = {"child_model": "gpt-6.3-astra", "child_profile": "review"}
 
@@ -115,7 +148,25 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     figures["GET /v1/device/state (task with fallbacks)"] = _slowest(lambda: keys.bill.meter.state(keys.device))
     assert keys.bill.meter.state(keys.device)["review2_fallbacks"][task]["reason"] == "no_device"
     _print(figures)
+    # the hub's own measure (ADR-1191 section 2): every request as the hub timed it, with its statements' share
+    hub = _at_hub(caplog)
+    for route, calls in hub.items():
+        print(
+            f"\nE-87 hub {route}: {max(call[0] for call in calls):.1f} ms; every call (ms, statements, db ms) {calls}"
+        )
+    assert set(hub) == {"POST /v1/device/operations", "GET /v1/device/state"}
+    owned = [
+        item
+        for item in timing.TIMINGS.snapshot().statements
+        if "device/state" in item.owner or "device/operations" in item.owner
+    ]
+    for item in sorted(owned, key=lambda found: -found.largest)[:6]:
+        print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
     assert all(max(found) < BOUND for found in figures.values()), figures
+    assert all(call[0] < BOUND * 1000 for calls in hub.values() for call in calls), hub
+    assert all(item.largest < BOUND for item in owned), [
+        item.shape.text[:80] for item in owned if item.largest >= BOUND
+    ]
 
 
 @pytest.mark.usefixtures("estate")
@@ -133,8 +184,7 @@ def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER, SUBAGENT_RETRY)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(_FALLBACK_ROWS, {"count": FALLBACKS, "now": keys.hub.clock()})
+    _seed(keys, task)
     ops = keys.bill.meter.ops
     children: list[str] = []
     for _ in range(TRIES):

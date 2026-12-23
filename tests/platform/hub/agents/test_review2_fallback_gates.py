@@ -249,6 +249,45 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     assert without_now is None or without_now.kind in ("subscription", "api_key")
 
 
+class _Rows:
+    """A connection whose every statement answers `row`; the statements it was asked."""
+
+    def __init__(self, row: Any) -> None:
+        self.row = row
+        self.asked: list[Any] = []
+
+    def execute(self, *args: Any) -> Any:
+        self.asked.append(args)
+        return self
+
+    def fetchone(self) -> Any:
+        return self.row
+
+    def fetchall(self) -> list[Any]:
+        return [] if self.row is None else [self.row]
+
+
+def test_the_reads_of_no_task_or_pull_request_run_no_statement() -> None:
+    """Review 2 of #2218: `of_tasks`, `models_of_pulls` and `for_pulls` of nothing answer nothing, without a
+    statement."""
+    rows = _Rows(None)
+    assert review2_fallback.of_tasks(rows, []) == {}  # type: ignore[arg-type]
+    assert review2_fallback.models_of_pulls(rows, []) == {}  # type: ignore[arg-type]
+    assert review2_fallback.for_pulls(rows, []) == frozenset()  # type: ignore[arg-type]
+    assert rows.asked == []
+
+
+def test_the_operation_of_a_refused_child() -> None:
+    """`child_retry._operation_of`: the `subagent.request` the refused child was created for; None for a session that is
+    gone or was created for none."""
+    from agent_hub.sessions import child_retry  # noqa: PLC0415
+
+    session, operation = UUID(int=21), UUID(int=22)
+    assert child_retry._operation_of(_Rows(None), session) is None  # type: ignore[arg-type]
+    assert child_retry._operation_of(_Rows((None,)), session) is None  # type: ignore[arg-type]
+    assert child_retry._operation_of(_Rows((str(operation),)), session) == operation  # type: ignore[arg-type]
+
+
 def test_a_preferred_model_of_no_base_has_no_program() -> None:
     assert review_child.preferred_of(ASTRA) == (CODEX, FABLE)
     assert review_child.preferred_program(ASTRA) == CODEX

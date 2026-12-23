@@ -396,7 +396,10 @@ FELL_BACK = 20_000
 
 @pytest.mark.timing
 def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """ADR-1882 amendment of 2026-12-23: the report of the first test whose answers ask for the facts
     (`read_reviews`) and name the fallback model (`review2_fallback`): every task of the report fell back, half of the
@@ -473,12 +476,28 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
     named = [item for item in answer["items"] if item.get("read_reviews")]
     assert named
     assert {item.get("review2_fallback") for item in named} == {"claude-fable-5-2"}
+    # ADR-1191 section 2: the time of each request at the hub - a timer around the hub app's whole stack, which the
+    # warm-up built - and every statement as the hub records it (`agent_hub.http.timing`)
+    hub = checkpoints.outbox.hub
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
     fresh = iter(pages[:-1])
     first = each_time(lambda: post(next(fresh)), BATCHES)
     repeated = each_time(lambda: post(pages[-1]), AGAIN)
-    print(f"reports of tasks that fell back, ms: first {first}, repeated {repeated}")
+    at_hub = [seconds * 1000 for seconds in timer.seen]
+    assert len(at_hub) == BATCHES + AGAIN  # one request of the hub per report
+    statements = [kept for kept in figures.snapshot().statements if kept.owner == "POST /v1/device/pr-outcomes"]
+    longest = max(statements, key=lambda kept: kept.largest)
+    print(
+        f"reports of tasks that fell back, ms: client first {first}, repeated {repeated}; hub {at_hub};"
+        f" longest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})"
+    )
     assert max(first) <= BOUND_MS, f"a first report took {max(first):.1f} ms (every report: {first})"
     assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
+    assert max(at_hub) <= BOUND_MS, f"a report took {max(at_hub):.1f} ms at the hub (every report: {at_hub})"
+    assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
 
 
 @pytest.mark.timing
