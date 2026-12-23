@@ -1,8 +1,9 @@
 """The stored decision in the answer of one pull request (docs/platform/pull-request-records.md, "The Agent API";
-ADR-1869 part 1; switch `pull_decision_read`): off, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers and
-reads exactly as before; on, its one statement also reads the row of `hub.core_pull_decision` by its key and the
-answer carries it as `decision` - null without a row, else every stored field with `current` and `covers`. Every answer
-of the reader is checked against `contracts/api/pull.response.json` by the test client."""
+ADR-1869 part 1; switches `pull_decision_read` and `e93_agent_db_authority`): with either off,
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers and reads exactly as before; with both on, its one statement
+also reads the row of `hub.core_pull_decision` by its key and the answer carries it as `decision` - null without a row,
+else every stored field with `on_head` and `covers`. Every answer of the reader is checked against
+`contracts/api/pull.response.json` by the test client."""
 
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 Json = dict[str, Any]
 DECISION_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_DECISION_READ})
 """A hub with every feature on but `pull_decision_read`."""
+E93_OFF = Switches("dev", frozenset(features.FEATURES) - {features.E93_AGENT_DB_AUTHORITY})
+"""A hub with `pull_decision_read` on but `e93_agent_db_authority` off: nothing keeps the rows fresh."""
 JOIN = " LEFT JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number"
 
 
@@ -93,13 +96,39 @@ def test_the_statement_off_is_the_one_before_and_on_adds_only_the_join_by_key() 
         assert connection.statements == [statement]
 
 
-@pytest.mark.parametrize("switches", [DECISION_OFF], ids=["decision-off"])
-def test_with_the_switch_off_the_answer_has_no_decision(desk: Desk, seed: Seed) -> None:
+@pytest.mark.parametrize("switches", [DECISION_OFF, E93_OFF], ids=["decision-off", "e93-off"])
+def test_with_either_switch_off_the_answer_has_no_decision_and_the_statement_is_pull(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo = world(seed)
     decide(seed, repo, 1)
+    asked: list[bool] = []
+    real = read.pull
+
+    def spy(*args: Any, decision: bool = False) -> dict[str, Any]:
+        asked.append(decision)
+        return real(*args, decision=decision)
+
+    monkeypatch.setattr(read, "pull", spy)
     body = get(desk, "/dfxswiss/agent/1")
     assert "decision" not in body
     assert body["head_sha"] == SHA_A
+    assert asked == [False]  # `read.pull` runs `read.PULL` then (the first test)
+
+
+def test_a_stranger_or_a_member_of_another_organization_gets_no_decision(desk: Desk, seed: Seed) -> None:
+    """With both switches on, the decision has the route's rights: a stranger to the organization and a member of
+    another organization asking there are refused (`404 not_found`, as every read of the route), with no decision."""
+    repo = world(seed)
+    decide(seed, repo, 1)
+    stranger = desk.scene.stranger
+    refused = stranger.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/dfxswiss/agent/1")
+    assert refused.status_code == 404, refused.text
+    assert "decision" not in refused.json()
+    other = desk.world.public_org(stranger)
+    elsewhere = stranger.browser.get(f"/v1/orgs/{other.id}/pulls/dfxswiss/agent/1")
+    assert elsewhere.status_code == 404, elsewhere.text
+    assert "decision" not in elsewhere.json()
 
 
 def test_without_a_stored_decision_it_is_null(desk: Desk, seed: Seed) -> None:
@@ -120,7 +149,7 @@ def test_a_stored_decision_of_the_head_is_answered_whole(desk: Desk, seed: Seed)
         "assessed_at": "2026-11-21T12:00:00.123Z",
         "facts_built_at": "2026-11-21T11:59:58.123Z",
         "source_changed_at": "2026-11-21T11:59:55.123Z",
-        "current": True,
+        "on_head": True,
         "covers": "pull_request_rules",
     }
 
@@ -132,17 +161,17 @@ def test_the_blockers_keep_their_stored_order(desk: Desk, seed: Seed) -> None:
     decision = get(desk, "/dfxswiss/agent/2")["decision"]
     assert decision["blockers"] == blockers
     assert (decision["verdict"], decision["assessed_sha"], decision["facts_built_at"]) == ("blocked", None, None)
-    assert decision["current"] is True
+    assert decision["on_head"] is True
 
 
-def test_a_decision_of_another_head_is_never_the_current_one(desk: Desk, seed: Seed) -> None:
+def test_a_decision_of_another_head_is_never_on_the_head(desk: Desk, seed: Seed) -> None:
     """The reader moved the pull request to a new head before the job assessed it again: the stored decision names the
-    old head and the answer says it is not current."""
+    old head and the answer says it is not on the head."""
     repo = world(seed)
     decide(seed, repo, 3, head_sha=SHA_B, assessed_sha=SHA_B, verdict="wait", blockers=["ci_pending"])
     body = get(desk, "/dfxswiss/agent/3")
     assert body["head_sha"] == SHA_A
-    assert (body["decision"]["head_sha"], body["decision"]["verdict"], body["decision"]["current"]) == (
+    assert (body["decision"]["head_sha"], body["decision"]["verdict"], body["decision"]["on_head"]) == (
         SHA_B,
         "wait",
         False,
@@ -154,7 +183,7 @@ def test_an_ended_decision_is_answered_with_its_word(desk: Desk, seed: Seed) -> 
     decide(seed, repo, 4, head_sha=SHA_B, assessed_sha=None, verdict="ended")
     body = get(desk, "/dfxswiss/agent/4")
     assert body["state"] == "closed"
-    assert (body["decision"]["verdict"], body["decision"]["current"]) == ("ended", True)
+    assert (body["decision"]["verdict"], body["decision"]["on_head"]) == ("ended", True)
 
 
 def test_a_decision_of_another_repository_or_number_is_not_this_one(desk: Desk, seed: Seed) -> None:

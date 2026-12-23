@@ -1,6 +1,7 @@
 """Routes of the core repositories' pull requests (ADR-1137 section 7; 03-api.md section 4.20; the reads live in
 `agent_hub.pulls.read`). No feature switch (ADR-1137 is the repair of ADR-1035), except the field `decision` of one
-pull request, the stored decision of ADR-1869 part 1, which only the switch `pull_decision_read` adds.
+pull request, the stored decision of ADR-1869 part 1, which only the switches `pull_decision_read` and
+`e93_agent_db_authority` add together (with `e93_agent_db_authority` off nothing keeps the rows fresh).
 
 | Route | Right |
 |---|---|
@@ -490,7 +491,8 @@ async def get_pull(
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
     full_name, wanted = f"{owner}/{name}".lower(), int(number)
-    decision = context.config.features.enabled(features.PULL_DECISION_READ)
+    switches = context.config.features
+    decision = switches.enabled(features.PULL_DECISION_READ) and switches.enabled(features.E93_AGENT_DB_AUTHORITY)
     return await _read(
         context,
         principal,

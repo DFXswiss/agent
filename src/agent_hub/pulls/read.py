@@ -14,8 +14,8 @@ formats what it read: the hub answers from no copy in memory, and the client com
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
   next page (`after`).
 - `pull`: one pull request of a listed repository, addressed by its `owner/name` and number, with the checks of its
-  head and its A38 review comments; while the switch `pull_decision_read` is on also its stored decision
-  (`hub.core_pull_decision`, ADR-1869 part 1), joined by its key into the same statement.
+  head and its A38 review comments; while the switches `pull_decision_read` and `e93_agent_db_authority` are both on
+  also its stored decision (`hub.core_pull_decision`, ADR-1869 part 1), joined by its key into the same statement.
 - `changes`: the change feed of `hub.core_pull_change` of the organization, oldest first by time and ID, at most
   `CHANGES_MAX` per page, after a time (`since`) or after a change (`after`, its exact time and ID).
 
@@ -149,9 +149,9 @@ PULL_DECISION: LiteralString = (
     + " LEFT JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number"
     + PULL_WHERE
 )
-"""`PULL` with the stored decision while the switch `pull_decision_read` is on: the one row of the pull request's key
-`(repo_id, number)`, a probe of the primary key of `hub.core_pull_decision` joined into the same statement (no second
-statement); off, the route runs `PULL` unchanged."""
+"""`PULL` with the stored decision while the switches `pull_decision_read` and `e93_agent_db_authority` are both on:
+the one row of the pull request's key `(repo_id, number)`, a probe of the primary key of `hub.core_pull_decision`
+joined into the same statement (no second statement); with either off, the route runs `PULL` unchanged."""
 DECISION_COVERS = "pull_request_rules"
 """What a stored decision covers (`covers`): the pull request's own rules and the hub-wide gates (ADR-1869 section 3),
 never the conditions of one merge request; a stored `merge` is no promise that a request would be merged."""
@@ -398,8 +398,10 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
 
 
 def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:
-    """The stored decision of `DECISION_COLUMNS` as the route answers it, null without a row. `current` is true only
-    for a decision of the head the same answer names: a decision of an older head is never shown as the current one."""
+    """The stored decision of `DECISION_COLUMNS` as the route answers it, null without a row. `on_head` says only
+    that the stored head is the head the same answer names, so a decision of an older head is never shown as one of
+    this head; a decision of the same head may still be one cycle of `evaluation.decide` (60 s) old, and
+    `assessed_at` tells its age."""
     found, decided_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, built_at, changed_at = row
     if not found:
         return None
@@ -412,7 +414,7 @@ def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:
         "assessed_at": _time(assessed_at),
         "facts_built_at": _time(built_at),
         "source_changed_at": _time(changed_at),
-        "current": decided_sha == head_sha,
+        "on_head": decided_sha == head_sha,
         "covers": DECISION_COVERS,
     }
 
@@ -421,8 +423,9 @@ def pull(
     connection: Any, org: UUID, user: UUID, full_name: str, number: int, *, decision: bool = False
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one. It answers
-    also a pull request `user` ignores, and says so (`ignored`). With `decision` (the switch `pull_decision_read`) the
-    same one statement also reads the stored decision by its key and the answer carries it (`decision`)."""
+    also a pull request `user` ignores, and says so (`ignored`). With `decision` (the switches `pull_decision_read` and
+    `e93_agent_db_authority` both on) the same one statement also reads the stored decision by its key and the answer
+    carries it (`decision`)."""
     query = PULL_DECISION if decision else PULL
     row = connection.execute(query, {"org": org, "user": user, "name": full_name, "number": number}).fetchone()
     if row is None:

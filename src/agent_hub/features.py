@@ -222,14 +222,16 @@ for. Off, the job reads and writes nothing. No route is behind it."""
 E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 """KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
 repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
-read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
-writes nothing. No route is behind it."""
+read only from the Agent DB. The executor is unchanged. Off, the job reads and writes nothing. No route of its own:
+only while `pull_decision_read` is on too does the answer of one pull request carry the decision."""
 PULL_DECISION_READ = "pull_decision_read"
 """The stored decision of a pull request in the Agent API (docs/platform/pull-request-records.md, "The Agent API";
-ADR-1869 part 1): the answer of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries the field `decision`, the
-row of `hub.core_pull_decision` of that pull request read by its key (`agent_hub.pulls.read.pull`), or null without
-one. A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed, never that a merge
-request would be merged. Off, the answer has no `decision` and the route runs the same statement as before."""
+ADR-1869 part 1): while it and `e93_agent_db_authority` are both on, the answer of
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries the field `decision`, the row of `hub.core_pull_decision` of
+that pull request read by its key (`agent_hub.pulls.read.pull`), or null without one. A stored `merge` means that the
+pull request's own rules pass and no hub-wide gate is closed, never that a merge request would be merged. With either
+off, the answer has no `decision` and the route runs the same statement as before: with `e93_agent_db_authority` off
+nothing keeps the rows fresh, and no route reads the table (ADR-1869 section 2.3)."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the

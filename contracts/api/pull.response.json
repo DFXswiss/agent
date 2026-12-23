@@ -626,7 +626,7 @@
       "type": "boolean"
     },
     "decision": {
-      "description": "only while the switch pull_decision_read is on (absent off): the stored decision of the pull request (hub.core_pull_decision, ADR-1869 part 1), null when none is stored. covers names what it covers: the pull request's own rules and the hub-wide gates; a stored merge means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it. current is true only when head_sha is the head_sha of this answer.",
+      "description": "only while the switches pull_decision_read and e93_agent_db_authority are both on (absent while either is off): the stored decision of the pull request (hub.core_pull_decision, ADR-1869 part 1), null when none is stored. covers (pull_request_rules) names what it covers: the pull request's own rules and the hub-wide gates; a stored merge means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it. on_head is true only when head_sha is the head_sha of this answer; a decision of that head may still be one cycle (60 s) old, and assessed_at tells its age.",
       "anyOf": [
         {
           "type": "object",
@@ -692,7 +692,7 @@
                 }
               ]
             },
-            "current": {
+            "on_head": {
               "type": "boolean"
             },
             "covers": {
@@ -709,7 +709,7 @@
             "assessed_at",
             "facts_built_at",
             "source_changed_at",
-            "current",
+            "on_head",
             "covers"
           ],
           "additionalProperties": false
