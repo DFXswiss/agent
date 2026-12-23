@@ -76,7 +76,7 @@ Reads (`PAGE` rows a page, keyset pagination)
 - `visual_of_heads`: the newest visual review records of the current heads of the pull requests the hub's facts build
   names, in one statement (`VISUAL_OF_HEADS`); the build names only the reader's own repositories.
 
-Records in addition (switch `pull_records`; the review comment decides, whatever `records_decide` says)
+Records in addition (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
 - `compare_with_comment`, `compare_with_record`: a review record and the review comment of the same head and run are
   compared where the second of them arrives - the record in the registration that stores it, the comment in the
