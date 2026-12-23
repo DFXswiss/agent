@@ -1807,11 +1807,20 @@ _SINCE = (
     " ELSE l.created_at END"
 )
 """`_since` in SQL: the time an `_UNTOLD` row counts from, by its basis (`_basis`)."""
+READER_HOLDS = (
+    "EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id AND c.number = p.number"
+    " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL AND r.read_error IS NULL"
+    " AND r.read_failure IS NULL AND r.reader = 'ok')"
+)
+"""The hub's reader holds the named pull request `p` (`hub.pr_link_pull`) current: a `hub.core_pull` row of its number
+in a listed repository whose reader is `ok` without a read error or failure. Its state is then the reader's, the job
+`agent_hub.pulls.linked` does not read it (`_DUE_ROW`), and an older failed read of the job shows no cause."""
 _UNREAD_EXISTS = (
     "EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-    " AND p.read_error IS NOT NULL)"
+    f" AND p.read_error IS NOT NULL AND NOT {READER_HOLDS})"
 )
-"""The named pull request of the link `l` whose newest read by the hub failed or was held (`hub.pr_link_pull`)."""
+"""The named pull request of the link `l` whose newest read by the hub failed or was held (`hub.pr_link_pull`), unless
+the reader holds it current (`READER_HOLDS`)."""
 _UNREAD_ANY = (
     f"SELECT l.wg_id, l.epoch, l.tag, w.state, {_CONFLICT_AT}, w.checked_at, NULL, NULL, l.created_at, NULL, NULL,"
     " NULL, NULL, NULL, l.task_id, t.org_id, p.read_error, p.tried_at, p.read_reset_at"
@@ -1825,8 +1834,9 @@ _UNREAD_ANY = (
 past the bound, in the columns of an `_UNTOLD` row that `_since`, `_basis` and `untold_link` read (the wait for a
 device's report is no fact of them: those columns are null), with the hub's newest read of the named pull request
 (`read_error`, `tried_at`, `read_reset_at`, the columns 16 to 18); `{scope}` narrows the links."""
-_UNREAD = _UNREAD_ANY + " AND p.read_error IS NOT NULL"
-"""The links of `_UNREAD_ANY` whose named pull request the hub's own newest read could not read
+_UNREAD = _UNREAD_ANY + f" AND p.read_error IS NOT NULL AND NOT {READER_HOLDS}"
+"""The links of `_UNREAD_ANY` whose named pull request the hub's own newest read could not read, unless the reader holds
+it current again (`READER_HOLDS`: its state is the reader's, an older failed read of the job is no cause)
 (`hub.pr_link_pull.read_error`: GitHub refused it, the installation does not reach it, the answer had another form, or
 a hold of the budget kept it): shown with `untold` as a core link whose reader does not keep its repository current is
 (`reason` `reader`, `read` its cause, `_reader`), since `_SINCE`; audited and framed by the bound's pass

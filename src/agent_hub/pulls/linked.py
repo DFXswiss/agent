@@ -225,12 +225,10 @@ def name(
     source: str,
     by: UUID | str | None,
     now: datetime,
-    renamed: list[tuple[UUID | str, int, str]] | None = None,
 ) -> str:
     """Keep the pull request `pull` of the tag `link` (module docstring, "Naming"): `named` when this stored or
     changed it, `unchanged` when it was named so already, `kept` when another name stays (a device's first name, or
-    any name a device would replace), `invalid` for a repository of another form. `renamed` collects the link when a
-    member's other number replaced a member's name (its watch row and cause changed: its frame, `named_by_member`)."""
+    any name a device would replace), `invalid` for a repository of another form."""
     repo = repo_name(pull[0])
     if repo is None or not 1 <= pull[1] <= NUMBER_MAX:
         return "invalid"
@@ -255,8 +253,6 @@ def name(
                 (org_id, repo, pull[1], by, now, *link),
             )
             connection.execute(_REOPENED, link)
-            if renamed is not None:
-                renamed.append(link)
             found = None
     if found is None:
         return "named"
@@ -573,18 +569,15 @@ _DUE_ROW: LiteralString = (
     " WHERE {unwatched} AND (p.state IS DISTINCT FROM 'merged' OR p.read_error IS NOT NULL)"
     " AND (p.tried_at IS NULL OR p.tried_at <= CASE WHEN p.state = 'closed' AND p.read_error IS NULL"
     " THEN %(closed)s ELSE %(open)s END)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id AND c.number = p.number"
-    " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL AND r.read_error IS NULL"
-    " AND r.read_failure IS NULL AND r.reader = 'ok')"
+    " AND NOT {held}"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = p.wg_id AND w.epoch = p.epoch"
     " AND w.tag = p.tag AND w.state = 'merged')"
 )
 """The due naming rows `p` (module docstring, "The state"): a pull request not known merged, or known merged by a
 state that does not count while its newest read failed (so such a row heals), of a closed task's link without an
 outcome that no open task watches (`{watcher}` and `{unwatched}`, `_sql`), whose number the hub's reader does not
-hold current (no `hub.core_pull` row of a listed repository whose reader is `ok` without a read error or failure -
-also a core repository's pull request that ended before the reader kept it, or while its reader is not current, is
-read here), whose watch does not hold it `merged`; tried `RECHECK_OPEN_S` ago or never, a known `closed` one
+hold current (`{held}`, `watch.READER_HOLDS` - also a core repository's pull request that ended before the reader kept
+it, or while its reader is not current, is read here), whose watch does not hold it `merged`; tried `RECHECK_OPEN_S` ago or never, a known `closed` one
 `RECHECK_CLOSED_S` ago unless its newest read failed."""
 _DUE: LiteralString = (
     "SELECT p.repo, array_agg(DISTINCT p.number ORDER BY p.number)" + _DUE_ROW + " AND p.org_id = %(org)s"
@@ -636,7 +629,8 @@ def _sql(template: str) -> LiteralString:
     the pulls area."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
 
-    return template.replace("{watcher}", watch.WATCHER).replace("{unwatched}", f"NOT {watch.WATCHED_OPEN}")
+    filled = template.replace("{watcher}", watch.WATCHER).replace("{unwatched}", f"NOT {watch.WATCHED_OPEN}")
+    return filled.replace("{held}", watch.READER_HOLDS)  # the reader holds it current: `_DUE_ROW`, `watch._UNREAD`
 
 
 _CLAIMED = (

@@ -1,6 +1,8 @@
 """The new hub work of PR-LINK-PULLS (ADR-1316 D-2) within 100 ms (KONZEPT E-87, ADR-1191 section 6), at the volume of
 `test_pr_stale_people_timing` - 1000 tasks, 620 open links and 6000 that ended - with every link named in the clear
-(`hub.pr_link_pull`) and half of the tasks closed:
+(`hub.pr_link_pull`), half of the tasks closed, `INVOLVED` involvement rows per link and every `ADOPTED_EVERY`-th
+open link adopted by an open task (every test, the job's statements too: they read the involvement rows of every closed
+task's link). Each case prints its median, p95, slowest call and slowest statement (`report`):
 
 - the settling statement of the job `pulls.linked` in its own transaction, begin to the end of its commit: a pass that
   settles `SETTLE_MAX` links, and the steady state with nothing to settle;
@@ -12,8 +14,7 @@
   for the job's own organization and for every other one (`UNREAD_MAX` rows each, every cause new), the keeping of the
   installation's 1000 repositories, and the cause frames of `UNREAD_MAX` links;
 - a `pull_request` delivery's hand-off (`handoff.hand_off`) of a named pull request;
-- `POST /v1/device/pr-involvement` naming a pull request in the clear (a new link and its naming row), with `INVOLVED`
-  involvement rows for every link (also for the reads below);
+- `POST /v1/device/pr-involvement` naming a pull request in the clear (a new link and its naming row);
 - with every closed task's link unread past the bound: the open list with its figures (`GET /v1/workgroups/{wg}/
   pr-links?state=open`), the single link read and the involvement read of such a link, and the bound's pass
   (`contexts.pr_watch_untold`: its scan, and one link's transaction once its reason is audited).
@@ -24,6 +25,7 @@ tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import statistics
 import threading
@@ -41,6 +43,7 @@ from agent_hub import github_access
 from agent_hub.contexts import jobs, watch
 from agent_hub.crypto import context
 from agent_hub.db.pool import transaction
+from agent_hub.http import timing
 from agent_hub.pulls import handoff, linked
 from agent_hub.pulls.github_app import GitHubApp, RateGuard
 from agent_hub.sessions.effects import Effects
@@ -59,13 +62,21 @@ WARMUP, RUNS = 5, 40
 BUDGET_MS = 100.0
 TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
 """The tag of the `i`-th link of `seed` (of the form of `hub.pr_link_pull.tag`)."""
-SEEDED = ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.pr_link_pull")
+SEEDED = ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.pr_link_pull", "hub.pr_involvement")
+INVOLVED = 20
+"""Involvement rows per link of `seed` (132,400 rows): `_DUE`, `_UNREACHED`, `_SETTLE` and the reads read them for
+every closed task's link (`watch.WATCHER`)."""
+ADOPTED_EVERY = 10
+"""Every tenth open link (by its number) is adopted: an open task pushed to its pull request (`seed`), so a closed
+task's link of it is the watching device's and the job leaves it out."""
 
 
 def seed(checkpoints: Checkpoints, model: str) -> None:
     """`TASKS` tasks - copies of the real task row `model` a session opened -, every second closed; `OPEN` open links
     and `ENDED` links with an outcome over them; every link named (`REPOS` repositories outside the core list) and read
-    open. Only the test's own SQL: the session's requests run before, outside the marker of fixture setup."""
+    open; `INVOLVED` involvement rows of its own task per link, and one more of an open task for every `ADOPTED_EVERY`-th
+    open link (adopted). Only the test's own SQL: the session's requests run before, outside the marker of fixture
+    setup."""
     scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
     desk.execute(
         "INSERT INTO hub.task SELECT (jsonb_populate_record(NULL::hub.task, to_jsonb(t) || jsonb_build_object("
@@ -109,20 +120,76 @@ def seed(checkpoints: Checkpoints, model: str) -> None:
         now,
         OPEN + ENDED,
     )
+    sealed_body = "S" * 378 + "Q"
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT gen_random_uuid(), l.wg_id, l.epoch, l.tag, l.task_id, gen_random_uuid(), 'pushed', %s,"
+        " l.created_at + make_interval(secs => n), l.created_at + make_interval(secs => n)"
+        " FROM hub.pr_link l, generate_series(1, %s) n WHERE l.wg_id = %s",
+        sealed_body,
+        INVOLVED,
+        scene.wg,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT gen_random_uuid(), p.wg_id, p.epoch, p.tag, %s, gen_random_uuid(), 'pushed', %s, %s, %s"
+        " FROM hub.pr_link_pull p WHERE p.number <= %s AND p.number %% %s = 0",
+        tasks[0],  # an open task (every second one is closed, from the second on)
+        sealed_body,
+        now,
+        now,
+        OPEN,
+        ADOPTED_EVERY,
+    )
     for table in SEEDED:
         desk.execute(f"ANALYZE {table}")
 
 
+class Slowest:
+    """The slowest hub statement while the timed calls of a case run, as the hub's own timing records it
+    (`agent_hub.http.timing.TIMINGS.statement`, every statement of the hub's connections): its milliseconds and shape.
+    `report` prints it with the case and starts the next case anew."""
+
+    def __init__(self) -> None:
+        self.ms, self.sql = 0.0, ""
+        self.lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def during(self) -> Iterator[None]:
+        original = timing.TIMINGS.statement
+
+        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+            with self.lock:
+                if seconds * 1000 > self.ms:
+                    self.ms, self.sql = seconds * 1000, shape.text
+            original(owner, shape, seconds)
+
+        vars(timing.TIMINGS)["statement"] = statement
+        try:
+            yield
+        finally:
+            vars(timing.TIMINGS).pop("statement", None)
+
+    def taken(self) -> str:
+        found, self.ms, self.sql = f"{self.ms:.1f} ms ({self.sql[:80]})", 0.0, ""
+        return found
+
+
+SLOWEST = Slowest()
+
+
 def measured(call: Callable[[], object], before: Callable[[], object] | None = None) -> list[float]:
-    """The milliseconds of `RUNS` calls after `WARMUP`, sorted; `before` runs untimed before each call. One round, no
-    repetition: every call, the warm-up ones too, must stay within the bound, so no slow call is measured away."""
+    """The milliseconds of `RUNS` calls after `WARMUP`, sorted; `before` runs untimed before each call, the calls under
+    `SLOWEST`. One round, no repetition: every call, the warm-up ones too, must stay within the bound, so no slow call is
+    measured away."""
     timings: list[float] = []
     for index in range(WARMUP + RUNS):
         if before is not None:
             before()
-        start = time.perf_counter()
-        call()
-        took = (time.perf_counter() - start) * 1000
+        with SLOWEST.during():
+            start = time.perf_counter()
+            call()
+            took = (time.perf_counter() - start) * 1000
         assert took <= BUDGET_MS, f"call {index + 1} of {WARMUP + RUNS}: {took:.1f} ms"
         if index >= WARMUP:
             timings.append(took)
@@ -130,8 +197,12 @@ def measured(call: Callable[[], object], before: Callable[[], object] | None = N
 
 
 def report(name: str, took: list[float]) -> None:
+    """One line per case for the log: median, p95 and slowest call, and the slowest statement of its timed calls."""
     p95 = took[-(-len(took) * 95 // 100) - 1]
-    print(f"{name}: p50 {statistics.median(took):.1f} ms, p95 {p95:.1f} ms, max {took[-1]:.1f} ms")
+    print(
+        f"{name}: p50 {statistics.median(took):.1f} ms, p95 {p95:.1f} ms, max {took[-1]:.1f} ms,"
+        f" slowest statement {SLOWEST.taken()}"
+    )
 
 
 @pytest.fixture
@@ -251,7 +322,8 @@ def reach(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> st
 @pytest.fixture
 def unread(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> str:
     """The seed with every closed task's link without an outcome past the bound and its named pull request unread
-    (`failed`): the links the open list, its figures and the bound's pass show with their cause."""
+    (`failed`), but the adopted ones (the watching device's): the links the open list, its figures and the bound's
+    pass show with their cause."""
     desk = checkpoints.outbox.desk
     with statement_budget.fixture_setup("unread"):
         desk.execute(
@@ -261,31 +333,10 @@ def unread(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> s
             "UPDATE hub.pr_link_pull p SET read_error = 'failed'"
             " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
             " WHERE l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag AND l.outcome IS NULL"
-            " AND t.state = 'closed'"
+            " AND t.state = 'closed' AND p.number %% %s <> 0",
+            ADOPTED_EVERY,
         )
     quiet(migrated_db, "hub.pr_link", "hub.pr_link_pull")
-    return seeded
-
-
-INVOLVED = 20
-"""Involvement rows per link of the fixture `involved`."""
-
-
-@pytest.fixture
-def involved(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> str:
-    """The seed with `INVOLVED` device rows of involvement for every link (132,400 rows), each of the link's task."""
-    with statement_budget.fixture_setup("involved"):
-        checkpoints.outbox.desk.execute(
-            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-            " SELECT gen_random_uuid(), l.wg_id, l.epoch, l.tag, l.task_id, gen_random_uuid(), 'pushed', %s,"
-            " l.created_at + make_interval(secs => n), l.created_at + make_interval(secs => n)"
-            " FROM hub.pr_link l, generate_series(1, %s) n WHERE l.wg_id = %s",
-            "S" * 378 + "Q",
-            INVOLVED,
-            checkpoints.scene.wg,
-        )
-        checkpoints.outbox.desk.execute("ANALYZE hub.pr_involvement")
-    quiet(migrated_db, "hub.pr_involvement")
     return seeded
 
 
@@ -414,7 +465,7 @@ def test_unreadable_for_every_other_organization_within_100_ms(checkpoints: Chec
 
 
 @pytest.mark.timing
-def test_the_reads_of_unread_links_within_100_ms(checkpoints: Checkpoints, unread: str, involved: str) -> None:
+def test_the_reads_of_unread_links_within_100_ms(checkpoints: Checkpoints, unread: str) -> None:
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
     keys = [
         (UUID(str(row[0])), int(row[1]), str(row[2]))
@@ -450,8 +501,10 @@ def test_the_reads_of_unread_links_within_100_ms(checkpoints: Checkpoints, unrea
     assert took[-1] <= BUDGET_MS
     job = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
     started = time.perf_counter()
-    audited = jobs.pr_watch_untold(job)
-    print(f"the bound's first pass: {audited} links audited in {(time.perf_counter() - started) * 1000:.1f} ms")
+    with SLOWEST.during():
+        audited = jobs.pr_watch_untold(job)
+    took_ms = (time.perf_counter() - started) * 1000
+    print(f"the bound's first pass: {audited} links audited in {took_ms:.1f} ms, slowest statement {SLOWEST.taken()}")
     assert audited >= len(keys)
 
     def scan() -> None:
@@ -481,7 +534,7 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Iterator[Ops]:
 
 
 @pytest.mark.timing
-def test_the_involvement_route_naming_a_pull_request_within_100_ms(involved: str, ops: Ops) -> None:
+def test_the_involvement_route_naming_a_pull_request_within_100_ms(seeded: str, ops: Ops) -> None:
     task, session = ops.session()
     numbers = itertools.count(1)
     operations: list[str] = []
@@ -603,7 +656,8 @@ class Contention:
         timings: list[float] = []
         for index in range(WARMUP + RUNS):
             before()
-            took = self.once(hold, [waiter])[0]
+            with SLOWEST.during():  # the holder's and the waiter's statements, the wait for the lock among them
+                took = self.once(hold, [waiter])[0]
             assert took <= BUDGET_MS, f"call {index + 1} of {WARMUP + RUNS}: {took:.1f} ms"
             if index >= WARMUP:
                 timings.append(took)
@@ -771,9 +825,11 @@ def test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms(
     for index in range(WARMUP + RUNS):
         writers.operation()
         writers.job.unread_again()
-        took = lock.once(writers.rename, three)
+        with SLOWEST.during():
+            took = lock.once(writers.rename, three)
         assert max(took) <= BUDGET_MS, f"round {index + 1}: {took}"
         if index >= WARMUP:
             queue.append(took)
+    # the slowest statement of the three waiters' rounds is printed with the first of them
     for column, name in enumerate(("POST device/pr-involvement", "a delivery's hand-off", "unreadable (250)")):
         report(f"{name}, one of three waiters behind a member's rename of 50", sorted(row[column] for row in queue))

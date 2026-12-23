@@ -287,10 +287,10 @@ def test_an_adopted_link_of_a_closed_task_stays_the_watching_devices(ops: Ops, c
     assert ops.desk.rows("SELECT tag, state FROM hub.pr_link_watch ORDER BY tag") == [(OTHER, "closed")]
 
 
-def test_a_members_rename_without_a_collector_still_opens_the_link_again(ops: Ops, core_org: CoreOrg) -> None:
-    """Review 2 (preview) of 41613870, finding 2: `name` with a member's other number and no `renamed` list (only
-    `named_by_member` collects the renamed links) still replaces the name and sets the link's watch row back to
-    `checking`."""
+def test_a_members_name_through_name_renames_keeps_and_is_unchanged(ops: Ops, core_org: CoreOrg) -> None:
+    """`name` with `source="member"` (Review 1 of 4760e198, finding 1): a member's other number replaces a member's
+    name and sets the link's watch row back to `checking`; the same name again is `unchanged`; a device's name stays
+    (`kept`)."""
     close(ops, scene(ops, core_org, unnamed=(614,)))
     link, org = (UUID(ops.scene.wg), 1, OTHER), ops.scene.org
     for number in (614, 615):
@@ -309,6 +309,50 @@ def test_a_members_rename_without_a_collector_still_opens_the_link_again(ops: Op
             )
     assert named(ops)[-1] == (615, "member", None, None)
     assert ops.desk.rows("SELECT state FROM hub.pr_link_watch WHERE tag = %s", OTHER) == [("checking",)]
+    by = ops.scene.writer.id
+    with transaction(ops.hub.pool) as connection:
+        again = linked.name(connection, link=link, org_id=org, pull=(REPO, 615), source="member", by=by, now=at(ops))
+        device = (UUID(ops.scene.wg), 1, TAG)  # named by the device (544)
+        other = linked.name(connection, link=device, org_id=org, pull=(REPO, 999), source="member", by=by, now=at(ops))
+    assert (again, other) == ("unchanged", "kept")
+    assert named(ops) == [(544, "device", None, None), (615, "member", None, None)]
+
+
+@pytest.mark.parametrize(
+    ("before", "numbers", "counts", "stored", "frames"),
+    [
+        (None, (614, 614), {"named": 1, "unchanged": 1}, 614, 0),  # the same number twice
+        (614, (615, 616), {"named": 2, "unchanged": 0}, 616, 1),  # a member's name, then two other numbers
+        (None, (614, 615), {"named": 2, "unchanged": 0}, 615, 1),  # a new tag, then another number
+    ],
+)
+def test_a_tag_twice_in_one_members_request(
+    ops: Ops,
+    core_org: CoreOrg,
+    before: int | None,
+    numbers: tuple[int, int],
+    counts: dict[str, int],
+    stored: int,
+    frames: int,
+) -> None:
+    """Review 1 of 4760e198, finding 1: the same tag twice in one member's request is decided item by item as `name`
+    decides it (`_Plan`): the stored row is the last name, the counts and the audit rows `pr.named` follow each item,
+    and a renamed link gets one frame."""
+    close(ops, scene(ops, core_org, unnamed=(614,)))
+    user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
+    if before is not None:
+        with transaction(ops.hub.pool) as connection:
+            first = [linked.Naming(1, OTHER, REPO, before)]
+            assert linked.named_by_member(connection, user, wg, first, now=at(ops))["named"] == 1
+    effects = Effects()
+    items = [linked.Naming(1, OTHER, REPO, number) for number in numbers]
+    with transaction(ops.hub.pool) as connection:
+        found = linked.named_by_member(connection, user, wg, items, now=at(ops), effects=effects, online_seconds=120)
+    assert found == {**counts, "kept": 0, "no_link": 0}
+    assert named(ops) == [(544, "device", None, None), (stored, "member", None, None)]
+    audited = len(audit_rows(ops.desk, linked.NAMED))
+    assert audited == counts["named"] + (1 if before is not None else 0)
+    assert [frame[1] for frame in effects.frames] == ["pr_watch"] * frames
 
 
 def test_a_repository_without_an_installation_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
@@ -497,6 +541,54 @@ def test_a_core_repositorys_pull_request_the_reader_holds_no_row_of_is_read_by_t
     github.refusal, github.answers = None, {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 2
     assert open_list(ops) == ([], NONE)
+
+
+def test_a_failed_read_shows_no_cause_once_the_reader_holds_the_pull_request_again(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Review 1 of b4bd5a26, finding 1: while the reader is not current the hub reads a core repository's pull request
+    itself; a failed read there shows its cause, and once the reader holds that number current again the old cause is
+    no longer shown (`watch.READER_HOLDS`), also while the pull request stays open; the one the reader holds no row of
+    keeps its cause."""
+    close(ops, scene(ops, core_org))
+    repo_id, now = new_id(), at(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, read_error)"
+        " VALUES (%s, %s, %s, %s, 'ok', 60, 'forbidden')",
+        repo_id,
+        ops.scene.org,
+        NAME,
+        now,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 544,"
+        " 't', 'someone', false, 'open', 'develop', 'feature', %s, %s, %s, 'waiting', true, false, false, %s, 'read')",
+        new_id(),
+        ops.scene.org,
+        repo_id,
+        "a" * 40,
+        now,
+        now,
+        now,
+    )
+    github = GitHub()
+    github.refusal = GitHubAppError("unavailable", 502)
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert named(ops) == [(544, "device", None, "unavailable"), (614, "device", None, "unavailable")]
+    ops.hub.clock.advance(watch.BOUND_S + 1)
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"
+
+    def causes() -> list[str | None]:
+        status, body = error(ops.scene.writer.browser.get(path))
+        assert status == 200, body
+        found = {item["tag"]: item.get("untold") for item in body["items"]}
+        return [None if found[tag] is None else found[tag]["read"]["code"] for tag in (TAG, OTHER)]
+
+    assert causes() == ["unavailable", "unavailable"]
+    ops.desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
+    assert causes() == [None, "unavailable"]  # 544 is the reader's again (open); 614 has no reader row
+    assert open_list(ops)[0] == [544, 614]
 
 
 def test_the_same_pull_request_named_in_two_organizations_ends_only_for_the_installations_own(
