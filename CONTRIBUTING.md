@@ -863,6 +863,7 @@ This does not narrow the job's own work: a bug a review finds in code the pull r
 The 100 ms rule of this repository stays fully strict; owner, 2026-12-23, verbatim: „in agent, wallet-api, front-api ist die 100ms Regel vollständig strikt umzusetzen“.
 A call over the bound is no side finding to leave: it is repaired as "Every hub call within 100 ms" above and ADR-1191 say, and this section changes nothing of that rule.
 A task that finds one beside its job records it in [hub-call-inventory.md](docs/platform/hub-call-inventory.md) as that file says, in the pull request of its job when that pull request is in this repository, otherwise it names the call and its figures in its answer, and reports it at once, and a person or the orchestrator orders the repair at once as a job of its own (priority 1); the finding task does not open the repair pull request itself.
+A review lists such a recorded violation whose repair is ordered under `Set aside:` with the reason "100 ms violation recorded, repaired in its own pull request (owner rule of 2026-12-23)"; it is no defect of the pull request that records it.
 
 ## Work of other sessions
 
