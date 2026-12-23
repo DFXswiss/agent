@@ -54,6 +54,7 @@ The owner's order of 2026-12-23, in the owner's words:
    The texts that tell a session what a person must do at GitHub or on the platform (an approval at GitHub, a draft hold, a missing workflow or writer, the steps of the agent tool's person) stay, each under one of the four reasons.
 5. **One switch.**
    The question gate and the continuation of an early stop sit behind the feature switch `work_through`; its state per environment is set in `src/agent_hub/features.json` (as `CONTRIBUTING.md` asks, this document does not repeat it).
+   Behind it are the device-state fields `question_rule` and `early_stop_rule_version`, the route `GET /v1/device/early-stop-rule`, the job `earlystop.decide` and the notice kind `early_stop`.
    Switching it on in further environments is a pull request of its own.
    The rule texts hold in both states: they say "Where the platform checks this" as the file does for other switched rules, and asking only for the four reasons is the rule in both states.
 

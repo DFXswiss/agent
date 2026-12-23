@@ -359,9 +359,11 @@ WORK_THROUGH = "work_through"
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
 `human.approval` or `person.request` of a main session whose `reason` is not one of the rule's reasons with
 `question_needs_reason`, and the guest refuses `AskUserQuestion` of a main session with the same text instead of passing
-it on; the hub's own work of the order (the continuation of an early stop of a main session) reads the switch with
-`context.config.features.enabled(WORK_THROUGH)`. Off, the device state names `question_rule` null and every question is
-passed as before. No route is behind it."""
+it on. The continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
+`GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
+`earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
+`question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
+writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
