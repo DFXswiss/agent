@@ -1,12 +1,13 @@
 """The launcher reads the orders exactly as the hub signs them (ADR-2020 section 4, contracts/launcher/objects.json).
 
-`launcher/internal/orders/testdata/vectors.json` holds orders signed by the hub's own code (`agent_hub.launcher.orders.wire`
-with a test key), and the Go tests of `launcher/internal/orders` check that the launcher accepts each and refuses each
-change of it. This test rebuilds the vectors with the hub's code and compares them with the committed file, and checks
-that the hub's contract admits each order of a known kind, so a change of the hub's signing or of the contract that the
-launcher does not follow fails here. The vector `start_with_address` names the image's address, which pull request
-#2231 (ML-05) adds to `$defs/image` of the contract: its admission holds once #2231 is merged, the merge order of this
-change. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
+`launcher/internal/orders/testdata/vectors.json` holds orders signed by the hub's own code
+(`agent_hub.launcher.orders.wire` with a test key), and the Go tests of `launcher/internal/orders` check that the
+launcher accepts each and refuses each change of it. This test rebuilds the vectors with the hub's code and compares
+them with the committed file, and checks that the hub's contract admits each order of a known kind, so a change of the
+hub's signing or of the contract that the launcher does not follow fails here. The vector `start_with_address` names the
+image's address, which pull request #2231 (ML-05) adds to `$defs/image` of the contract: its admission holds once #2231
+is merged, the merge order of this change. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file
+anew.
 """
 
 from __future__ import annotations

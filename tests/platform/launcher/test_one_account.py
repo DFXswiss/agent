@@ -16,12 +16,14 @@ def test_the_installation_creates_exactly_one_account_with_the_compiled_ids() ->
     text = INSTALL.read_text(encoding="utf-8")
     users = set(re.findall(r'dscl \. -create "/Users/([^"/]+)"', text))
     groups = set(re.findall(r'dscl \. -create "/Groups/([^"/]+)"', text))
-    assert users == {"$name"} and groups == {"$name"}
+    assert users == {"$name"}
+    assert groups == {"$name"}
     assert re.search(r"^name=_agentlauncher$", text, re.M)
     assert re.search(rf"^uid={go_const('internal/config/config.go', 'UID')}$", text, re.M)
     assert re.search(rf"^gid={go_const('internal/config/config.go', 'GID')}$", text, re.M)
     assert 'dscl . -create "/Users/$name" UniqueID "$uid"' in text
-    assert "dseditgroup" not in text and "sysadminctl" not in text
+    assert "dseditgroup" not in text
+    assert "sysadminctl" not in text
 
 
 def test_no_sudo_rule_no_wrapper_and_no_slot_account() -> None:
@@ -38,8 +40,10 @@ def test_no_sudo_rule_no_wrapper_and_no_slot_account() -> None:
 def test_the_uninstallation_removes_the_one_account() -> None:
     text = (IMAGES / "uninstall.sh").read_text(encoding="utf-8")
     assert re.search(r"^name=_agentlauncher$", text, re.M)
-    assert 'dscl . -delete "/Users/$name"' in text and 'dscl . -delete "/Groups/$name"' in text
+    assert 'dscl . -delete "/Users/$name"' in text
+    assert 'dscl . -delete "/Groups/$name"' in text
     # the account goes only with --vms, after its processes and files: nothing is left to an orphaned UID
     vms = text.index('if [ "${1:-}" != --vms ]')
     assert text.index('dscl . -delete "/Users/$name"') > text.index('rm -rf "$home"') > vms
-    assert 'find / -xdev -user "$uid"' in text and 'pgrep -U "$uid"' in text
+    assert 'find / -xdev -user "$uid"' in text
+    assert 'pgrep -U "$uid"' in text

@@ -26,7 +26,8 @@ SCRIPT = ROOT / "scripts" / "release" / "launcher_build.py"
 
 def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("release_launcher_build", SCRIPT)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules["release_launcher_build"] = module
     spec.loader.exec_module(module)
@@ -104,11 +105,13 @@ def test_a_build_writes_the_binary_the_plist_and_the_signed_manifest(tmp_path: P
     result = launcher_build.build(
         options(tmp_path, sign_identity="Developer ID Application: Test"), launcher_build.Tools(run=fake)
     )
-    assert result["version"] == "2026.1223.1130" and result["commit"] == COMMIT
+    assert result["version"] == "2026.1223.1130"
+    assert result["commit"] == COMMIT
     out = tmp_path / "out"
     data = (out / launcher_build.MANIFEST).read_bytes()
     document = release.verify(data, (out / "launcher-release.json.sig").read_text("ascii"), [release.public_key(KEY)])
-    assert document["schema"] == "launcher-release/v1" and document["uid"] == document["gid"] == 470
+    assert document["schema"] == "launcher-release/v1"
+    assert document["uid"] == document["gid"] == 470
     assert document["files"]["agent-launcher"] == {"sha256": release.sha256_file(out / "agent-launcher"), "size": 11}
     assert (out / launcher_build.PLIST).read_bytes() == b"<plist/>\n"
     assert document["files"]["hub-roots.pem"]["sha256"] == release.sha256_file(out / "hub-roots.pem")
@@ -116,7 +119,7 @@ def test_a_build_writes_the_binary_the_plist_and_the_signed_manifest(tmp_path: P
     for needed in ("GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=0", "-trimpath", "-buildvcs=false"):
         assert needed in build
     assert "-s -w -buildid= -X main.version=2026.1223.1130" in build
-    assert ["codesign", "--force", "--options", "runtime", "--timestamp"] == fake.calls[-1][:5]
+    assert fake.calls[-1][:5] == ["codesign", "--force", "--options", "runtime", "--timestamp"]
     # a second build of the same commit replaces the exported tree and gives the same manifest without a signature
     again = launcher_build.build(options(tmp_path), launcher_build.Tools(run=Fake(tree())))
     assert again["manifest_sha256"] == result["manifest_sha256"]
@@ -144,7 +147,8 @@ def test_a_failed_step_names_itself(tmp_path: Path, fake: Fake, changes: dict[st
     tools = launcher_build.Tools(run=fake)
     with pytest.raises(RunnerError) as raised:
         launcher_build.build(options(tmp_path, **changes), tools)
-    assert raised.value.code == "build_failed" and raised.value.name == name
+    assert raised.value.code == "build_failed"
+    assert raised.value.name == name
 
 
 def test_an_untrusted_key_builds_only_with_trust_build_key(tmp_path: Path) -> None:

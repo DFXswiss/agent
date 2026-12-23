@@ -26,7 +26,8 @@ def test_the_job_starts_again_after_every_exit_and_keeps_the_host_agents() -> No
     assert found["RunAtLoad"] is True
     assert found["AbandonProcessGroup"] is True
     throttle = found["ThrottleInterval"]
-    assert isinstance(throttle, int) and throttle <= 10
+    assert isinstance(throttle, int)
+    assert throttle <= 10
 
 
 def test_the_job_names_no_limit_key_and_no_account() -> None:

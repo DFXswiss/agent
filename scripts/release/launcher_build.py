@@ -14,9 +14,9 @@ anywhere (package ML-08 installs it):
    `-trimpath`, no VCS stamp and no build ID, so two builds of one commit give the same bytes;
 3. with `--sign-identity` the binary is signed with the hardened runtime and a time stamp;
 4. `launcher-release.json` (`launcher-release/v1`: version, commit, the numeric IDs of the launcher account and the
-   SHA-256 and size of the binary, its LaunchDaemon plist and the pinned roots of the hub, `hub-roots.pem`) is written in canonical JSON and signed with the
-   release key (`launcher-release.json.sig`), a key the commit's `release_keys.py` lists (`--trust-build-key`: the
-   build's own key, test builds only).
+   SHA-256 and size of the binary, its LaunchDaemon plist and the pinned roots of the hub, `hub-roots.pem`) is written
+   in canonical JSON and signed with the release key (`launcher-release.json.sig`), a key the commit's
+   `release_keys.py` lists (`--trust-build-key`: the build's own key, test builds only).
 
 Outputs in `--out`: `agent-launcher`, `swiss.dfx.agent-launcher.plist`, `hub-roots.pem`, `launcher-release.json` and its
 signature.

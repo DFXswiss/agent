@@ -80,7 +80,8 @@ def imported_symbols(data: bytes) -> list[str]:
         elif cmd == LC_DYSYMTAB:
             dysymtab = struct.unpack_from("<IIIIII", data, offset + 8)
         offset += size
-    assert symtab is not None and dysymtab is not None, "no symbol table"
+    assert symtab is not None, "no symbol table"
+    assert dysymtab is not None, "no dynamic symbol table"
     symoff, nsyms, stroff, _ = symtab
     first, count = dysymtab[4], dysymtab[5]
     names = []

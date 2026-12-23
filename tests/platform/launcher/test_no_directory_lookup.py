@@ -78,7 +78,8 @@ def test_the_stall_rehearsal_names_no_account_and_bounds_every_service_call() ->
         for line in code.splitlines():
             if re.search(rf"(^|[\s;(|]){program}\s", line):
                 assert "bounded 20 " + program in line, line
-    assert re.search(r'"\$limactl" --version', code) and "bounded 20 env -i" in code
+    assert re.search(r'"\$limactl" --version', code)
+    assert "bounded 20 env -i" in code
 
 
 def test_the_plist_names_no_account() -> None:

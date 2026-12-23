@@ -67,7 +67,8 @@ def test_the_report_and_the_result_are_the_contracts() -> None:
     assert tags(evidence, "Group") == set(defs["evidence_group"]["required"])
     agent = go_files()["internal/agent/agent.go"]
     assert tags(agent, "Result") == set(defs["result"]["anyOf"][0]["required"])
-    assert '"launcher-report/v1"' in report and '"launcher-result/v1"' in agent
+    assert '"launcher-report/v1"' in report
+    assert '"launcher-result/v1"' in agent
 
 
 def test_the_network_is_one_of_the_closed_list_loaded_at_the_installation() -> None:
