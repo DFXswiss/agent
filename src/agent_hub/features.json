@@ -211,10 +211,10 @@
     },
     "pull_page_link": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "pull_supervision": {
@@ -364,17 +364,17 @@
     "e93_agent_db_authority": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "pull_decision_read": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "pulls_age_filter": {
@@ -491,34 +491,34 @@
     },
     "pull_records": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "task_todos": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "finding_classes": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "records_decide": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "work_through": {
@@ -539,10 +539,10 @@
     },
     "ci_start_action": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "guest_hub_link": {
