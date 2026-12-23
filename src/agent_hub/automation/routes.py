@@ -30,9 +30,9 @@ from collections.abc import Callable
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictInt, field_validator
 
-from agent_hub.auth.fields import Empty, Strict
+from agent_hub.auth.fields import Empty, Strict, not_null
 from agent_hub.automation import catalog, store
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -59,8 +59,13 @@ class RuleRequest(Strict):
     actions: list[Any] = Field(max_length=catalog.ACTIONS_MAX)
     enabled: bool
     # the version the caller read (0: a new rule), as the workflows and boards take it; absent: no check (module
-    # docstring of `agent_hub.automation.store`, "The version")
+    # docstring of `agent_hub.automation.store`, "The version"); an explicit null is no version (`given_version`)
     expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
+
+    @field_validator("expected_version", mode="before")
+    @classmethod
+    def _given(cls, value: Any) -> Any:
+        return not_null(value)
 
 
 class SwitchRequest(Strict):

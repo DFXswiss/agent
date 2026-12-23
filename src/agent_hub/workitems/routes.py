@@ -26,8 +26,9 @@ from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
+from agent_hub.auth.fields import not_null
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_uuid
 from agent_hub.features import WORK_MANAGEMENT
@@ -67,8 +68,14 @@ class TopicTypesRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     types: list[OfferedBody] = Field(min_length=1, max_length=store.TOPIC_TYPES_MAX)
-    # the version of the list the caller read (0: none yet), as the workflows and boards take it; absent: no check
+    # the version of the list the caller read (0: none yet), as the workflows and boards take it; absent: no check; an
+    # explicit null is no version (`agent_hub.auth.fields.not_null`)
     expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
+
+    @field_validator("expected_version", mode="before")
+    @classmethod
+    def _given(cls, value: Any) -> Any:
+        return not_null(value)
 
 
 class StartItem(BaseModel):
