@@ -85,6 +85,7 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.modes import store as modes
+from agent_hub.records import hub_records
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
@@ -475,6 +476,8 @@ def _facts_of(
         branch=str(pull[22]),
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
+        # the closing record alone counts (owner decision of 2026-12-23, `agent_hub.records.hub_records`)
+        records_decide=hub_records.level(switches) == hub_records.DECIDE,
         review2_unread=unread,
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
@@ -950,11 +953,36 @@ def step(
     base = after.json(now) if after != before or swapped or not stored else stored
     state = {**base, OTHERS: others_after} if others_after else base
     modes.keep_hub_driver(connection, task, MODE, state, now=now)
+    _closing_records(connection, task.id, decisions, switches, now)
     # the audit rows of every pull request of the decision last, after every read and the write
     for detail in rows:
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _closing_records(
+    connection: Connection, task_id: UUID, decisions: list[Decision], switches: Switches | None, now: datetime
+) -> None:
+    """The hub's closing record of each new closing job of the pass (`agent_hub.records.hub_records.closing`), in the
+    transaction that keeps the job, while the switch `pull_records` is on: one statement per new closing job, at most
+    one per pull request of the task; a head that has its closing record already gets none."""
+    if hub_records.level(switches) == hub_records.OFF:
+        return
+    for item in decisions:
+        order, was = item.after.order, item.before.order
+        new = order is not None and order.kind == machine.CLOSING and (was is None or was.id != order.id)
+        if new and item.after.repo is not None and item.after.number is not None:
+            closing = cast(machine.Order, order)
+            hub_records.closing(
+                connection,
+                task=task_id,
+                repo=item.after.repo,
+                number=item.after.number,
+                head=closing.head,
+                carried=closing.carried,
+                at=now,
+            )
 
 
 _ENTERED = (

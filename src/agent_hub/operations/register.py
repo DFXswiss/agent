@@ -234,6 +234,7 @@ from agent_hub.operations import (
     dispatch,
     labels,
     limits,
+    notice_records,
     placement,
     pullpage,
     readying,
@@ -275,11 +276,13 @@ GITHUB_PREFIX = "github."
 IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"})
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
 REPLAY_AUDIT = (
-    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused'"
+    "SELECT detail->>'local_check', coalesce(detail->>'review_record', detail->>'notice_record'),"
+    " detail->>'task_todo', detail->>'task_todo_refused'"
     " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
-"""The first audit row of an operation, which keeps the `local_check` of its registration, its `review_record` and,
+"""The first audit row of an operation, which keeps the `local_check` of its registration, its `review_record` (or the
+`notice_record` of H3h, `review_records.field_name`) and,
 of a to-do operation, the digest of its clear field and whether its work was refused (`_replay`, #2328).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
@@ -357,6 +360,9 @@ class RegistrationRequest(Strict):
     review_record: review_records.RecordFacts | None = None
     """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 12: the
     clear facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
+    notice_record: notice_records.NoticeFacts | None = None
+    """For a `github.update_issue` or `github.update_pull_request` with `notice` that passed the local checks, only from
+    a runner toward a hub of `limits.api` 13: the clear facts of the session's notice (`notice_records`, H3h)."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -396,6 +402,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
         if self.review_record is not None and (self.local_check != "passed" or self.type != review_records.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/review_record"]})
+        if self.notice_record is not None and (self.local_check != "passed" or self.type not in notice_records.TYPES):
+            raise HubError("request_invalid", detail={"pointers": ["/notice_record"]})
         if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
             raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
@@ -723,7 +731,9 @@ def _replay(
         task_id=session.task_id,
     )
     # H3f: exactly what the registration decided, kept with its audit row (`review_records.outcome`)
-    body.update(readying.refused_field(readied) | review_records.field(audited[1]))
+    body.update(
+        readying.refused_field(readied) | review_records.field(audited[1], review_records.field_name(request.type))
+    )
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -1241,6 +1251,17 @@ def _device_facts(
         session=parent.id,
         now=now,
     )
+    if recorded is None:  # H3h, a session's notice record (`notice_records.decide_for`), only with `pull_records`
+        recorded = notice_records.decide_for(
+            connection,
+            decided.type,
+            decided.notice_record,
+            switches=switches,
+            org=task.org_id,
+            task=task.id,
+            session=parent.id,
+            now=now,
+        )
     return announced, decided, readied, recorded
 
 
@@ -1249,10 +1270,12 @@ def _refused_fields(
     dispatched: dispatch.Decision | None,
     readied: readying.Decision | None,
     recorded: str | None,
+    *,
+    name: str = review_records.FIELD,
 ) -> dict[str, Any]:
-    """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what H3f
-    decided (`recorded`, `review_records.outcome`: its field, also with an accepted verdict)."""
-    found = review_records.field(recorded)
+    """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what H3f or
+    H3h decided (`recorded`, `review_records.outcome`: its field `name`, also with an accepted verdict or update)."""
+    found = review_records.field(recorded, name)
     if decision == ("rejected", dispatch.CODE):
         found.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
     return found
@@ -1685,6 +1708,7 @@ def _audit_decision(
         triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
     )
     person = on_behalf_of(connection, task.org_id, ref.triggered_by)
+    noticed = request.type in review_records.NOTICE_TYPES
     worked = None
     if state == "accepted":
         worked = _todo_work(connection, request, task, parent=parent, person=person, now=now)
@@ -1699,7 +1723,9 @@ def _audit_decision(
         duplicate_of=duplicate_of,
         local_check=request.local_check,
         on_behalf_of=person,
-        review_record=review_record,
+        # H3h keeps its outcome under its own key (`review_records.field_name`)
+        review_record=None if noticed else review_record,
+        notice_record=review_record if noticed else None,
         task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
         task_todo_refused=todo_ops.refused(worked),
     )
@@ -1884,7 +1910,11 @@ def register(
         outcome.body,
     )
     _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
+    outcome.body.update(
+        _refused_fields(
+            (state, error_code), dispatched, readied, record_outcome, name=review_records.field_name(request.type)
+        )
+    )
     _answer_work(
         connection,
         outcome,

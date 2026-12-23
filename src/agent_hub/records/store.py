@@ -97,10 +97,13 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number of a lane, as `hub.core_review.model`."""
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
-RECORD_COLUMNS: LiteralString = (
+INSERT_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
     " hints"
 )
+"""The columns `insert_record` writes; the codes and login of a closing or notice record are written by
+`agent_hub.records.hub_records` alone."""
+RECORD_COLUMNS: LiteralString = INSERT_COLUMNS + ", codes, login"
 FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
     "id, task_id, position, origin, record_id, record_position, repo_id, number, session_id, created_by, created_at,"
@@ -108,7 +111,7 @@ TODO_COLUMNS: LiteralString = (
 )
 
 INSERT_RECORD: LiteralString = (
-    "INSERT INTO hub.pull_record (" + RECORD_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
+    "INSERT INTO hub.pull_record (" + INSERT_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
     " %(kind)s, %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s,"
     " %(hints)s) ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
 )
@@ -337,6 +340,11 @@ class Record:
     passes: int | None
     models: tuple[str, ...] | None
     counts: dict[str, int] | None
+    codes: tuple[str, ...] | None = None
+    """The codes of a closing or notice record (`lists.RECORD_CODES`), None for every other kind and for one written
+    without codes."""
+    login: str | None = None
+    """The GitHub login a person-wait names (codes `waits_for`, `waits_for_person`)."""
 
     def api(self) -> dict[str, Any]:
         """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
@@ -344,6 +352,8 @@ class Record:
         if self.kind == "review":
             review = {"run": self.run, "passes": self.passes, "models": list(self.models or ()), "counts": self.counts}
         return {
+            "codes": None if self.codes is None else list(self.codes),
+            "login": self.login,
             "id": str(self.id),
             "number": self.number,
             "kind": self.kind,
@@ -470,6 +480,8 @@ def _record(row: Sequence[Any]) -> Record:
         passes=None if row[11] is None else int(row[11]),
         models=None if row[12] is None else tuple(row[12]),
         counts=counts,
+        codes=None if row[16] is None else tuple(row[16]),
+        login=row[17],
     )
 
 
@@ -505,7 +517,9 @@ def _check(new: NewRecord) -> None:
         raise _refuse("params_invalid", "kind")
     if new.number <= 0 or SHA_RE.fullmatch(new.head) is None:
         raise _refuse("params_invalid", "pull")
-    if (new.kind in lists.HUB_KINDS) != (new.session is None) or (new.session is not None and new.task is None):
+    # a `closing` has no session, a `notice` may have one (a session's notice), every other kind has one
+    given = new.kind == "notice" or (new.kind == "closing") == (new.session is None)
+    if not given or (new.session is not None and new.task is None):
         raise _refuse("params_invalid", "giver")
     if new.kind != "review":
         if new.run is not None or new.passes is not None or new.models or new.findings:

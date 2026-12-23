@@ -676,6 +676,14 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
         row.record.review === null ? (
           <span className="text-gray-600">
             {t(row.record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
+            {row.record.codes ? (
+              <span data-testid="records.record.codes">
+                {' · '}
+                {row.record.codes
+                  .map((code) => t(`records.code.${code}`, { login: row.record.login ?? t('records.code.nobody') }))
+                  .join(' · ')}
+              </span>
+            ) : null}
           </span>
         ) : (
           <span data-testid="records.record.counts">

@@ -13,7 +13,24 @@ RecordKind = Literal["review", "local_ci", "visual_review", "release", "closing"
 RECORD_KINDS: Final = ("review", "local_ci", "visual_review", "release", "closing", "notice")
 """`hub.pull_record.kind`: what the record replaces of today's comments ("What a record is")."""
 HUB_KINDS: Final = ("closing", "notice")
-"""The kinds the hub gives itself: no session, no sealed half, facts only as codes."""
+"""The kinds the hub gives itself: no session, no sealed half, facts only as codes. A `notice` may also come from a
+session, with its sealed half (migration `20261223201000_pull_record_codes`)."""
+
+CLOSING_CODES: Final = ("finished", "review1_carried", "review2_carried")
+"""`hub.pull_record.codes` of a `closing` record: `finished` first (both reviews of the head are clean and every check
+passed), then the review carried over from an older head, if any (ADR-1468)."""
+HUB_NOTICE_CODES: Final = ("told", "started", "gave_up", "waits_for_person", "review2_model")
+"""The codes of a notice the hub gives (the guard of open pull requests, ADR-1517): one of `told` (a notice to the
+session whose turn ended), `started` (a new main session), `gave_up` (a started session ended without a new head),
+`waits_for_person` (the label `waits-for:<login>` leaves the pull request alone), then `review2_model` when the notice
+asks for a new Review 2 of another model (ADR-1882)."""
+SESSION_NOTICE_CODES: Final = ("closed", "waits_for")
+"""The codes of a session's notice: `closed` (it closed the pull request) and/or `waits_for` (it waits for the person
+of `login`)."""
+RECORD_CODES: Final = (*CLOSING_CODES, *HUB_NOTICE_CODES, *SESSION_NOTICE_CODES)
+"""`hub.pull_record.codes`: every code, the order of the CHECK `pull_record_code_list`."""
+MAX_CODES: Final = 3
+"""Codes of one record at most."""
 
 FindingClass = Literal["merge_blocker", "task_todo", "hint"]
 FINDING_CLASSES: Final = ("merge_blocker", "task_todo", "hint")

@@ -2734,7 +2734,11 @@
    "READ_PENDING_MAX": "answer",
    "WORKGROUPS_MAX": "answer"
   },
+  "src/agent_runner/operations/notice_record.py": {
+   "TEXT_MAX": "size"
+  },
   "src/agent_hub/records/lists.py": {
+   "MAX_CODES": "answer",
    "MAX_FINDINGS": "answer",
    "MAX_LANES": "answer",
    "MAX_OPEN_TODOS": "open",
@@ -3146,6 +3150,7 @@
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/maxItems": "answer",
    "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
    "/oneOf/0/properties/merge_target/properties/number/maximum": "integer",
+   "/oneOf/0/properties/notice_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/actor/properties/id/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/number/maximum": "integer",
    "/oneOf/0/properties/review_record/properties/findings/maxItems": "answer",
@@ -3552,6 +3557,7 @@
   },
   "contracts/api/objects.json": {
    "/$defs/pull_finding/properties/position/maximum": "integer",
+   "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/passes/maximum": "integer",

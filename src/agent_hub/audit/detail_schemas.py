@@ -1935,6 +1935,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "review_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
+            "notice_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
             "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "task_todo_refused": [{"type": "boolean"}],
         },
@@ -2456,6 +2457,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "notice_record": [{"type": "string", "enum": ["notice_facts", "not_worker"]}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },

@@ -289,6 +289,12 @@ HUB_CLOSING = (
 )
 """The first step of a closing job whose comment the hub posts (`Order.hub`); Ready stays the session's step
 (`READY`)."""
+RECORDED_CLOSING = (
+    "1. Both reviews of this head report no defect and every check of the head passed. The hub keeps the closing of"
+    " this head as its closing record (docs/platform/pull-request-records.md, switch records_decide): post no comment."
+)
+"""The first step of a closing job whose closing the hub's `closing` record alone keeps (`Order.recorded`); Ready stays
+the session's step (`READY`)."""
 HUB_LABEL = (
     '0a. The hub sets the label "ci" of the draft itself, so its light checks start (ADR-902; owner decision of'
     " 2026-12-21, ADR-1417 section 6): set no label."
@@ -331,6 +337,8 @@ WRITE_BACK_REVIEW = (
 def _closing(order: Order, repo: str, number: int) -> list[str]:
     """The closing job - the hub posts the comment itself (`Order.hub`), else the session does - or a hub's write
     given back (`write_back`)."""
+    if order.kind == machine.CLOSING and order.recorded:
+        return [RECORDED_CLOSING, CLOSING_STEPS[1]]
     if order.kind == machine.CLOSING:
         posted = [HUB_CLOSING] if order.hub else [CLOSING_STEPS[0], closing_comment(order, repo, number)]
         return [*posted, CLOSING_STEPS[1]]

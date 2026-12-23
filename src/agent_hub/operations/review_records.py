@@ -66,7 +66,7 @@ from pydantic import Field, StringConstraints
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
 from agent_hub.features import PULL_RECORDS, Switches
-from agent_hub.records import lists, store
+from agent_hub.records import hub_records, lists, store
 
 Connection = psycopg.Connection[Any]
 TYPE = "review.verdict"
@@ -171,12 +171,28 @@ class RecordFacts(Strict):
         )
 
 
+NOTICE_TYPES = frozenset({"github.update_issue", "github.update_pull_request"})
+"""The types whose registration may name a session's notice record (check H3h, `agent_hub.operations.notice_records`),
+which shares this module's decision, refusal, outcome and answer."""
+NOTICE_FIELD = "notice_record"
+
+
 @dataclass(frozen=True)
 class Decision:
-    """The hub's decision on one review record: the reason of a refusal, or the record an accepted one stores."""
+    """The hub's decision on one record of a registration: the reason of a refusal, or the record an accepted one
+    stores - a review record (`record`, H3f) or a session's notice record (`notice`, H3h) - and the name of the
+    registration's field and answer it decides (`field`)."""
 
     reason: str | None = None
     record: store.NewRecord | None = None
+    field: str = FIELD
+    notice: hub_records.SessionNotice | None = None
+
+
+def field_name(operation_type: str) -> str:
+    """The field of the answer and of the audit detail for a registration of `operation_type`: `notice_record` for the
+    types of H3h, `review_record` otherwise."""
+    return NOTICE_FIELD if operation_type in NOTICE_TYPES else FIELD
 
 
 def taken(switches: Switches) -> bool:
@@ -253,22 +269,27 @@ def outcome(decision: Decision | None, *, state: str, refused: bool) -> str | No
         return decision.reason
     if state != "accepted":
         return None
-    return ACCEPTED if decision.record is not None else decision.reason
+    return ACCEPTED if decision.record is not None or decision.notice is not None else decision.reason
 
 
-def field(found: str | None) -> dict[str, Any]:
-    """The answer's field of an `outcome`, of the registration and of its repetition alike: `{"review_record":
-    {"accepted": true}}`, `{"review_record": {"refused": <reason>}}`, empty for None."""
+def field(found: str | None, name: str = FIELD) -> dict[str, Any]:
+    """The answer's field `name` of an `outcome`, of the registration and of its repetition alike: `{"review_record":
+    {"accepted": true}}`, `{"review_record": {"refused": <reason>}}`, empty for None; `notice_record` alike for H3h
+    (`field_name`)."""
     if found is None:
         return {}
     if found == ACCEPTED:
-        return {FIELD: {"accepted": True}}
-    return {FIELD: {"refused": found}}
+        return {name: {"accepted": True}}
+    return {name: {"refused": found}}
 
 
 def record(connection: Connection, decision: Decision | None) -> None:
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
-    record, its findings, the counts and the agreement counter only, whatever `records_decide` says."""
+    record, its findings, the counts and the agreement counter only, whatever `records_decide` says. A session's notice
+    record (H3h) is one statement (`hub_records.SessionNotice.store`)."""
+    if decision is not None and decision.notice is not None:
+        decision.notice.store(connection)
+        return
     if decision is None or decision.record is None:
         return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding

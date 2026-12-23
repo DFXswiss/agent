@@ -492,6 +492,38 @@ def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organi
     assert State.of(done.json(NOW)) == done
 
 
+@pytest.mark.parametrize("hub_writes", [False, True])
+def test_with_records_deciding_nobody_posts_the_closing_comment(hub_writes: bool) -> None:
+    """The owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and notice records"): with
+    `pull_records` and `records_decide` on the hub's `closing` record alone counts - the closing job names no comment
+    for the session and the hub records no closing comment of its own, with or without its writer; Ready stays."""
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": hub_writes}
+    closing = step(facts(**reviewed, records_decide=True), State())
+    assert closing.order is not None
+    assert (closing.step, closing.order.kind, closing.order.recorded, closing.order.hub, closing.closed_head) == (
+        "closing",
+        "closing",
+        True,
+        False,
+        True,
+    )
+    assert (closing.order.comments, closing.order.carried, closing.writes) == ((101, 102), (None, None), ())
+    prompt = texts.text(closing.order, REPO, 7)
+    assert texts.RECORDED_CLOSING in prompt
+    assert texts.READY in prompt
+    assert texts.HUB_CLOSING not in prompt
+    assert "Finished at head" not in prompt
+    assert texts.CLOSING_STEPS[0] not in prompt
+    assert State.of(closing.json(NOW)) == closing
+    done = step(facts(**reviewed, records_decide=True), delivered(closing))
+    assert (done.step, done.writes) == ("done", ())
+    # without the switches the job is as before
+    before = step(facts(**reviewed), State())
+    assert before.order is not None
+    assert before.order.recorded is False
+    assert "recorded" not in before.order.json()
+
+
 def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     """Review 1 of #1950: a label or closing comment that ended without being written is given back to the session
     once as the job `write_back`, in the same step; a stale one and a review comment are not; a later `review_2` job

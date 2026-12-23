@@ -30,7 +30,7 @@ from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import PULL_PAGE_LINK
 from agent_hub.operations import releases, remote
 
-API = 12
+API = 13
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -54,7 +54,9 @@ registration of `github.create_pull_request` and `github.update_pull_request` an
 request's page without its number while its switch `pull_page_link` is on (PR-2279, `agent_hub.operations.pullpage`);
 12: the hub takes `review_record` in a registration of `review.verdict` and, while its switch `pull_records` is on,
 stores the review record or refuses it with its reason (docs/platform/pull-request-records.md,
-`agent_hub.operations.review_records`)."""
+`agent_hub.operations.review_records`); 13: the hub takes `notice_record` in a registration of `github.update_issue`
+and `github.update_pull_request` and, while its switch `pull_records` is on, stores the session's notice record or
+refuses it with its reason (`agent_hub.operations.notice_records`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

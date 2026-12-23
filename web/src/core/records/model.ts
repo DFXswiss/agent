@@ -11,6 +11,24 @@ import { isRecord } from '../registry';
 export const RECORD_KINDS = ['review', 'local_ci', 'visual_review', 'release', 'closing', 'notice'] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 
+/** `hub.pull_record.codes` of a closing and a notice record (`agent_hub.records.lists.RECORD_CODES`), which the page
+ *  words from its catalog (`records.code.<code>`). */
+export const RECORD_CODES = [
+  'finished',
+  'review1_carried',
+  'review2_carried',
+  'told',
+  'started',
+  'gave_up',
+  'waits_for_person',
+  'review2_model',
+  'closed',
+  'waits_for',
+] as const;
+export type RecordCode = (typeof RECORD_CODES)[number];
+/** Codes of one record at most (`MAX_CODES`). */
+export const MAX_CODES = 3;
+
 /** `hub.pull_finding.class`, in the order the page shows them: merge blockers first. */
 export const FINDING_CLASSES = ['merge_blocker', 'task_todo', 'hint'] as const;
 export type FindingClass = (typeof FINDING_CLASSES)[number];
@@ -55,12 +73,17 @@ export interface PullRecord {
   readonly number: number;
   readonly kind: RecordKind;
   readonly head_sha: string;
-  /** Null for a record of the hub (`closing`, `notice`). */
+  /** Null for a record of the hub (`closing`, `notice`); set for a session's notice. */
   readonly session_id: string | null;
   readonly task_id: string | null;
   readonly at: string;
   /** Null for every kind but `review`. */
   readonly review: ReviewFacts | null;
+  /** The codes of a closing or notice record; null (or absent, from an older hub) for every other kind and for a
+   *  record written without codes. */
+  readonly codes?: readonly RecordCode[] | null;
+  /** The GitHub login a person-wait names (codes `waits_for`, `waits_for_person`). */
+  readonly login?: string | null;
 }
 
 /** A finding in an answer ("Shapes"). */
@@ -128,6 +151,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 /** The most characters of a blocker of the stored decision the page shows (the contract asks a non-empty text). */
 const CODE_MAX = 128;
 
@@ -151,10 +175,23 @@ function isReview(value: unknown): value is ReviewFacts {
   return isRecord(counts) && FINDING_CLASSES.every((name) => isCount(counts[name]));
 }
 
+/** The codes of a record: absent or null, or one to `MAX_CODES` distinct codes of the catalog, only on a closing or
+ *  notice record. */
+function isCodes(kind: unknown, value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (kind !== 'closing' && kind !== 'notice') return false;
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_CODES) return false;
+  return new Set(value).size === value.length && value.every((code) => among(RECORD_CODES, code));
+}
+
+const isLogin = (value: unknown): boolean =>
+  value === undefined || value === null || (typeof value === 'string' && LOGIN.test(value));
+
 export function isPullRecord(value: unknown): value is PullRecord {
   if (!isRecord(value) || !isUuid(value.id) || !isNumber(value.number) || !among(RECORD_KINDS, value.kind))
     return false;
   if (!isSha(value.head_sha) || !isId(value.session_id) || !isId(value.task_id) || !isTime(value.at)) return false;
+  if (!isCodes(value.kind, value.codes) || !isLogin(value.login)) return false;
   return value.kind === 'review' ? isReview(value.review) : value.review === null;
 }
 

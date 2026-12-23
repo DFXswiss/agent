@@ -2385,6 +2385,10 @@
           "maxItems": 20,
           "description": "replaces every label of the issue; the label ci (any case, trimmed) only while the issue carries it already, since an issue has no Review 1 (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the issue, so it allows the name)"
         },
+        "notice": {
+          "$ref": "#/$defs/pull_notice",
+          "description": "only with state closed: the session's notice why it closes the pull request, kept as the pull request's notice record (docs/platform/pull-request-records.md)"
+        },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
@@ -2429,6 +2433,10 @@
           "minItems": 0,
           "maxItems": 20,
           "description": "replaces every label of the pull request; the label ci (any case, trimmed) only while the pull request carries it already or a defect-free Review 1 comment names its current head (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the pull request, so it allows the name); on an open draft, adding ci starts the gate of the light checks for the head (ADR-1145). The platform's own github.comment of a defect-free Review 1 sets ci itself, only after the A38 guard check of that very comment passed for the current head and immediately before posting it (ADR-1145), so no label update is needed for it"
+        },
+        "notice": {
+          "$ref": "#/$defs/pull_notice",
+          "description": "only with labels that name waits-for:<login>: the session's notice what the pull request waits for, kept as its notice record (docs/platform/pull-request-records.md)"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
@@ -2878,6 +2886,9 @@
           },
           "minItems": 0,
           "maxItems": 100
+        },
+        "notice_record": {
+          "$ref": "#/$defs/notice_record_refused"
         }
       },
       "required": [
@@ -2924,6 +2935,9 @@
           },
           "minItems": 0,
           "maxItems": 100
+        },
+        "notice_record": {
+          "$ref": "#/$defs/notice_record_refused"
         }
       },
       "required": [
@@ -4738,6 +4752,41 @@
         "head_sha",
         "outcome",
         "summary"
+      ],
+      "additionalProperties": false
+    },
+    "pull_notice": {
+      "type": "object",
+      "description": "github.update_issue that closes a pull request or github.update_pull_request that sets waits-for:<login> (docs/platform/pull-request-records.md, \"Closing and notice records\"): the session's notice; its runner names the clear facts in the registration (notice_record: closed, the login waited for) and, while the hub's switch pull_records is on, the hub stores the notice record of the pull request's current head or refuses it with its reason (notice_record=<reason>); where it keeps no row of the pull request (not_core, not_kept) the update goes on without a record. The text stays sealed in the parameters; while the switch records_decide is on it replaces the comment the platform's notice asked for",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "notice_record_refused": {
+      "type": "object",
+      "description": "only for an update with the parameter notice toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, \"Closing and notice records\", check H3h): the update is done, but the hub kept no notice record - not_core or not_kept - with the sentence notice_record=<reason>: ..., so a session that posted no comment says it in a comment instead; absent when the record was kept or no notice was named",
+      "properties": {
+        "refused": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "refused",
+        "message"
       ],
       "additionalProperties": false
     },

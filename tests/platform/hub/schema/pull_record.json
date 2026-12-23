@@ -15,13 +15,17 @@
     ["models", "ARRAY"],
     ["blockers", "smallint"],
     ["todos", "smallint"],
-    ["hints", "smallint"]
+    ["hints", "smallint"],
+    ["codes", "ARRAY"],
+    ["login", "text"]
   ],
   "unique": [
-    "repo_id, number, head_sha, run"
+    "repo_id, number, head_sha, run",
+    "repo_id, number, head_sha"
   ],
   "indexes": [
     "(repo_id, number, head_sha, run) WHERE (kind = 'review'::text)",
+    "(repo_id, number, head_sha) WHERE ((kind = 'closing'::text) AND (codes IS NOT NULL))",
     "(repo_id, number, head_sha, kind, at, id)",
     "(repo_id, number, at, id)"
   ],
@@ -49,14 +53,20 @@
     "models": null,
     "blockers": null,
     "todos": null,
-    "hints": null
+    "hints": null,
+    "codes": null,
+    "login": null
   },
   "notes": {
     "columns": [
       "one record of the platform about a core pull request at one head, its clear half: the facts of a review (run,",
       "complete passes, the model number of each lane, the counts per class) only on a review record; the sealed half is",
       "an event of the workgroup whose reference is the row's ID (docs/platform/pull-request-records.md, migration",
-      "20261223134000_pull_records)"
+      "20261223134000_pull_records); the codes of a closing or notice record and the login of a person-wait (migration",
+      "20261223201000_pull_record_codes, \"Closing and notice records\")"
+    ],
+    "unique": [
+      "one closing record with codes per pull request and head (pull_record_closing_once, the hub's duplicate rule)"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"

@@ -74,7 +74,7 @@ from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
-from agent_runner.operations import contract, rules
+from agent_runner.operations import contract, notice_record, rules
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
@@ -587,6 +587,7 @@ TYPES: Mapping[str, TypeRules] = {
             "title": _text(1, ISSUE_TITLE_MAX),
             "body": _text(0, rules.COMMENT_LIMITS["body_max_length"]),
             "labels": _labels,
+            "notice": notice_record.notice,
             "github_identity": UUID,
         },
         ("repo", "number"),
@@ -600,6 +601,7 @@ TYPES: Mapping[str, TypeRules] = {
             "body": _text(0, rules.PULL_REQUEST_LIMITS["body_max_length"]),
             "draft": BOOL,
             "labels": _labels,
+            "notice": notice_record.notice,
             "github_identity": UUID,
         },
         ("repo", "number"),
@@ -1022,6 +1024,7 @@ def _update_check(params: Mapping[str, Any]) -> None:
             pointers=[_pointer("state_reason")],
             message="state_reason reopened goes with state open, completed and not_planned with state closed.",
         )
+    _notice_check("github.update_issue", params)
 
 
 def _pull_update_check(params: Mapping[str, Any]) -> None:
@@ -1031,6 +1034,18 @@ def _pull_update_check(params: Mapping[str, Any]) -> None:
             "params_invalid",
             pointers=sorted(_pointer(name) for name in PULL_UPDATE_FIELDS),
             message="The update names none of title, body, draft and labels.",
+        )
+    _notice_check("github.update_pull_request", params)
+
+
+def _notice_check(op_type: str, params: Mapping[str, Any]) -> None:
+    """A `notice` records what the update does (`notice_record.fits`): the close of the pull request, or the person a
+    `waits-for:<login>` label names."""
+    if notice_record.PARAM in params and not notice_record.fits(op_type, params):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer(notice_record.PARAM)],
+            message="A notice goes with state closed or with a label waits-for:<login>.",
         )
 
 

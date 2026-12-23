@@ -7,6 +7,7 @@
 //   the tests; the helpers here build answers of the same form for the cases the fixtures do not hold.
 //   - `contract/pull-with-records.json` = `contracts/fixtures/api/pull.response/valid/with-records.json` (#2293)
 //   - `contract/records-basic.json`, `records-more.json` = `…/pull-records.response/valid/basic.json`, `more.json`
+//   - `contract/records-notices.json` = `…/pull-records.response/valid/notices.json` (#2350: codes and login)
 //   - `contract/findings-basic.json` = `…/pull-record-findings.response/valid/basic.json` (#2293)
 //   - `contract/pull-decision.json`, `pull-decision-none.json` = `…/pull.response/valid/decision.json`,
 //     `decision-none.json` (#2298)

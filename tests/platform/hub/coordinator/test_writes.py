@@ -16,10 +16,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg.types.json import Jsonb
 
-from agent_hub import github_access
+from agent_hub import features, github_access
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.features import Switches
 from agent_hub.merging import jobs as merging_jobs
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -118,7 +119,31 @@ def _labelled(ops: Ops, now: datetime) -> tuple[str, str, str]:
     return task, session, repo
 
 
-def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops, writer: Writer) -> None:
+RECORDS_OFF = Switches("local", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
+"""Every feature on but the records: the closing as before the closing record."""
+RECORDS_STORED = Switches("local", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
+"""`pull_records` on, `records_decide` off: the closing record beside the closing comment."""
+
+
+def _closings(ops: Ops) -> list[tuple[Any, ...]]:
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows("SELECT kind, head_sha, session_id, codes, login FROM hub.pull_record WHERE kind = 'closing'"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("switches", "recorded", "commented"),
+    [(RECORDS_OFF, False, True), (RECORDS_STORED, True, True), (None, True, False)],
+    ids=["records-off", "records-stored", "records-decide"],
+)
+def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
+    ops: Ops, writer: Writer, recorded: bool, commented: bool
+) -> None:
+    """The three states of the owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and
+    notice records"): off the closing is a comment alone; with `pull_records` the hub's closing record is stored beside
+    the comment; with `records_decide` as well (the test hub's own state, every feature on) the record alone counts and
+    nobody posts the closing comment."""
     now = _now(ops)
     task, session, repo = _labelled(ops, now)
     state = _state(ops, task)
@@ -140,8 +165,15 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     state = _state(ops, task)
     assert state.order is not None
-    assert (state.order.kind, state.order.hub) == ("closing", True)
+    assert (state.order.kind, state.order.hub, state.order.recorded) == ("closing", commented, not commented)
+    assert _closings(ops) == ([("closing", HEAD, None, ["finished"], None)] if recorded else [])
     closing = state.write_of(machine.CLOSING_COMMENT)
+    if not commented:
+        assert closing is None
+        assert texts.RECORDED_CLOSING in texts.text(state.order, REPO, NUMBER)
+        assert _pass(ops, now + timedelta(minutes=16), writer) == {}
+        assert [call[0] for call in writer.calls] == ["label"]
+        return
     assert closing is not None
     assert closing.comments == (501, 502)
     assert _pass(ops, now + timedelta(minutes=16), writer) == {"done": 1}

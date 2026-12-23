@@ -377,6 +377,9 @@ class Facts:
     hub_writes: bool = False
     """The hub's writer can write for the task's organization now (`writes.writes_for`): the label `ci` and the closing
     comment are the hub's own writes (module docstring, "The hub's own writes")."""
+    records_decide: bool = False
+    """The switches `pull_records` and `records_decide` are on (docs/platform/pull-request-records.md, decision of
+    2026-12-23): the hub's `closing` record alone counts, so no closing comment is posted, by the hub or the session."""
     review2_unread: bool = False
     """The head has no Review 2 of the policy's model, but a valid Review 2 row whose model the reader has not read yet
     (`store.review2_unread`): the machine holds the decision of Review 2 until the reader read it."""
@@ -429,6 +432,9 @@ class Order:
     hub: bool = False
     """The hub makes the GitHub write of this job itself (module docstring, "The hub's own writes"): the label `ci` of a
     `review_2` job, the closing comment of a `closing` job."""
+    recorded: bool = False
+    """A `closing` job whose closing the hub's `closing` record alone keeps (`Facts.records_decide`): nobody posts the
+    closing comment."""
     outcome: str | None = None
     """The outcome of the hub's write a `write_back` job gives back (its kind is `reason`)."""
     write: Write | None = None
@@ -447,6 +453,7 @@ class Order:
         return {
             **_overlap_json(self),
             **({"hub": True} if self.hub else {}),
+            **({"recorded": True} if self.recorded else {}),
             **({"involved": [list(item) for item in self.involved]} if self.involved else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
             **({"write": self.write.json()} if self.write is not None else {}),
@@ -486,6 +493,7 @@ class Order:
             branch=value.get("branch"),
             base=value.get("base"),
             hub=value.get("hub") is True,  # nor before the hub's own writes
+            recorded=value.get("recorded") is True,  # nor before the closing record (2026-12-23)
             outcome=value.get("outcome"),
             write=None if value.get("write") is None else Write.of(value["write"]),
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
@@ -1133,6 +1141,9 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         review1, review2 = cast(Review, reviews[1]), cast(Review, reviews[2])
         comments = (review1.comment_id, review2.comment_id)
         carried = (review1.carried_from, review2.carried_from)
+        if facts.records_decide:  # the hub's closing record alone counts: no comment (`Facts.records_decide`)
+            closing = _order(state, now, make_id, CLOSING, comments=comments, carried=carried, recorded=True)
+            return replace(closing, closed_head=True)
         hub = facts.hub_writes  # the hub posts the closing comment itself (module docstring, "The hub's own writes")
         closing = _order(state, now, make_id, CLOSING, comments=comments, carried=carried, hub=hub)
         if hub:

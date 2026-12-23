@@ -18,6 +18,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import OPEN_PULL_GUARD, PULL_SUPERVISION
 from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.records import hub_records
 from agent_hub.sessions.effects import Effects
 
 from . import store
@@ -36,6 +37,8 @@ def sweep(context: Any) -> dict[str, int]:
         return {}
     # rule 5 of `store`: a head the supervision of ADR-1490 woke or escalated is its own, only while its switch is on
     supervision = context.config.features.enabled(PULL_SUPERVISION)
+    # the notice record of each order and count (`store`, "Records"), while the switch `pull_records` is on
+    records = hub_records.level(context.config.features)
     now = context.clock()
     with transaction(context.pool) as connection:
         pulls = store.candidates(connection, SWEEP_LIMIT, _after[0])
@@ -54,6 +57,7 @@ def sweep(context: Any) -> dict[str, int]:
                     online_seconds=context.config.device_online_seconds,
                     effects=effects,
                     supervision=supervision,
+                    records=records,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("openpulls.sweep repo=%s number=%d failed", repo_id, number)

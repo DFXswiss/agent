@@ -133,6 +133,7 @@ def rows(writer: psycopg.Connection[Any], table: str) -> int:
     ("constraint", "values"),
     [
         ("pull_record_kind_check", lists.RECORD_KINDS),
+        ("pull_record_code_list", lists.RECORD_CODES),
         ("pull_finding_class_check", lists.FINDING_CLASSES),
         ("pull_finding_harm_check", lists.HARMS),
         ("task_todo_item_origin_check", lists.TODO_ORIGINS),
@@ -287,7 +288,7 @@ def test_the_review_facts_belong_to_a_review_and_a_hub_record_has_no_session(
     for new, reason in (
         (NewRecord(**{**other(scene, "notice", NOW).__dict__, "findings": (Finding("hint"),)}), "review_facts"),
         (NewRecord(**{**other(scene, "local_ci", NOW).__dict__, "run": 1}), "review_facts"),
-        (NewRecord(**{**other(scene, "notice", NOW).__dict__, "session": scene.session}), "giver"),
+        (NewRecord(**{**other(scene, "closing", NOW).__dict__, "session": scene.session}), "giver"),
         (NewRecord(**{**review(scene).__dict__, "session": None}), "giver"),
         (NewRecord(**{**review(scene).__dict__, "passes": 6}), "review_facts"),
         (NewRecord(**{**review(scene).__dict__, "models": ()}), "review_facts"),
@@ -1013,7 +1014,8 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     `task_todos` name `open_todos` as a field of their answers (`records/operations.py`, `records/routes.py`,
     `records/todos.py`) and the booking reads the kept count only while the switch is on (`tasks/completion.py`,
     `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
-    come with their parts, each behind its switch."""
+    come with their parts, each behind its switch. The hub's closing and notice records (`records/hub_records.py`)
+    write only while `pull_records` is on (`tests/platform/hub/records/test_hub_records.py`)."""
     root = Path(agent_hub.__file__).parent
     names = re.compile(
         r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
@@ -1025,6 +1027,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         if names.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
     )
     assert found == [
+        "records/hub_records.py",
         "records/operations.py",
         "records/routes.py",
         "records/store.py",

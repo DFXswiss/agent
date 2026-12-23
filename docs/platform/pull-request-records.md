@@ -173,6 +173,37 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   The two counters `record_agreed` and `record_differed` of `hub.core_pull` hold the result; the Agent API serves them as `counts.agreement`.
 - The to-do a finding finds not done (`reopens`) is carried in the registration but not stored by this step: opening and reopening to-dos from findings is the step of the switch `task_todos`, which passes them to `agent_hub.records.store.insert_record` at the place `agent_hub.operations.review_records.record` names.
 
+### Closing and notice records
+
+The kinds `closing` and `notice` (DFXswiss/agent#2350, `agent_hub.records.hub_records`, migration `20261223201000_pull_record_codes`) follow the owner's decision of 2026-12-23: no comparison phase and one hard switch.
+
+- With `pull_records` off everything stays as before: the closing comment and every notice comment are posted, and no record is stored.
+- With `pull_records` on the hub stores each record, and every comment is still posted.
+- With `records_decide` on as well, the record alone counts: nobody posts the closing comment, and the guard's notice asks the session for its notice record instead of a comment.
+- Nothing compares a closing or notice record with a comment, because no reader decides on either; both are for the people of the workgroup and their agents.
+- No kind of its own has a switch, unlike the plan of the section "Order of the work": the decision of 2026-12-23 starts both kinds with `pull_records` and ends their comments with `records_decide`.
+
+Who writes which record, each in the transaction that writes what it records, in one statement:
+
+- `closing`, the hub: the coordinator's step that orders the closing job of a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`).
+  Its codes are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
+  It is kept once per pull request and head (`pull_record_closing_once`); a second closing job of the same head writes nothing.
+  Only a task in the working mode `coordinator` has a closing job, so only such a task gets a closing record.
+- `notice`, the hub: every order of the guard of open pull requests (`agent_hub.openpulls.store`), with the code `told` for a notice to the session, `started` for a new main session, `gave_up` for a started session that ended without a new head, and `review2_model` beside it when the order asks for a new Review 2.
+  The guard's count of a person-wait is a notice with the code `waits_for_person` and the login of the label, when it has a login's form.
+  The guard's own once-rules (`core_pull_order_once`) are the records' duplicate rule: one record per order or count.
+  A pull request without a responsible task gets no record, because a record belongs to a workgroup.
+- `notice`, a session: `github.update_issue` with `state` closed, or `github.update_pull_request` with a label `waits-for:<login>`, with the new optional parameter `notice` (`{text}`, sealed).
+  Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps, the codes `closed` and/or `waits_for` and the login.
+  `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session that posted no comment says it in one instead.
+  `notice_facts` (neither a close nor a login) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
+  A second update under a new operation is a second notice, as a second comment was.
+- The label `waits-for:<login>` stays the person-wait's mark on GitHub and rule 1 of the guard still reads it.
+
+The facts are codes of one closed list (`agent_hub.records.lists.RECORD_CODES`, the CHECK `pull_record_code_list`), at most three per record, and a GitHub login only beside a person-wait.
+The page words each code from its catalog (`records.code.<code>`) in the facts of the record's row, members only, as every record.
+The hub's notices for cancelled and hand-started runs of the guard's workflow are not built: the workflow runs in no repository (section "Repositories that run a guard workflow").
+
 ### What follows a record instead of a comment
 
 - The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction that stores it; the reader parses no review comment into them any more.
@@ -402,6 +433,7 @@ Clear columns only; every text is a sealed event.
 
 - `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
+  A `closing` or `notice` record names its facts in `codes` (`text[]`, NULL for a record written before) and a person-wait's GitHub login in `login` (`text`, NULL); a partial unique index keeps one closing record with codes per repository, number and head (section "Closing and notice records").
 - `hub.task_todo_item` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
   The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
@@ -531,6 +563,7 @@ Each step is complete in itself and behind its own switch.
   Its one gap is accepted: an edit of a person between the read and the write is overwritten, and GitHub keeps the earlier text in the edit history of the description.
   Its figures at production's volume are open ([F-PR2319](hub-call-inventory/F-PR2319.md)), and the switch `pull_page_link` stays off until they are recorded.
 - The other kinds of record follow the review, one kind at a time.
+  The kinds `closing` and `notice` start with `pull_records` and end their comments with `records_decide`, without a switch of their own and without a comparison (owner decision of 2026-12-23, section "Closing and notice records").
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request or pushes to it (the registrations of `github.create_pull_request` and `github.push`), never as a review names them, and the counts of open merge blockers and to-dos left.
@@ -539,7 +572,7 @@ Each step is complete in itself and behind its own switch.
   In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
   A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
 
-Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
+Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), per repository the end of the comments, per kind of record other than `review`, `closing` and `notice` its start, and `pull_records_all_repositories`.
 
 ## What ends when the comments end
 
@@ -716,7 +749,7 @@ A place that reads only what people write by hand stays, and its entry says so.
 - The coordinator's closing comment ([coordinator mode](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)) is posted by the session or by the hub.
   At `src/agent_hub/coordinator/texts.py:272`, `src/agent_hub/coordinator/texts.py:515`, `src/agent_hub/coordinator/texts.py:279`, `src/agent_hub/coordinator/texts.py:547`, `src/agent_hub/coordinator/machine.py:1139` and `src/agent_hub/coordinator/writes.py:180`.
   Replaced by: the `closing` record of the hub.
-  Precondition: the start of the kind `closing`.
+  Precondition: the start of the kind `closing`, which is the switch `records_decide` (section "Closing and notice records"); there the job names `RECORDED_CLOSING` of `src/agent_hub/coordinator/texts.py` and nobody posts the comment.
 - `src/agent_hub/dfx_app/provider.py:141` and `src/agent_hub/modes/catalog.py:113`: the hub's write path `pull.comment` and the description of the coordinator mode.
   Replaced by: nothing; the path ends once the review comment, the label `ci` and the closing comment of the hub have ended.
   Precondition: the start of the kind `closing`, after the end of the comments of the repository.
@@ -729,10 +762,10 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.
   Replaced by: the `visual_review` record.
   Precondition: the start of the kind `visual_review`.
-- `src/agent_hub/notices/pull.py:89` and `src/agent_hub/notices/pull.py:116`, with `src/agent_hub/openpulls/store.py:225`: a notice asks the session to close a pull request with a comment that says why, or to comment what it waits for beside the label `waits-for:<login>`.
+- `src/agent_hub/notices/pull.py:82` and `src/agent_hub/notices/pull.py:89`, with `src/agent_hub/openpulls/store.py:263`: a notice asks the session to close a pull request with a comment that says why, or to comment what it waits for beside the label `waits-for:<login>`.
   The guard of open pull requests leaves such a pull request alone; the label is a hold and stays.
-  Replaced by: a `notice` the session gives, with the reason in its sealed half.
-  Precondition: the start of the kind `notice`.
+  Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
+  Precondition: the start of the kind `notice`, which is the switch `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` and `WAIT_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the ruleset of `main` requires.
   At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
   A record counts only when a listed recorder wrote it as a person, never through an App.

@@ -90,10 +90,12 @@ def audit_step(
     review_record: str | None = None,
     task_todo: str | None = None,
     task_todo_refused: bool | None = None,
+    notice_record: str | None = None,
 ) -> None:
     """The audit row `operation.<state>` (module docstring); `review_record` is what check H3f decided for a
     registration of `review.verdict` (`agent_hub.operations.review_records.outcome`), in the detail only when it
-    decided something; `task_todo`, the digest of an accepted to-do registration's clear field
+    decided something, `notice_record` the same of check H3h for an update with a session's notice
+    (`agent_hub.operations.notice_records`); `task_todo`, the digest of an accepted to-do registration's clear field
     (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work of that registration was
     refused (`agent_hub.records.operations.refused`), each only where it is given."""
     append_audit(
@@ -118,6 +120,7 @@ def audit_step(
                 "local_check": local_check,
                 **identity_detail(operation.github_identity, operation.triggered_by),
                 **({} if review_record is None else {"review_record": review_record}),
+                **({} if notice_record is None else {"notice_record": notice_record}),
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
             },

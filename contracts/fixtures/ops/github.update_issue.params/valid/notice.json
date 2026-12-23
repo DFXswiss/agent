@@ -1,0 +1,8 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "state": "closed",
+  "notice": {
+    "text": "Replaced by #43, which carries the same change on the new base."
+  }
+}
