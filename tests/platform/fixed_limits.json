@@ -136,6 +136,15 @@
   "src/agent_hub/pulls/history.py": {
    "ORGS_MAX": "page"
   },
+  "src/agent_hub/pulls/page_link.py": {
+   "JUDGED_MAX": "answer",
+   "LIMIT": "page",
+   "NEWER_LIMIT": "page",
+   "PENDING_MAX": "answer",
+   "RETRY_MAX": "retry",
+   "WRITTEN_MAX": "answer",
+   "WRITTEN_PER_PULL_MAX": "answer"
+  },
   "src/agent_hub/supervision/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -2888,6 +2897,9 @@
   },
   "src/agent_hub/coordinator/writes.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
+  },
+  "src/agent_hub/pulls/page_link.py": {
+   "_CODE.sub('_', code.lower())[:40]": "size"
   },
   "src/agent_runner/ci/placed.py": {
    "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"

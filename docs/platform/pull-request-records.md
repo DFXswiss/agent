@@ -86,6 +86,14 @@ How the line is built (pull request #2279, behind the switch `pull_page_link`):
 - A change through the platform that sends no text leaves the text as it is.
 - What this step leaves without the line gets it from the hub's job of the next step (section "Order of the work").
 
+How the hub's job works (pull request #2319, `agent_hub.pulls.page_link`, behind the same switch):
+
+- The job takes the text from the `opened` or `edited` delivery the relay hands to the pull reader, never from a read, and waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one.
+- It writes only when the line is not first, through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text, outside every request of the Agent API.
+- Right before a write it looks for a newer stored delivery of the pull request; with one it writes nothing and judges the newer one.
+- The echo of its own write is never noted.
+- A crossing update is not lost: a noted delivery that is no echo and whose text is none of the texts the job wrote for that pull request is written once with the line first, also when it carries the line already.
+
 ### What a record is
 
 A record is one entry of the platform about one pull request at one head.
@@ -437,9 +445,10 @@ Each step is complete in itself and behind its own switch.
   The comment command keeps working until then.
   The link line comes in two steps.
   First the runner's write and the rule for pull request texts (pull request #2279).
-  Then the hub's job for pull requests opened or edited on GitHub, as its own pull request of the same task after #2279 is merged; its code waits on the branch `pull-page-link-job`.
-  That pull request carries the fix its review named: when a noted delivery is not the job's own echo and its text differs from the text the job wrote, the job writes that text with the line first (`put_first`) once.
+  Then the hub's job for pull requests opened or edited on GitHub (pull request #2319, `agent_hub.pulls.page_link`), which follows in this step after #2279 was merged.
+  It carries the fix its review named: when a noted delivery is not the job's own echo and its text differs from the texts the job wrote for that pull request, the job writes that text with the line first (`put_first`) once, and GitHub's answer to that write is the outcome.
   Its test is "crossing text already carries the line": a crossing update whose text already carries the line is not lost.
+  Its figures at production's volume are open ([F-PR2319](hub-call-inventory/F-PR2319.md)), and the switch `pull_page_link` stays off until they are recorded.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
