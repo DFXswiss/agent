@@ -70,12 +70,10 @@ export type OrgKas =
     }
   | { readonly status: 'unverifiable'; readonly org: string; readonly code: string; readonly updatedAt: string };
 
-const path = (org: string, rest = ''): string => `/v1/orgs/${encodeURIComponent(org)}/kas${rest}`;
-
 /** `GET /v1/orgs/{org}/kas`, or null without a record. */
 async function fetchOrgKas(context: RequestsContext, org: string): Promise<Record<string, unknown> | null> {
   try {
-    const body = await context.client.request('GET', path(org));
+    const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/kas`);
     if (!isRecord(body) || !isRecord(body.record)) throw new HubError('unavailable', 200);
     return body;
   } catch (error) {
@@ -157,7 +155,9 @@ async function putOnce(context: RequestsContext, org: string, body: KasBody): Pr
     body,
     signer: me.key,
   });
-  const answer = await context.client.request('PUT', path(org), { body: { record, expected_version: expected } });
+  const answer = await context.client.request('PUT', `/v1/orgs/${encodeURIComponent(org)}/kas`, {
+    body: { record, expected_version: expected },
+  });
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
   return expected + 1;
 }
@@ -176,7 +176,7 @@ export async function putOrgKas(context: RequestsContext, org: string, body: Kas
 /** `DELETE /v1/orgs/{org}/kas` (`404` counts as done). */
 export async function deleteOrgKas(context: RequestsContext, org: string): Promise<void> {
   try {
-    await context.client.request('DELETE', path(org));
+    await context.client.request('DELETE', `/v1/orgs/${encodeURIComponent(org)}/kas`);
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }
@@ -189,7 +189,9 @@ export async function revealOrgKas(
 ): Promise<{ readonly login: string; readonly password: string }> {
   const found = (await fetchOrgKas(context, org)) ?? refuse('not_found');
   const opened = await openOrgKas(context, org, found.record, await orgKeys(context, org));
-  await context.client.request('POST', path(org, '/reveal'), { body: { version: opened.header.version } });
+  await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/kas/reveal`, {
+    body: { version: opened.header.version },
+  });
   return { login: opened.body.login, password: opened.body.password };
 }
 
@@ -217,7 +219,7 @@ export async function moveKasToOrg(context: RequestsContext, org: string): Promi
     signer: me.key,
   });
   try {
-    const answer = await context.client.request('POST', path(org, '/move'), {
+    const answer = await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/kas/move`, {
       body: { record: sealed, expected_version: version },
     });
     if (!isRecord(answer) || !Number.isSafeInteger(answer.version)) throw new HubError('unavailable', 200);

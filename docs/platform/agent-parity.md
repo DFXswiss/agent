@@ -1544,6 +1544,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: org-kas-reveal
 - Route: `POST /v1/orgs/{org}/kas/move`
   - Actions: org-kas-move
+- Route: `POST /v1/orgs/{org}/credentials/rotate`
+  - Actions: org-kas-store, org-kas-move
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
