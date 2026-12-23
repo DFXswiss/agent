@@ -163,7 +163,7 @@ A redelivery is a write at GitHub, so under [E-93](../KONZEPT.md#e-93) point 7 a
 Both are open points of section 7.
 The job runs on the hub ([E-88](../KONZEPT.md#e-88)).
 These calls, the listing as a read and the redelivery as a write, are the only requests step 1 makes to GitHub.
-Amended on 2026-12-22: W3 is built by package S1 of ADR-2032 (#2090, switch `github_delivery_ledger`) for the webhooks of the GitHub Apps the hub holds the key of, every 30 seconds per hook, with the App's JWT; [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 2 names that use now.
+Amended on 2026-12-22: W3 is built in parts by ADR-2032 S1 (switch `github_delivery_ledger`) for the webhooks of the GitHub Apps the hub holds the key of, every 30 seconds per hook, with the App's JWT: the comparison and the hook health by S1a (#2090), the redelivery by S1c; [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 2 names that use now.
 A delivery that cannot be had again raises the alarm `agent-hub-github-deliveries-lost`; the organization webhook stays unlisted until the owner decides O-3 of ADR-2032.
 
 ### 4.8 Disk

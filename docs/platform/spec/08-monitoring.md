@@ -364,7 +364,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `event`
 - Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
-  - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong), `import` (a walk asked for an import within the last 600 seconds; it clears by itself)
+  - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong), `import` (a walk asked for an import within the last 600 seconds; it clears by itself), `budget_unknown` (the last pass had no reading of the App's budget)
   - Hooks: only those the job compares now (the switch on, a current source); a row of a former source or of a switch turned off shows no line, so no alarm stays raised for it
   - Type: gauge
   - Labels: `hook` (`app:<App ID>`), `reason` / `hook` / `hook`, `reason` (`failed`, `signature`)
@@ -372,12 +372,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   kept in the hub process since its start, like the counters of S0 (hub textfile, ADR-2032 S1)
   - Type: counter
   - Labels: `hook`, `reason` / `hook`, `closed_by`
-- Metric: `agent_hub_github_redeliveries_total` (redeliveries asked, by GitHub's answer: `asked`, `gone`, `failed`, or the code of a request that got none) / `agent_hub_github_delivery_lists_total` (list requests, `ok` or a failure code); kept in the hub process since its start (hub textfile, ADR-2032 S1)
+- Metric: `agent_hub_github_delivery_lists_total` (list requests, `ok` or a failure code) / `agent_hub_github_delivery_gaps_beyond_margin_total` (gaps found below a walk's floor on its last page: deliveries GitHub listed later than the late margin of 600 seconds, by reason - the measurement of that margin); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
   - Type: counter
-  - Labels: `hook`, `outcome` / `hook`, `outcome`
-- Metric: `agent_hub_github_redelivery_seconds_sum`, `_count`, `_max` (seconds from the hub's first listing of a missing delivery to its stored redelivery; the sum and count since the hub process started, the largest of them; hub textfile, ADR-2032 S1)
-  - Type: counter, counter, gauge
-  - Labels: `hook`
+  - Labels: `hook`, `outcome` / `hook`, `reason`
 - Metric: `agent_hub_starts` (starts of the hub process in the window, this one included) / `agent_hub_unclean_starts` (starts of the window whose process before ended without its orderly stop) / `agent_hub_memory_events_total` (the container's cgroup v2 `memory.events` since its cgroup was created;
   counted from the memory of the hub process, no statement; hub textfile, `agent_hub.health.restarts`, §3.1; Grafana rule `agent-hub-restarts-unclean`)
   - Type: gauge / gauge / counter

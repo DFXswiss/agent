@@ -222,7 +222,7 @@ The plan's section 8 gives for each its change, its tests, the measurement that 
 Amended on 2026-12-22: S0 (#2065) measures per call site without #1914, which is not merged: a counter in the hub process per exit, job, resource, endpoint and outcome, and a meter the textfile shows for the CI controller and the central builds;
 #1914 measures each credential per hour and composes with it without a common line ([github-request-inventory.md](../github-request-inventory.md), section 8, S0).
 
-Amended on 2026-12-22: S1 (#2090) builds the comparison, the redelivery, the hook health, the route and the alarms for the webhooks of the GitHub Apps the hub holds the key of, behind the switch `github_delivery_ledger`;
+Amended on 2026-12-22: S1 is delivered in three parts (S1a the comparison and the hook health, S1b the echo of own writes, S1c the redelivery); S1a (#2090) builds the comparison, the hook health, the route and the alarms for the webhooks of the GitHub Apps the hub holds the key of, behind the switch `github_delivery_ledger`;
 the organization webhooks wait for O-3, and the echo of own writes is the named second step S1b ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 
 ## 10. Open decisions of the owner
