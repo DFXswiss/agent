@@ -1664,3 +1664,79 @@ def test_the_reservation_migration_keeps_the_newest_pending_item_and_counts_the_
         assert studio.rows(jobs, str(job)) == [(1, 0)]
     index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
     assert studio.rows(index, "subscription_transfer_item_one_pending") == [(1,)]
+
+
+REPLAY_ORDER = (
+    Path(__file__).resolve().parents[4]
+    / "src/agent_hub/db/migrations/20261223200001_transfer_login_replay_order.sql"
+).read_text(encoding="utf-8")
+
+UNDO_REPLAY_ORDER = (
+    "DROP INDEX hub.subscription_transfer_item_credential_last",
+    "ALTER TABLE hub.subscription_transfer_item DROP CONSTRAINT subscription_transfer_item_done_numbered",
+    "DROP TRIGGER subscription_transfer_item_done_seq ON hub.subscription_transfer_item",
+    "DROP FUNCTION hub.subscription_transfer_item_done_seq()",
+    "ALTER TABLE hub.subscription_transfer_item DROP COLUMN done_seq",
+    "ALTER TABLE hub.device_request DROP COLUMN credential_id",
+)
+"""The objects `20261223200001_transfer_login_replay_order` adds, dropped in the order that frees each."""
+
+DONE_ITEM = (
+    "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state, updated_at"
+)
+
+
+def _done_move(
+    connection: Any, studio: Studio, person: Any, job: UUID, record: UUID, at: Any, seq: int | None = None
+) -> None:
+    """A done move of `record` from `person` to the scene's organization in its own job `job` at `at`; `seq` names its
+    `done_seq` as a restored row holds it, None leaves the number to the trigger (or to a store without the column)."""
+    connection.execute(
+        "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+        " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'program', 1, 1, 0, %s, %s)",
+        (job, UUID(studio.org), UUID(person.id), at, at),
+    )
+    item = (job, record, UUID(person.id), UUID(studio.org), at)
+    if seq is None:
+        connection.execute(DONE_ITEM + ") VALUES (%s, %s, %s, %s, 'done', %s)", item)
+    else:
+        connection.execute(DONE_ITEM + ", done_seq) VALUES (%s, %s, %s, %s, 'done', %s, %s)", (*item, seq))
+
+
+def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_time_and_job(desk: Any) -> None:
+    """Review 1 of #2325 at f4a86c48: the backfill of `20261223200001_transfer_login_replay_order` on the real store.
+    The store is taken back to the schema before it (its index, CHECK, trigger, function and both columns dropped in
+    one transaction) and holds the done moves of two records - the first with one older move and two at one clock
+    value, written in the reverse order of their job IDs, the second with one. The migration numbers each record's
+    done moves 1, 2, ... by `updated_at`, then job ID, adds the CHECK `subscription_transfer_item_done_numbered` and
+    the unique index `subscription_transfer_item_credential_last`; the next done move of a record takes the number
+    after its highest, and a done row written with a number (a backup restore) keeps it."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    now = studio.hub.clock()
+    first, second = UUID(uuid7()), UUID(uuid7())
+    old, tied_low, tied_high, other = sorted(UUID(uuid7()) for _ in range(4))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for statement in UNDO_REPLAY_ORDER:
+            connection.execute(statement)
+        _done_move(connection, studio, admin, tied_high, first, now - timedelta(hours=1))
+        _done_move(connection, studio, admin, tied_low, first, now - timedelta(hours=1))
+        _done_move(connection, studio, admin, old, first, now - timedelta(hours=2))
+        _done_move(connection, studio, admin, other, second, now)
+        connection.execute(REPLAY_ORDER)
+    numbers = (
+        "SELECT transfer_id::text, done_seq FROM hub.subscription_transfer_item WHERE credential_id = %s"
+        " AND state = 'done' ORDER BY done_seq"
+    )
+    assert studio.rows(numbers, str(first)) == [(str(old), 1), (str(tied_low), 2), (str(tied_high), 3)]
+    assert studio.rows(numbers, str(second)) == [(str(other), 1)]
+    check = "SELECT count(*) FROM pg_constraint WHERE conname = %s"
+    assert studio.rows(check, "subscription_transfer_item_done_numbered") == [(1,)]
+    index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
+    assert studio.rows(index, "subscription_transfer_item_credential_last") == [(1,)]
+    later, restored = UUID(uuid7()), UUID(uuid7())
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        _done_move(connection, studio, admin, later, first, now)
+        _done_move(connection, studio, admin, restored, second, now, 9)
+    assert studio.rows(numbers, str(first))[-1] == (str(later), 4)
+    assert studio.rows(numbers, str(second)) == [(str(other), 1), (str(restored), 9)]
