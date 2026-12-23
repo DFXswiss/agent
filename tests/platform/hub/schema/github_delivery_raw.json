@@ -18,6 +18,20 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "seq": 1,
+    "delivery_id": "d-1",
+    "hook_id": {"uuid": "new"},
+    "event": "projects_v2_item",
+    "action": "created",
+    "owner": "o",
+    "repository": null,
+    "headers": {"jsonb": {"x-github-event": "projects_v2_item"}},
+    "body": {"bytes": "7b7d"},
+    "size": 2,
+    "digest": {"bytes": "0000000000000000000000000000000000000000000000000000000000000000"},
+    "received_at": {"time": "now"}
+  },
   "notes": {
     "columns": [
       "every accepted delivery of every event completely and in the clear, and the relay's position (ADR-1937 W1,",
@@ -30,6 +44,9 @@
     "plaintext_allowed": [
       "every GitHub delivery the hub accepted, its body as GitHub sent it, in the clear for every repository by the",
       "owner's decision of 2026-12-21 (rule E-94, ADR-1937 section 4.4, migration 20261221213000_github_delivery_raw)"
+    ],
+    "append_only_sample": [
+      "every accepted GitHub delivery, whole (ADR-1937 W1, migration 20261221213000_github_delivery_raw)"
     ]
   }
 }
