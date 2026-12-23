@@ -62,7 +62,7 @@ This section has two states, by the hub's switch `finding_classes` (`src/agent_h
 
 While the switch is off, every finding that this file, `CONTRIBUTING.md` or the quality rules of [docs/a38.md](docs/a38.md#pull-request-quality-rules) call a defect is a defect and holds the merge, as before.
 
-While the switch is on, every finding of a review has exactly one of three classes ([pull request records](docs/platform/pull-request-records.md#three-classes-of-finding)):
+While the switch is on, every finding of a review that the hub of agent.dfx.swiss orders, whose job prompt names the classes, has exactly one of three classes ([pull request records](docs/platform/pull-request-records.md#three-classes-of-finding)):
 
 - `merge_blocker`: the target branch is worse after the merge than before it, in something that works or holds today; the pull request does not merge.
 - `task_todo`: the task is not finished with this pull request, although the merge is a step forward; the pull request merges and the task keeps the to-do.
@@ -82,7 +82,8 @@ A task to-do and no merge blocker is each of these:
 
 - The pull request does part of the task and the rest is missing.
 - New code has a defect and is not reachable, because its switch is off; the switch stays off while the to-do is open.
-- A test for new code is missing while the checks of the repository are green; this holds for the defects of the section "Test coverage" below as well (owner decision of 2026-12-23).
+- A test for new code is missing while the checks of the repository are green, also where the only test offered is a fake test of the section "Test coverage" below, which counts as no test (owner decision of 2026-12-23).
+  A pull request that lowers `fail_under`, or does not raise it to its measured floor, stays a merge blocker with the harm `rule`.
 - A document the pull request adds is incomplete or inexact, and no one acts wrongly on it.
 - A measurement, a list or a piece of evidence a rule asks for is missing.
 

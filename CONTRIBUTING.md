@@ -358,7 +358,7 @@ The review does not change files.
   The release pull requests of the release automation keep their own rules.
   While the hub's switch `finding_classes` is off, this paragraph holds as written; while it is on, "a defect" of a review means a merge blocker ([REVIEW.md](REVIEW.md#three-classes-of-finding), [ADR-2294](docs/platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
   Then a merge needs the Review 1 and Review 2 of the merged head and no open merge blocker of either, which the hub's merge executor and its stored decision refuse with the reason `merge_blockers`; the count of to-dos is no condition, and open to-dos never hold a release.
-  A to-do a review finds is fixed in a later pull request of the same task, not in this one.
+  A to-do a review finds is fixed in a later pull request of the same task, or in this one.
   A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
   It learns of the merge from the device's report of the task's pull request and, for a core repository, from its own state of the pull requests ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.

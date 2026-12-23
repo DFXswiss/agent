@@ -46,6 +46,8 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
 ## Consequences
 
 - The switch is turned on only once every guard that reads the review comments knows `classes`: a guard of an older revision (a runner below this change, or a guard workflow pinned in another repository) refuses a comment that carries it.
+- The switch is also turned on only once the registration of review records is merged (DFXswiss/agent#2293): `CLASSES_PROMPT` asks for a review record, and until that registration calls `records.review.store_review` and `evaluation.decide.decide_switched`, nothing stores the record or opens its to-dos.
+  Until then the count of open merge blockers keeps its default 0, so the rule `merge_blockers` passes for every pull request.
 - The Ready rule (ADR-1298, `prflow.facts`, `operations.readying`) is not the merge assessment and keeps reading the comments' `defects`; since `defects` counts only merge blockers in a comment with `classes`, its refusal `review2_defects` already counts merge blockers for such a comment, and moving it onto the records is a follow-up.
 - The legacy coordinator of `agent_cli` (`coordinator_a38.py`) knows no hub switch and writes no `classes`; every finding it reports stays a defect, which is stricter and valid in both states.
 - The statements of the Agent API are unchanged; the one new statement (`records.review.RESPONSIBLE`, a point read by the key `core_pull_repo_id_number_key`) runs in the registration of a review record, which brings its own row of `docs/platform/hub-call-inventory.md`.
