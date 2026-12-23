@@ -55,14 +55,16 @@ holds, else `FLOOR_READ` (15 %, the write reserve) and `RESERVE_SHARE` (40 %) of
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
 write reserve, split between the sessions of every daemon that spent a read of their own in it - neither background
-work done for a session nor a write is counted) waits, so one busy session cannot use up what the others need, and
-nobody waits while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to its next
-check, never past the reset (for the fair share: until the budget is on pace again; below a floor of the hub: at most
-until the hub's view that named the floor runs out, since the hub decides its floors anew every few seconds and they
-fall with the time left; below the daemon's own floor: at most `OWN_FLOOR_RECHECK_S`, since the next report may bring a
-view; `Budget.recheck`), counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the
-pipeline holds or waits the step and goes on by itself at that time - the scheduler admits it then or holds it again -,
-the conflict watch skips the link this round.
+work done for a session nor a write is counted) waits, so one busy session cannot use up what the others need - and,
+while the hub's view names it, only below the hub's floor of the fair share (`fair`: the read floor plus the reads'
+own demand until the reset; ADR-1051 addendum of 2026-12-23): above it that demand is covered, and no session waits
+for another one, however front-loaded the window's use was. A held request fails `rate_limited` with the seconds to
+its next check, never past the reset (for the fair share: until the budget is on pace again, and below the hub's
+`fair` at most until its view runs out; below a floor of the hub: at most until the hub's view that named the floor
+runs out, since the hub decides its floors anew every few seconds and they fall with the time left; below the daemon's
+own floor: at most `OWN_FLOOR_RECHECK_S`, since the next report may bring a view; `Budget.recheck`), counts as a hold
+of its lane (`Budget.waited`) and writes them into the step's note: the pipeline holds or waits the step and goes on by
+itself at that time - the scheduler admits it then or holds it again -, the conflict watch skips the link this round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
@@ -80,6 +82,17 @@ matches) is given again without asking for `FRESH_REPO_S`, the check runs and th
 its SHA for `FRESH_CHECKS_S` (sessions waiting for CI ask for them every few seconds, and they change with every job).
 Any write of this daemon to the repository ends that at once (`ResponseCache.written`); the reads of a merge's gates
 (`github.merge`, an auto-merge attempt) always ask (`UNFRESH_KINDS`). The meter counts such an answer as `fresh`.
+The repository's own answer is the exception to both endings (`REPO_SCOPE`; measured on 2026-12-23: 1 672 counted
+`GET /repos/{r}` in three hours, ended by pushes): its readers take from it only what a push or a write of content
+never changes - `permissions`, `default_branch`, `private`, `fork`, `parent.full_name`, `allow_forking`, `html_url`,
+`full_name`, `owner.login` -, so a `push` event and a write of content (`CONTENT_WRITES`) leave it fresh within its
+window, while every other write to the repository (its settings, a fork, a transfer, collaborators) and an event about
+its settings (`SETTINGS_EVENTS`, should the feed bring one) end it. The answers about checks end exactly as before.
+The one field a push changes in a reader's eyes is the `default_branch` of an empty repository: GitHub makes the first
+branch pushed its default branch, by the task's own `POST .../git/refs` or by a person's push, and the pre-check of
+`github.push` under the merge rules decides on it (`merge.py`). So the answer of an empty repository is never fresh
+(`keeps`: `size` no int above 0, an App's answer too); once it holds a branch, its default branch changes only by a
+settings write or a rename, which end the answer.
 
 **One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
 same token (another session waiting for the same checks, the conflict watch and a session reading the same pull request)
@@ -117,7 +130,8 @@ FLOOR_READ = 0.15
 reserve of ADR-1051, while the daemon has no shared view of the hub)."""
 FAIR_FROM = 0.5
 """Below this share, while the budget is behind its window, a session that spent more than its even part of the window
-waits (`Budget.fair`, `Budget.behind`)."""
+waits (`Budget.fair`, `Budget.behind`) - while the hub names a floor of the fair share, only below that floor too
+(`Budget.hold`)."""
 WINDOW_S = 3600.0
 """GitHub's window of a primary rate limit."""
 DEFAULT_WAIT_S = 60.0
@@ -129,8 +143,9 @@ OWN_FLOOR_RECHECK_S = 60.0
 a view with lower floors."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
-"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch and the
-moved-target check kept from an older runner's branch keeper, the reads of the pull requests' outcome, and the
+"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch kept from an older
+runner's branch keeper (the moved-target check, which used it too, runs on the hub since ADR-1316 P9b,
+`agent_hub.movedtarget`), the reads of the pull requests' outcome, and the
 auto-merge facts of the conflict watch's rounds (`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they
 ran as `other` in the read lane); a device carries out no auto-merge attempt any more (RG-04, WP-29a). Not the CI
 controller's polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the
@@ -170,9 +185,30 @@ FRESH_REPO_S = 300.0
 FRESH_CHECKS_S = 60.0
 FRESH_LIVE_S = 600.0
 """The fresh window of the repository and of the checks of a commit while GitHub's webhooks of the repository's owner
-are live (ADR-798 A1.4): every event that can change such an answer ends it (a push the repository's, a check run,
-check suite, workflow run or status of the commit its checks), so the window is only the slow fallback for a delivery
-that never came."""
+are live (ADR-798 A1.4): every event that can change such an answer ends it (a check run, check suite, workflow run or
+status of the commit its checks; the repository's own answer only an event about its settings, which the feed does not
+bring today, so for that answer the window is the bound), so the window is only the slow fallback for a delivery that
+never came."""
+REPO_SCOPE = "repo"
+"""The scope of the repository's own answer (`scope_of`, module docstring "Fresh answers"): ended by a write that is no
+write of content and by an event about the repository's settings, never by a push."""
+CONTENT_WRITES = frozenset(
+    {
+        "git",
+        "pulls",
+        "issues",
+        "merges",
+        "merge-upstream",
+        "statuses",
+        "check-runs",
+        "check-suites",
+        "actions",
+        "contents",
+    }
+)
+"""The first path segments below `/repos/{r}` of writes that change the repository's content, branches, pull requests,
+issues or checks and none of the fields its own answer's readers take (module docstring, "Fresh answers"); every other
+write to the repository ends that answer."""
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
 EVENT_KEYS = 100_000
@@ -336,23 +372,46 @@ def fresh_for(method: str, path: str, kind: str, *, live: bool = False) -> float
 
 def scope_of(path: str) -> str | None:
     """What an event ends of a kept answer beside its whole repository (ADR-798 A1.4): `sha:<sha>` for the check
-    runs and the status of a commit, None for anything else."""
+    runs and the status of a commit, `REPO_SCOPE` for the repository's own answer (which a push does not end), None for
+    anything else."""
+    if _REPO_ONLY_RE.match(path):
+        return REPO_SCOPE
     found = _CHECKS_RE.match(path)
     return None if found is None else f"sha:{found.group(1).lower()}"
+
+
+def content_write(path: str) -> bool:
+    """A write below `/repos/{r}` whose first segment is one of `CONTENT_WRITES`: it leaves the repository's own answer
+    fresh (module docstring, "Fresh answers"); False for every other write, the repository itself included."""
+    rest = _REPO_RE.sub("", path, count=1)
+    if rest == path:
+        return False
+    parts = [part for part in rest.split("?", 1)[0].split("/") if part]
+    return bool(parts) and parts[0] in CONTENT_WRITES
 
 
 def keeps(path: str, raw: bytes, *, app: bool = False) -> bool:
     """Whether a kept answer may be fresh at all: the repository's answer only while it grants push - a person may grant
     the right after `repo_read_only`, and the next pre-check must see it at once (Review 2 of ADR-798). An `app`
-    client's always: an App writes what its installation grants, never by the answer's `push`
-    (`fork.app_writes_itself`), and its read token holds no `contents: write`."""
-    if app or not _REPO_ONLY_RE.match(path):
+    client's whatever its `push`: an App writes what its installation grants, never by the answer's `push`
+    (`fork.app_writes_itself`), and its read token holds no `contents: write`. The answer of an empty repository (its
+    `size` no int above 0) is never fresh, for an `app` client as well: its first branch pushed - by the task's own
+    `POST .../git/refs`, a write of content, or by a person's push - becomes its `default_branch` (module docstring,
+    "Fresh answers"); a `size` that lags at 0 after the first push only costs a read."""
+    if not _REPO_ONLY_RE.match(path):
         return True
     try:
         found = json.loads(raw)
     except ValueError:
         return False
-    permissions = found.get("permissions") if isinstance(found, dict) else None
+    if not isinstance(found, dict):
+        return False
+    size = found.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        return False
+    if app:
+        return True
+    permissions = found.get("permissions")
     return isinstance(permissions, dict) and permissions.get("push") is True
 
 
@@ -362,8 +421,10 @@ class Shared:
     section 2): GitHub's `limit` and `remaining` of the word with the most used and the `reset` of the window of the
     word GitHub gave last (among equally new words the earliest) any daemon reported, the `sessions` of all daemons
     that spent a read of their own in it (neither background work nor writes count), the remaining below which each
-    lane waits (`floors`, `read` and `background`; a write never waits) and the floors of the window that follows the
-    reset (`following`: held operations go on at the reset, all at once, before the next view arrives), whether the
+    lane waits (`floors`, `read` and `background`; a write never waits) and, from a hub that names it, below which the
+    fair share holds a session over its even part (`fair`; ADR-1051 addendum of 2026-12-23), and the floors of the
+    window that follows the reset (`following`: held operations go on at the reset, all at once, before the next view
+    arrives), whether the
     hub raised the low alarm (`low`), and the wall-clock time until which the view holds (`until`: the hub's
     `valid_for` after the answer arrived). `spent` is what this daemon counted since the view arrived: it is taken
     from `remaining`."""
@@ -460,13 +521,17 @@ class Budget:
     def floors(self, limit: int, now: float) -> dict[str, float]:
         """The remaining below which a read and background work wait: the hub's (`Shared.floors`) while its view
         holds, the hub's floors of the following window (`Shared.following`) once its reset passed while the view
-        still holds, else `FLOOR_READ` and `RESERVE_SHARE` of the limit."""
+        still holds, else `FLOOR_READ` and `RESERVE_SHARE` of the limit. With the hub's floors also the floor of the
+        fair share (`fair`) when the hub named it; the daemon has none of its own (E-76: the hub decides it)."""
         found = self.shared
         named: dict[str, int] | None = None
         if found is not None and found.until > now:
             named = found.floors if found.reset > now else (found.following or None)
         if named is not None:
-            return {"read": float(named.get("read", 0)), "background": float(named.get("background", 0))}
+            kept = {"read": float(named.get("read", 0)), "background": float(named.get("background", 0))}
+            if "fair" in named:
+                kept["fair"] = float(named["fair"])
+            return kept
         return {"read": limit * FLOOR_READ, "background": limit * RESERVE_SHARE}
 
     def low(self, now: float) -> bool:
@@ -547,12 +612,18 @@ class Budget:
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
         scheduler"): a write never; background work below its floor; a read below its floor (`floors`), and below
-        `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`).
-        A floor's wait ends at the reset, or earlier once the hub's view that named the floor runs out, or after at
-        most `OWN_FLOOR_RECHECK_S` for the daemon's own floor (`recheck`): then the next view decides again. The fair
-        share's wait ends earlier as well, once the window has passed as far as the budget (it is no longer `behind`
-        then, whatever the session spent). A budget that is used up is the rate
-        gate's (`blocked_until`: it waits a reset up to a minute away)."""
+        `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`) -
+        and, while the hub names a floor of the fair share (`floors`, `fair`), only below it: above it the reads' own
+        demand until the reset is covered (ADR-1051 addendum of 2026-12-23). `behind` judges the use of every lane on a
+        straight line, but a window's use is front-loaded (the operations held to the reset go on at once) and
+        background work stops by itself at its floor, so a budget can be `behind` while the reads and writes are
+        covered to the reset. Without that floor (an older hub, no view, an organization's own device) the fair share
+        holds as before. A floor's wait ends at the reset, or earlier once the hub's view that named the floor runs
+        out, or after at most `OWN_FLOOR_RECHECK_S` for the daemon's own floor (`recheck`): then the next view decides
+        again. The fair share's wait ends earlier as well, once the window has passed as far as the budget (it is no
+        longer `behind` then, whatever the session spent), and below the hub's `fair` floor also once that view runs
+        out, since the floor falls with the time left. A budget that is used up is the rate gate's (`blocked_until`: it
+        waits a reset up to a minute away)."""
         if lane == "write" or self.blocked_until > now:
             return None
         found = self.current(now)
@@ -567,8 +638,10 @@ class Budget:
             return self.recheck(wait, now)
         share = remaining / limit
         over = session is not None and self.spent.get(session, 0) > self.fair(now)
-        if share < FAIR_FROM and over and self.behind(share, now):
-            return min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on
+        covered = floors.get("fair")  # the hub's floor of the fair share; None: as before
+        if share < FAIR_FROM and over and self.behind(share, now) and (covered is None or remaining < covered):
+            paced = min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on
+            return paced if covered is None else self.recheck(paced, now)
         return None
 
 
@@ -727,19 +800,29 @@ class ResponseCache:
     repo_events: dict[str, int] = field(default_factory=dict)
     events: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
     live: dict[str, float] = field(default_factory=dict)
+    settings: dict[str, int] = field(default_factory=dict)
+    """The write generation of the repository's own answer (`REPO_SCOPE`): every write but one of content."""
+    settings_events: dict[str, int] = field(default_factory=dict)
+    """The event generation of the repository's own answer: events about its settings, never a push."""
 
     def touched(self, repo: str | None, scope: str | None) -> tuple[int, int]:
         """The event generation of an answer of `repo` and `scope`: the events of the whole repository and those of
-        the scope."""
+        the scope; for the repository's own answer (`REPO_SCOPE`) only the events about its settings."""
         if repo is None:
             return (0, 0)
+        if scope == REPO_SCOPE:
+            return (self.settings_events.get(repo, 0), 0)
         whole = self.repo_events.get(repo, 0)
         return (whole, 0 if scope is None else self.events.get((repo, scope), 0))
 
     def touch(self, repo: str, scope: str | None = None) -> None:
-        """An event changed `scope` of `repo` (the whole repository for None): no answer of it kept before is fresh.
-        At most `EVENT_KEYS` scopes are counted; the one touched least recently goes first, and its repository counts
-        an event for it, so no answer kept before it went is fresh again."""
+        """An event changed `scope` of `repo` (the whole repository for None, which leaves the repository's own answer
+        alone): no answer of it kept before is fresh. At most `EVENT_KEYS` scopes are counted; the one touched least
+        recently goes first, and its repository counts an event for it, so no answer kept before it went is fresh
+        again."""
+        if scope == REPO_SCOPE:
+            self.settings_events[repo] = self.settings_events.get(repo, 0) + 1
+            return
         if scope is None:
             self.repo_events[repo] = self.repo_events.get(repo, 0) + 1
             return
@@ -778,15 +861,21 @@ class ResponseCache:
         self.entries.clear()
         self.size = 0
 
-    def generation(self, repo: str | None) -> int:
-        """The write generation of `repo` (0 before the first write and outside a repository)."""
-        return 0 if repo is None else self.generations.get(repo, 0)
+    def generation(self, repo: str | None, scope: str | None = None) -> int:
+        """The write generation of `repo` (0 before the first write and outside a repository); of its own answer
+        (`REPO_SCOPE`) only the writes that are no writes of content."""
+        if repo is None:
+            return 0
+        return self.settings.get(repo, 0) if scope == REPO_SCOPE else self.generations.get(repo, 0)
 
-    def written(self, repo: str | None) -> None:
-        """A write to `repo` is sent, or ended: no answer of the repository kept before is fresh any more (the client
-        calls it at both ends, so an answer begun while the write was on its way is stale too)."""
+    def written(self, repo: str | None, path: str | None = None) -> None:
+        """A write to `repo` (at `path`) is sent, or ended: no answer of the repository kept before is fresh any more
+        - its own answer only after a write that is no write of content (`content_write`) - (the client calls it at
+        both ends, so an answer begun while the write was on its way is stale too)."""
         if repo is not None:
             self.generations[repo] = self.generations.get(repo, 0) + 1
+            if path is None or not content_write(path):
+                self.settings[repo] = self.settings.get(repo, 0) + 1
 
     def fresh(self, entry: Cached, window: float, now: float) -> bool:
         """Whether `entry` is given again without asking GitHub: younger than `window`, no write of this daemon to its
@@ -794,7 +883,7 @@ class ResponseCache:
         return (
             window > 0
             and now - entry.at < window
-            and entry.generation == self.generation(entry.repo)
+            and entry.generation == self.generation(entry.repo, entry.scope)
             and entry.touched == self.touched(entry.repo, entry.scope)
         )
 
@@ -802,7 +891,7 @@ class ResponseCache:
         """Whether only the age of `entry` keeps it from being fresh (`fresh`): no write and no event changed it."""
         return (
             now - entry.at >= window
-            and entry.generation == self.generation(entry.repo)
+            and entry.generation == self.generation(entry.repo, entry.scope)
             and entry.touched == self.touched(entry.repo, entry.scope)
         )
 

@@ -220,6 +220,32 @@
       }
     },
     {
+      "kind": "rule.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "subscription.address",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "milestone.profile",
       "scope": "org",
       "authors": [

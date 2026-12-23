@@ -69,16 +69,18 @@ the base's `review2_model` themselves."""
 REVIEW2_MODELS_RUNNER = 7
 """The runner version from which a device's GitHub gates take the hub's `review2_models` (ADR-1882,
 `agent_hub.device.runner_version.RAISES`)."""
-GATE_WORK_MINIMUM = 6
+GATE_WORK_MINIMUM = 7
 """The lowest runner version the hub gives gate work - a Ready or a merge whose reviews a device would judge (ADR-1932,
 amendment of 2026-12-22 "The gates are central"). A release constant, the single source of the refusals of gate work;
 unlike `agent_hub.device.runner_version.MINIMUM` it holds back no other work, so `MINIMUM` stays a VM-only minimum.
 `github.merge` needs `merge_target` (check H3d, runner version 7) and the hub orders no device an auto-merge attempt
-(WP-29a), but a runner of version 6 still gets a session's `github.update_pull_request` and the `ready` order of
-auto-merge, which its own Ready rule judges with the base's `review2_model`: so this is 6 today, and
-`gates_take_decision` is false. It rises to 7 (`REVIEW2_MODELS_RUNNER`) in the same change that makes check H3e
-(`agent_hub.operations.readying`) and auto-merge (`agent_hub.automerge.store`) refuse that gate work to a runner below
-it, after the runner's Ready rule is gone (WP-29b, #1939);
+(WP-29a). It is 7, and the change that raised it also made check H3e refuse a session's `github.update_pull_request`
+without `ready_target` from a runner below it or of an unknown version
+(`agent_hub.operations.readying.refuses_below_gate_work`, `runner_outdated`) and auto-merge hand such a runner no
+`ready` order (`agent_hub.automerge.store.orders_ready`), after the runner's Ready rule was gone (WP-29b, #1939). So a
+runner of
+version 6, whose own Ready rule would judge Review 2 with the base's `review2_model`, judges no Ready and no merge, and
+a runner from 7 that still has its own Ready rule takes the hub's model (`review2_models`).
 `tests/platform/hub/automerge/rules/test_review2_gates_central.py` pins the base's own `review2_model` while it is below
 7 and holds the strict half in the change that raises it."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
@@ -178,11 +180,12 @@ def gates_take_decision() -> bool:
     `review2_models` (`agent_hub.device.runner_version.MINIMUM` at least `REVIEW2_MODELS_RUNNER`), or when the hub gives
     gate work only to such runners (`GATE_WORK_MINIMUM` at least `REVIEW2_MODELS_RUNNER`): a runner from
     `REVIEW2_MODELS_RUNNER` takes the hub's model, one of this release decides no Ready and no merge at all (WP-29), and
-    a runner below `GATE_WORK_MINIMUM` gets no Ready and no merge to judge. False today: `MINIMUM` and
-    `GATE_WORK_MINIMUM` are both 6, so the hub decides the base's own `review2_model`.
-    `tests/platform/hub/automerge/rules/test_review2_gates_central.py` holds both halves once `GATE_WORK_MINIMUM` rises:
-    no runner module of this release decides Ready, and each gate-work path refuses a runner below
-    `GATE_WORK_MINIMUM`."""
+    a runner below `GATE_WORK_MINIMUM` gets no Ready and no merge to judge. True with `GATE_WORK_MINIMUM` at 7 and
+    `MINIMUM` still 6: check H3e refuses such a runner's `github.update_pull_request` without `ready_target`
+    (`agent_hub.operations.readying.refuses_below_gate_work`) and auto-merge hands it no `ready` order
+    (`agent_hub.automerge.store.orders_ready`); the strict half of
+    `tests/platform/hub/automerge/rules/test_review2_gates_central.py` fails when a runner module of this release
+    decides Ready or a gate-work path no longer refuses a runner below `GATE_WORK_MINIMUM`."""
     from agent_hub.device import runner_version  # noqa: PLC0415 - kept out of the module's import graph
 
     return runner_version.MINIMUM >= REVIEW2_MODELS_RUNNER or GATE_WORK_MINIMUM >= REVIEW2_MODELS_RUNNER
@@ -216,6 +219,17 @@ def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | Non
     if pending is None:
         return base.review2_preferred, None
     return base.review2_model, pending
+
+
+def fallback_of(base: Decidable, accepted: Accepted | None = None) -> str | None:
+    """The model a Review 2 into `base` may name beside the decided one for a pull request whose task fell back
+    (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`): the base's `review2_model` while the
+    preferred model is decided (`decide`), else None - a base without a preferred model, or one whose preferred model
+    is pending, decides its `review2_model` anyway."""
+    model, _pending_reason = decide(base, accepted)
+    if base.review2_preferred is None or model != base.review2_preferred:
+        return None
+    return base.review2_model
 
 
 @dataclass(frozen=True)
@@ -272,6 +286,12 @@ class Policy:
         names none or does not serve the repository."""
         base = self.rule.base(base_ref) if self.serves(repo) else None
         return None if base is None else decide(base)[0]
+
+    def review2_fallback(self, repo: str, base_ref: str) -> str | None:
+        """The model a Review 2 into `base_ref` of `repo` may name beside `review2_model` for a pull request whose task
+        fell back (`fallback_of`); None where there is none."""
+        base = self.rule.base(base_ref) if self.serves(repo) else None
+        return None if base is None else fallback_of(base)
 
     def decisions(self) -> dict[str, str]:
         """`review2_models` of the device state (ADR-1882): the decided Review 2 model of every base that names a

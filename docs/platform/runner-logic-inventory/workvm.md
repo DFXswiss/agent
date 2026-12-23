@@ -3,6 +3,7 @@
 ## Modules
 
 - `src/agent_runner/workvm/__init__.py` | none - empty file
+- `src/agent_runner/workvm/a38_command.py` | none - reads a shell line for an A38 run (WV-39 decides)
 - `src/agent_runner/workvm/accounts.py` | WV-29
 - `src/agent_runner/workvm/billing_vms.py` | WV-36
 - `src/agent_runner/workvm/browser.py` | WV-01, WV-17, WV-30, WV-31, WV-32, WV-33, WV-34
@@ -18,9 +19,8 @@
 - `src/agent_runner/workvm/image.py` | WV-28
 - `src/agent_runner/workvm/jobs.py` | none - checks untrusted VM answers
 - `src/agent_runner/workvm/journal.py` | WV-40, WV-41
-- `src/agent_runner/workvm/manager.py` | RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44
-- `src/agent_runner/workvm/op_prechecks.py` | WV-38, WV-39
-- `src/agent_runner/workvm/public_ci.py` | WV-38
+- `src/agent_runner/workvm/manager.py` | RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44
+- `src/agent_runner/workvm/op_prechecks.py` | WV-39
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
 - `src/agent_runner/workvm/records.py` | WV-05, WV-28
 - `src/agent_runner/workvm/resources.py` | WV-03
@@ -65,6 +65,7 @@
   The cap is still a device setting the hub does not know.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.workvm.max_size`; `WORKVM_MAX_CPUS` and the former `WORKVM_MAX_SIZE` are not read.
 
 ### WV-03  VM size from the script's `agent-resources` declaration
 - where: `src/agent_runner/workvm/resources.py` `declared` (916), `_Resolver` (616), `choose` (934), `smallest` (925); `manager.py` `WorkVms._declared` (1167), `WorkVms._call` (3385); `testrun.py` `TestRuns._choice` (320)
@@ -147,6 +148,7 @@
 - why: an order queued at the hub (WV-07) never times out and re-asks, so no place needs keeping.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.queue.workvm_s`; `WORKVM_QUEUE_SECONDS` is not read.
 
 ### WV-09  Queue time-out, retry hint and wait estimate
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._queued` (1428, 1460-1474), `WorkVms._wait_text` (1608), `WorkVms._starting_answer` (3717), `ASK_AGAIN_S` (157)
@@ -160,6 +162,7 @@
 - why: the hub owns the wait, the time-out and the estimate (it sees all devices); the device reports start durations.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.queue.workvm_s`; `WORKVM_QUEUE_SECONDS` is not read.
 
 ### WV-10  Local admission of a new or resumed VM
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
@@ -227,6 +230,7 @@
 - why: the device reports the raw facts per VM (last use, job running, session state) and the hub classifies with one rule.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s`; `WORKVM_IDLE_SECONDS` is not read.
 
 ### WV-15  Idle stop and deletion of stopped VMs
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms.stop` (2509)
@@ -240,6 +244,7 @@
 - why: the hub sends the idle and keep times (or the stop and delete orders); the device reports last use and carries out.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s` and `decisions.idle.workvm_keep_stopped_s`; the two settings are not read.
 
 ### WV-16  Warm pool
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.pool_pass` (1939), `WorkVms._from_pool` (1859)
@@ -255,6 +260,7 @@
 - why: the pool target is a demand forecast and belongs to the hub (sent in the desired state); the health check before hand-over stays.
 - adr538: none
 - risk: low
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.pool.workvm`; `WORKVM_POOL_SIZE` is not read.
 
 ### WV-17  Credit stop applied from the last desired state
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._check_credit` (1191), `WorkVms._call_vm` (3537); `reconcile.py` `credit_pass` (50); `testrun.py` `TestRuns._stop_reason` (482); `browser.py` `Browsers.credit_pass` (726); `service.py` `workvms_for` (763)
@@ -398,6 +404,7 @@
 - why: the order carries the timeout, loss bound and log limit from the hub; enforcing the limit on the host clock and the capture fallback from the host mirror stay.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.log_max_mib`; `LOG_MAX_MIB` is not read.
 
 ### WV-28  Which work image VMs are cloned from
 - where: `src/agent_runner/workvm/records.py` `ready_image` (323); `manager.py` `WorkVms.image_check` (2033); `image.py` `freshness` (147), `own_tag` (154), `retire_superseded` (360), `Builder.build` (236); `service.py` `Bases` (440), `default_template` (538)
@@ -450,6 +457,7 @@
 - why: a platform or organization setting, sent with the session's configuration.
 - adr538: none
 - risk: low
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.browser.search_url`; `BROWSER_SEARCH_URL` is not read.
 
 ### WV-32  Browser VM loss and automatic restart
 - where: `src/agent_runner/workvm/browser.py` `Browsers._run` (470), `Browsers._ensure` (653), `Browsers._start_vm` (617), `Browsers._lose` (674), `Browsers.sweep` (769); `browser_live.py` `LiveStreams._stream` (171)
@@ -505,6 +513,7 @@
 - why: the hub already orders start, stop and rate; the device's cap protects its own uplink; the device should report the cap.
 - adr538: P7
 - risk: low
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.browser.live_max_kbps`; `BROWSER_LIVE_MAX_KBPS` is not read.
 
 ### WV-36  Who bears a work VM's runtime
 - where: `src/agent_runner/workvm/billing_vms.py` `work_vms` (35)
@@ -533,21 +542,21 @@
 - risk: low
 
 ### WV-38  Refusal of test runs and A38 runs for public repositories
-- where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (4182), `WorkVms._test_vm_only` (4201)
-- names: `agent_runner.workvm.public_ci:decide`, `agent_runner.workvm.public_ci:refusal`, `agent_runner.workvm.public_ci:visibility`, `agent_runner.workvm.public_ci:is_a38_run`, `agent_runner.workvm.public_ci:concerned`, `agent_runner.workvm.op_prechecks:run_check`, `agent_runner.workvm.manager:WorkVms._public_a38`, `agent_runner.workvm.manager:WorkVms._test_vm_only`
+- where: removed on 2026-12-23 by #2265 (ADR-552, addendum) with the refusal of test runs for public repositories; was: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (4182), `WorkVms._test_vm_only` (4201)
+- names: none since #2265
 - kind: policy-check, admit
 - decides: refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` for a public repository.
   Since ADR-1594 the same answer also lets a `workvm_exec` of a test program the hub's `test_rule` names run in the development VM for a public repository, which `test.run` refuses (one decision, two uses).
 - inputs: the command text, `cwd`, and the device's own `runner.operation` rows of the task (the `public` flag of earlier fetch pre-checks).
 - hub knows today: nothing of the inputs; the denial only as an operation state.
 - two devices differ: visibility comes from this device's store, so after the task moved to another device the fetch rows are absent, the repository "counts as not public", and the run is allowed there.
-- verdict: moves
-- why: ADR-538 section 4a makes the check in the guest, with the visibility fact from the central executor (GitHub reads from P4); the runner acts on the outcome metadata.
+- verdict: removed
+- why: the rule it served is withdrawn (ADR-552, addendum of 2026-12-23).
 - adr538: P7
 - risk: high
 
 ### WV-39  Hold of the full suite before Review 1
-- where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._public_a38` (4182)
+- where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._full_suite_hold` (4182)
 - names: `agent_runner.workvm.full_suite:refusal`, `agent_runner.workvm.full_suite:reviewed`, `agent_runner.workvm.full_suite:bundle_heads`, `agent_runner.workvm.full_suite:targets`, `agent_runner.workvm.full_suite:is_full_suite`, `agent_runner.workvm.full_suite:declared_head`
 - kind: policy-check, admit
 - decides: refuses `agent a38 run` / `agent a38 job` until a defect-free Review 1 comment of the bundle's head was posted "in any task of this runner".
@@ -659,9 +668,9 @@
   `workvm.state`, `workvm.run`, `test.run` and `browser.*` are sealed under the workgroup key.
   So "moves" has two targets:
   - Decisions on metadata go to the hub: admission, queue, placement, size cap, credit, idle times, billing attribution, image tag, profiles (WV-01, 02, 04-10, 12, 14-17, 23, 24, 26-28, 30, 32, 36, 40).
-  - Decisions on content go, as ADR-538 section 4a / P7 already plans, into the session's guest with facts from the central executor: WV-03, 33, 38, 39, 42.
-    Those five should be one package with P7 rather than new hub code.
-    For WV-38 and WV-39 the facts (repository visibility, the Review 1 comment) come from P4.
+  - Decisions on content go, as ADR-538 section 4a / P7 already plans, into the session's guest with facts from the central executor: WV-03, 33, 39, 42.
+    Those four should be one package with P7 rather than new hub code.
+    For WV-39 the fact (the Review 1 comment) comes from P4.
 - **One work package for the VM order.**
   WV-06, 07, 08, 09, 10, 30 and 37 depend on each other.
   Once every work, run and browser VM start is an order registered and queued at the hub, the kept place (WV-08) and the local stamp (WV-37) disappear, and the time-out (WV-09) and local admission (WV-10) shrink to "started / no room, with figures".
@@ -669,7 +678,7 @@
 - **The admission itself is outside this group.**
   `agent_runner.admission` (`Admission.judge`, `estimate_s`, kind order) and `agent_runner.vm.capacity` (`compute`, `MEMORY_OVERCOMMIT`, `host_reserve_mib`) carry the rule behind WV-07, 09, 10 and 29; the work VM code only calls them.
   `agent_runner.profiles.check` carries WV-40, `agent_runner.sync.lease` WV-18, `agent_runner.credentials.acting` WV-37.
-- **Decisions that read the device's own operation history break when a task moves** (ADR-631) or when a subagent runs elsewhere: WV-38 and WV-39 read `runner.operation`, WV-24 reads `runner.session`, WV-36 reads both.
+- **Decisions that read the device's own operation history break when a task moves** (ADR-631) or when a subagent runs elsewhere: WV-39 reads `runner.operation`, WV-24 reads `runner.session`, WV-36 reads both.
   These are the most likely cases of two devices deciding differently today.
 - **Device settings found in this group** (each listed once above): `WORKVM_MAX_SIZE`, since ADR-1085 `WORKVM_MAX_CPUS` (WV-02), `WORKVM_QUEUE_SECONDS` (WV-09),
    `WORKVM_DISK_QUOTA_GIB` (WV-10, retired since #1855), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
@@ -686,3 +695,5 @@
 - **Not decisions, checked:** `jobs.py` and `browser_helper.py` (closed-schema checks of untrusted VM answers), `sync.py` archive validation, the formal argument rules of `journal.py` (`RULES`, `BROWSER_RULES`, `COMBINED`:
   a zero-trust check of guest input that ADR-538 P7 moves into the guest), `summarize` and `_final` in `testrun.py`, `hints.watch`, `reconcile.closed_tasks` with the `close_task` calls of `reconcile.step` (they carry out the hub's desired state), `executors.py`, `records.pool_assign` (the oldest entry among identical ones), and `firewall.install_plan` / `apply` / `verify`,
   `accounts.py` and `cli.py` (operator commands run as root on the device's own hardware, for which no hub order exists).
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

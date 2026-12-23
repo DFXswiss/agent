@@ -125,6 +125,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
@@ -556,9 +557,16 @@ def _close_all(
     together."""
     from agent_hub.tasks.service import stop_sessions_all  # noqa: PLC0415 - the service is the tasks area's writer
 
-    closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False)
+    # the read of the parked orchestrators of the closed tasks goes out with the close and is taken after the reads of
+    # the stop, which wait anyway: no wait of its own in the pipeline of `report` (ADR-1191, V9)
+    revocations: list[Callable[[], None]] = []
+    closed = close_tasks(
+        connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False, deferred=revocations
+    )
     stopped: list[AuditRow] = []
     stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped, derive=False)
+    for revoke in revocations:
+        revoke()
     # closed by this request: their records need only the state and the counters (`attention_store.read_closed_all`)
     attention_store.refresh_all(connection, [task.id for task in closed], now, effects, closed=True)
     audits: list[AuditRow] = []
@@ -746,9 +754,40 @@ def _report(
         _answer(connection, device, item, scope, verdicts=verdicts, kept=kept, sessions=sessions)
         for item, scope in zip(items, scopes, strict=True)
     ]
-    for index in _facts_asked(kept, items, scopes):
+    asked = _facts_asked(kept, items, scopes)
+    fell_back = _fallbacks(connection, asked, items, scopes, repos)
+    for index in asked:
         answers[index]["read_reviews"] = True
+        if index in fell_back:
+            answers[index]["review2_fallback"] = fell_back[index]
     return {"items": answers, **({"core_repos": core} if core else {})}
+
+
+def _fallbacks(
+    connection: Connection,
+    asked: Sequence[int],
+    items: Sequence[Item],
+    scopes: Sequence[tuple[UUID, UUID, UUID] | None],
+    repos: Mapping[tuple[UUID, str], UUID | None],
+) -> dict[int, str]:
+    """The model a Review 2 may name beside the decided one for each asked item (ADR-1882 amendment of 2026-12-23):
+    for an item that names a core pull request of the hub's list (`pull`, `repos`), when any task linked to that pull
+    request fell back (`review2_fallback.models_of_pulls`, as every gate reads it); for any other item, when the
+    link's own task fell back (`review2_fallback.of_tasks`). Two statements at most for the whole answer."""
+    pulls: dict[int, tuple[UUID, int]] = {}
+    tasks: dict[int, UUID] = {}
+    for index in asked:
+        item, scope = items[index], cast(tuple[UUID, UUID, UUID], scopes[index])
+        repo_id = None if item.pull is None else repos.get((scope[0], item.pull[0]))
+        if item.pull is not None and repo_id is not None:
+            pulls[index] = (repo_id, item.pull[1])
+        else:
+            tasks[index] = scope[2]
+    by_pull = review2_fallback.models_of_pulls(connection, pulls.values()) if pulls else {}
+    by_task = review2_fallback.of_tasks(connection, tasks.values()) if tasks else {}
+    found = {index: by_pull[pull] for index, pull in pulls.items() if pull in by_pull}
+    found.update({index: by_task[str(task)]["model"] for index, task in tasks.items() if str(task) in by_task})
+    return found
 
 
 def _answer(

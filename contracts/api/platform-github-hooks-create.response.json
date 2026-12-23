@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-hooks-create.response.json",
   "title": "POST /v1/platform/github-hooks response",
-  "description": "The new hook and what to enter at GitHub (ADR-798 section A1.7): the payload URL, the content type, the secret (64 hex characters, answered only this once) and the events to subscribe to; rotated names the older hooks of the owner that stay valid one more day.",
+  "description": "The new hook and what to enter at GitHub (ADR-798 section A1.7): the payload URL, the content type, the secret (64 hex characters, answered only this once) and the events to subscribe to; rotated names the older hooks of the owner (for an app hook of the App) that stay valid one more day. kind and, for an app hook, app_id as asked (ADR-1937 section 4.3, ADR-2032 S2, since 2026-12-22).",
   "type": "object",
   "properties": {
     "id": {
@@ -11,6 +11,17 @@
     "owner": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+    },
+    "kind": {
+      "enum": [
+        "owner",
+        "app"
+      ]
+    },
+    "app_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
     },
     "url": {
       "type": "string",
@@ -42,6 +53,7 @@
   "required": [
     "id",
     "owner",
+    "kind",
     "url",
     "content_type",
     "events",

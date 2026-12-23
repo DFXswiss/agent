@@ -52,6 +52,12 @@
                 "unknown"
               ]
             },
+            "moved_target": {
+              "description": "ADR-1316 D-5, only with state idle after a Stop of a main session: the version of the hub's moved-target rule (sessions-create moved_target_rule) the turn's final text matched; the text itself stays in the guest",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
             "at": {
               "$ref": "../../common.json#/$defs/time"
             }

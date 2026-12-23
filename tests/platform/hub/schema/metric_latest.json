@@ -5,13 +5,20 @@
     ["ts", "timestamp with time zone"],
     ["device_id", "uuid"],
     ["session_id", "uuid"],
-    ["state", "text"]
+    ["state", "text"],
+    ["mem_used_bytes", "bigint"],
+    ["guest_mem_available_bytes", "bigint"],
+    ["mem_reserve_bytes", "bigint"],
+    ["load1", "real"],
+    ["mem_psi_some_avg60", "real"],
+    ["mem_psi_full_avg60", "real"]
   ],
   "primary_key": ["entity_kind", "entity_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)"
+      "the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)",
+      "with the six figures the density order of the device state reads (V1, migration 20261223013000_metric_latest_values)"
     ],
     "primary_key": [
       "#1832, migration 20261219175412_metric_latest"

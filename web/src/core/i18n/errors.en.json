@@ -174,6 +174,16 @@
     "body": "Paid resources are paused until DFX adds credit. Own devices with own model access keep working.",
     "action": "Ask DFX to add credit."
   },
+  "decision_ignored": {
+    "title": "The device would ignore this setting",
+    "body": "Devices whose runner is older than version 19 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
+    "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 19."
+  },
+  "decision_missing": {
+    "title": "Waiting for the platform's decision",
+    "body": "This device has not received the platform's decision this work needs, so it does not start it.",
+    "action": "Try again in a minute; if it stays, contact support with the error code."
+  },
   "decrypt_failed": {
     "title": "Cannot be opened",
     "body": "This content cannot be opened on this device.",

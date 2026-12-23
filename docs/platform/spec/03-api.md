@@ -222,11 +222,11 @@ The hub is operated as exactly one process
   - Right: anon at the pipeline (no session, no signature), and in the route the dedicated read-only token: `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256` (§2), compared in constant time; any other request is `401 unauthorized` (`WWW-Authenticate: Bearer`) before anything of the state is read.
   - Request → Response: → `{"status":"ok"|"waiting","checked_at":<time>,"waiting":<n>,"causes":[{"cause","blocker","count"}],"oldest_since":<time>|null}`, how many subscriptions of the one organization `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` (§2) wait for their owner's login or check, for the internal monitor that holds the token (contracts/changes/HEALTH-SUBSCRIPTIONS.md,
     `agent_hub.health.subscriptions`).
-    The scope is only that organization's subscriptions by the one rule of ADR-788 §1 (the rows of its figure "net free", ADR-1148 §1): the further records released for it (named by their use while their owner is an active member, or the operator's pool while the platform log grants it) and its token files while the log grants it;
-    never a member's primary or otherwise private record, never a record released only to another organization.
-    A subscription waits by the rule of the list "Waiting for your login or check" of "My subscriptions", for its own owner: a verified record whose need names a blocker, or a token file that cannot be read.
+    The scope is only the subscription records the organization owns itself (ADR-1892), the records "My subscriptions" lists to its admins (`owner_requests` of `GET /v1/orgs/{org}/subscriptions`), so its admins can always clear the count.
+    Never a member's record, also not one released to the organization's sessions, never the operator's token files, never a record of another organization.
+    A subscription waits by the rule of the list "Waiting for your login or check" of "My subscriptions": a verified record whose need names a blocker.
     The answer holds counts and the hub's fixed words of cause and blocker only - no name, label, record ID, owner, device or organization ID.
-    The count is organization-wide; the protected page "My subscriptions" (`/subscriptions?waiting=1`) shows, with the rights it always had, only the cases the signed-in person may see (their own subscriptions and, for the role `operator`, the granted token files), never another member's record.
+    The protected page "My subscriptions" (`/subscriptions?waiting=1`) shows every admin of the organization, with the rights it always had, each case of the count.
     The job `health.subscription_state` computes it every 60 seconds and keeps it in the process; the request only reads that state (ADR-1191 §4); every answer carries `Cache-Control: no-store`.
     No state younger than 300 seconds: `503 unavailable`.
     The route takes no query parameter.
@@ -832,6 +832,20 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `?before=&limit=` (optional) → devices of the org and platform devices assigned to its workgroups: `{device_id,kind,state,online,last_seen_at,agent_version,capacity,assigned_wgs,assigned_org,vms:[{vm_id,wg_id,state,sessions}],retired}` (`assigned_org`: assigned to the whole organization, ADR-075 §5; `vms` only of workgroups the caller may read;
     `retired`: null, or `{at,by,reason}` for a device a platform operator retired, ADR-1006 - its row stays with `state: "removed"` and no VMs while it is still an active member of the org, and the clients leave it out of their device lists and show its owed removal to the org's admins); without paging at most 10 000 (`truncated`)
 
+- Endpoint: `PUT /v1/orgs/{org}/devices/{device}/operator-root` **(ADR-820, WP-00)**
+  - Right: org:admin
+  - Request → Response: `{guest_operator_root}` (true, false, or null to withdraw the override) →
+    `{field,scope,kind,device_id,value,changed}`: an admin of the organisation that owns the device sets whether the
+    runner account gets root in the guest VMs of that one device (ADR-465 section 6; the device state's
+    `decisions.guest_operator_root`, `hub.device_decision`); null lets the default of organisation devices (off) apply.
+    The same value again writes nothing (`changed: false`); a change writes the audit row `device.decision` and sends
+    the device a `reconcile` hint.
+    `403 forbidden` for anyone but an admin of the organisation, `404 not_found` for a
+    device that is no active device of the organisation (a platform device too), `409 decision_ignored` (pointer
+    `/device`) while the device's runner is below version 19, which ignores
+    `decisions` and keeps its own former setting, `400 request_invalid` for another value.
+    The hub's minimum runner version stays 6 (ADR-1932); a later release raises it to 19 once every device runs 19.
+
 ### 4.6 Tasks and sessions
 
 - Endpoint: `POST /v1/tasks`
@@ -1108,6 +1122,10 @@ kinds (`kind_not_allowed`).
 by_urgency:{low,normal,high,urgent},total}` over the tasks of the workgroups of the organization the user can read
 (`wg`: one of them; an unreadable one `404`), with the filters of `GET /v1/workgroups/{wg}/tasks`; the counters per
 status ignore `status` and those per urgency ignore `urgency` (facets), `total` applies both.
+Since #2196 (ADR-108 section 1b, inventory V67) a counter request without `assignee`, `topic`, `mine`, `query` and `group` reads the counts the hub keeps as tasks change (`agent_hub.tasks.kept`), with the same answer; for a workgroup whose counts are still being built, and for those filters, the hub reads every task as before.
+`GET /v1/orgs/{org}/tasks/counts/status` (org:member, audit read `read.org.tasks.counts.status`; contracts/changes/KEPT-COUNTS.md) → `{job: {attempts, failed_at, error, marked}, workgroups: [{wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at}]}`.
+It is the state of the job `tasks.counts` and of the kept counts of each workgroup of the organization the caller reads (at most 1,000, in the order of their IDs), `building` or `ready`; `marked` counts the tasks of those workgroups written since the job's last round, up to 1,001.
+The job's part names only its health (its failed steps in a row, the time and the class of the last failure), never a figure other tenants' writes move.
 `GET /v1/me/tasks/counts` (user, audit read `read.me.tasks.counts`; HOME-TOTALS, rule E-58) takes the same filters
 and gives the same answer over the readable workgroups of every organization the caller is an active member of except
 the ones `exclude_org` names (repeated, 1-100 IDs, `400 request_invalid` `/exclude_org` otherwise; the organizations
@@ -2356,7 +2374,8 @@ A parent holds at most 500 children (`413 quota_exceeded`, scope
 `task`).
 A task that moves to another topic takes its sub-tasks with it after the request (inventory V39): the request answers
 once the task is moved and its follow recorded, and the hub's job `workitems.follow` gives the sub-tasks the task's
-topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task, the
+topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task - or,
+when an automation rule's action moved it, under the hub with the rule's `rule_id` and `run_id` (ADR-906 section 8) -, the
 topic and every other value the move changed on it - `status`, `status_id` and `resolution_id` (the workflow of the
 new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`; the moved task's own row names
 `key_number` likewise, and a status the workflow set without the request naming it.
@@ -2374,8 +2393,18 @@ followed a move of it, else `{state, topic_id, requested_at, finished_at, attemp
 `attempts_exhausted` (the job's step failed five times in a row), the topic the task was moved to, when, when it
 ended, the failed steps in a row, and the task's sub-tasks now and those without its topic; a tree lives in one
 workgroup, so every sub-task counted is one the reader reads (invariant 2).
-A failed follow is final; the next move of the task starts a new one (`done` in the move's own request when every
-sub-task has the new topic already), and a new move while one runs replaces it.
+A failed follow stays failed until the next move of the task starts a new one (`done` in the move's own request when
+every sub-task has the new topic already) or a person takes it up again, and a new move while one runs replaces it.
+`POST /v1/tasks/{task}/follow/retry` (`task:write`, the right of a move of the task; body `{}`) takes a `failed`
+follow up again for the job: a new `generation`, `attempts` 0, no `reason` and no `finished_at`, due at once, the
+person who retried as its requester; it answers as `GET /v1/tasks/{task}/follow` does, `running`, or `done` at once
+when no sub-task is left without the task's topic and no frames are owed.
+A follow that runs or is done is `409 conflict` with `detail.reason` `follow_not_failed`; a task whose sub-tasks never
+followed it answers `404 not_found` like an unknown task or one the caller does not read.
+A follow failed `keys_exhausted` may be retried and ends `failed` again after its next step until the topic has key
+numbers for its sub-tasks.
+Audit `task.follow_retry` (`reason`, the reason it had failed with; `state`, `running` or `done`; `from_kind`, who had
+requested the follow before, `user` or `hub`, with `rule_id` and `run_id` for a rule's follow).
 The job ends a follow only while it is still the follow it worked on (its `generation`), so a new move never inherits
 an end meant for the follow it replaced; should a follow still say `done` while `pending` is above 0, a reader sees
 those sub-tasks all the same - the task page names how many lack the task's topic and `task subtasks-follow` answers
@@ -2435,7 +2464,7 @@ topic: `topic_id` for it is refused with that same `409` (integrity stays on, in
 or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
 and a parent's move takes its sub-tasks along after the request, each audited with `cause` `parent_moved` (the job
 `workitems.follow` runs in both switch states: it is the repair of a call of ADR-1191, section 6; its route
-`GET /v1/tasks/{task}/follow` is the feature's, `404` while it is off).
+`GET /v1/tasks/{task}/follow` and `POST /v1/tasks/{task}/follow/retry` are the feature's, `404` while it is off).
 
 **Keys for every writer.**
 A task that enters a topic with started keys gets its next number from the trigger
@@ -2858,6 +2887,58 @@ holds for a task with points, which the same request may give.
 `sprint.profile` (org scope, a member's, `ref` the sprint ID) holds `{name, goal?}`: a name of 1-60 characters on one
 line and a goal of 1-1000 characters; the hub never reads it.
 
+#### 4.6.15 Automation rules (WM-14, ADR-906 §8)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
+(`404 not_found`), the event kind `rule.profile` is refused like a kind the hub does not have, and the job
+`automation.rules` runs no rule and moves no cursor: its one write is the mark `paused` of its own cursor row, once.
+Reading needs org:member; saving and archiving a rule org:admin with write (ADR-906, open decision D-906-2).
+The routes of a task are for the members of its workgroup: a support person gets `404` on the reads and `403` on the
+answer (ADR-906 §12, invariant 16).
+The contracts are `contracts/changes/WM-14.md`.
+
+- Endpoint: `GET /v1/orgs/{org}/rule-catalog`
+  - Right: org:member
+  - Body / response: → `{catalog}`: the triggers, the fields of `field_changed`, the actions, the fields of an action `field`, the recipients of `notify`, the values of the condition `actor`, the most actions of a rule and the three rules the order names, ready to save (`templates`)
+- Endpoint: `GET /v1/orgs/{org}/rules`
+  - Right: org:member
+  - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50)
+- Endpoint: `GET /v1/orgs/{org}/rules/{rule}`
+  - Right: org:member
+  - Body / response: → `{rule}`: `automation_rule {rule_id, org_id, topic_id, trigger, condition, actions, state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at}`
+- Endpoint: `PUT /v1/orgs/{org}/rules/{rule}`
+  - Right: org:admin (write)
+  - Body / response: `{topic_id, trigger, condition, actions, enabled}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
+    The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
+    The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+- Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Right: org:admin (write)
+  - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
+- Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
+  - Right: org:member
+  - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
+    `automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`; `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50)
+- Endpoint: `GET /v1/tasks/{task}/rule-runs`
+  - Right: task:read
+  - Body / response: `?before=&limit=` → `{runs, next_before}`: the runs of every rule on the task, newest first
+- Endpoint: `GET /v1/tasks/{task}/offers`
+  - Right: task:read
+  - Body / response: `?before=&limit=` → `{offers:[automation_offer], next_before}`: the offers to start an agent on the task, newest first (default 20)
+- Endpoint: `POST /v1/tasks/{task}/offers/{offer}/answer`
+  - Right: task:write
+  - Body / response: `{answer}` → `{offer}`: `taken` or `dismissed`, once (`409 conflict` `state` for an answered or lapsed offer), by the person the offer was made to (`403 forbidden` for anybody else; an offer made to nobody by whoever may write the task); the hub starts nothing
+
+A rule's change goes through the write of `PUT /v1/tasks/{task}/fields` under the hub as the actor: its audit rows
+`task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`, and a close of a rule has `by`
+`hub`.
+Every `task.fields` row that gives a task another parent names, beside `parent_id`, the parent it left
+(`from_parent_id`, null: none), whoever made the change: the job reads whose child a moved task was from that row, never
+from the task's history.
+The notification kinds are `task.agent_offer` and `automation.notice` (§4.9).
+`rule.profile` (org scope, an admin's, `ref` the rule ID) holds `{name, description?}`: a name of 1-100 characters on
+one line and a description of 1-2000 characters; the hub never reads it.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -3042,6 +3123,7 @@ While the switch `org_subscriptions` is on (ADR-1892) an active admin writes a s
 | `GET /v1/orgs/{org}/subscriptions` **(ADR-1892, switch `org_subscriptions`)** | org:admin | → `{subscriptions:[subscription_row],program_records:[{kind,record}],rotation_due,owner_requests}`: its subscriptions as the own list has them, for every admin; `rotation_due`: a holder of the current epoch reads no more;
 `owner_requests {count,subscriptions}`: the ones waiting for an admin (the tile's rule).
 `program_records` (ADR-1882 as amended on 2026-12-21): the organization's primary `openai_subscription` record, at most one, sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.
+`?records=sealed` (ADR-1892 §6b) adds `records:[{id,record}]`, every subscription record of the organization sealed as stored (one statement, at most 200), so an admin's client opens them with one request to seal their addresses for the members; another value `400 request_invalid` (`/records`).
 Anybody else, an unknown or a malformed organization `404 not_found`; read log `read.org.subscriptions` |
 | `POST /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | `{id,direction,filter,subscriptions}` → `{transfer,items}`: records a job that moves the caller's own further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller moved there back to the caller (`to_user`); it moves nothing itself.
 A record the caller may not move that way is `400 request_invalid` at `/subscriptions`; a repeat of a stored job is answered with it, another job under the same ID `409 id_conflict`; audit `subscription.transfer_start` |
@@ -3210,6 +3292,16 @@ The `ref` of the four kinds of WM-16a is `<by>:<what>`: `<by>` the person who ma
   - `ref`: `<by>:<started|completed>:<sprint>`
   - `detail`: `{by, state, sprint_id}`
   - Preference key: `sprint`
+- Kind: `task.agent_offer` (WM-14, §4.6.15)
+  - To: the person who may start an agent on the task a rule offered it for: its assignee where that person may write the task, else its owner
+  - `ref`: `<rule>:<offer>`
+  - `detail`: `{rule_id, offer_id}`
+  - Preference key: `offer`
+- Kind: `automation.notice` (WM-14, §4.6.15)
+  - To: whom a rule's action `notify` names - the assignee, the reporter, the watchers, the person of the trigger or one person - who reads the task
+  - `ref`: `<rule>:<run>`
+  - `detail`: `{rule_id, run_id}`
+  - Preference key: `rule`
 
 `<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
 separated by commas, in the order of the field registry –, never a value; a close names `status`.
@@ -3518,10 +3610,39 @@ row a reader does not see.
     The runner takes the VMs of `order` first, passes the `withheld` ones over and keeps its room check for every VM - no limit, no refusal, no VM started for the count alone (ADR-1872, 05-runner.md §3.3.3).
     It also names `test_rule`, the test programs whose `workvm_exec` the runner refuses so that they run in a test VM of `test.run` (null while the switch `tests_in_run_vm` is off; ADR-1594, 13-work-vm.md §12.1a).
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
+    It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
+    a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
+    `decisions` also names `default_models` `{opus, sonnet}`, the same for every device: the models the first agent program takes for its own Opus and Sonnet choice, the model catalog's `first_program_defaults` (`agent_hub.models.decisions`, no statement; decisions/CLI-355.md decision 9);
+    the runner passes them to every start of that program on `subscription` or `api_key` access (05-runner.md §10.3) and refuses such a start without them (`contracts/changes/CLI-355.md`).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
     `400 request_invalid` for another value, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
+- Endpoint: `PUT /v1/platform/decisions` **(ADR-820, WP-00)**
+  - Right: platform:operator
+  - Request → Response: `{field,value,scope,kind?,device_id?}` → `{field,scope,kind,device_id,value,changed}`: a
+    platform operator sets one decision of the devices (a leaf of the device state's `decisions`, for example
+    `idle.session_s` or `guest_operator_root`) as the platform default (`scope: "platform"`), the default of one device
+    kind (`"kind"` with `kind` `platform` or `org`) or the override of one device (`"device"` with `device_id`);
+    `value` null withdraws a kind default or a device override, never the platform default nor the kind default of a
+    field that has no platform default (`guest_operator_root`).
+    The value has the form of its leaf
+    (`agent_hub.device.decisions.LEAVES`); `vm_size.memory_mib` and `vm_size.disk_gib` follow from the cores and the
+    class and are never stored.
+    The same value again writes nothing (`changed: false`); a change writes the audit row
+    `device.decision {field,scope,kind,value,value_sha256}` (a text by its SHA-256) and, for a device, sends it a
+    `reconcile` hint.
+    A size leaf (`vm_size.cpus`, `workvm.max_size`) takes only a size of the class table (rule E-84):
+    for a device override one its class offers (a device without a class: one every class offers), for a platform or
+    kind default one every class offers; any other number is `400 vm_size_invalid` with the pointer `/value`.
+    A device override is `409 decision_ignored` (pointer `/device_id`; the device lists show its running version)
+    while the device's runner is below version 19: such a runner ignores `decisions` and keeps its own former defaults.
+    While the minimum runner version is below 19 (it stays 6, ADR-1932; a later release raises it once every device runs
+    19), a platform or kind default takes only the former runner default (`agent_hub.device.decisions.FORMER_DEFAULTS`,
+    the seeded values): any other value is `409 decision_ignored` with the pointer `/value`, because the runners below 19
+    would keep the former one; setting the former default and withdrawing a kind default stay allowed.
+    `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
+    `400 request_invalid` for anything else.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
   - Right: platform:operator
   - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).
@@ -4267,11 +4388,18 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
   - Answer: GitHub's delivery of any event (`X-GitHub-Event` matching `^[a-z][a-z0-9_]{0,63}$`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}`, `seq` the delivery's place in `hub.github_delivery_raw` **(ADR-1937 W1)**;
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
+    since 2026-12-22, while the switch `github_hook_kinds` is on (ADR-1937 section 4.3, ADR-2032 S2), a delivery verified by an `app` hook is checked against the installation it names (`installation.id`) instead of an owner:
+    the App webhook's own `ping`, which names no installation, is accepted when its `hook.app_id` is the hook's App, its row stored as the hook's owner's (the account the App belongs to);
+    any other delivery of an installation that no public organization has bound to the hook's App, or of none (`github_app_authorization`, `security_advisory`, a `ping` of another App), is `403 forbidden`, counted with the reason `installation`;
+    a delivery of a bound installation that names no owner (a repository whose owner login differs from its full name; `installation`, `installation_repositories` and `installation_target` name the account of their installation, never their sender) is `403 forbidden`, counted with the reason `owner`;
+    the binding is an organization admin's unverified choice (Review 1 of #2092, `agent_hub.webhooks.store.BOUND_LOCK`); it is checked only after the signature verified and the body was parsed, in the first statement of the store transaction together with the order's lock, and a refusal for it is counted in that transaction:
+    a stored delivery makes 10 statements through either kind of hook, a refused one 8, a refusal `installation` or `owner` of a named installation 9;
     stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
     nothing that uses the delivery runs in the request: after the commit the job `webhooks.relay` hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
     a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
     with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;
     every other event is stored and handed to no reader;
+    since 2026-12-22 (ADR-2032 S2) a delivery that came through an `app` hook is fed but never handed to the pull reader until package S5 (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`): the relay counts it in `hub.github_delivery_count` with the outcome `handoff_skipped` and the reason `app_hook` (metric `agent_hub_github_handoff_skipped_total`) and moves on;
     a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the relay's transaction to the hub's pull reader (`agent_hub.pulls.handoff`):
     a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
@@ -4287,9 +4415,15 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`
+    Since 2026-12-22 (ADR-2032 S2): body `{owner, kind?, app_id?}` → `{id, owner, kind, app_id?, url, content_type, events, secret, rotated}`;
+    `kind` `owner` (the default) or `app` with `app_id`, the App's numeric ID (1 to 2^53-1, a safe integer, since the audit chain and the answers take no larger one; `owner` then the account the App belongs to), only while the switch `github_hook_kinds` is on;
+    an `owner` hook with `app_id`, an `app` hook without it (the two branches of the request contract's `anyOf`) or while the switch is off `400 request_invalid`;
+    a new `app` hook rotates the older ones of its App, a new `owner` hook those of its owner, never one of the other kind; audit `github_hook.create {owner, rotated, kind, app_id?}`
 - Method and path: `GET /v1/platform/github-hooks`
   - Auth, right: browser, `platform:admin`
-  - Answer: `{hooks:[{id, owner, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`)
+  - Answer: `{hooks:[{id, owner, kind, app_id?, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`)
+    Since 2026-12-22 (ADR-1937 section 4.3, ADR-2032 S2) each hook names its `kind`, `owner` or `app`, and an `app` hook its `app_id`, two columns of the hook's own row read in the same statement.
+    Since 2026-12-22 (the repair of V-PR2114 of `hub-call-inventory.md`) `deliveries` and `last_delivery_at` are read by key from `hub.github_hook_delivered`, which the feed's write keeps, not counted from the feed at each request; the answer is the same.
 - Method and path: `POST /v1/platform/github-hooks/{id}/retire`
   - Auth, right: browser, `platform:operator`
   - Answer: `{}` → `{id, retired:true}`; an unknown or ended hook `404 not_found`; audit `github_hook.retire {owner}`
@@ -4297,6 +4431,25 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: browser, `platform:admin`
   - Answer: `{budgets:[{identity, resource, limit, remaining, reset_at, sessions, devices, rates, floors, held, longest, low, person_held}], apps:[{slug, missing}], owners:[{owner, open, silent_s, silent}]}` (the webhook alarms of ADR-1051 §7 besides): every GitHub budget a central executor reported within two minutes, merged across the executors (ADR-1051):
     the requests per hour and the floors of the lanes, the holds and the longest hold per lane of the last 15 minutes, and the alarms (`low`: below 30 % more than 15 minutes before the reset; `person_held`: a read or a write was held) (read resource `platform.github_budgets`)
+- Method and path: `GET /v1/platform/github-mirror` **(new, ADR-2032 S1a; feature `github_delivery_ledger`)**
+  - Auth, right: browser, `platform:admin`
+  - Answer: `{as_of, newest_delivery_at?, hooks:[{hook, kind, healthy, reasons, walking, compared_through?, compared_at?, listed_at?, open:{failed, signature, unstored}, error?:{code, at}, import?:{reason, at}}], gaps:[{hook, delivery_id, event?, action?, reason, http_status, delivered_at, listed_at}], truncated}` (read resource `platform.github_mirror`):
+    the ledger of GitHub's deliveries (`agent_hub.deliveryledger`), from the hub's rows only, nothing read at GitHub and nothing of a delivery's body;
+    per webhook whose list of deliveries the hub compares (`hub.gh_hook_health`, at most 50; `kind` `app` or `owner`; until decision O-3 of ADR-2032 is built only `app:<App ID>`, the webhook of a GitHub App the hub holds the key of) whether it is healthy and the reasons it is not:
+    `not_compared` (its list was not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open gaps of deliveries GitHub could not deliver), `signature` (open gaps of deliveries the route refused for their signature),
+    `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold), `import` (a walk asked for an import within the last 600 seconds), `budget_unknown` (the pass's last reading of the App's budget was missing; it reads one page a pass);
+    S1a redelivers nothing: an open gap closes when a person redelivers its delivery from GitHub's list, else after GitHub's three days, so its activation beyond the development hub follows S1c, the redelivery;
+    `compared_through` is GitHub's time of the newest delivery the last complete walk compared (the name of the plan's section 7, step 4), `http_status` GitHub's recorded answer of the route (0: none);
+    the newest open gaps of every hook (`hub.gh_delivery_gap`, at most 50, `truncated` when older ones were left out); the arrival of the newest stored delivery.
+    Off, the route does not exist (`404 not_found`).
+    Amended on 2026-12-23: decision O-3 of ADR-2032 is yes for the permissions of the App; the list of the owners' webhooks (kind `owner`) needs the exception from E-62 and KM-36 for that access, which stays open until KONZEPT E-62 names it, and is not built before then.
+    While the switch `github_mirror` is on as well (ADR-2032 S3a, #2110), the answer also carries `mirror:{position, behind, lag_seconds, deliveries:[{outcome, name, count}], deliveries_truncated, ties:[{table, count}],`
+    `reasons:[{kind, cause, count}], differences:[{subject, cause, count}], differences_found:[{subject, cause, count}], rebuild}`, the mirror's figures as the hub's textfile names them (`agent_hub.ghmirror.figures`):
+    the `seq` of the last stored delivery the projector took, how many it has not taken yet and the age of the oldest of them in seconds;
+    the deliveries it took by outcome in the order `failed`, `unreadable`, `projected`, `skipped`, then by event or action, at most 100 cut from the end - the tail of the skipped names first (`deliveries_truncated` when more were counted); the ties by table; the open reasons by kind and cause;
+    the comparison's current differences and every change of a row to a difference counted so far, by subject and cause; the state of a rebuild (`none`, `requested`, `clearing`, `replaying`).
+    While `github_mirror` is off, `mirror` is absent and no statement of the mirror runs; nothing of it is served from the mirror's facts, only these counts.
+    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 303 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).
@@ -4542,7 +4695,17 @@ Rate limits per target, counted only after the authentication: entry reads 60 pe
 
 Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
 In `deploy.entry`, `by` is the person of a signature or `device`, and `request` of a status is its `meta.deployed`; `deploy.auth_refused` is written at most once per target and minute.
-No audit row holds a text, a signature, a label or a repository.
+In `deploy.target`, `by` is the person also when the person's own-identity agent wrote, whose ID is the row's `agent_id`.
+A `deploy.entry` row of the device has the actor kind `anonymous`, a signature's row the actor kind `user`; an idempotent repeat of an entry writes no `deploy.entry` row, and the write log's `request.write` (`agent_hub.http.writelog`, ADR-063) is its audit.
+`deploy.auth_refused` names only the refusals after the target is known and active: `time_skew`, `signature_invalid` and `nonce_replayed`.
+A device request without its headers, with a malformed header or request line, or for an unknown or retired target writes no `deploy.auth_refused` row, nor does a refusal within the minute after one.
+Besides these rows the routes are audited like every route: a write by the write log of ADR-063 §1 (`request.write`, `request.refused` when the route committed no row of the outcome; refusals before a principal is known and the source's `429` not), and a member's read that reached the route by its read row.
+The read rows are `read.workgroup.deploy_targets`, `read.deploy_target` and `read.deploy_target.entries`, each with the result of the answer.
+The device's requests are anonymous, so its reads leave no read row.
+No `deploy.*` audit row holds a text, a signature, a label or a repository.
+
+Not built yet (ADR-849 steps 6 to 8): the approval page `/deploy/<target>/<request ID>`, the agent tool's `deploy pending` and `deploy sign`, and the attention record of an open request with its notification `deploy.attention`.
+Until they are, the hub keeps no attention record for a deploy request and sends no notification of one; a signature reaches the mailbox through `POST /v1/deploy-targets/{id}/signatures` from the web client's release approval of ADR-1821.
 
 ## 5. Browser live channel
 
@@ -4711,6 +4874,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
     `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session`.
     `review2_models:{<base>:<model>}` (ADR-1882) – the hub's decision of the Review 2 model of each base of the approval policy that names a preferred one; the device's gates take it, and without it for such a base they refuse with `decision_missing review2_models`.
+    `review2_fallbacks:{<task_id>:{reason,model,preferred,at}}` (ADR-1882 amendment of 2026-12-23) – per task of the device's sessions whose Review 2 fell back to the base's `review2_model`, the newest reason (`logs_read`, `credential`, `quota`, `start_failed`, `no_device`), the model the reviewer ran on, the preferred model and the time; visible only, no gate of the device reads it.
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
@@ -4722,6 +4886,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
+  - `ci_placements?` (ML-20, `agent_hub.ciplace.store.device_orders`, spec 16 §18.1a): for a device that announced `ci.placed_check`, while the feature `ci_check_anywhere` is on or, with it off, while checks placed on the device have not ended, the CI checks the hub placed on it from another device's controller that have not ended, `[{id,wg_id,epoch,ticket,cpus,state,cancel,order_sealed}]`.
+    The order is sealed under the workgroup key (04-crypto.md section 4.11e) and opened by the device only; absent for every other device.
+  - `ci_place?` (ML-20, with `ci_placements` and only with it): true only while the feature `ci_check_anywhere` is on; the controller's device asks `room` and hands a check to the hub only while it is true, never on the presence of `ci_placements` alone.
   - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,kind,cpus,timeout_seconds,max_bytes,head,placement,state}]` - `kind` `branch` or `external` names the fixed command.
     No repository, branch, path, image or tag; absent for every other device.
     `org_id`, `wg_id` and `session_id` are the fixed task's organization, workgroup and newest main session (`store.with_owners`): the device checks and ends the build by that organization's credit and bills the CI VM to that session; a build whose task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with `no_owner`.
@@ -5015,6 +5182,21 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.
     While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
+    **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
+    Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.
+    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub reads nothing more for it and places nothing new.
+    The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
+    A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
+    A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
+    The switch stays off until the session's calls reach a placed VM between two devices (the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint).
+- Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
+  - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
+  - Request → Response: body `{placement_id, event, reason?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `ended`: it deleted the VM) → `{state}`: the placement's state after the report.
+    A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
+    Stored in `hub.work_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
+- Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
+  - Right: device, `device` (the placement's source, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, like the report
+  - Request → Response: body `{placement_id, reason}` (`released`, `stopped`, `session_ended`, `task_closed`, `restart`) → `{state}`: a live placement ends `cancelled` and its ticket closes; an ended one keeps its state.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**
   - Right: device, `device` (the attempt's target, else `404 not_found`); only while the feature `placed_test_runs` is on, else no route (`404`)
   - Request → Response: body `{placement_id, event, reason?, token?, outcome?}` (`event` `accepted`, `refused`, `alive`, `started` with a fresh 32-hex `token`, `ended` with the run's `outcome`) → `{state, go, keep_until?}`: the attempt's state after the report, `go: true` only to the one start of the operation (again to the same token).
@@ -5044,9 +5226,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
     the CI controller's report comes through its runner) - the answer adds `apps:[{slug, missing}]` (the routed webhook events an App does not send) and `owners:[{owner, silent_s, silent}]` (owners with an active hook and open pull requests: seconds since their hooks' last delivery, `silent` above 30 minutes;
     owners without an active hook are not kept): a central executor's GitHub budgets - per identity (`account:<id>`, `installation:<id>`, `app:<id>`, else `key:` and a digest) and resource GitHub's last word to it (Unix seconds), what it counted, held and held longest per lane (`write`, `read`,
-    `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background}, following:{read, background}, low}], valid_for, next}`:
+    `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background, fair?}, following:{read, background, fair?}, low}], valid_for, next}`:
     the merged view of each budget across the executors - the window of the newest word (ties: the earliest reset), the limit and remaining of its word with the most used (its lowest remaining while the limit stays), the sessions of all -
     with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
+    `fair` (ADR-1051 addendum of 2026-12-23) is the remaining below which the fair share holds a session over its even part: the read floor plus the reads' demand until the reset at their measured rate times 1.25; optional, an older executor ignores it and an executor without it holds as before.
     Stored in `hub.github_budget_word`, `_count` and `_window` (no audit row of its own: the generic `request.write`)
 - Endpoint: `POST /v1/device/pr-outcomes` **(HOT-53)**
   - Right: device:session
@@ -5056,6 +5239,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An item whose session is unknown, did not run on the device or lies outside its workgroups, or whose link is unknown, a person's or another session's, is `found:false` and changes nothing; a changed outcome is stored with the link and audited `pr.outcome {epoch, outcome}`.
     A merge never waives Review 2 or its fixes ([ADR-1153](../adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), `agent_hub.tasks.obligations`): a runner of that change sends every merged item with `reviews {review1, review2}`, the A38 review facts at the merged head, two words, never a comment.
     They are `unread` until the device read them on the hub's order (`read_reviews`: while none were read for the link, and while its obligation waits for its reviews or its instruction, at most 10 links per answer), and both `none` for a base whose rule asks no A38 reviews.
+    With `read_reviews`, an item whose task fell back to the base's Review 2 model also carries `review2_fallback` (ADR-1882 amendment of 2026-12-23): that model, which a Review 2 of the merged head may name beside the decided one; an older runner reads past it.
     Read facts that are not complete and clean open an obligation of the link (`hub.merge_obligation`); `unread`, `none` and an item without `reviews` (an older runner) open none.
     A run the hub carried over to the merged head of a named core pull request in the working mode `coordinator` ([ADR-1468](../adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) counts first: its `missing` or `stale` is `ok` (Review 1) or `clean` (Review 2) before an obligation opens, and the words are kept as read.
     `obligation` = `{id, state, instruct, session_id?}` for a link that has one: `state` `review`, `fix` or `met`; `instruct` while no `instructed` was reported for it, with `session_id` the session the device hands the instruction to (the task's newest main session on the reporting device); the device then names it in `instructed`.
@@ -5094,6 +5278,38 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Only from the build's device (else `404 not_found`); a report that does not fit changes nothing (`agent_hub.centralbuilds.store.device_report`).
     A `refused` of another placement than the build's current one does not fit either.
     A device sends `refused` only for an order of `central_builds` that names `replace_refused: true`; for an older hub it reports `error` as before.
+- Endpoint: `POST /v1/device/ci-placements/room` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{session_id, cpus}` → `{room}`: whether an eligible device of the session's workgroup has room for a CI check of `cpus` cores now (spec 16 §18.1a, `agent_hub.ciplace.store.room`); decides and writes nothing.
+    Only from a device assigned to the session's workgroup for a session whose pull-request link is registered (else `403 forbidden`), only while the feature `ci_check_anywhere` is on (else the route does not exist).
+- Endpoint: `POST /v1/device/ci-placements` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{session_id, cpus, ticket, epoch, order_sealed}` → `{id, state, reason, target_id, result_sealed}`: the controller's device hands a CI check to the hub, which stores the request (`requested`, `target_id` null) and answers it.
+    The hub's job `ciplace.place` places it on the first eligible device with room (ADR-1452 order), outside the request, or ends it `gone` with `no_room` when none has room (spec 16 §18.1a, `agent_hub.ciplace.jobs`).
+    `ticket` is the digest of the check's key and the run nonce of that run of the check, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB).
+    A repeated ticket answers its row as it stands, so a device whose answer was lost asks again with the same ticket; a re-run gets a new nonce, so it never adopts an earlier run's placement.
+    The job tells the target `reconcile {}` once it placed the check.
+    No route of a placed check takes or waits for the global audit lock (ADR-1191); their write log rows wait for their place in the audit chain while another transaction holds it (`agent_hub.audit.readwait`).
+- Endpoint: `POST /v1/device/ci-placements/poll` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{ids}` (1 to 50) → `{placements}`: the states of the caller's placements (`requested` until the job placed it), `result_sealed` only with `ended`; another device's ID is left out; reads only.
+    The job places a `placed` check whose target has been offline for 120 s anew (or ends it `gone` with `lost`) and ends a `running` (claimed) one whose target has been offline for 900 s `gone` with `vm_lost`, never placing it anew.
+    Both bounds count from the time the target went offline (its `disconnected_at`, or its last heartbeat when that is stale), never from the placement's age or before the claim.
+    Each round selects only the rows whose bound has passed; the job decides each row under its row lock and checks it again there, so a report that came in between is never overwritten.
+    A request the job could not place within 30 s (`UNPLACED_AFTER`, while another transaction held the placement lock for every try) ends `gone` with `unplaced`, and so does every `requested` one at once while the feature `ci_check_anywhere` is off.
+    Its source runs the check itself only on such an answer of the hub (`no_room`, `refused`, `lost`, `unplaced`) and keeps no deadline of its own (E-76).
+    Served whatever the feature, like `cancel` and `report`: a placement made while it was on finishes and is reported after it was switched off.
+- Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    `404 not_found` for a placement that is not the caller's; served whatever the feature `ci_check_anywhere`.
+- Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel, claimed}`: the target's report - `running` (the claim, sent before the target obtains the VM), `ended` with the sealed result (at most 32 KiB, only with `ended`; the target bounds it), `refused`, or `gone`.
+    `refused`: its VM was refused before it existed, also after the claim (ADR-1774 §1.4), or the target holds no workgroup key of the order's epoch (before its claim); the check is `requested` again and the job places it on the next eligible device, else it is `gone` with `refused` and runs on its controller's device.
+    `gone` (no `result_sealed`): the target cannot seal the result of the check (it holds the key of the order's epoch no longer); the check ends `gone` with `unsealed`, is never placed anew, and its controller ends it `error` with that reason.
+    `claimed` is true while the check is `running` on the caller: the acknowledgement of the claim, without which the target obtains no VM and starts nothing (spec 16 §18.1a, D-14); a repeated claim of its own row is acknowledged again, a claim of a row no longer placed on the caller is not.
+    A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
   - Request → Response: → `{items:[{wg_id,epoch,tag,sealed,task_id,origin,session_id,session_state,state,told_key,checked_at}], notices:[{wg_id,epoch,tag,task_id,conflict_key,sealed,session_id}]}`: the central conflict watch (`agent_hub.contexts.watch`).
@@ -5126,6 +5342,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     with `text_due` true while the reader's head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement of the title and text (`pr_link_watch.text_mark`; false for an ended pull request) -
     only while `hub.core_pull_task` ties that pull request to the link's watching task and the reader keeps its repository current (`reader` `ok`, no `read_error`, no `read_failure`); an item whose kept pull request it does not tie carries no `pull`, the device reads it nowhere, and past the bound its `untold` names the hub's reason `untied` (no item carries `unbound` any more).
     The device reports that state as it is and reads GitHub only where the hub asks (`05-runner.md` §11.5).
+    **ADR-2032 (contracts/changes/ADR-2032-rounds.md):** while the switch `rounds_from_hub` is on, the assignment reads two more columns of the rows it joins, and while the reader's row is at most `FRESH_S` (120 s, `pulls.device_pull`) old (`GREATEST(read_at, reconciled_at)`, ADR-1490) `pull` also names `ended_at`
+    (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome round takes instead of its own read for a merge and the open state until then; a close it reads at GitHub.
+    With the switch off the statement and the item are those of before.
     The join and the tie are part of the assignment's one statement and the list one statement per read for a device of the core organization, none per link.
     Read audit `read.device.pr_watch`
 - Endpoint: `POST /v1/device/pr-watch` **(ADR-608)**
@@ -5206,11 +5425,16 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
     The jobs of a task's open pull requests are listed one after another, each its own prompt (ADR-1417, addendum "Every open pull request").
     The hub gives a task one job at a time, so the listing holds at most one job of a task.
+    The kind `coordinator` also lists the job `hand_back`: once for each open pull request the task takes part in and the hub gives no job for (ADR-1417, addendum "The hand-back").
+    Its text names the pull request by its repository and number, or by the IDs of the task's operations on it when the hub cannot name it.
     `kind` `pull` (ADR-1517, only while the switch `open_pull_guard` is on): the undelivered orders `notice` and `start` of the guard of open pull requests whose session is the open task's newest main session, runs on the device and has ended its turn.
     Such an order is listed only while it holds: its pull request is open at the ordered head, carries no label `waits-for:<login>`, and its task is not in the working mode `coordinator`.
+    A task in the working mode `coordinator` that handed this pull request back counts as a task without the mode here (ADR-1417, addendum "The hand-back").
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
+    `kind` `moved_target` (ADR-1316 P9b): the hub's answer to a main session whose turn ended with a moved target branch as its reason (ADR-497), ordered by the job `movedtarget.decide` (`hub.moved_target_event`), listed only to a runner of version 20 (`agent_hub.notices.moved_target.MOVED_TARGET_RUNNER`, the raise file `PR-1970.json`) or later.
+    It is listed while the session is its open task's newest main session on the device, has ended its turn and began no turn after the reported turn ended, for six hours: one prompt per case with the hub's text naming the open pull requests, `id` and `covers` the case's ID, `prompt_id` derived from the case and the session.
     The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the conflict watch's tick (`events.TICK_S`); read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
     Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
@@ -5229,9 +5453,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `supervision` (ADR-1490 §3): `delivered` records the wake's delivery once (audit `task.supervision {event, reason, pulls}` by the device); `held` and `refused` change nothing.
     A wake that is not one of the session's on the device is `404`, `covers` other than the wake alone `400`; while another transaction holds the task's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
     The same answer comes while another transaction holds the global audit lock the write of `delivered` waits for longer than 50 ms, and nothing is written.
+    `kind` `moved_target` (ADR-1316 P9b): `delivered` records the case's delivery once (audit `session.moved_target {case_id, step, reason, answers}` with the step `delivered`, actor the device); `held` and `refused` change nothing; an answer that is not the session's on the device is `404`, `covers` other than the case alone `400`.
     A restart prompt (`kind` `monitor`, ADR-1495 §1): `delivered` stores the outcome once (`state` `delivered`); `held` and `refused` change nothing; a prompt whose session is not `session_id` live on the calling device `404`, `covers` other than the prompt alone `400`.
     A dead-man message in `covers` of an orchestrator prompt (ADR-1495 §2): `delivered` sets it `delivered` once, on its own (it takes no other message or notice); `held` and `refused` change nothing.
     Every stored outcome of a restart prompt or a dead-man message is audited `monitor.message {notice_id, channel, event, outcome, delivery_id}` (actor the device).
+- Endpoint: `GET /v1/device/moved-target-rule` **(ADR-1316 P9b)**
+  - Right: device
+  - Request → Response: → `{version, patterns}`: the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`, contracts/guest/objects.json `moved_target_rule`), a constant of the release.
+    The device state names its version (`moved_target_rule_version`); a runner that holds another version fetches it and hands it to the main sessions it starts on a guest with the change `MOVED-TARGET-RULE`, which applies it to the final text of each turn and names only the rule's version (`session.state idle` `moved_target`, carried as the outbox audit `session.target_moved {rule, at}`).
+    No statement; read-logged `read.device.moved_target_rule`.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):
@@ -5958,7 +6188,11 @@ H3e, Ready of a pull request (WP-29b of ADR-1932, ADR-1939, `agent_hub.operation
 `ready.hub` names `ready_target` in every `github.update_pull_request` that passed, sent only to a hub with
 `limits.api` 9 (the device state's `limits.api` is 9 since this change; 8 is ADR-1905's `merge_target`):
 `{wanted:false}`, or for `draft` false on a draft `{wanted:true,repo,number,head_sha,pull:{epoch,tag},actor?:{id,login}}` (`actor`: the GitHub account the operation acts as, a fact the runner names where it knows it).
-No `ready_target` ⇒ `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other device (a runner without the raise file `ADR-1939.json`, which does not announce `ready.hub`) the registration is decided as before - the runner keeps its own Ready rule, and hub and runners are released in any order.
+No `ready_target` ⇒ `rejected` with `params_invalid` from a device that announced `ready.hub`.
+From any other device (a runner without the raise file `ADR-1939.json`, versions below 17) it is `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `params_invalid`) when its runner version is below `policy.GATE_WORK_MINIMUM` (7) or unknown.
+The version is `device.runner_version`, read with the device's features in one statement.
+Such a runner's own Ready rule takes the base's `review2_model`, and `draft` is sealed, so every `github.update_pull_request` of it is refused, a change of a title or a text too (ADR-1932, amendment of 2026-12-22 point 3); its VM work goes on, `MINIMUM` stays 6.
+From a runner of version 7 or later the registration is decided as before: the runner keeps its own Ready rule, which takes the hub's `review2_models`, and hub and runners are released in any order.
 With `wanted` true the hub decides from its own records and facts, in indexed statements of one pull request
 (ADR-1191): the plaintext repository and number name a pull request the task works on by the hub's own records
 (`hub.core_pull_task` by title or in a working role, as H3d reads it, under every key epoch: the tag decides nothing,
@@ -6177,7 +6411,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); `ref` and `base` branch/tag/sha syntax, both resolved in `repo` (`not_found`); GitHub's answer ≤ 512 MiB
   - Dedupe fields: –
   - Window: –
-  - Result: `{repo,head_sha,base_sha?,path:"bundles/<owner>/<name>/git.bundle",objects,bytes}`: one Git fetch (smart HTTP v2) of `ref` and `base` with their history, written as a Git bundle (refs `refs/heads/head`, `refs/heads/base`, `HEAD`) into the workspace; `git clone` of it in the work VM is a clean checkout of `ref` with the commit's file modes and the base commit, for `agent a38 run`;
+  - Result: `{repo,head_sha,base_sha?,path:"bundles/<owner>/<name>/git.bundle",objects,bytes}`: one Git fetch (smart HTTP v2) of `ref` and `base` with their history, written as a Git bundle (refs `refs/heads/head`, `refs/heads/base`, `HEAD`) into the workspace;
+    `git clone` of it in a VM of the session is a clean checkout of `ref` with the commit's file modes and the base commit, in the test VM of `test.run` the one `agent a38 run` takes;
     a commit GitHub does not serve from `repo` (`ERR not our ref`) is `not_found` (HOT-58, 05-runner.md section 12.1)
 - Type: `github.get_pull_request`
   - Params: `{repo,number,brief?,body_offset?}`
@@ -6322,8 +6557,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
-    a registration without `ready_target` is refused `params_invalid` only from a runner that announced `ready.hub`; towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
-    an older runner's registration passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
+    a registration without `ready_target` is refused `params_invalid` from a runner that announced `ready.hub`, and `runner_outdated` from any other runner below version 7 or of an unknown version (H3e, ADR-1932 amendment of 2026-12-22 point 3); towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
+    the registration of an older runner of version 7 or later passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
     (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model while in effect, ADR-1932 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
     otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
@@ -6421,6 +6656,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: only with the hub's decision (the registration's answer names one of its tags, else `upstream_error`, `decision_missing`, nothing started);
     the branch's tip must still be the checked head (`rights_denied` otherwise; a run GitHub names is read back, and one of another head is cancelled and `rights_denied`);
     `POST /actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>` (never a bare name, which GitHub may resolve to a tag), `inputs` and `return_run_details: true`; `run_id` and `html_url` are the run GitHub names, without them (`204`) `run_id` is `null` with `note` and `html_url` the workflow's page; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`.
+    A run whose head GitHub does not name yet at the one read is not cancelled: `run_id` and `html_url` are that run's, with `note` `UNCONFIRMED`, and only the read of the tip held the head (ADR-1259 amendment of 2026-12-23).
     The run's status and conclusion: `github.get_job_logs` with `run_id`, or `github.get_checks` with `head_sha`
 - Type: `github.merge_base`
   - Params: `{repo,number,discard?,github_identity?}`
@@ -6849,6 +7085,11 @@ Events written before 2026-12-12 keep their content (E-66); the contracts accept
   - Body: `{name}` (the name of an own issue type, 1–60 characters on one line, ADR-906 §2; a built-in type has none, its name is the client's); `ref` = the type ID, org admin
 - Kind: `topic.key`
   - Body: `{key, former_keys}` (the key prefix of a topic, an upper-case letter and up to nine upper-case letters or digits, and up to ten former prefixes, which keep old keys resolving, ADR-906 §2); `ref` = the topic ID, org admin; the sealing client checks the form and that no other topic of the organization holds the prefix
+- Kind: `subscription.address`
+  - Body: `{email}` (the e-mail address of a subscription the organization's sessions may use, in the pattern of the subscription record; ADR-1892 amendment of 2026-12-23, `contracts/changes/SUBSCRIPTION-ADDRESS.md`); org scope, header `wg=""`, `task=""`, `ref` = the record ID;
+    the matrix says `org_member`, and the hub takes it only from an author who may open the record (an active admin of the organization for its own record, the owner or the owner's agent for a person's; at most 10 per record and scope; `403 forbidden` otherwise, `agent_hub.events.addresses`);
+    a reader checks it once more and takes the newest verified event of a `ref` only from an author who may open the record - an active admin of the organization for a subscription it owns, the owner for a person's, a holder of the platform role `operator` for one of the pool - and ignores every other;
+    whose a row is (an organization's, a person's, the pool's) the reader takes from the hub's `owner_id`, as ADR-754's grouping does, so its rule relies on the hub for that fact; it reads the newest 5 pages of the kind; not delivered to devices
 - Kind: `task.meta`
   - Body: `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""`
 - Kind: `task.fields`
@@ -6912,8 +7153,9 @@ Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pai
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);
 the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`, `exists` (`POST /v1/tasks` with `orchestrator: true` while the user has a hosted orchestrator, ADR-763));
 `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2).
+Decisions of the devices (ADR-820, §4.5 and §4.11): `decision_ignored` (409) for a decision that runners below version 19, which ignore `decisions`, would not carry out: a device override of such a device (the pointer of the device), and, while the minimum runner version is below 19, a platform or kind default other than the former runner default (pointer `/value`).
 VM packages (`13-work-vm.md` §2): `vm_size_invalid` (400, `detail.reason` `cores_missing`, `cores_not_offered` or `size_name` with the pointer of the field) for a request that creates a workgroup or changes its session VM without one of the offered sizes (`sizes` of `contracts/vm/packages.json`: 1, 2, 4, 8 or 12 cores); `cores_out_of_range` is the former code of an older hub.
-Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
+Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`, `decision_missing` (the runner refuses work whose decision the hub has not sent: `decision_missing <field>`, ADR-820, `contracts/changes/ADR-820-DECISIONS.md`).
 All enumerations of this section are closed lists in `contracts/enums/` (`error-codes.json`, `operation-error-codes.json`, `session-failure-reasons.json`); every document and implementation references them.
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,
 `repo_not_accessible`, `branch_protected`, `branch_exists`, `non_fast_forward`, `path_invalid`, `secret_detected`,
@@ -6970,9 +7212,9 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend
-  - Value: 30 min (config `AGENT_RUNNER_SESSION_IDLE_SECONDS`)
+  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820)
 - Item: VM idle → stop
-  - Value: 30 min (config `AGENT_RUNNER_VM_IDLE_SECONDS`)
+  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820)
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)

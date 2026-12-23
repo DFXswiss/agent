@@ -247,6 +247,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
+        # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
+        "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),
         # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
         "device_presence": (
             Kept(
@@ -401,6 +404,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
+        # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
+        # kept; a report that only renews the lease calls no trigger function; the hub deletes no row
+        "work_placement": (
+            Kept((("session", "session_id"),), ("id",), watched=("state",), events="UPDATE", changed=True),
+        ),
         # the minimal VM launcher (ADR-2020, ML-03, 20261222201830_launcher_orders): an order ends once (its state), and
         # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
         # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
@@ -413,6 +422,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 DEVICE,
                 ("device_id",),
                 watched=("version", "instances", "images", "evidence"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
+        # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
+        # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
+        # (20261223022051_ci_placement_history_started_at) as well; `refused` only grows, so it needs no watch
+        "ci_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("target_id", "state", "cancel", "started_at", "placed_at", "memory_mib"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -535,6 +557,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # --- the sprints of a board (ADR-906 section 4): a planned sprint is archived, a closed one stays - never
         # deleted ---
         "sprint": (Kept(ORG, ("id",)),),
+        # --- automation (ADR-906 section 8): a rule is replaced, disabled or archived, an offer answered - never
+        # deleted ---
+        "automation_rule": (Kept(ORG, ("id",)),),
+        "automation_offer": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -632,6 +658,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the hub's own outcome of a link beside the booked one (ADR-1316 P8, 20261223040233_pr_outcome_compare):
+        # every change of the comparison and the removal with its link; `changed_at` moves with them
+        "pr_link_outcome_compare": (
+            Kept(
+                WG,
+                ("wg_id", "epoch", "tag"),
+                watched=(
+                    "task_id",
+                    "kind",
+                    "covered",
+                    "left_reason",
+                    "hub_outcome",
+                    "hub_at",
+                    "booked_outcome",
+                    "booked_at",
+                    "booked_seen_at",
+                    "hub_changed_at",
+                    "hub_since",
+                    "kind_since",
+                ),
+            ),
+        ),
         # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
         # the hub's decision state; each is overwritten by its next change (automerge/store.py)
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
@@ -690,6 +738,24 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
+        # opened again by `agent_hub.records.store`, never deleted; `pull_record` and `pull_finding` are append-only
+        "task_todo_item": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=(
+                    "state",
+                    "state_at",
+                    "done_repo_id",
+                    "done_number",
+                    "done_head_sha",
+                    "done_session_id",
+                    "done_by",
+                    "dropped_by",
+                ),
+            ),
+        ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -786,6 +852,11 @@ amendment B), `owner-exception` an explicit exception of the owner to E-66 for e
 recorded in KONZEPT part D."""
 
 _DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
+_MIRROR = (
+    "rebuilt from the append-only github_delivery_raw in the order of seq by the projector itself on an operator's"
+    " request (agent-hub ghmirror rebuild, ghmirror/rebuild.py), not by rebuild-projections: every overwritten fact is"
+    " the delivery its row named in seq (ADR-2032 S3a, section 3.10 amendment of 2026-12-23)"
+)
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
@@ -834,6 +905,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "device_decision_carry": (
+            "additive",
+            "one row per device that reported a former operator root; the job only sets decided_at once, the decision"
+            " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
+        ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -842,6 +918,30 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
             " and replaced only by the job's own steps (orgs.access_totals, ADR-1811); never deleted, not exported",
+        ),
+        "task_count": (
+            "3c",
+            "the kept counts per workgroup and key, raised and lowered only by the job tasks.counts; every "
+            "task is in hub.task (20261223094944_task_counts_kept)",
+        ),
+        "task_count_closed": (
+            "3c",
+            "the kept counts of the closed tasks per quarter hour, written only by the job tasks.counts "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_key": (
+            "3c",
+            "the key each task was last counted under, replaced only by the job tasks.counts "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_wg": (
+            "3c",
+            "the state of each workgroup's kept counts, written only by the job tasks.counts "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_job": (
+            "3c",
+            "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
         ),
         "session_open_count": (
             "3c",
@@ -856,7 +956,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "metric_latest": (
             "3c",
-            "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
+            "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"
+            " newer sample;"
             " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
         ),
         "metric_rollup_2h": (
@@ -929,6 +1030,35 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "wg_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "support_release": ("projection", "rebuilt from membership_entry (support/store.py)"),
         "support_person": ("projection", "rebuilt from platform_entry (support/projections.py)"),
+        # the mirror of ADR-2032 S3a (20261222201947_github_mirror): written only from the append-only
+        # github_delivery_raw, each row naming the delivery that wrote it (`seq`); a trigger of `hub.keep_row()` would
+        # select these rows of no organization as `hub`, which every organization's export carries
+        "gh_repo": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_pull": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_label": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_comment": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
+        "gh_a38_review": ("projection", f"{_MIRROR}, derived from the comment's text (ghmirror/store.py)"),
+        "gh_compare": (
+            "3c",
+            "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"
+            " ghmirror.compare; each new difference is counted in gh_count (ADR-2032 S3a, ghmirror/compare.py)",
+        ),
+        "gh_position": (
+            "cursor",
+            "the projector's position in github_delivery_raw and the comparison's positions in core_pull and"
+            " core_review, moved by their jobs (ADR-2032 S3a, ghmirror/projector.py, ghmirror/compare.py)",
+        ),
+        "gh_count": ("additive", "an update only adds (ADR-2032 S3a, ghmirror/projector.py)"),
+        "gh_total": (
+            "3c",
+            "the running totals of gh_count, gh_compare and the open reasons of gh_sync_reason, moved with their rows;"
+            " agent-hub ghmirror totals counts them again from those rows (ADR-2032 S3a, ghmirror/totals.py)",
+        ),
+        "gh_sync_reason": (
+            "kept",
+            "never deleted; closed_at and closed_seq are set once by a newer fact of the object, or as the reason is"
+            " recorded for a delivery whose object cannot be read (ADR-2032 S3a, ghmirror/store.py)",
+        ),
         "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),
@@ -1047,6 +1177,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
             " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
         ),
+        "automation_run": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per run of a rule on a task and event,"
+            " a second insert changes nothing (automation_run_once; 20261219174512_automation_rules,"
+            " automation/engine.py)",
+        ),
+        "automation_cursor": (
+            "kept",
+            "one row, the job's place in the audit chain; it only moves forward (automation/engine.py)",
+        ),
         "task_due_day": (
             "kept",
             "never deleted or changed: the writer may only insert, one row per task and UTC day its due day was"
@@ -1066,10 +1206,36 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "pr_link_outcome_compare_cycle": (
+            "cursor",
+            "one row, the newest complete cycle of the job contexts.pr_outcomes_compare over every watch row, moved by"
+            " the job alone (ADR-1316 P8, 20261223040233_pr_outcome_compare); not exported, so a restored hub's next"
+            " complete cycle writes it again",
+        ),
+        "pr_link_outcome_compare_day": (
+            "additive",
+            "an update only adds: the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8,"
+            " 20261223040233_pr_outcome_compare)",
+        ),
+        "github_hook_delivered": (
+            "additive",
+            "an update only adds a delivery and raises the newest time (20261222203238_github_hook_delivered)",
+        ),
         "github_delivery_relay": (
             "cursor",
             "the relay's position in the stored GitHub deliveries, moved forward only; the deliveries it passed stay in"
             " github_delivery_raw (ADR-1937 section 4.5, 20261221213000_github_delivery_raw)",
+        ),
+        "gh_hook_health": (
+            "cursor",
+            "one row per compared GitHub webhook, replaced by each pass of the ledger job: how far its list of"
+            " deliveries was compared, its walk, its lease and its open gap counts; what it compared stays in"
+            " gh_delivery_gap and github_delivery_raw (ADR-2032 S1, 20261222182000_github_delivery_ledger)",
+        ),
+        "gh_delivery_gap": (
+            "kept",
+            "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
+            " 20261222182000_github_delivery_ledger)",
         ),
         "github_budget_word": (
             "cursor",
@@ -1165,6 +1331,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new grant adds a row"
             " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "review2_fallback": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every fallback of a task's Review 2 to the"
+            " base's model adds a row (ADR-1882 amendment of 2026-12-23, 20261223105019_review2_fallback,"
+            " agents/review2_fallback.py)",
         ),
         "renewal_handover": (
             "kept",

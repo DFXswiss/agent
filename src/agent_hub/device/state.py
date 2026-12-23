@@ -21,7 +21,9 @@ provided by one area only. A field no area provides is sent empty: `[]`, `{}` fo
 `dfx_keys` goes to the elected issuer only, `dfx_key_held` to org devices only; so are `limits` (the subagent settings
 of ADR-088, from the operations area), `subscriptions` (KOR-69, from the subscriptions area) and `central` (ADR-538
 step P1, from the central area) while no area provides them. Every provider reads in the same
-transaction as the base fields.
+transaction as the base fields. `decisions` (ADR-820, work package WP-00) is composed last by
+`agent_hub.device.decisions` from the fields areas register in `<area>/decisions.py:FIELDS`: the values a device used
+to take from its own settings.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import psycopg
 
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import decisions
 from agent_hub.device.access import DeviceView, device_view
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
@@ -79,6 +82,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "central_builds": lambda: OMIT,  # ADR-538 section 4c: a runner of `ci.central_build` (`agent_hub.centralbuilds`)
     "capacity_move": lambda: OMIT,  # ADR-631: `agent_hub.capacity`, for a runner of `capacity.move` (ADR-1284)
     "run_placements": lambda: OMIT,  # rule E-92, ADR-1776: `agent_hub.runplace`, for a runner of `run.placed`
+    "work_placements": lambda: OMIT,  # ML-18: `agent_hub.workplace`, for a runner of `work.placed`
     "queue_move": lambda: OMIT,  # ADR-953: always provided by `agent_hub.capacity` (the move of a stuck work start)
     "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with a log login (`agent_hub.loki`)
     "vm_class": lambda: OMIT,  # the device classes: always provided by the sessions area (`hub.device.vm_class`)
@@ -91,7 +95,11 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
+    "review2_fallbacks": lambda: OMIT,  # ADR-1882 amendment of 2026-12-23: by the sessions area (`sessions.review2`)
+    "moved_target_rule_version": lambda: OMIT,  # ADR-1316 P9b: always provided by `agent_hub.movedtarget`
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
+    "ci_placements": lambda: OMIT,  # ML-20: a runner of `ci.placed_check`, switch on or placements open (`ciplace`)
+    "ci_place": lambda: OMIT,  # ML-20: with `ci_placements`, true only while `ci_check_anywhere` is on (`ciplace`)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
 }
 """The fields sections provide, with the value of a field no area provides."""
@@ -182,5 +190,8 @@ def active_state(connection: Connection, device: UUID, config: HubConfig, now: d
         if set(provided) != set(section.fields):
             raise RegistryError("a device-state section returned other fields than it declares")
         answer.update(provided)
+    # ADR-820 (WP-00): what the device used to decide from its own settings, from the hub's store and the registered
+    # fields of every area (`agent_hub.device.decisions`); an older runner reads past it
+    answer[decisions.FIELD] = decisions.compose(request)
     answer["hub_time"] = format_time(now)
     return {name: value for name, value in answer.items() if value is not OMIT}

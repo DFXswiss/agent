@@ -98,6 +98,17 @@ def _names_pull_request(name: str) -> bool:
         # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
         # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
         return False
+    if name.startswith("gh_"):
+        # the mirror of GitHub's facts of every hooked owner, written from the deliveries the hub stores in the clear
+        # since the owner's decision of 2026-12-21 (E-94, ADR-1937 section 4.4; ADR-2032 S3a, migration
+        # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), and no route reads
+        # them before S3b binds each row to its owner
+        return False
+    if name.startswith(("pull_record", "pull_finding")) or name == "task_todo_item_pull":
+        # the records of a core pull request, their findings and the index of the to-dos a pull request left, in the
+        # clear facts of the owner's order of 2026-12-23 (docs/platform/pull-request-records.md, migration
+        # 20261223134000_pull_records); each names a pull request of a listed core repository, their texts are sealed
+        return False
     if name.startswith("pr_fix") or name == "pull_id":
         # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
         # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
@@ -228,6 +239,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
+            # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
+            ("task_attention_count_mark",),
+            ("task_attention_count_unmark",),
+            ("task_count_mark",),
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
@@ -241,6 +256,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
+            # a person's write of a follow is a person's, also the previous hub code's (WM-14, migration
+            # 20261222223457_task_follow_requester)
+            ("task_follow_requester_kind",),
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
@@ -437,7 +455,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
     # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
     # SELECT, INSERT, UPDATE:
-    # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
+    # a hook is retired, never deleted; the daily counters and each hook's kept figures only grow (E-66, ADR-798 A1.2,
+    # V-PR2114 of docs/platform/hub-call-inventory.md)
     # SELECT, INSERT, UPDATE:
     # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
     # migration 20261214072649_boards);

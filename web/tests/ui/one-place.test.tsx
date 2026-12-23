@@ -48,6 +48,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/deploy/:target/:request':
+    'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
+  '/deploy/:target/:request/keys':
+    'every approval key of the person, below the approval page: "Show all {n}" of its key list',
 };
 
 /** Each view and the one module that renders it. */
@@ -338,12 +342,17 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
   ApprovalKeys: {
-    modules: ['src/ui/release/ReleaseCard.tsx', 'src/ui/release/ReleaseSection.tsx'],
+    modules: [
+      'src/ui/release/ReleaseCard.tsx',
+      'src/ui/release/ReleaseSection.tsx',
+      'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+    ],
     reason:
       "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
       'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page',
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
+      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -801,6 +810,28 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/topics',
     module: 'src/ui/screens/topics/TopicsScreen.tsx',
   },
+  // every epic of a topic on the timeline, or every child of one epic (WM-22): the timeline - the view `timeline` of the
+  // topic's shell (`screens/timeline/topic-views.ts`), a child of this route - shows the first ten
+  '/o/:org/topics/:topic/timeline/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
+  },
+  // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
+  // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten
+  '/o/:org/topics/:topic/settings/types': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/topic-settings/TopicSettingsScreen.tsx',
+  },
+  // every own issue type and every resolution of the organization, the archived ones too (WM-19a): the landing pages
+  // show the first ten live ones
+  '/o/:org/settings/issue-types/all': {
+    landing: '/o/:org/settings/issue-types',
+    module: 'src/ui/screens/work-config/IssueTypesScreen.tsx',
+  },
+  '/o/:org/settings/resolutions/all': {
+    landing: '/o/:org/settings/resolutions',
+    module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',
@@ -862,6 +893,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  },
+  // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
+  '/deploy/:target/:request/keys': {
+    landing: '/deploy/:target/:request',
+    module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },

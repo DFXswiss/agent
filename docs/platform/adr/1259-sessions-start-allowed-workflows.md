@@ -11,6 +11,7 @@ Status: Accepted (2026-12-15)
 ## Context
 
 Since [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md) a public repository's tests run only on GitHub's runners, and the platform refuses `test.run` for it.
+Since the addendum of ADR-552 of 2026-12-23 the platform no longer refuses it.
 Some artefacts of a pull request only a workflow of its repository produces: the visual baselines of `DFXswiss/app` (`.github/workflows/visual-update.yml`) and the Flutter goldens of `RealUnitCH/app` (`.github/workflows/golden-regenerate.yaml`).
 A session had no way to start such a workflow: task 01a276e6 (`DFXswiss/app#2023`) needed new visual baselines, and the orchestrator dispatched run 49433518364 by hand.
 `github.rerun` re-runs an existing run only, and a workflow with the trigger `workflow_dispatch` alone never has one.
@@ -107,6 +108,12 @@ The executor therefore holds the checked head (decision of the coordinator, 2026
    A bare name GitHub resolves as git does, a tag of the same name before the branch, so every branch name the device sends to GitHub is the full ref, and the contract refuses a `ref` that starts with `refs/`, `heads/`, `tags/` or `remotes/` in any case (Review 1 of pull request 1259).
 3. When GitHub names the run, the executor reads it (`GET /actions/runs/{id}`); a run of another head (a push in the moment between steps 1 and 2), or one whose head cannot be read, is cancelled (`POST /actions/runs/{id}/cancel`, covered by `actions` write).
    The operation then fails `rights_denied` with a sentence that names the run; when the cancel fails too, the sentence names the run's URL to cancel it by hand.
+   Amended on 2026-12-23: GitHub answers the dispatch before every replica lists the run, so the one read may find no run (`404`) or one that names no head yet.
+   In the evidence run of DFXswiss/agent#2149 (2026-12-22, 22:57Z) a run on the checked head was refused as one on "an unreadable head" and kept running to its success ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-23).
+   Such a run is no longer refused or cancelled, and the device reads it no second time (no retry schedule of the device, [E-76](../KONZEPT.md#e-76); no further GitHub read, [E-93](../KONZEPT.md#e-93)).
+   The operation succeeds with the run and names in `note` that its head was not confirmed; the hub judges the run's head from the runs and checks of the head it synchronizes, like every check of the head.
+   A run that names another head is cancelled and refused as before.
+   For a run kept unconfirmed only step 1 holds the head, as after a `204`: a push in the moment between steps 1 and 2 is not caught by the device.
 
 GitHub answers the run's ID and URL since 2026-02-19; an answer without them (`204`) leaves `run_id` `null` with a `note` and the workflow's page as `html_url`.
 Then only step 1 holds the head: a push in the short window between the read of the tip and the dispatch is not caught, which only an older GitHub Enterprise Server that answers `204` leaves open.

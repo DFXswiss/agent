@@ -681,6 +681,9 @@ agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a mov
 # follow in a job of the hub - running (with how many are still to go), done, or failed with its reason (a new move
 # tries again; outcome done once every sub-task has the topic); --wait asks again every second while it runs (at most
 # 600 s; timed_out: it still runs)
+agent-platform task subtasks-follow-retry --task <task_id> [--wait 60]   # a failed follow taken up again by the hub's
+# job, under you (the right to move the task); refused follow_not_failed while it runs or once it is done; a follow
+# failed keys_exhausted fails again until the topic has key numbers for them
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -806,6 +809,25 @@ agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
 (`limit`).
+
+Automation rules (ADR-906 §8, behind the same switch): a trigger, a condition and up to 10 actions of a topic or of
+the whole organization, run by the hub with the rights of the admin who saved the rule last.
+Admins save and archive rules; every member reads them and their runs.
+A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
+Names and descriptions of rules are encrypted here.
+
+```sh
+agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
+agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
+agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
+agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules
+agent-platform automation show --org <org_id> --rule <rule_id>
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation archive --org <org_id> --rule <rule_id>
+agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
+agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
+agent-platform task offer-answer --task SEC-12 --offer <offer_id> --answer taken   # or dismissed
+```
 
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are
@@ -1175,9 +1197,9 @@ No line is longer than 400 characters, and a table holds short facts only; a tab
 Add a fact as a new line or list entry, never as a clause appended inside an existing sentence: then two pull requests that change different sentences merge without conflict.
 There, `python3 scripts/check_markdown.py` names every line that breaks the rule, and `python3 scripts/reflow_markdown.py <file>` reflows a file.
 
-Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
-VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
-it (ADR-552).
+Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
+fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
+(ADR-552).
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
 session runs only targeted tests of the changed files (ADR-655).
@@ -2397,6 +2419,8 @@ agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
 agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
+agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
+agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
@@ -2446,6 +2470,19 @@ agent-platform security                                          # checks the we
 `audit --from`/`--to` (ISO-8601 with a time zone, each optional, both inclusive) is a time window the hub applies,
 for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same
 window.
+
+Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
+a credential or any access to the receiving device; the device itself proposes each production deploy into the
+target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+`deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
+before your user relies on the target, and give the device the reader line for its `reader.pub`.
+`deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
+You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
+user registers, in the card "Production release" of the pull requests page (ADR-1821).
+The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
+ADR-849 are not built yet; say so instead of looking for them.
+The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
+label, repository or a text.
 
 Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
 second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
@@ -2519,6 +2556,9 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+`subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
+organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
+whose renewal is due is not moved (`renewal_due` names when), and `--back --job` brings it back to you.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 A member that is no admin sees none of it.

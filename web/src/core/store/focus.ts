@@ -92,6 +92,11 @@ export const OTHER_KINDS: readonly string[] = [
   'task.worklog',
   // the name and goal of a sprint (ADR-906 section 4): one per sprint a member plans
   'sprint.profile',
+  // the name and description of an automation rule (ADR-906 section 8): one per save by an admin
+  'rule.profile',
+  // the address of a subscription for the organization's members (ADR-1892 amendment of 2026-12-23): one per
+  // subscription and change of its address
+  'subscription.address',
   'workvm.state',
 ];
 

@@ -1,9 +1,10 @@
 """`github.workflow_dispatch`: start an allowed GitHub Actions workflow on the head branch of a pull request of the task
 (ADR-1259; 03-api.md section 9; 05-runner.md section 12.1).
 
-Since ADR-552 a public repository's tests run only on GitHub's runners, and some artefacts only a workflow produces
-(the visual baselines of `DFXswiss/app`, the Flutter goldens of `RealUnitCH/app`). This type starts such a workflow
-with the token the platform already uses for the task's GitHub operations, built like `github.rerun` (`actions`).
+The checks of a public repository's pull request run on GitHub's runners (ADR-552), and some artefacts only a workflow
+produces (the visual baselines of `DFXswiss/app`, the Flutter goldens of `RealUnitCH/app`). This type starts such a
+workflow with the token the platform already uses for the task's GitHub operations, built like `github.rerun`
+(`actions`).
 
 The formal checks have refused every workflow that is not on the allowlist, every name of the hard deny and every
 release branch, `refs/` name or SHA before the pre-check runs (`params_invalid`): these rules are part of the
@@ -68,12 +69,14 @@ Executor `dispatch` (the dispatch names a branch, and GitHub runs its tip, so th
    (for example an input the workflow does not declare) - is `rights_denied` (`REFUSED`); an access refusal keeps its
    next step
    (`repo_not_accessible`, `ops.executor`);
-3. GitHub answers `200` with `workflow_run_id` and the run's `html_url`: the run is read (`GET /actions/runs/{id}`); a
-   run of another head (a push between steps 1 and 2), or one whose head cannot be read, is cancelled (`POST
+3. GitHub answers `200` with `workflow_run_id` and the run's `html_url`: the run is read once (`GET
+   /actions/runs/{id}`); a run of another head (a push between steps 1 and 2) is cancelled (`POST
    /actions/runs/{id}/cancel`) and the operation fails `rights_denied` naming the run (`OTHER_HEAD`, or
-   `NOT_CANCELLED` with its URL when the cancel failed). An answer without a run (`204`, an older GitHub Enterprise
-   Server) leaves `run_id` `null` with `note` (`NO_RUN_ID`) and the workflow's page as `html_url`; there only step 1
-   holds the head, so a push in the moment between steps 1 and 2 is not caught.
+   `NOT_CANCELLED` with its URL when the cancel failed). A run whose head GitHub does not name yet is kept and the
+   result names it in `note` (`UNCONFIRMED`): the hub judges its head from the runs and checks it synchronizes. An
+   answer without a run (`204`, an older GitHub Enterprise Server) leaves `run_id` `null` with `note` (`NO_RUN_ID`)
+   and the workflow's page as `html_url`; there only step 1 holds the head, so a push in the moment between steps 1
+   and 2 is not caught.
 
 Result `{run_id, html_url, workflow, ref, head_sha, note?}`.
 
@@ -136,6 +139,10 @@ OTHER_HEAD = "GitHub started run {run_id} on {head} instead of the checked head;
 NOT_CANCELLED = (
     "GitHub started run {run_id} on {head} instead of the checked head, and cancelling it failed: cancel it by hand"
     " ({url}) and ask again."
+)
+UNCONFIRMED = (
+    "GitHub started run {run_id}, whose head GitHub did not name yet; it was not cancelled. Its checks count for the"
+    " head they name, which github.get_checks on head_sha shows."
 )
 NO_RUN_ID = (
     "GitHub started the workflow but named no run; find it with github.get_checks on head_sha or on the workflow's"
@@ -366,20 +373,23 @@ async def _cancelled(github: GitHubClient, repo: str, run_id: int) -> bool:
     return True
 
 
-async def _guard_run(github: GitHubClient, repo: str, run_id: int, url: str, checked: str) -> None:
-    """The run GitHub started must be of the checked head; otherwise (or when its head cannot be read) it is cancelled
-    and the operation fails `rights_denied` with a sentence that names the run (module docstring, executor step 3)."""
+async def _guard_run(github: GitHubClient, repo: str, run_id: int, url: str, checked: str) -> str | None:
+    """The run GitHub started must be of the checked head: a run of another head is cancelled and the operation fails
+    `rights_denied` with a sentence that names the run (module docstring, executor step 3). A run whose head cannot be
+    read yet (GitHub answers the dispatch before every replica lists the run: no run, or none with a head) is neither
+    refused nor cancelled and the device does not read it again (E-76, E-93): the answer is `UNCONFIRMED` as the
+    result's `note`, and the hub judges the run's head from the runs and checks of the head it synchronizes, like every
+    check of the head (amendment of 2026-12-23, evidence run of #2149). None for a run of the checked head."""
     try:
         run = await actions.read_run(github, repo, run_id, OperationFailed)
-        head: str | None = ops.text(run.get("head_sha"), ops.SHA_RE)
+        head = ops.text(run.get("head_sha"), ops.SHA_RE)
     except (GitHubError, OperationFailed):
-        head = None
+        return UNCONFIRMED.format(run_id=run_id)
     if head == checked:
-        return
+        return None
     done = await _cancelled(github, repo, run_id)
-    what = "an unreadable head" if head is None else head
     template = OTHER_HEAD if done else NOT_CANCELLED
-    raise OperationFailed("rights_denied", message=template.format(run_id=run_id, head=what, url=url))
+    raise OperationFailed("rights_denied", message=template.format(run_id=run_id, head=head, url=url))
 
 
 async def dispatch(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
@@ -413,7 +423,9 @@ async def dispatch(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     if isinstance(found, dict) and found.get("workflow_run_id") is not None:
         result["run_id"] = run_id = ops.integer(found["workflow_run_id"])
         result["html_url"] = url = ops.text(found.get("html_url"), ops.URL_RE)
-        await _guard_run(github, repo, run_id, url, checked)
+        unconfirmed = await _guard_run(github, repo, run_id, url, checked)
+        if unconfirmed is not None:
+            result["note"] = unconfirmed
     else:
         result["note"] = NO_RUN_ID
     return result

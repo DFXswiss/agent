@@ -17,6 +17,7 @@
 // (`useSubscriptionsRead`: `GET /v1/me/subscriptions` and `/v1/me/subscriptions/summary`, the course of 24 hours); a
 // locked session signs in again. An address of the situation view of before (`?show=…`, `?by=person`) opens the
 // sub-page of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
+import '../../../core/i18n/lazy/home';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { startDevicesOn } from '../../../core/monitoring/start-switch';
 import { newTaskTarget, writableWorkgroups } from '../../../core/tasks/send';

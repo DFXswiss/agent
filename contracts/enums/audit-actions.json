@@ -362,6 +362,10 @@
       "group": "device"
     },
     {
+      "action": "device.decision",
+      "group": "device"
+    },
+    {
       "action": "device.launcher_order",
       "group": "device"
     },
@@ -383,6 +387,10 @@
     },
     {
       "action": "read.platform.github_budgets",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.github_mirror",
       "group": "read"
     },
     {
@@ -478,6 +486,10 @@
       "group": "runner"
     },
     {
+      "action": "session.target_moved",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -512,6 +524,10 @@
     {
       "action": "pr.unattended",
       "group": "pr"
+    },
+    {
+      "action": "session.moved_target",
+      "group": "session"
     },
     {
       "action": "attachment.stored",
@@ -930,6 +946,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks.counts.status",
+      "group": "read"
+    },
+    {
       "action": "read.org.audit",
       "group": "read"
     },
@@ -1122,6 +1142,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.moved_target_rule",
+      "group": "read"
+    },
+    {
       "action": "read.org.pulls_auto_fix",
       "group": "read"
     },
@@ -1304,6 +1328,10 @@
     {
       "action": "read.platform.waiting",
       "group": "read"
+    },
+    {
+      "action": "ghmirror.rebuild",
+      "group": "platform"
     },
     {
       "action": "github.default",
@@ -2166,6 +2194,10 @@
       "group": "read"
     },
     {
+      "action": "task.follow_retry",
+      "group": "task"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2247,6 +2279,46 @@
     },
     {
       "action": "read.org.board.backlog.tasks",
+      "group": "read"
+    },
+    {
+      "action": "rule.put",
+      "group": "settings"
+    },
+    {
+      "action": "rule.archive",
+      "group": "settings"
+    },
+    {
+      "action": "task.offer",
+      "group": "task"
+    },
+    {
+      "action": "task.offer_answer",
+      "group": "task"
+    },
+    {
+      "action": "read.org.rule_catalog",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rules",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rule",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rule.runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.rule_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.offers",
       "group": "read"
     },
     {

@@ -933,12 +933,17 @@ def test_a_request_without_fresh_facts_waits_for_them_and_merges_once_they_are_b
 
 def built(checkpoints: Checkpoints, ident: str, began: Any = None) -> None:
     """A build of the request's head kept now (the reader's `hub.core_pull_facts` row of its pull request), its
-    `built_at` the time the build began (`began`, else now) as `hubfacts.build_due` keeps it."""
+    `built_at` the time the build began (`began`, else now) as `hubfacts.build_due` keeps it: the head, the base and
+    the facts with whether the checks were read, together (`core_pull_facts_check`), and as `source_read_at` the
+    reader's time of the pull request's row the build followed (`hub.core_pull.read_at`, written by the database's
+    clock in this scene, so never before the row's `changed_at`), at least now."""
     now = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, built_at, source_read_at)"
-        " SELECT r.id, m.number, r.org_id, m.head_sha, '{}'::jsonb, %s, %s FROM hub.merge_request m"
-        " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo WHERE m.id = %s"
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT r.id, m.number, r.org_id, m.head_sha, m.base, '{}'::jsonb, true, %s,"
+        " GREATEST(%s, p.read_at) FROM hub.merge_request m"
+        " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
+        " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number WHERE m.id = %s"
         " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, built_at = EXCLUDED.built_at",
         now if began is None else began,
         now,
@@ -1007,6 +1012,8 @@ def _two_of_one_base(checkpoints: Checkpoints) -> tuple[Waiting, Writer, str, st
     base that would pass."""
     engine, writer = Waiting(), Writer()
     older = queued(checkpoints, 98, engine)
+    # a second later: on the same hub time the queue's order (`executor._RANK`, then the ID) would pick either one
+    checkpoints.outbox.hub.clock.advance(1)
     younger = queued(checkpoints, 99, engine)
     engine.waiting.add(older)
     run(checkpoints, engine, writer)  # one claim per base and pass: the older one, which goes back to wait

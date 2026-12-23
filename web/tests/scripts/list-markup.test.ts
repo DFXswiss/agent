@@ -27,7 +27,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
-  'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
@@ -55,6 +55,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       ' fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
+  'src/ui/screens/deploy/DeployApprovalScreen.tsx': {
+    count: 5,
+    reason:
+      'the lines of one signed deploy request, shown whole before a signature (the text is at most 1024 bytes, ' +
+      'ADR-849 sections 3.3 and 7), its one image artifact (the gate takes at most one), its three time lines, the ' +
+      "result lines of the device's newest status about this request (one run), and the reasons signing is refused " +
+      '(a closed set of eleven); the approval keys go through the shared list',
+  },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,
     reason:
@@ -390,7 +398,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/claude-items/mac.state.tsx': { count: 1, reason: 'the at most four fixed lines of one Mac state' },
   'src/ui/browser/ClaudeState.tsx': { count: 1, reason: 'the at most four fixed lines of one browser state' },
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
-  'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
+  'src/ui/shell/bell/Bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
   'src/ui/settings/sections/model-quotas/index.tsx': {
     count: 1,
@@ -409,10 +417,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
-      'of the filter "State" (online, limited, offline; closed list), the six fixed VM ' +
+      'of the filter "State" (online, limited, offline; closed list), the seven fixed hardware columns of the sort ' +
+      'select (type, model, chip, variant, cores, memory, disk; closed list), the seven fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
@@ -481,11 +490,33 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
+  'src/ui/screens/timeline/TimelineScreen.tsx': {
+    count: 6,
+    reason:
+      'the timeline of a topic, each list bounded: the first ten epics, and the first ten children of an epic opened ' +
+      'on request (the hub page of TIMELINE_SHOWN; every other one is on the full list ' +
+      '/o/:org/topics/:topic/timeline/all); the three figures of the summary; the marks of the axis (at most 53, the ' +
+      'Mondays of 364 days); the links of a page of ten rows, as marks and as their arrows; and the days of the period ' +
+      'as drop targets while a handle is lifted (at most 364, never shown as a list)',
+  },
   'src/ui/screens/tasks/CaptureWork.tsx': {
     count: 1,
     reason: 'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list)',
   },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
+  // the organization's configuration of work management (ADR-906 sections 2 and 10, WM-19a)
+  'src/ui/screens/work-config/IssueTypesScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed lists of a type in its dialog: native <option>s of the three levels and of the eight colours, and ' +
+      'the sixteen icon codes as radio buttons',
+  },
+  'src/ui/screens/topic-settings/TopicSettingsScreen.tsx': {
+    count: 1,
+    reason:
+      'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
+      'name yet (at most the five built-in types and the 50 live own types)',
+  },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {

@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_runner.github import moved_target, watch
+from agent_hub.movedtarget import texts
+from agent_runner.github import watch
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXTS = ("images/harness/RULES.md", "CONTRIBUTING.md", "docs/pull-request-lifecycle.md")
@@ -67,7 +68,7 @@ def test_contributing_names_the_final_state_of_the_own_change() -> None:
 
 
 def test_the_platforms_answer_says_the_same() -> None:
-    answer = " ".join(moved_target.ANSWER.split())
+    answer = " ".join(texts.ANSWER.split())  # the hub's answer since ADR-1316 P9b
     assert "a moved target branch is never a reason to wait" in answer
     assert '"final state" always means the state of your own change' in answer
     assert "Continue now with the next open step of your task on the current head" in answer

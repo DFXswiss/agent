@@ -152,6 +152,10 @@ export function Messages({
         page={PAGE}
         maxRows={MAX_ROWS}
         className="flex flex-col gap-2"
+        // a row skips layout and paint off screen (`content-visibility: auto`), which contains the message menu's
+        // dialog (`Sheet`, fixed) in the row: the next message would cover its buttons; a row with an open dialog is
+        // painted as it is
+        rowClassName="[&:has([role=dialog])]:[content-visibility:visible]"
         rowAttributes={attributes}
         testId="community.list"
       />

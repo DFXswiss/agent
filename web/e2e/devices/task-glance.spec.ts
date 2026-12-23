@@ -53,6 +53,12 @@ async function openTask(page: Page, org: string, task: string): Promise<void> {
   await expect(page.getByTestId('glance.pulls.page')).toBeVisible();
 }
 
+/** The task page itself, where a waiting question or approval stands right below the head (`GlanceWaiting`). */
+async function openTaskPage(page: Page, org: string, task: string): Promise<void> {
+  await navigateInApp(page, `/o/${org}/t/${task}`);
+  await expect(page.getByTestId('task.title')).toBeVisible();
+}
+
 /** The task's main session, started and working (as the runner reports it). */
 async function working(task: string): Promise<string> {
   const main = await mainSession(task);
@@ -170,11 +176,14 @@ test('the tab "Pull requests" shows the cards of the pull requests and where eac
   await openTask(page, user.org, task.develop);
   const develop = page.getByTestId('glance.pull');
   await expect(develop).toHaveAttribute('data-state', 'merged');
-  expect(await stagesOf(develop)).toEqual([
-    ['develop', 'reached'],
-    ['staging', 'outstanding'],
-    ['main', 'outstanding'],
-  ]);
+  // the stages of the card once the page of the task shows it (`evaluateAll` waits for nothing)
+  await expect
+    .poll(() => stagesOf(develop))
+    .toEqual([
+      ['develop', 'reached'],
+      ['staging', 'outstanding'],
+      ['main', 'outstanding'],
+    ]);
   await expect(develop.getByTestId('glance.stage.release')).toHaveText(/^Release #\d+ open$/);
   await expect(develop.getByTestId('glance.stage').nth(2).getByTestId('glance.stage.none')).toHaveText(
     'No release open',
@@ -186,21 +195,25 @@ test('the tab "Pull requests" shows the cards of the pull requests and where eac
   // on staging with the merged release, main outstanding
   await openTask(page, user.org, task.staging);
   const staging = page.getByTestId('glance.pull');
-  expect(await stagesOf(staging)).toEqual([
-    ['develop', 'reached'],
-    ['staging', 'reached'],
-    ['main', 'outstanding'],
-  ]);
+  await expect
+    .poll(() => stagesOf(staging))
+    .toEqual([
+      ['develop', 'reached'],
+      ['staging', 'reached'],
+      ['main', 'outstanding'],
+    ]);
   await expect(staging.getByTestId('glance.stage').nth(1).getByTestId('glance.stage.word')).toHaveText('Contained');
 
   // on production
   await openTask(page, user.org, task.production);
   const production = page.getByTestId('glance.pull');
-  expect(await stagesOf(production)).toEqual([
-    ['develop', 'reached'],
-    ['staging', 'reached'],
-    ['main', 'reached'],
-  ]);
+  await expect
+    .poll(() => stagesOf(production))
+    .toEqual([
+      ['develop', 'reached'],
+      ['staging', 'reached'],
+      ['main', 'reached'],
+    ]);
   await expect(production.getByTestId('glance.stage.word')).toHaveText(['Contained', 'Contained', 'Contained']);
 
   // reverted: the pull request that took it back
@@ -241,7 +254,10 @@ test('more than ten pull requests: the tab leads to their full list of cards', a
   await expect(list.getByTestId('glance.pull')).toHaveCount(1);
   await expect(list.getByTestId('glance.pull')).toHaveAttribute('data-number', String(numbers[0]));
   await page.getByTestId('glance.pulls.page.back').click();
-  await expect(page.getByTestId('glance')).toBeVisible();
+  // back on the task page: the glance has no frame of its own since the DFX Work design (#1608), its parts stand where
+  // the design places them
+  await expect(page.getByTestId('task.screen')).toBeVisible();
+  await expect(page.getByTestId('glance.pulls.page')).toHaveCount(0);
 });
 
 test('an unknown stage names its reason in words', async ({ page, baseURL }) => {
@@ -278,7 +294,7 @@ test('a question of the agent is answered right below the head', async ({ page, 
   const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Prepare the release notes');
   await ask(await working(task), 'human.question', 'Which version should the notes cover?');
-  await openTask(page, user.org, task);
+  await openTaskPage(page, user.org, task);
   const card = page.getByTestId('glance.waiting');
   await expect(card).toHaveAttribute('data-action', 'answer');
   await expect(card.getByTestId('glance.waiting.title')).toHaveText('The agent asks a question');
@@ -298,7 +314,8 @@ test('a question of the agent is answered right below the head', async ({ page, 
   // the answer is the task's next prompt; the hub ends the wait and the head follows without a reload
   await expect(page.getByTestId('glance.waiting')).toHaveCount(0, { timeout: 20_000 });
   await openChat(page);
-  await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Version 2.4');
+  // the chat shows the newest item first (the DFX Work design, #1608)
+  await expect(page.getByTestId('chat.prompt.text').first()).toHaveText('Version 2.4');
 });
 
 test('an approval is given right below the head with exactly "Approved."', async ({ page, baseURL }) => {
@@ -306,7 +323,7 @@ test('an approval is given right below the head with exactly "Approved."', async
   const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Deploy the website');
   await ask(await working(task), 'human.approval', 'May I deploy version 3 to production?');
-  await openTask(page, user.org, task);
+  await openTaskPage(page, user.org, task);
   const card = page.getByTestId('glance.waiting');
   await expect(card).toHaveAttribute('data-action', 'approve');
   await expect(card.getByTestId('glance.waiting.title')).toHaveText('The agent asks for an approval');
@@ -315,7 +332,7 @@ test('an approval is given right below the head with exactly "Approved."', async
   await card.getByTestId('attention.approve').click();
   await expect(page.getByTestId('glance.waiting')).toHaveCount(0, { timeout: 20_000 });
   await openChat(page);
-  await expect(page.getByTestId('chat.prompt.text').last()).toHaveText(/^Approved\.$/);
+  await expect(page.getByTestId('chat.prompt.text').first()).toHaveText(/^Approved\.$/);
 });
 
 test('without a glance the page keeps the head of before', async ({ page, baseURL }) => {

@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-21)
 Amended by [ADR-1824](1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md) (2026-12-19): a device keeps the warm VMs of this ADR and of its addendum only while the hub's switch `warm_vm_pool` is on; otherwise it creates every VM on demand.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the size of the warm pool (`POOL_SIZE`, the addendum) is the hub's `pool.session` - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
 
 - [KONZEPT](../KONZEPT.md): §3, §14.3
 - Deviates from DESIGN.md: no
@@ -47,8 +48,8 @@ the installation of an own device sets no pool setting.
 - Refill as before (after every assignment and every 60 s), back up to one ready VM; the second task of a burst takes
   the clone path, which stays below ten seconds (Spike A: 4.3–6.0 s).
 - An own device keeps one more running VM than before (its memory counts against the capacity budget above).
-- The clone path is still measured (PERF-02, E2E-07): the E2E suite holds the pool empty with `TEST_POOL_EMPTY=1`,
-  which the runner accepts only in test mode (`TEST_MODE=1`, never in production; otherwise `config_invalid`).
+- The clone path is still measured (PERF-02, E2E-07): the E2E suite holds the pool empty with the hub's decision
+  `pool.session` 0 for the device (ADR-820; formerly the device's own `TEST_POOL_EMPTY=1` of test mode).
 - **One warm VM per device across all kinds.**
   The client's rule covers every kind of pre-warmed VM together: a device
   holds **exactly 1 warm VM in total**, whatever kinds of VMs it runs, also when further kinds come later.

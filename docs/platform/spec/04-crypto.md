@@ -267,6 +267,10 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b)
 - Name: `k_notice` **(new, ADR-608)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b)
+- Name: `k_target` **(new, ADR-849 section 4)**
+  - Definition: `HKDF(ikm=WK_e, salt=header.salt (32 B), info=P‖"deploy-target")`: the key of one deploy target record (§4.4b)
+- Name: `k_placement` **(new, ML-20)**
+  - Definition: `HKDF(ikm=WK_e, info=P‖"ci-placement")`: the AES-256-GCM key of the order and the result of a CI check placed on another device (§4.11e)
 - Name: `k_monitor` **(new, ADR-940 P2)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"monitor")`: the AES-256-GCM key of a monitor's sealed check versions, run results and states (§4.11d)
 - Name: `k_head` **(new, ADR-695)**
@@ -302,6 +306,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
+`deploy-target-sig\0` (§4.4b) and `deploy-entry\0` (the HPKE `info` of a mailbox box, §4.4c) **(new, ADR-849)**.
 With ADR-563 the agent labels `agent-account\0` and
 `agent-recover\0` stay readable for the conversion of ADR-563 §15 and are not used for new accounts.
 
@@ -415,6 +420,12 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org admin
+- Kind: `subscription.address` (`ref` = the subscription's record ID; `wg`, `task` empty; the e-mail address `{email}` of a subscription the organization's sessions may use, for its members, ADR-1892 amendment of 2026-12-23;
+  the hub takes it only from an author who may open the record - an active admin for one the organization owns, the owner or the owner's agent for a person's -, at most 10 per record and scope;
+  a reader checks it once more: an active admin for one the organization owns, the owner for a person's, a holder of the platform role `operator` for one of the pool)
+  - Scope: org
+  - Author: user
+  - Right required at `lh` and at receipt: org member
 - Kind: `milestone.profile` / `milestone.item` (`ref` = the milestone or item ID, a UUIDv7; `wg`, `task` empty; the title and goal of a milestone of the organization and the texts of its checklist items, ADR-1049 §2; taken by the hub only through the milestone routes, which check the manager's or contributor's right, and only while the feature `milestones` is on)
   - Scope: org
   - Author: user
@@ -612,6 +623,50 @@ browser that decides nothing, the gate alone decides).
 Authors: a writer of the workgroup or that writer's own-identity agent; the hub checks the form and the author's
 signature and opens nothing; readers check the author against the verified log.
 A target's body never changes: a change is a new target and the retirement of the old one (ADR-849 section 4).
+
+### 4.4c Deploy mailbox entry, device request and approval signature **(new, ADR-849 sections 1 and 3)**
+
+```json
+{"header":{"v":1,"id":"<entry id>","target":"<target id>","kind":"proposal|signature|status","ts":"…",
+           "meta":{…},"enc_alg":"HPKE-X25519-A256GCM"},
+ "boxes":{"<recipient>":"<b64u(enc‖ct)>"}}
+```
+
+The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.sshsig`; the web client's twins are `web/src/core/deploy/mailbox.ts` and `web/src/core/deploy/sshsig.ts`, the agent tool's `agent_platform.deploy`.
+
+- **Entry**
+  The header key set is exactly `{"v","id","target","kind","ts","meta","enc_alg"}`, the entry's exactly `{"header","boxes"}`.
+  `meta` is `{not_after, request}` for a `proposal`, `{fingerprint, request}` for a `signature` and `{deployed}` for a `status` (`request` and a non-empty `deployed` 64 lower-case hex, `not_after` `YYYY-MM-DDTHH:MM:SSZ`, `fingerprint` `SHA256:` and 43 base64 characters).
+- **Boxes**
+  A `proposal` and a `status` have exactly the box `reader`, a `signature` exactly `device` and `reader`.
+  Each box is `b64u(enc‖ct)` of the HPKE single-shot seal of §1 of the body JSON to the recipient's X25519 key (the target's `reader_kem` or `device_kem`), `info = P‖"deploy-entry\0"‖<recipient>‖"\0"‖canonical(header)`, empty AAD, at least 48 bytes.
+- **Body**
+  `{sig, text, v:1}` for a `proposal` and a `status`, `{sig, v:1}` for a `signature`; `sig` is an armored SSHSIG, `text` printable ASCII with LF line ends and a final LF, at most 1024 bytes for a proposal and 16384 for a status.
+  The canonical entry is at most 65536 bytes (`size_exceeded`).
+- **No envelope signature**
+  The hub can seal anything to the public keys, so a reader trusts a box only through the signature inside it.
+  For a proposal and a status that is the device's Ed25519 SSHSIG in the namespace `dfx-deploy-proposal` or `dfx-deploy-status`, with exactly the target's device key, `sha512` or `sha256`, and for a proposal `meta.request` = the lower-case hex SHA-256 of `text` (`verify_device_body`).
+- **Device request**
+  Each request of the device's API carries `X-Deploy-Time` (`YYYY-MM-DDTHH:MM:SSZ`), `X-Deploy-Nonce` (32 lower-case hex) and `X-Deploy-Signature`, the SSHSIG blob in standard base64 on one line.
+  The signature is the device's Ed25519 SSHSIG in the namespace `dfx-deploy-hub` over the text of `device_request_text`, each line ended by LF.
+  Its lines are `dfx-deploy-hub-request-v1`, `method <GET|POST|PUT>`, `path <path and query as sent>`, `target <target id>`, `time <time>`, `nonce <nonce>` and `body-sha256 <hex SHA-256 of the body>`.
+  The hub's checks and their order are in 03-api.md §4.21.
+- **Approval signature**
+  The body of a `signature` holds an SSHSIG in the namespace `dfx-deploy-prd` over exactly the proposal's text.
+  For an approval passkey (03-api.md §4.1b) it is the WebAuthn assertion wrapped unchanged (`wrap_assertion`), with the hash `sha512`.
+  Its key blob is `sk-ecdsa-sha2-nistp256@openssh.com` with the 65-byte P-256 point and the RP ID as `application`.
+  Its inner signature is of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`: `r` and `s` as `mpint`, the flags, the counter, the origin, the `clientDataJSON` as the browser made it and empty extensions.
+  The challenge is the SSHSIG signed-data blob `"SSHSIG"‖string(namespace)‖string("")‖string(hash)‖string(hash(text))`.
+  The wrap and the verification (`verify_webauthn`) refuse flags without UP (`0x01`) or UV (`0x04`) or with AT (`0x40`) or ED (`0x80`).
+  They refuse a `clientDataJSON` that does not begin with `{"type":"webauthn.get","challenge":"<b64u of the blob>","origin":"<origin>"` or that carries `"crossOrigin":true`.
+  The wrap also refuses `authenticatorData` that is not 37 bytes or names another RP ID hash, and the verification an origin field other than the expected origin.
+  The fingerprint of `meta.fingerprint` is `SHA256:` and the standard base64 without padding of the SHA-256 of the key blob inside the signature, as `ssh-keygen -l` prints it.
+- **Allowed-signers line**
+  For an approval passkey the card "Production release" of the web client and `release keys` of the agent tool show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`).
+  The platform never writes an allowed-signers list.
+- **Gate texts**
+  The proposal's text is the deploy gate's request text and the status text the gate's status text; the hub's mailbox code parses neither.
+  At the hub the release approval of ADR-1821 parses the proposal text of its one target, which the browser sends to it in the clear, and its merge check parses the stored text again (`agent_hub.release.text`, `agent_hub.release.gate`).
 
 ### 4.5 Device request and response **(new)**
 
@@ -1026,6 +1081,33 @@ The hub reads only the plain head - the prefix and the epoch - of the current ch
 successful run's state (`agent_hub.monitor.keys`), to place the monitor's session only on a device that holds those
 epochs (a device assigned later holds only the epochs from its assignment on); it never opens a part.
 
+### 4.11e Sealed order and result of a placed CI check **(new, ML-20)**
+
+A CI check whose controller's device has no room runs on another device of the pull request's workgroup that the hub
+chose (spec 16 §18.1a, `agent_runner.ci.placed`).
+The controller's device seals the order, the device the check runs on opens it and seals the result, and the
+controller's device opens the result; the hub stores both and opens neither:
+
+- `k_placement = HKDF(WK_e, info=P‖"ci-placement")`;
+- `sealed = b64u("cip1"‖epoch (4 bytes, big endian)‖nonce12‖AES-256-GCM(k_placement, canonical JSON, AAD))` with
+  `AAD = P‖"ci-placement\0"‖kind‖"\0"‖wg_id‖"\0"‖epoch‖"\0"‖ref` (epoch in decimal; `kind` `order` with the ticket as
+  `ref`, `result` with the placement's ID as `ref`), so an order never opens as a result and a result opens only for
+  its placement;
+- the order `{"key", "nonce", "owner", "check", "head", "url"}`: the check's key, the run nonce, its owner (organization, workgroup, task,
+  session), the check of `.agent/ci.json` (name, command, directory, cores, time limit), the head (repository, number,
+  SHA, base) and the head's download link at GitHub - a codeload link that carries GitHub's own short-lived grant for
+  that one archive; never a token of the controller;
+- the ticket the hub keys the placement by is the first 32 hex digits of the SHA-256 of the check's key, a zero byte and
+  the run nonce of that run of the check (the order names both); the device the check runs on refuses an order whose
+  key and nonce do not give the ticket it was listed with, or whose owner names another workgroup;
+- the result: state, reason, exit code, times, the summary counts, the log reference and the masked failure tail of a
+  red check (ADR-080), the VM and job IDs.
+
+Refused: a text that is no such form, a key the device does not hold, or a binding that does not fit
+(`sealed_invalid`, `key_missing`).
+Like the monitor's parts the format is runner-only and has no reference in `agent_hub/crypto`; the hub bounds the order
+to 16 KiB and the result to 32 KiB, so it can never hold code (E-67).
+
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
@@ -1035,7 +1117,7 @@ epochs (a device assigned later holds only the epochs from its assignment on); i
 
 No log is written in this format any more (ADR-080, addendum of 2026-12-12: the hub stores no full log);
 it is kept for reading the logs the hub stored before.
-A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
+A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `decisions.log_max_mib` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 
 - chunk `i` = `nonce12‖AES-256-GCM(k_log, piece, AAD = P‖"run-log-chunk\0"‖canonical({"index":i,"object":object_id}))`
@@ -2253,6 +2335,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   Nothing a device sealed: the hub builds every field from the row "Pull requests of the core repositories" and its own state
   - Purpose: deciding, handing over and showing the fix of a conflict as priority 1 (ADR-1088 §4 to §10), its report to a person
 - Data: GitHub's webhooks (ADR-798 addendum 1, ADR-1937 W1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends;
+  since 2026-12-22 (ADR-1937 W2, ADR-2032 S2) also its kind, `owner` or `app`, and for an `app` hook the numeric ID of the GitHub App whose webhook it is (its login then the account the App belongs to); the secret of an `app` hook is entered only in that App's webhook settings, and GitHub signs every delivery of every installation of the App with it;
+  the hub stores such a delivery only for an installation a public organization bound - an unverified choice of its admin, which proves that the installation is this App's (GitHub signed it), not that the organization owns it - and, until ADR-2032 S5, hands none of them to the pull reader: the platform devices read their routed fields sealed in the feed, operators their counts (Review 1 of #2092);
   per accepted delivery of any event, completely and in the clear for every repository (rule E-94, the owner's decision of 2026-12-21; `hub.github_delivery_raw`): its GitHub delivery ID, hook, event, action, the owner and repository it names, GitHub's delivery headers with the signature,
   the body byte for byte with every text, code excerpt and name it carries, its size and SHA-256, and the receipt time;
   the relay's position in them (`hub.github_delivery_relay`); per delivery of an event the feed routes its feed position, the time the payload names and the receipt time, and the daily counts of received deliveries by event, refused ones by reason and failed hand-offs by event.
@@ -2293,6 +2377,13 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
   - Plain head of the sealed parts: the hub reads only the key epoch of the current check version and of the newest successful run's state (§4.11d).
   - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered, the restart of a failed monitor session and the dead-man alert to the owner's Telegram chats (ADR-1495)
+- Data: Placed CI checks (ML-20; `hub.ci_placement`): the controller's device, the device the check runs on and the
+  devices that refused its VM, the session, workgroup and key epoch, the cores, the ticket (a digest of the check's
+  key and the run's nonce), the state, the reason of a check that went back or was lost, the controller's cancel and the times.
+  The order (head, check, owner, download link) and the result are sealed under the workgroup key (§4.11e); the hub
+  stores them and never opens them
+  - Purpose: placing the check on a device with room, the device's desired state, the occupancy of the devices, the
+    acceptance figure of ML-20
 - Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
   Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
   - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person
@@ -2334,6 +2425,15 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: community (ADR-069); names and texts are ciphertext under the community key
 - Data: Direct messages (ADR-1050, §4.19): message IDs, organization, sender person, author, recipient, reply reference and thread, receive and read times, ciphertext sizes, the sender's clock time (`header.ts`), the IDs of the readers of each message (the keys of `header.keys`), the counts of conversations and unread messages
   - Purpose: membership, reader and signature checks, conversations, unread counts, notifications, audit; the text and the message key are never seen
+- Data: Deploy approvals (ADR-849): per approval passkey its credential ID, the P-256 public key, its user, the sign counter, `created_at` and `retired_at` (`hub.approval_passkey`, no name);
+  per deploy target its organization and workgroup, the device's Ed25519 key line, the device's and the reader's X25519 public keys, the people to ask, version, the record's epoch, who created, changed and retired it and when, and the time of its newest audited refusal (`hub.deploy_target`);
+  its record stays sealed under the workgroup key (§4.4b);
+  per mailbox entry the target, its organization and workgroup, `seq`, `id`, kind, the request ID, a signature's key fingerprint, a proposal's `not_after`, a status's `meta.deployed`, the person who stored a signature, the receive time and the sealed entry (`hub.deploy_entry`, §4.4c);
+  the nonces of the device's requests for 600 seconds and the audit rows `deploy.target`, `deploy.entry` and `deploy.auth_refused`.
+  These tables and audit rows hold no label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes.
+  The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
+  The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target
+  - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
 outputs, scope keys, private keys, credential values, the handover secret of an agent pairing and the label of a person's delegated agent, the name of a main agent
@@ -2457,6 +2557,9 @@ inputs); `access-key.json` – key file, fingerprint, slot `key:<key_id>`, regis
 per bound field; `method.json` – `method_sig` per kind with a variant per bound field and the proof text; and
 `strength.json` – passwords and passphrases with the expected accept or refuse of ADR-563 §8 (web client and agent
 tool only).
+
+ADR-849 adds `deploy-mailbox.json`, generated by `agent_hub.deploy.vectors`: the keys of one target, its sealed entries of every kind, the device's signatures and two device requests of §4.4c, and negative cases of the reference functions.
+`deploy/passkey.json` holds one approval passkey assertion recorded once with WebCrypto, whose wrapped signature the Python reference and the web client build byte for byte (`contracts/vectors/README.md`).
 
 ## 11. Key model
 

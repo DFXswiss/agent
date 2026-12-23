@@ -144,6 +144,7 @@ Where letting an older runner pass would be unsafe, the hub refuses it with the 
 Check H3b (`review_once`) is gated on the runner's feature `review.once`: the review comments of older runners pass.
 A device that announced a feature and still leaves its field out runs a broken runner of the release, not an outdated one, and keeps the check's own code (H3b: `params_invalid`).
 The checks H3a (`label_ci`) and H3c (`merge_release`) refuse every registration without their field, also from an older runner, with `runner_outdated`.
+Check H3e refuses a `github.update_pull_request` without `ready_target` with `runner_outdated` from a runner below version 7 or of an unknown version (ADR-1932, `policy.GATE_WORK_MINIMUM`): its own Ready rule would take the base's `review2_model`; a runner from 7 without `ready.hub` passes, and `MINIMUM` stays 6.
 A device whose runner does not know `runner_outdated` reads the code it read for the same refusal before, by the operation's type: `params_invalid`, whose sentence names the missing facts, or `rights_denied` for a `github.merge`.
 A runner that knows the code names the missing registration field.
 `src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it.
@@ -167,6 +168,27 @@ Before such a hub release the operator checks which devices still run an older r
 3. Release the runners of those devices (§1, §2) and repeat step 1 until it lists none; only then release the hub.
 
 A device that stays on an older release meanwhile keeps working for every check gated on a feature; for a check that refuses without its field it gets `runner_outdated` (or its former code) for exactly the operations that need the newer runner.
+
+**A runner needs a hub at least of its own release once it reads the hub's decisions (ADR-820, runner version 19).**
+A runner of version 19 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
+limits, the browser's limits and operator root - only from the device state's `decisions`; it holds no default.
+Beside a hub without the field it leaves its running work alone and refuses new work (`decision_missing decisions`,
+`runner.alert decision_missing`), so the hub of the release goes first, as always.
+The release keeps the hub's `MINIMUM` at 6: a runner before 19 keeps working with its own former defaults, which the
+hub's platform and kind defaults equal, and the hub refuses a decision of one such device and, while `MINIMUM` is
+below 19, any platform or kind default other than the former runner default (`409 decision_ignored`); a
+later release raises `MINIMUM` to 19 once every device, also an organisation's own, runs 19 (§1.2).
+**Before a hub way back to a release older than the runners'** (§3, and the hub steps of §0) check which runners are
+of version 19 or later; if any is, the way back stops new work on them until the hub is forward again:
+
+```sql
+SELECT id, kind, runner_version, agent_version FROM hub.device
+WHERE state = 'active' AND runner_version >= 19;
+```
+
+Take the way back only when that list is empty, or accept that those devices start no new work until the hub runs a
+release with `decisions` again (their running sessions go on); switching those runners back by hand (§2.3) first is
+the other way.
 
 ## 1. What one release does
 
@@ -298,6 +320,7 @@ Until then the device gets no new work: a resting session with new work continue
 
 In DEV and STG the host's timer switches the hub at the merge by itself (§0): there step 4 happens at the merge, so the runner release of steps 1 and 2 follows it at once, and until then the devices take no new work and the work waits visibly (`device_outdated`).
 Together with #1284, which needs its hub with or before its runners: #1284 first (its hub, then its runners), then the runners of #1299, then the hub of #1299.
+#1966 (ADR-820, WP-00) adds the raise file `runner_raises/ADR-820.json` (runner version 19, kind `vm`) and keeps `MINIMUM` at 6, and its runners need its hub's `decisions` (§0.2): its hub first, then its runners; an organisation's own device keeps working on its older runner until it updates itself.
 
 ## 2. A runner device's side
 
@@ -349,7 +372,8 @@ runs, decision A of the ADR-1027 amendment), that program's login program: on a 
 still has the link `host/bin/codex` keeps it at the pin like a left-over `claude`, so the strip removes the link and
 its build folders, [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 4), otherwise the build of the release's
 `scripts/macos-package/lock.json` `codex` for the device's system and architecture (`darwin-arm64`,
-`darwin-x86-64`; the package's pin), downloaded as root, refused unless its SHA-256 is the pin's
+`darwin-x86-64`; the package's pin; `linux-arm64` for the central executor on the hub host, the golden's musl build of
+`images/versions.json`, which a test keeps equal), downloaded as root, refused unless its SHA-256 is the pin's
 (`program_digest`, nothing installed), installed root-owned 0755 at
 `/Library/Application Support/DFXAgentRunner/host/codex-<sha12>/codex` and linked as `host/bin/codex` (the runner's
 login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with
@@ -449,6 +473,8 @@ written by a green switch) and start; what the new runner recorded since the swi
 
 ## 3. The hub's side
 
+Before any way back of the hub, check the runners of version 19 or later (§0.2, ADR-820): a hub without `decisions`
+makes them refuse new work.
 The hub's way back follows the risk ([ADR-618 §1](../adr/618-platform-release-in-minutes.md)): no pending migration -
 the previous image on the same database; a pending migration - the restore point the release took right before the
 switch (a physical copy with `pg_basebackup`, its time follows the disks).

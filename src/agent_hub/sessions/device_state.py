@@ -32,6 +32,8 @@
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
+- `review2_fallbacks` (ADR-1882 amendment of 2026-12-23): per task of the device's sessions whose Review 2 fell back to
+  the base's model, the newest reason and the models (`agent_hub.agents.review2_fallback.of_tasks`).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -141,6 +143,8 @@
   `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`), and to a
   device that announced `subagent.retry` `retry_of` of the hub's next attempt of a refused child
   (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name.
+- per session, only when an area registers it (ADR-820, work package WP-00): the fields of
+  `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
 
 from __future__ import annotations
@@ -156,7 +160,7 @@ from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
-from agent_hub.device import runner_version
+from agent_hub.device import decisions, runner_version
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
@@ -419,6 +423,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     _placed(request, sessions, below)
     _interrupts(request, sessions)
     _orders(request, sessions)
+    # ADR-820 (WP-00): the fields later work packages register per session (`<area>/session_decisions.py:FIELDS`)
+    decisions.session_fields(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains)
     # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
@@ -469,6 +475,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
+        # ADR-1882 amendment of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, with
+        # the reason - one statement, only while the device has a session of the hub
+        review2.FALLBACKS: review2.fallbacks(request.connection, [row[1] for row in listed]) if listed else {},
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -492,6 +501,7 @@ SECTION = Section(
         "report_vm_purpose",
         "run_vm_lifetime",
         review2.FIELD,
+        review2.FALLBACKS,
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

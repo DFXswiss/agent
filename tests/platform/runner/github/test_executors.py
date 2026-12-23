@@ -20,7 +20,18 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, merge, pullquery, pulls, quota, repos, review_once, text_gate
+from agent_runner.github import (
+    branches,
+    comments,
+    labeller,
+    merge,
+    pullquery,
+    pulls,
+    quota,
+    repos,
+    review_once,
+    text_gate,
+)
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -663,10 +674,16 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
             }
             params = {**params, "draft": True} if op_type == "github.create_pull_request" else params
             found = await PRECHECKS[op_type](precheck_request(env, op_type, params))
-            # a comment that is no review record names that fact for the hub and reads nothing more (ADR-1145)
-            facts = {review_once.DATA: review_once.NOT_A_REVIEW.registration()} if op_type == "github.comment" else {}
+            # a comment that is no review record names that fact for the hub and reads nothing more (ADR-1145), and a
+            # type that may write labels names whether the account may label (`labeller.MAY_LABEL`, #2050)
+            facts = (
+                {review_once.DATA: review_once.NOT_A_REVIEW.registration(), labeller.MAY_LABEL: True}
+                if op_type == "github.comment"
+                else {}
+            )
             assert (found.dedupe, found.data) == ({}, {**facts, **await own(env)})
-        rule = [f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING]
+        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
+        rule = [f"GET /repos/{REPO}/contents/{path}" for path in (".github", *text_gate.CONTRIBUTING[1:])]
         # the repository's answer is fresh for `quota.FRESH_REPO_S` (ADR-798): asked once, then given again
         assert github.paths() == ["GET /user", f"GET /repos/{REPO}", *rule]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"

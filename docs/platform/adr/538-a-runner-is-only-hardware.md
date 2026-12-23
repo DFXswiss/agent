@@ -60,6 +60,7 @@ An organization's subscriptions are measured and renewed by a central executor o
 This narrows the exception of section 6 and D-538-1 for every subscription.
 The `CK` of persons sealed for the platform key stays on the runner devices until P5 and P6, which remain the steps that remove it; they are not built, and this is an open point of the owner's order, not an accepted interim (central-executor.md section 13.11).
 The same pull request #1846 builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor was certified in production, so the step made no call there; that hold ended on 2026-12-21 (amendment above, central-executor.md section 13).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the largest work VM (`WORKVM_MAX_SIZE`, `WORKVM_MAX_CPUS`) is the hub's `workvm.max_size` and operator root in the guests (`GUEST_OPERATOR_ROOT`) the hub's `guest_operator_root`, sent in the device state's `decisions`.
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): after the strip a runner device keeps on macOS the launcher of ADR-2020 section 3 and nothing else; section 6 is read that way, and every function it leaves on the device runs inside a Lima VM.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -106,7 +107,8 @@ request, `adr/README.md`.)
     revocation at GitHub (`github/revoke.py`), the branch keeper (`github/keeper.py`, HOT-43, ADR-497, ADR-504
     §6: GitHub reads with the acting person's identity, and for a migration renumbering a merge commit it builds from
     an export of the session's workspace, signs with the identity's signing key or the organization's App, pushes by
-    moving the branch ref and imports into the workspace), the moved-target check (`github/moved_target.py`) and the
+    moving the branch ref and imports into the workspace), the moved-target check (`github/moved_target.py`, which
+    left the runner with ADR-1316 P9b: the hub runs it, `agent_hub.movedtarget`) and the
     periodic
     reads of the pull requests' outcome with the acting person's identity (`contexts/outcomes.py`, HOT-53, runner
     migration `0054_pull_outcomes`);
@@ -235,8 +237,8 @@ sentence names devices of an organization itself, that sentence holds.
   - Central executor: The central executor opens the record and hands the rules to the session sealed to the guest's boot key of section 3 (the runner carries them and cannot read them), and runs `rules.set` of the level `personal` as the device author that holds `CK` (P4, before the strip removes `CK` and the credential cache).
     The organization and workgroup levels (under `OK` and `WK`) stay with the runner's scope keys until P7 and then follow section 4a.
     Decided by the orchestrator on 2026-12-15 under the owner's mandate of that day, reversible by the owner (Q4): `rules.set` of the level `personal` is built within P4 and executed by the central executor; the check of its quote stays on the runner until P7.
-- Function today on the runner: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads and the moved-target check, the pull requests' outcome reads (HOT-53)
-  - Central executor: Executed by the central executor (section 4); the outcome reads, the branch keeper's reads and the moved-target check are coordination and go to the hub by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P8 and P9, D-4 and D-5 open; section 4b points 6 and 7).
+- Function today on the runner: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads and the moved-target check (`github/moved_target.py`, which left the runner with ADR-1316 P9b: the hub runs it, `agent_hub.movedtarget`), the pull requests' outcome reads (HOT-53)
+  - Central executor: Executed by the central executor (section 4); the outcome reads, the branch keeper's reads and the moved-target check are coordination and go to the hub by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P8 and P9, D-4 open, D-5 decided and built by P9b; section 4b points 6 and 7).
     `github.pull_status` goes with ADR-1316 P2 (the hub answers from its state).
 - Function today on the runner: GitHub reads with a credential the rows above do not name: the conflict watch ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)), the auto-merge facts (ADR-695), the approval gate (ADR-871), the webhook feed (ADR-798), the operator user audit (KOR-47) and the fetch of the organization's skills (ADR-433)
   - Central executor: Part of P4 by the orchestrator's decision of 2026-12-15 under the owner's mandate of that day, reversible by the owner (Q2): they leave the runner devices with P4.
@@ -633,7 +635,7 @@ changes.
     - The runner also **checks** this content today, and the same step of P7 moves each check into the session's
       guest, which reads the parameters and the workspace anyway; from then they are made only there: the size of the VM from the `agent-resources` declaration of the script in the workspace
       ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the two refusals for a public repository
-      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`: a `test.run`
+      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), a `test.run`
       that concerns only public repositories, `repo_not_allowed`, and a `workvm_exec` of `agent a38 run` for one,
       `params_invalid`), the join of duplicate `test.run` requests by `kind`, `command`, `cwd`, `size`,
       `timeout_seconds` and the workspace digest (`workvm/testrun.py`; the guest hands a digest over these fields),
@@ -641,6 +643,7 @@ changes.
       makes them against the same contracts) and the
       hold of `agent a38 run` and `agent a38 job` before the Review 1 comment
       ([ADR-655](655-full-suite-after-review-1.md), `workvm/full_suite.py`).
+      The two refusals for a public repository were withdrawn on 2026-12-23 (addendum of ADR-552).
       The guest hands the runner the outcome as
       metadata next to the sealed parameters - the declared size with its reason, or the refusal code - and the runner
       acts on that; it no longer reads the script or the command.
@@ -861,7 +864,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 
 - The branch keeper's round, its reads and the moved-target check run on the hub, work package P9 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88); the central executor takes none of it.
 - This supersedes "the runner keeps only the timing of the round" of section 2, "the keeper's timing stays" of section 6, "the runner keeps the timing of the round" of section 10 and the keeper's reads and moved-target check at the central executor of sections 2, 7 and 10.
-- Who writes the keeper's merge commit, the hub or a session told to, is ADR-1316 D-4; where the moved-target check runs, which reads the text of a turn end, is ADR-1316 D-5; both are open, and this section decides neither.
+- Who writes the keeper's merge commit, the hub or a session told to, is ADR-1316 D-4, which is open; where the moved-target check runs, which reads the text of a turn end, is ADR-1316 D-5, decided and built by P9b (the guest applies the hub's text rule, the hub decides, `agent_hub.movedtarget`); this section decides neither.
 - Only if D-4 gives the signed merge commit to the central executor, because it needs the identity's signing key (a credential), does this protocol apply to it: the export goes up as `keeper_export` and the merged files come down as `keeper_import` (04-crypto.md §4.15f), over the archive channel of point 3.
 - Until then a session keeps the keeper of today.
 - Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): D-4 gives the merge commit to no executor - the hub only detects and instructs, and no platform commit lands on a task branch;

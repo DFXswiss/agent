@@ -52,9 +52,10 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import github_access
+from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.automerge.rules.read import is_holding
-from agent_hub.automerge.rules.review import model_named
+from agent_hub.automerge.rules.review import models_named
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY
 from agent_hub.modes import store as modes
@@ -88,14 +89,15 @@ TASK_PULL = (
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = tm.task_id AND r.org_id = t.org_id"
     " AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL AND r.coordinated ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
+    " AND r.unlisted_at IS NULL AND r.coordinated" + store.UNHANDED + " ORDER BY p.number DESC, p.read_at DESC"
+    " LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
     " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
 )
 """The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
 `store.facts`, of a repository the task's own organization lists: never a core pull request of another organization,
-ADR-1778), with the task's organization, after the task `%s`; the caller adds its own conditions and the order by
-the task's ID (`agent_hub.coordinator.scope` too)."""
+ADR-1778, and never one the task handed back, `store.UNHANDED`), with the task's organization, after the task `%s`;
+the caller adds its own conditions and the order by the task's ID (`agent_hub.coordinator.scope` too)."""
 _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
@@ -173,6 +175,9 @@ class Due:
     runs: tuple[Candidate, ...]
     org_id: UUID | None = None
     """The task's organization: only its own installation reads for it (`judge_due`, ADR-1778)."""
+    fell_back: bool = False
+    """A task of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pull`): a Review 2 of that model counts as well (`review2_counts`)."""
 
 
 def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> tuple[list[Due], UUID]:
@@ -190,8 +195,22 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
             if run not in own and judged.judged(run) is None
         )
         if runs:
+            # ADR-1882 amendment of 2026-12-23: read only for a run of Review 2 to judge
+            fell_back = any(found_run.run == 2 for found_run in runs) and review2_fallback.for_pull(
+                connection, cast(UUID, repo_id), int(number)
+            )
             found.append(
-                Due(cast(UUID, task_id), str(repo), cast(UUID, repo_id), int(number), str(base), head, runs, org_id)
+                Due(
+                    cast(UUID, task_id),
+                    str(repo),
+                    cast(UUID, repo_id),
+                    int(number),
+                    str(base),
+                    head,
+                    runs,
+                    org_id,
+                    fell_back,
+                )
             )
     return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
 
@@ -242,7 +261,8 @@ class Reads:
         if named.lower() != found.head.lower():
             return False
         model = _model(self.item.repo, self.item.base)
-        return model is None or model_named(payload, model)
+        fallback = _fallback(self.item.repo, self.item.base) if self.item.fell_back else None
+        return model is None or models_named(payload, model, fallback)
 
 
 def _model(repo: str, base: str) -> str | None:
@@ -250,6 +270,15 @@ def _model(repo: str, base: str) -> str | None:
     does not load."""
     try:
         return policy.load().review2_model(repo, base)
+    except ValueError:
+        return None
+
+
+def _fallback(repo: str, base: str) -> str | None:
+    """The model a Review 2 may name instead of `_model` for a pull request whose task fell back (ADR-1882 amendment
+    of 2026-12-23, `policy.Policy.review2_fallback`); None when there is none or the policy does not load."""
+    try:
+        return policy.load().review2_fallback(repo, base)
     except ValueError:
         return None
 

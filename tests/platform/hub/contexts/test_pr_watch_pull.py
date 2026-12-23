@@ -21,6 +21,7 @@ import pytest
 from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.encoding import format_time
+from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import contracts_registry
@@ -147,6 +148,8 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
     assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
     assert kept(checkpoints) == [(repo_id, NUMBER)]
     (entry,) = watched(checkpoints)["items"]
+    # the test hub's switch `rounds_from_hub` is on: the item of a current row names `ended_at` (none while open) and
+    # `served_until`, the row's time plus `FRESH_S`; `test_rounds_from_hub_off.py` holds the switched-off item
     mark = hub_watch.text_mark(HEAD, "develop", updated, BASE)
     # the hub's own state: GitHub's conflict for exactly the current head and base tip, the tip named for it, and the
     # title and text due (never judged)
@@ -160,6 +163,8 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
         "base_sha": BASE,
         "text_due": True,
         "text_mark": mark,
+        "ended_at": None,
+        "served_until": format_time(updated + timedelta(seconds=FRESH_S)),  # the row was read when it was written
     }
     # a later report without the name (a runner before P3 that took over the task) keeps it
     assert report(checkpoints, item("clean", key=None))[0] == 200
@@ -209,6 +214,47 @@ def test_the_hub_derives_the_links_state_from_its_readers_row(
     assert (entry["pull"]["state"], entry["pull"]["base_sha"]) == (expected, None)
     # an ended pull request asks for no judgement of its text
     assert entry["pull"]["text_due"] is (expected not in ("merged", "closed"))
+    # switch `rounds_from_hub` on: GitHub's time of a merge as the reader keeps it; null for every other state, a close
+    # included (a pull request may be reopened, so the device reads a close itself)
+    (read_at,) = checkpoints.outbox.desk.rows("SELECT read_at FROM hub.core_pull WHERE repo_id = %s", repo_id)[0]
+    assert entry["pull"]["ended_at"] == (format_time(read_at) if expected == "merged" else None)
+    assert entry["pull"]["served_until"] == format_time(read_at + timedelta(seconds=FRESH_S))
+
+
+def test_a_merge_without_githubs_time_names_none(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """A merge the reader holds no time of is served with `ended_at` null: the device's outcome round then reads the
+    pull request itself and never takes the end without its time (`agent_runner.github.watch.served_outcome`)."""
+    repo_id, _updated = bound(checkpoints, core_org)
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s", repo_id)
+    (entry,) = watched(checkpoints)["items"]
+    assert (entry["pull"]["state"], entry["pull"]["ended_at"]) == ("merged", None)
+
+
+@pytest.mark.parametrize("state", ["open", "merged"])
+def test_an_outdated_row_names_no_end(checkpoints: Checkpoints, core_org: CoreOrg, state: str) -> None:
+    """The hub names `ended_at` and `served_until` only from a current row (ADR-1490's `GREATEST(read_at,
+    reconciled_at)`, at most `FRESH_S` old by the hub's clock, `agent_hub.pulls.device_pull`'s own bound), for an open
+    and a merged pull request alike: a reader that stops reconciling while it still counts as `ok` never renews a
+    served state, and the device reads GitHub instead. A repository reconciled lately makes an older read current
+    again, and `served_until` then counts from that reconciliation."""
+    repo_id, _updated = bound(checkpoints, core_org)
+    old = checkpoints.outbox.hub.clock() - timedelta(seconds=FRESH_S + 60)
+    # `merged_at` takes `old` as a parameter of its own: the right side of `SET` sees the row before the update
+    merged_at = old if state == "merged" else None
+    checkpoints.outbox.desk.execute(
+        f"UPDATE hub.core_pull SET state = '{state}', read_at = %s, merged_at = %s WHERE repo_id = %s",
+        old,
+        merged_at,
+        repo_id,
+    )
+    (entry,) = watched(checkpoints)["items"]
+    shown = (entry["pull"]["state"] in ("merged", "conflict"), "ended_at" in entry["pull"])
+    assert (*shown, "served_until" in entry["pull"]) == (True, False, False)
+    reconciled = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s", reconciled, repo_id)
+    (entry,) = watched(checkpoints)["items"]
+    assert entry["pull"]["ended_at"] == (format_time(old) if state == "merged" else None)
+    assert entry["pull"]["served_until"] == format_time(reconciled + timedelta(seconds=FRESH_S))
 
 
 def test_the_hub_decides_when_the_title_and_text_are_judged_again(checkpoints: Checkpoints, core_org: CoreOrg) -> None:

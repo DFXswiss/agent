@@ -14,11 +14,14 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, BinaryIO
 
 from agent_runner import sealfile
+from agent_runner.ci.area import FETCH_SCRIPT
 from agent_runner.ci.build import COPY_SCRIPT
 from agent_runner.metrics import workvm as workvm_metrics
+from agent_runner.operations.extensions import PrecheckRequest
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
@@ -120,6 +123,29 @@ def session(
         created_at=START,
         ready_at=START,
         ended_at=None,
+    )
+
+
+async def guest(vms: WorkVms) -> None:
+    """The session's VM and its golden, so a call of a tool finds a running guest."""
+    async with vms.deps.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state)"
+            " VALUES ('g-test', 'golden-test', '2.1.330', '0.25.0', 'sha256:x', 'ready')"
+        )
+        await conn.execute(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+            " VALUES (%s, 'wp-t-vm', 'g-test', 'running', 'x', 2, 4096)",
+            (VM_ID,),
+        )
+
+
+def request(vms: WorkVms, params: dict[str, Any]) -> PrecheckRequest:
+    """The pre-check request of a `test.run` of the task with `params`."""
+    op: Any = SimpleNamespace(id="0193000a-0000-7000-8000-0000000000f1", task_id=TASK, type="test.run")
+    settings: Any = None  # the pre-check reads no workgroup setting
+    return PrecheckRequest(
+        context=SimpleNamespace(pool=vms.deps.db), operation=op, session=session(), settings=settings, params=params
     )
 
 
@@ -247,10 +273,17 @@ class FakeBrowser:
         self.probes: list[ShellResult] = []
         self.uploads: list[tuple[str, dict[str, bytes]]] = []
         self.upload_result = ShellResult(0, b"", False)
+        self.codeload: dict[str, bytes] = {}
+        """What GitHub's archive host answers a CI VM that downloads a head itself (`area.FETCH_SCRIPT`), by link; a
+        link not here fails like `curl -f` on an error status."""
+        self.fetched: list[tuple[str, str, list[str]]] = []
+        """Each download a VM made itself: its VM, the link (from stdin) and the script's arguments."""
 
     async def __call__(self, vm: WorkVm, argv: Sequence[str], *, stdin: bytes | Path | None) -> ShellResult:
         if vm.id in self.world.dead:
             return ShellResult(255, b"", False)
+        if argv[2] == "/bin/sh" and argv[4] == FETCH_SCRIPT:
+            return self._fetch(vm, argv, stdin)
         if argv[2] == "/bin/sh":
             assert isinstance(stdin, Path)
             # the runner's scratch files are sealed (`sealfile`): the double reads them as the shell's stdin does
@@ -276,6 +309,22 @@ class FakeBrowser:
         if isinstance(step, ShellResult):
             return step
         return ShellResult(0, json.dumps(step).encode() + b"\n", False)
+
+    def _fetch(self, vm: WorkVm, argv: Sequence[str], stdin: bytes | Path | None) -> ShellResult:
+        """A CI VM downloads a head itself (`area.FETCH_SCRIPT`) and unpacks it into `argv[6]`."""
+        assert isinstance(stdin, bytes)  # the link on stdin, never in an argument
+        url = stdin.decode("ascii").rstrip("\n")
+        self.fetched.append((vm.id, url, list(argv[5:])))
+        if url not in self.codeload:
+            return ShellResult(22, b"", False)
+        with tarfile.open(fileobj=io.BytesIO(self.codeload[url])) as archive:
+            files = {}
+            for member in archive.getmembers():
+                reader = archive.extractfile(member)
+                assert reader is not None
+                files[member.name] = reader.read()
+        self.uploads.append((argv[6], files))
+        return self.upload_result
 
 
 GUEST_DISK_TEXT = (

@@ -36,7 +36,9 @@ from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
-from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
+from agent_hub.db.pool import open_served_pool
+from agent_hub.device import decisions as device_decisions
+from agent_hub.device import state as device_state
 from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
@@ -56,7 +58,17 @@ from agent_hub.merging import policy as merging_policy
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.orgs import logs as org_logs
-from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
+from agent_hub.registry import (
+    DECISION_FIELDS,
+    JOBS,
+    KEY_RESOLVERS,
+    ROUTERS,
+    SESSION_DECISION_FIELDS,
+    RegistryError,
+    concat_sequences,
+    discover,
+    merge_mappings,
+)
 from agent_hub.runplace import store as runplace_store
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.sessions import rows as session_rows
@@ -116,6 +128,12 @@ def _configure_registries(config: HubConfig) -> None:
     scheduler_load.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
+    # the sections of `GET /v1/device/state` and the fields of its `decisions` and of its sessions (ADR-820): the first
+    # device state of a process discovered the last two by walking every area, about 3 ms on one core of its cold
+    # first request (V1 of docs/platform/hub-call-inventory/V1.md, ADR-1191)
+    device_state.configure()
+    device_decisions.configure(DECISION_FIELDS)
+    device_decisions.configure(SESSION_DECISION_FIELDS)
 
 
 def freeze_start_heap() -> None:
@@ -221,9 +239,7 @@ def create_app(
         own_pool = pool is None
         if pool is None:
             # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-            active = await asyncio.to_thread(
-                open_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS, general_size=GENERAL_POOL_MAX
-            )
+            active = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
         else:
             active = pool
         read_log = ReadLog(active, window=read_log_window, clock=clock)
