@@ -683,6 +683,29 @@ def test_a_move_from_the_own_record_to_the_organizations_one_of_the_same_version
     assert body["auth_value"] == "Bearer " + TOKEN
 
 
+def test_without_an_order_the_renewal_never_switches_from_the_organizations_record_to_the_own_one(
+    cached: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway holds the organization's record and no order arrives (a hub that sends none, or a session the
+    device state does not list): the renewal of the owner's own record (`owner_target`) never changes the installed
+    owner, also with the own record cached and opening here - it keeps what it holds (ADR-818 section 7), and the own
+    record is not even read. A change of owner is an order's, which refuses a record that does not open."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    env, session = _switch_env(monkeypatch)
+    cached["rows"]["openai_subscription"] = (6, {})
+    org_stamp = access.Stamp(access="subscription", owner_id=desired().org_id, version=5)
+    access.provisions(env.context).stamps[session.id] = org_stamp
+    assert asyncio.run(gateways.target(env, session, (desired(), None))) == gateways.KEEP
+    assert cached["asked"] == []
+    # the own record of its owner is renewed as before
+    access.provisions(env.context).stamps[session.id] = access.Stamp(access="subscription", owner_id=OWNER, version=5)
+    renewed = asyncio.run(gateways.target(env, session, (desired(), None)))
+    assert not isinstance(renewed, str)
+    assert renewed is not None
+    assert renewed[0] == access.Stamp(access="subscription", owner_id=OWNER, version=6)
+
+
 @dataclass(frozen=True)
 class _Live:
     """The fields of a live session `on_purge` reads (a stand-in for `sessions.records.LocalSession`)."""

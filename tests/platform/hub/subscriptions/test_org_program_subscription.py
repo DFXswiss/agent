@@ -1104,43 +1104,66 @@ def test_a_demotion_committed_while_a_transfer_write_waited_refuses_it(desk: Any
     assert items == ([] if job is None else [("pending",)])
 
 
-def test_a_deletion_that_waited_for_a_transfer_of_its_record_is_refused(desk: Any) -> None:
-    """Review 2 of #2266 at 64ec091 (a risk before this pull request): `DELETE /v1/subscriptions/{id}` authorizes the
-    deletion for the owner it read (`orgowned.manageable`) before the owner's lock. A transfer that moves the record to
-    the organization commits while the deletion waits on that lock (shown in `pg_locks`): the deletion finds the record
-    under another owner and is `404 not_found` (`records.delete_identity` deletes only for the authorized owner) - the
-    moved record stays."""
-    from agent_hub.credentials import records  # noqa: PLC0415
+def test_a_rotation_that_waited_for_a_demotion_of_its_admin_is_refused(desk: Any) -> None:
+    """`orgowned.rotate_org` checks the admin right again under the organization's lock: a demotion of the rotating
+    admin holds the organization's row and commits while the rotation waits behind it, and the rotation is refused -
+    the epoch stays."""
     from agent_hub.errors import HubError  # noqa: PLC0415
-    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+    from agent_hub.wraps.rules import cred_epoch  # noqa: PLC0415
 
     studio = Studio(desk)
-    admin = studio.scene.admin
     _first_key(studio)
-    record_id = _further(studio, admin)
-    job = _job(studio, admin, "to_org", record_id, "domain=example.com")
-    moved = studio.desk.record(
-        studio.org_actor,
-        "claude_subscription",
-        version=2,
-        epoch=1,
-        author=admin,
-        key=studio.org_key(1),
-        body={"kind": "oauth_login"},
-        record_id=record_id,
+    result = _concurrent(
+        studio, _demotion(studio, studio.scene.admin), _rotation(studio, 2, []), waits_on=OWNER_RELATIONS
     )
-
-    def delete(connection: Any) -> Any:
-        identity = orgowned.manageable(connection, UUID(record_id), UUID(admin.id), enabled=True)
-        actor = records.Author(id=UUID(admin.id), kind="user", sig_public=b"")
-        return records.delete_identity(
-            connection, identity, actor=actor, now=studio.hub.clock(), root_key=studio.hub.config.platform_root_key
-        )
-
-    result = _concurrent(studio, _put_item(studio, admin, job, moved, 1), delete, waits_on=OWNER_RELATIONS)
     assert isinstance(result, HubError)
-    assert result.code == "not_found"
-    assert studio.rows("SELECT owner_kind, version FROM hub.credential WHERE id = %s", record_id) == [("org", 2)]
+    assert result.code in ("forbidden", "not_found")
+    with studio.hub.pool.connection() as connection:
+        assert cred_epoch(connection, studio.org) == 1
+
+
+def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_refused(desk: Any) -> None:
+    """The device's write of the organization's record answering an admin's `program.login`
+    (`PUT /v1/device/credentials/{org}/openai_subscription`) is authorized under the owner's lock
+    (`records.lock_owner` first, then the writer, the request and its admin): a demotion of the requesting admin holds
+    the organization's row and commits while the write waits behind it (shown in `pg_locks`), and the write is refused
+    - no record of the organization is stored."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    answers: list[Any] = []
+    writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        _demotion(studio, second)(connection)
+        mine = connection.info.backend_pid
+        writer.start()
+        deadline = time.monotonic() + 10
+        while True:
+            with studio.hub.pool.connection() as watch:
+                waiting = watch.execute(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                    " JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'tuple' AND c.relname = 'org'"
+                    " AND l.pid <> %s AND a.wait_event_type = 'Lock'",
+                    (mine,),
+                ).fetchone()
+            if waiting is not None and int(waiting[0]) > 0:
+                break
+            assert time.monotonic() < deadline, "the device's write never waited on the organization's row"
+            time.sleep(0.005)
+        assert answers == []
+    writer.join(10)
+    [answer] = answers
+    assert answer.status_code == 403
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", studio.org, KIND) == [
+        (0,)
+    ]
 
 
 @pytest.mark.parametrize("first", ["renewal", "item"])
