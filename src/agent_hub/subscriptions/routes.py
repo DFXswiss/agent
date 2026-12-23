@@ -90,6 +90,10 @@ UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 Uuid = Annotated[str, Field(pattern=UUID7)]
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 KIND = records.SUBSCRIPTION
+_org_program_records = records.org_program_records
+"""The module's function under a name the query parameter `records` of `get_org_subscriptions` does not shadow."""
+_KAS = records.KAS
+"""The kind of the organization's KAS login, under a name the same query parameter does not shadow."""
 
 
 class UseBody(BaseModel):
@@ -514,30 +518,37 @@ async def put_device_subscription(
     read_resource="org.subscriptions",
     feature=ORG_SUBSCRIPTIONS,
 )
-async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, org: str) -> Response:
+async def get_org_subscriptions(
+    context: Context, principal: CurrentPrincipal, org: str, *, records: str | None = None
+) -> Response:
     """The organization's subscriptions with reading, state and need, as the owner's list shows its own
     (`store.rows_for`), its subscription of the second agent program and its KAS login (`program_records`, ADR-1882 as
     amended on 2026-12-21, ADR-418 as amended on 2026-12-23: the sealed record itself, at most one per kind, which an
     admin's client opens with the organization's key and seals again with every rotation of it), whether its credential
     key waits for a rotation (`rotation_due`) and which of them wait for an admin's login or check (`owner_requests`,
     the rule of the tile "Needs a decision", `summary.org_owner_keys`, so the page lists exactly the cases the tile
-    counts): every active admin reads the same; anybody else `404 not_found`. An admin's agent paired to a platform
-    session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is left
-    out of `program_records`."""
+    counts): every active admin reads the same; anybody else `404 not_found`. With `records=sealed` also every
+    subscription record sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an
+    admin's client opens them in one request. An admin's agent paired to a platform session never gets the KAS login
+    (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is left out of `program_records`."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root, session = context.config.platform_root_key, session_paired(principal)
+    if records not in (None, "sealed"):
+        raise HubError("request_invalid", detail={"pointers": ["/records"]})
+    sealed = records == "sealed"
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, root)
-        program = records.org_program_records(connection, found)
+        program = _org_program_records(connection, found)
         if session:
-            program = [item for item in program if item["kind"] != records.KAS]
+            program = [item for item in program if item["kind"] != _KAS]
         asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
         return {
             "subscriptions": rows,
             "program_records": program,
+            **({"records": orgowned.org_sealed(connection, found)} if sealed else {}),
             "rotation_due": due,
             "owner_requests": {"count": len(asking), "subscriptions": asking},
         }

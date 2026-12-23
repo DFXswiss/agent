@@ -461,6 +461,9 @@ SPEC_EVENT_MATRIX = [
     ("board.profile", "org", "user", "org_admin"),
     # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saves a rule (D-906-2)
     ("rule.profile", "org", "user", "org_admin"),
+    # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md): any member writes, a reader takes it
+    # only from an author who may open the record
+    ("subscription.address", "org", "user", "org_member"),
     # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
     ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
@@ -538,6 +541,7 @@ SPEC_EVENT_KINDS = (
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
     " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
+    " subscription.address"  # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md)
 )
 
 
