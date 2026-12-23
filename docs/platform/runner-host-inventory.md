@@ -320,7 +320,7 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
 - Package: ML-03
   - Title: The launcher's contract and the hub's side: order, result and report schemas, the device routes and the hub's order queue per device, behind a switch that is off
   - Covered by: pull request #2109 (merged, `develop` b228cab): `contracts/launcher/objects.json`, `agent_hub/launcher/`, hub migration `20261222201830_launcher_orders`, the switch `vm_launcher` ([contracts/changes/ML-03.md](../../contracts/changes/ML-03.md))
-  - State: the switch `vm_launcher` is on in `dev` and `local` and off in `stg` and `prd` (`src/agent_hub/features.json`); nothing of the package is left
+  - State: behind the switch `vm_launcher` (its environments in `src/agent_hub/features.json`); nothing of the package is left
   - Depends on: none
   - Release first: no, the hub only
   - Owner: no
@@ -400,7 +400,7 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
 - Package: ML-17
   - Title: A child session is placed by the hub's order alone on any eligible device with room, never preferred on or bound to its parent's device or its parent's shared VM (ADR-1774 V5)
   - Covered by: #2046 (open, draft), which brings back #1845 after its revert on develop by #2036 (d5d3322): `agent_hub/operations/placement.py` with a new `order` beside `device_for`, both without the parent, and `other_mover`, the waiting child of `agent_hub/sessions/child_retry.py` and the sweep of `agent_hub/scheduler/reschedule.py`; develop b50f61f has none of them, and develop 614fd22 has no `order` and no `other_mover` in `placement.py` either
-  - State on 2026-12-23: #2046 is open, a draft, its head eab43ec unchanged since 2026-12-22 and free of conflicts; its task (the task of ADR-1774 V5) is idle and its last comment says it waits for the owner's acceptance on two `dev` devices, which that task cannot run itself
+  - State on 2026-12-23: #2046 is open, a draft, its head eab43ec unchanged since 2026-12-22 and free of conflicts; its last comment says it waits for the owner's acceptance on two `dev` devices, which that task cannot run itself
   - Left by its own text: a signed merge of develop into its branch with #1988's versions of `placement.py`, ADR-1774 V5 (d), its KONZEPT note and its tests, then Review 1 and Review 2 of that head, then the four runs of ADR-1774 section 6 on `dev` by an operator
   - Left, first part: the acceptance of ADR-1774 section 6 on two devices; (a) a runner feature that starts a hub-placed child from the request its device holds, so the parent's device is a candidate like any other; (b) the child of a test workgroup's shared task VM (ADR-112)
   - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882), which ends with (a)
@@ -412,7 +412,7 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
   - Code, hub: `agent_hub/capacity/starts.py` (`_admit`, `pinned`, `_move`, `dispatch`, the answer with the placement), `agent_hub/runplace/` of #1776 (a placement of kind `work`), `agent_hub/scheduler/load.py`, the desired state of the target
   - Code, runner: `agent_runner/workvm/service.py` (`HubLink.start_request`), `agent_runner/workvm/manager.py` (`_central_start`, `Deps.shell_for`), `agent_runner/runplace/` of #1776, a new `agent_runner/workvm/remote.py`; the brief follows the packages
   - Covered by, first part: pull request #2097 (merged, `develop` 6afe3be): the record `hub.work_start.room_elsewhere` at every judgement without a grant (migration `20261222190010_work_start_room_elsewhere`, `agent_hub/capacity/starts.py` `_room_elsewhere`), so the figure of the acceptance has its value before the placement; the bookings it reads share the bound `WEIGHED` with the move
-  - Covered by, second part: pull request #2142 (merged, `develop` 58def9c), behind the switch `work_vm_anywhere` (off in every environment, `local` included, until the calls reach a placed VM); #2172 (merged, `develop` 7fdb238) reads the disk reservations once per work start
+  - Covered by, second part: pull request #2142 (merged, `develop` 58def9c), behind the switch `work_vm_anywhere` (its environments in `src/agent_hub/features.json`); #2172 (merged, `develop` 7fdb238) reads the disk reservations once per work start
     - a start of the kind `work` of a caller that announced `work.placed` is placed on the first eligible device with room, without `stay()`, `stays`, `pinned` by `depth` or `rebalance.consider`
     - `agent_hub/workplace/`: the placements in their own table `hub.work_placement`, the answer `placed`, the routes `POST /v1/device/work-placements/report` and `cancel`, the section `work_placements` of the desired state
     - `agent_hub/capacity/stuck.py` places such a stuck start anew instead of moving the session
@@ -429,14 +429,14 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
 - Package: ML-19
   - Title: Every test run starts on the least loaded eligible device, and its sealed workspace and result pass between the devices as frames on their device sockets with credit flow control, nothing kept at the hub (ADR-1774 V2, V3 for runs, V9)
   - Covered by: #1776 (merged, `develop` d9e9546, 2026-12-23; its follow-up #2165): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
-  - State: behind the switch `placed_test_runs`, on only in `local` and off in `dev`, `stg` and `prd`; ADR-1776 repairs the violations V1, V7, V23 and V66 of the hub call inventory before it goes on in `stg` or `prd`
-  - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776), the condition for switching it on in `dev`; its P1 findings over 100 ms (`POST /v1/device/run-placements/cancel` and `report`, violation V66, open draft #2167, and a `COMMIT` of `POST /v1/device/work-start`, V23, open draft #2160, both of the task of the 100 ms violations V1, V23 and V66); V1 (open draft #1894) and V7 (open draft #1963)
+  - State: behind the switch `placed_test_runs` (its environments in `src/agent_hub/features.json`); ADR-1776 section 8 names the violations V1, V7, V23 and V66 of the hub call inventory that are repaired before the switch is widened
+  - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776), the condition of ADR-1776 for switching it on; its P1 findings over 100 ms (`POST /v1/device/run-placements/cancel` and `report`, violation V66, open draft #2167, and a `COMMIT` of `POST /v1/device/work-start`, V23, open draft #2160); V1 (open draft #1894); V7: the first `POST /v1/tasks` after a restart that #1776 found was worked on by #2161 (merged, `develop` 88075dd), and [V7](hub-call-inventory/V7.md) keeps that call open at priority 1 until a run on the release runners shows otherwise
   - Depends on: ML-01
   - Release first: yes, the hub first, then the runners
   - Owner: no; the physical acceptance needs a person's decision of an environment
 - Package: ML-20
   - Title: A CI check starts on any eligible device with room, never only on its controller's device (ADR-1774 V6)
-  - State: merged (#2098, `develop` 7a42103); #2171 (merged, `develop` a13b96a) keeps the history of `hub.ci_placement.started_at`; the switch `ci_check_anywhere` is on in `dev` and `local` and off in `stg` and `prd`
+  - State: merged (#2098, `develop` 7a42103), behind the switch `ci_check_anywhere` (its environments in `src/agent_hub/features.json`); #2171 (merged, `develop` a13b96a) keeps the history of `hub.ci_placement.started_at`
   - Covered by: pull request #2098, spec 16 §18.1a: the hub places a check its controller's device has no room for on an eligible device of the workgroup with room (`agent_hub.ciplace`, `hub.ci_placement`, behind the switch `ci_check_anywhere`).
     That device's CI VM fetches the head from GitHub itself, from inside the VM, through the short-lived codeload link the controller names (sealed under the workgroup key, no code at the hub), and runs the whole check, so neither the stream of ML-19 nor the remote shell of ML-18 is needed; the result comes back sealed through the hub
   - Decision D-2020-14 of the task (2026-12-22): macOS gets nothing new; the runner on macOS neither downloads the archive nor creates a spool directory for it; it passes the sealed order's link into the CI VM's start, the VM (inside Lima) downloads it with the network it has for everything else, and the runner relays the reports over its existing connection
@@ -460,7 +460,7 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
   - Release first: yes, a runner release for the size figure; the hub serves null for a device that does not report it yet, and no minimum rises
   - Owner: no
 - Package: ML-22
-  - Covered by: pull request #2139 (merged, `develop` f845d0b), behind the switch `placement_free_figure` (on in `dev` and `local`, off in `stg` and `prd`, `src/agent_hub/features.json`)
+  - Covered by: pull request #2139 (merged, `develop` f845d0b), behind the switch `placement_free_figure` (its environments in `src/agent_hub/features.json`)
   - State: #1776 merged after it, and `load.candidates` on develop 614fd22 takes both `run` and `by_free`, as the resolution below says
   - Paths of #2139: the session placement, a child's device (`operations/placement.py`), a work start (`capacity/starts.py`) and the central builds (`centralbuilds/store.py`, `core.free_key`) take the figure from `load.candidates`; while the switch is off the candidates' statement and every order are those of before
   - Conflicted with: pull request #1776 (another task, merged after #2139) changes the same `scheduler/load.py`, `scheduler/diskroom.py`, `operations/placement.py`, `spec/03-api.md`, `hub-call-inventory.md`, this file, `shard_seconds.json` and `timing_seconds.json`
@@ -546,21 +546,22 @@ State of the pull requests read on 2026-12-23 at `develop` 614fd22; a pull reque
 - runner-coordination-inventory.md P1 to P12: P3 (#1968, with its follow-up #2084), P9a (#1965) and P9b (#1970) are merged; P11a and P11b take the CI controller off the device, and #2009, which changed the controller meanwhile, is merged.
 - runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is merged.
 - ADR-1774: #1776 (merged) places every test run on the least loaded eligible device behind the switch `placed_test_runs` and streams its sealed workspace and result over the device sockets; it is ML-19, and what is left of it is named there.
-- ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (open, draft, its task idle) brings it back; ML-17 is #2046 with the acceptance and four open points.
+- ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (open, draft) brings it back; ML-17 is #2046 with the acceptance and four open points.
 - The device state's children (#1894, open, draft, also the repair of the violation V1) go into ML-18.
 - Pull request #1865 (disk use of every VM) and #1849 (a hard lifetime of every test and CI VM) are merged; #1865 changes the runner's VM handling that ML-09 moves.
 
 The dependencies of the packages, read on 2026-12-23 in their inventories and on develop 614fd22:
 
-- WP-01, WP-02, WP-03, WP-04, WP-05, WP-06, WP-07, WP-10, WP-11, WP-13, WP-20 and WP-34 (runner-logic-inventory.md): each `planned`; none has lowered the ceiling of its file `tests/platform/runner_decisions/<package>.json`, and no open pull request builds one of them.
+- WP-01, WP-02, WP-03, WP-04, WP-05, WP-06, WP-07, WP-10, WP-11, WP-13, WP-20 and WP-34 (runner-logic-inventory.md): each `planned`, and no open pull request builds one of them; of their files `tests/platform/runner_decisions/<package>.json`, WP-03 (16 to 15, #1046), WP-11 (17 to 16, #1042) and WP-20 (22 to 19, #1397) have a lower ceiling than at the inventory's start (e6999e0).
 - Their common foundation WP-00 is merged (#1966); WP-LOAD and WP-SUB are tasks of their own.
-- P8, P10, P11a and P12 (runner-coordination-inventory.md): not built, their files `P8.json`, `P10.json`, `P11a.json` and `P12.json` unchanged since 2026-12-15; P10 and P11a wait for the owner's decision D-1; no open pull request builds them.
+- P8 (runner-coordination-inventory.md): partly built; its first slice #2178 (merged, `develop` a07378f) compares the outcomes of covered links from the hub's state behind the switch `pr_outcomes_compare` and books nothing, so `P8.json` keeps its entries; its second slice, booking those outcomes from the hub's state, is the open draft #2242 of session 01a2a109; left after it: the review facts and the instruction of an obligation from the hub, the links of other repositories (D-2) and the removal of the device's round.
+- P10, P11a and P12: not built, their files `P10.json`, `P11a.json` and `P12.json` unchanged since 2026-12-15; P10 and P11a wait for the owner's decision D-1; no open pull request builds them.
 - P9: P9a and P9b are merged; `P9.json` keeps the watch (`github_pr_watch`) and `github/pullbatch.py`, and nobody builds that rest.
 - P11b: not built (the CI job queue on the hub, WP-20); no open pull request builds it.
 - ADR-538 P4: built in parts on develop (among them #1371, #1384, #1412, #1418, #1462 and #1846, and the container mode of the logins #1860); no open pull request is titled for its rest.
 - ADR-538 section 4c (the image builds of the CI controller's loop, part of P4): built (#1396, #1397, #1419, #1449, #1461); ML-05 builds on it.
 - ADR-538 P5 (central platform key), P6 (strip) and P7 (sealed content, section 4a): not built; no open pull request builds them.
-- The violations of the hub call inventory that ADR-1776 repairs before `placed_test_runs` goes on in `stg` or `prd`: V23 (#2160) and V66 (#2167), open drafts of the task of the 100 ms violations V1, V23 and V66, idle; V1 (#1894) and V7 (#1963), open drafts.
+- The violations of the hub call inventory that ADR-1776 section 8 repairs before `placed_test_runs` is widened: V23 (#2160) and V66 (#2167), open drafts of session 01a2a03c; V1 (#1894), open draft; V7, whose call `POST /v1/tasks` after a restart was worked on by #2161 (merged, `develop` 88075dd) and stays open at priority 1 until a run on the release runners; #1963 (open draft) is the repair option of V7's other finding, the access decision at 1,000 candidates.
 
 ## Limits of this inventory
 
