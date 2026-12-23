@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-reads.request.json",
+  "title": "POST /v1/device/github-mirror/reads request",
+  "description": "What one phase (the pre-check or the execution) of a session's GitHub operation read at GitHub, reduced to facts and digests (ADR-2032 package S9a, docs/platform/github-request-inventory/session-reads.md section 2, agent_runner.github.observed): never a text, a patch or a file. An empty reads list asks only for the hub's report policy. The hub compares the kinds it named with its mirror and counts the result; it answers nothing about the mirror.",
+  "type": "object",
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "operation": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^github\\.[a-z_]{1,62}$"
+    },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "check",
+        "execute"
+      ]
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "reads": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/read"
+      }
+    }
+  },
+  "required": [
+    "session",
+    "operation",
+    "type",
+    "phase",
+    "truncated",
+    "reads"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "read": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "pull",
+            "pulls",
+            "comments",
+            "issue",
+            "issues",
+            "reviews",
+            "ref",
+            "commit",
+            "repository",
+            "check_runs",
+            "statuses",
+            "run",
+            "runs",
+            "jobs",
+            "compare",
+            "pull_files",
+            "pull_commits"
+          ]
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "write": {
+          "type": "boolean"
+        },
+        "query": {
+          "type": "object",
+          "maxProperties": 10,
+          "propertyNames": {
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "last": {
+          "type": "boolean"
+        },
+        "read_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/facts"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "repo",
+        "key",
+        "write",
+        "read_at",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "facts": {
+      "type": "object",
+      "maxProperties": 120,
+      "propertyNames": {
+        "pattern": "^[a-z_][a-z0-9_]{0,63}(\\.[a-z_][a-z0-9_]{0,63}){0,2}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string",
+            "maxLength": 255
+          },
+          {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 255
+            }
+          }
+        ]
+      }
+    }
+  }
+}

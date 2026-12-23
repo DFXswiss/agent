@@ -5499,6 +5499,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `reason` `not_core`, `session`, `reader`, `not_kept`, `stale`, `mergeable` or `written` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
     Read audit `read.device.core_pull`
+- Endpoint: `POST /v1/device/github-mirror/reads` **(ADR-2032 package S9a)**
+  - Right: device:wg
+  - Request → Response: `{session,operation,type,phase,truncated,reads:[{kind,repo,key,write,query?,page?,last?,read_at,items:[facts]}]}` → `{recorded,reason?,report:{kinds,until}}`.
+    What one phase of a session's GitHub operation read at GitHub, reduced to facts and digests on the device (`agent_runner.github.observed`; never a text, a patch or a file), sent after the phase outside the operation's path ([session-reads.md](../github-request-inventory/session-reads.md) section 2).
+    While the switch `github_mirror_sessions` is on, the hub compares the reported pull requests (`pull`, `pulls`) and comments (`comments`) of a session placed on the asking device with its mirror by key and counts each result in `hub.gh_count` (outcomes `session_pull`, `session_comment`, the name the cause or `field.<field>`) with the running totals (`agent_hub.ghmirror.session_reads`); `recorded` true.
+    `recorded` false with `reason` `off` while the switch is off (nothing compared or kept) and `session` for a session not on the asking device; `report` always: the kinds the device collects (empty while off) and the time until which the answer holds.
+    The answer names nothing of the mirror. More than 300 items in all is `400 request_invalid` at `/reads`.
+    No read audit (a write route); no audit row (only counts)
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
 > runner device of the platform no longer holds the workgroup key, so it cannot tag, seal and register pull-request

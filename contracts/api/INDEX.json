@@ -7132,6 +7132,23 @@
       "owner": "ADR-1417"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/github-mirror/reads",
+      "name": "device-github-mirror-reads",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-github-mirror-reads.request.json",
+      "response": "api/device-github-mirror-reads.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
       "method": "GET",
       "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
       "name": "workgroup-pr-involvement",
