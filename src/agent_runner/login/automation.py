@@ -193,7 +193,7 @@ class Driver:
         one."""
         if self.holding:
             self.holding = False
-            if self.since is not None and self.turn_ends == float("-inf"):
+            if self.since is not None and not self.read:
                 # an address was sent and its mail not read (the login gave up before `check_email`): the provider's
                 # mail of this attempt is still on its way, so the next reader of the mailbox (the relay's watch, an
                 # alias) waits `mail_turn_hold` as after a read and never takes that mail (2026-12-23)

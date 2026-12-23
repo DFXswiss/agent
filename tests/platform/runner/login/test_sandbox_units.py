@@ -925,10 +925,11 @@ def test_the_watch_reads_only_mails_received_after_its_turn() -> None:
 def test_an_automation_that_sent_an_address_and_read_no_mail_keeps_the_turn() -> None:
     """2026-12-23 (Review 2): the automation sent the address and gave up before it read the provider's mail (the
     person chose the relay in a check after the address): it gives the mailbox's turn up only `mail_turn_hold` later,
-    so the relay's watch never takes that attempt's mail; without an address sent it gives it up at once."""
+    so the relay's watch never takes that attempt's mail - also when an earlier mail of the same login was read and
+    the address then sent again (Review 1); without an address sent it gives it up at once."""
     opts = dataclasses.replace(FAST, mail_turn_hold=0.2)
 
-    async def held(send: bool) -> bool:
+    async def held(send: bool, read_before: bool = False) -> bool:
         driver = Driver(
             Scripted([page("email", marks=["email", "continue"])]),
             PLAN,
@@ -940,6 +941,9 @@ def test_an_automation_that_sent_an_address_and_read_no_mail_keeps_the_turn() ->
             clock=time.time,
         )
         await driver.hold()
+        if read_before:  # a mail was read earlier: its hold is over
+            driver.read = True
+            driver.turn_ends = driver.loop.time() - 1.0
         if send:
             await driver.email(pages.parse(page("email", marks=["email", "continue"])))
         driver.release()
@@ -950,6 +954,7 @@ def test_an_automation_that_sent_an_address_and_read_no_mail_keeps_the_turn() ->
         return locked
 
     assert asyncio.run(held(True)) is True
+    assert asyncio.run(held(True, read_before=True)) is True
     assert asyncio.run(held(False)) is False
 
 
