@@ -45,13 +45,28 @@
     "full": {
       "description": "true: the organization holds as many rules as it may - 200 not archived or 2000 in all, counted over the whole organization also for a topic -, so a new rule is refused 413 quota_exceeded",
       "type": "boolean"
+    },
+    "full_reason": {
+      "description": "which bound refuses a new rule, counted over the whole organization also for a topic: live - 200 rules not archived, archiving one frees a place; stored - 2000 rules in all, archived ones included, which archiving cannot free (also when both are reached); null while full is false",
+      "anyOf": [
+        {
+          "enum": [
+            "live",
+            "stored"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "rules",
     "next_before",
     "figures",
-    "full"
+    "full",
+    "full_reason"
   ],
   "additionalProperties": false
 }

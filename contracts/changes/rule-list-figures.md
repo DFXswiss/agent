@@ -8,6 +8,9 @@ the hub's figures instead of counting the rows it holds.
   of the scope, archived or not, and counted in the same statement as the rows.
 - `api/org-rules.response.json`: required `full`, true while the organization holds 200 rules that are not archived or
   2000 in all, counted over the whole organization also with `topic`; a new rule is then refused `413 quota_exceeded`.
+- `api/org-rules.response.json`: required `full_reason`, the bound that is reached - `live` (200 not archived;
+  archiving one frees a place) or `stored` (2000 in all, archived ones included; archiving frees none, also when both
+  are reached) -, null while `full` is false.
 
 An older client reads both as unknown fields it ignores.
 The agent tool's `automation list` names them as the hub's first page gives them, and null from a hub of before them.

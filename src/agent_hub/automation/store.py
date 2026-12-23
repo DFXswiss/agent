@@ -177,9 +177,11 @@ def list_rules(
 
     Every page names the figures of its scope (`figures`: the rules switched on, switched off and archived - the
     organization's, or the topic's with the organization's) and whether the organization holds as many rules as it may
-    (`full`: a new rule is refused, as `_quota` counts). The figures and the rows are one statement, so they count the
-    same state of the rules (ADR-906 invariant 7); the count reads at most `STORED_MAX` + 1 rows of the organization,
-    which the bound of a new rule keeps it below (invariant 8)."""
+    (`full`: a new rule is refused, as `_quota` counts), and which bound refuses it (`full_reason`: `live`, the
+    `LIVE_MAX` rules not archived, which archiving one frees; `stored`, the `STORED_MAX` rules in all, which archiving
+    cannot free - also when both are reached; null while neither is). The figures and the rows are one statement, so
+    they count the same state of the rules (ADR-906 invariant 7); the count reads at most `STORED_MAX` + 1 rows of the
+    organization, which the bound of a new rule keeps it below (invariant 8)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     clauses = ["org_id = %(org)s", "state <> 'archived'" if not archived else "state = 'archived'"]
     values: dict[str, Any] = {"org": org, "limit": limit + 1, "bound": STORED_MAX + 1}
@@ -216,6 +218,8 @@ def list_rules(
         "next_before": str(page[-1][0]) if more else None,
         "figures": {"enabled": enabled, "disabled": disabled, "archived": archived_count},
         "full": live >= LIVE_MAX or stored >= STORED_MAX,
+        # which bound refuses a new rule: `stored` before `live`, since archiving a rule frees no place among all
+        "full_reason": "stored" if stored >= STORED_MAX else "live" if live >= LIVE_MAX else None,
     }
 
 

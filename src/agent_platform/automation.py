@@ -11,7 +11,8 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
 - **`automation list`** the rules of the organization with their names (`names_locked`: the newest profile cannot be
   opened here), `--topic` those of one topic and of the whole organization, `--archived` the archived ones; with the
   hub's figures of that scope (`figures`: switched on, switched off, archived) and `full` (the organization holds as
-  many rules as it may, so a new one is refused); both null from a hub of before them.
+  many rules as it may, so a new one is refused) with `full_reason` (`live`: 200 not archived, archiving one frees a
+  place; `stored`: 2000 in all, which archiving cannot free); null from a hub of before them.
 - **`automation show`** one rule with its name and description.
 - **`automation save`** creates a rule (an admin of the organization) or replaces it (`--rule`): `--template`, or
   `--trigger` (with `--field` for `field_changed`), `--where` (the hub part of a query as JSON, `query_node`),
@@ -60,6 +61,8 @@ TRIGGERS = (
     "due_reached",
 )
 """The triggers of a rule (`agent_hub.automation.catalog.TRIGGERS`; a test compares them)."""
+FULL_REASONS = ("live", "stored")
+"""The bounds the hub names as `full_reason` of the rules list (`org-rules.response.json`); another value is none."""
 
 
 def invalid(reason: str, **fields: Any) -> PlatformError:
@@ -126,7 +129,7 @@ def catalog(account: Account, org: str) -> dict[str, Any]:
 
 def rule_list(account: Account, org: str, *, topic: str | None = None, archived: bool = False) -> dict[str, Any]:
     """`automation list` (module docstring): every rule the filters select, newest first, with the hub's figures of
-    the scope and its `full` of the first page (the hub names the same on every page)."""
+    the scope, its `full` and `full_reason` of the first page (the hub names the same on every page)."""
     params: dict[str, str] = {"limit": "200"}
     if topic is not None:
         params["topic"] = uuid_argument(topic)
@@ -145,11 +148,12 @@ def rule_list(account: Account, org: str, *, topic: str | None = None, archived:
     names = profiles(account, org)
     # a hub of before the figures (a rolling deploy) names none: null, never a count of the tool's own
     told = first or {}
-    figures, full = told.get("figures"), told.get("full")
+    figures, full, reason = told.get("figures"), told.get("full"), told.get("full_reason")
     return {
         "org_id": org,
         "figures": figures if isinstance(figures, dict) else None,
         "full": full if isinstance(full, bool) else None,
+        "full_reason": reason if reason in FULL_REASONS else None,
         "rules": [named(item, names) for item in found],
     }
 
