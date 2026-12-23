@@ -10,7 +10,8 @@ Line numbers are those of `develop` at `4ef743ad6`.
 - The hub's catalog is `contracts/model-catalog.example.json`, which the release copies as the hub's `model-catalog.json` (`scripts/release/components.py:14`, `:170`; `AGENT_HUB_MODEL_CATALOG`, `src/agent_hub/config.py:67`, `:1021`).
 - A runner carries its own copy, `src/agent_runner/model/model-catalog.json`.
 - Each write of a model checks it against the hub's catalog at the time of the write, with its own rule:
-  - a task's model (`PUT /v1/tasks/{task}/model`, `POST /v1/tasks`): offered by the catalog for some access kind or by a relayed family's table (`src/agent_hub/models/allowed.py:27-32`), then the task's pin (`src/agent_hub/agents/pinning.py:188-198`);
+  - a task's model (`PUT /v1/tasks/{task}/model`, `POST /v1/tasks`): offered by the catalog for some access kind or by a relayed family's table (`src/agent_hub/models/allowed.py:27-32`), then the task's pin:
+    for `PUT` `pinning.check_model` (`src/agent_hub/agents/pinning.py:188-198`, `409 combination_fixed`), for `POST` `pinning.for_new_task` (`pinning.py:142`, `:146-147`; `defaults.checked`, `src/agent_hub/agents/defaults.py:175-176`; `400 request_invalid` at `/model_id`);
   - a person's settings: allowed for the person's access kind, any offered model for `auto` (`src/agent_hub/me/routes.py:360-371`);
   - an organization's task-handling models: offered by the catalog (`src/agent_hub/handling/settings.py:87-91`);
   - a workgroup default: a model of its combination (`src/agent_hub/agents/defaults.py:165-177`; `model_allowed`, `src/agent_hub/agents/combinations.py:190-198`).
@@ -117,6 +118,17 @@ What a person must check for this case:
 1. The operator's release record of the production host: whether a commit that holds `d5225b916` and not `b6c021b68` (for example `09d8d5c9f`) was released, and from when to when it ran.
 2. The release record of the production runner devices for the same interval (the release command of [platform-release.md](platform-release.md) section 1, which lives in the operator's infrastructure repository).
 3. Only if one of them ran such a commit, or for STG in its interval above: steps 2 to 4 of section 2 with `('claude-opus-5-6'), ('claude-sonnet-5-6')` and the start `2026-12-22 20:24:04+00`.
+4. Whether a session ran one of the two models: the session audit rows that carry a model ID can show it, `session.agent_starting` and `session.idle` with `model_id`, and `session.model_switched` with `from_model` and `to_model` (their schemas, `src/agent_hub/audit/detail_schemas.py:3708-3715`, `:3869-3876`, `:3903-3924`), read-only:
+
+```sql
+WITH removed(model) AS (VALUES ('claude-opus-5-6'), ('claude-sonnet-5-6'))
+SELECT seq, at, action, org_id, wg_id, task_id, session_id, device_id FROM hub.audit
+WHERE at >= '2026-12-22 20:24:04+00'
+  AND ((action IN ('session.agent_starting', 'session.idle') AND detail ->> 'model_id' IN (SELECT model FROM removed))
+    OR (action = 'session.model_switched' AND (detail ->> 'from_model' IN (SELECT model FROM removed)
+                                               OR detail ->> 'to_model' IN (SELECT model FROM removed))))
+ORDER BY seq;
+```
 
 The overlap with #1979 (#2154 said that no `develop` commit after `d5225b916` touched the eight files; that is wrong for one file):
 
@@ -188,6 +200,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - A session is bound to its model for its life (`hub.session.bound_model_id`, `access.py:102-109`), and the hub decides for that model as a required model (`DECIDED_MODEL`, `access.py:1208-1215`), never for another.
 - The release of the hub alone changes nothing for it: the hub decides a live session again only on an occasion that names it (`src/agent_hub/models/occasions.py:1-56`; `decide_again`, `access.py:2702`).
   - Occasions are writes that concern its owner or task (access settings, the task's model or consent, a stored or removed record), new readings that may serve a session without an access, and the periodic job.
+  - The decisions that follow an observation or a refusal its runner reported are occasions too: they reach the hub as outbox items and are decided right after the answer (`occasions.py:4-7`), and the periodic job decides again for a session whose such decision may have failed (`occasions.py:45-49`).
   - The periodic job considers only some live sessions: those whose wait has ended, those on a subscription of the organization, those without an access, and those whose order names an access with an undecided limit (`occasions.py:39-52`, `:290-304`).
   - A session on its owner's own subscription, own API key or DFX access with no such occasion keeps its order.
 - At a decision no step serves the removed model, and the hub's order names no access: `model_access_unavailable` without an effective pin, `combination_unavailable` with the detail `credential` with one (`_pinned_order`).
