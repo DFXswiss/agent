@@ -50,6 +50,7 @@
   "indexes": [
     "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)",
     "(wg_id, status, last_activity_at DESC, id DESC)",
+    "(wg_id, last_activity_at DESC, id DESC)",
     "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)",
     "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)",
     "(wg_id, due_date) WHERE (due_date IS NOT NULL)",
@@ -116,7 +117,9 @@
       "KOR-52",
       "KOR-77, migration 0044 (ADR-107)",
       "ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,",
-      "the open tasks of a due day for the job, the due days in the order a rule reads them"
+      "the open tasks of a due day for the job, the due days in the order a rule reads them",
+      "ADR-1191, migration 20261223073512_task_wg_activity: the plain task list of a workgroup by its latest activity",
+      "and its next pages by the cursor (hub-call inventory V16)"
     ],
     "checks": [
       "ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's",

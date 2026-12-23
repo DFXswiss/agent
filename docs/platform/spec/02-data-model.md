@@ -557,6 +557,10 @@ transition `idle`.
 Indexes `task (wg_id, status, last_activity_at DESC, id DESC)` and the partial `(wg_id,
 assignee_id, …) WHERE assignee_id IS NOT NULL`, `(wg_id, topic_id, …) WHERE topic_id IS NOT NULL` bound the filtered
 lists.
+The index `task_wg_activity` `(wg_id, last_activity_at DESC, id DESC)` (migration `20261223073512_task_wg_activity`,
+built concurrently) bounds the plain list of a workgroup in the order of the latest activity and its next pages by the
+cursor: before it every page sorted every task of the workgroup (180 to 294 ms at 100,000 tasks, hub-call inventory
+V16).
 
 Jira-like tickets ([ADR-455](../adr/455-jira-like-tickets.md), migration `0082_task_links`): the links between two tasks
 are the table `task_link` above; custom fields, their values, labels and saved views are sealed events
