@@ -356,6 +356,9 @@ The review does not change files.
   For `github.merge` the hub's merge executor refuses every other head with its reason (`review1`, `review2`, `release_reviews`, `guard`, ...; `agent_hub.mergepolicy.assess`, since WP-29c of [ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
   The device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6 or of version 7 before WP-29c, still refuse it with `rights_denied` and `review_rule=<code>`: `review1_missing`, `review2_missing`, `review_head_mismatch`, `review2_defects`, `review2_model` or `review_unreadable`.
   The release pull requests of the release automation keep their own rules.
+  While the hub's switch `finding_classes` is off, this paragraph holds as written; while it is on, "a defect" of a review means a merge blocker ([REVIEW.md](REVIEW.md#three-classes-of-finding), [ADR-2294](docs/platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
+  Then a merge needs the Review 1 and Review 2 of the merged head and no open merge blocker of either, which the hub's merge executor and its stored decision refuse with the reason `merge_blockers`; the count of to-dos is no condition, and open to-dos never hold a release.
+  A to-do a review finds is fixed in a later pull request of the same task, or in this one.
   A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
   It learns of the merge from the device's report of the task's pull request and, for a core repository, from its own state of the pull requests ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
@@ -500,6 +503,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
 This rule is binding for every pull request and every contributor.
 It takes precedence over any softer wording elsewhere in this repository's documentation.
 No deviation from it can be declared or granted.
+While the hub's switch `finding_classes` is on, a review reports a missing test as a to-do of the task, never as a merge blocker of its own (owner decision of 2026-12-23, [REVIEW.md](REVIEW.md#three-classes-of-finding)); the task is not done while that to-do is open, and a check of the coverage floor below that fails still holds the merge.
 
 ### Every function is fully covered
 

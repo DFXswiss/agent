@@ -395,9 +395,11 @@ round takes until then instead of reading the pull request at GitHub. Off, the a
 those of before and every device reads as before."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
-extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
-`hub.pull_record` and `hub.pull_finding` and the storage of `agent_hub.records.store` exist; nothing calls it yet, no
-route and no operation is behind the switch, and off nothing reads or writes them."""
+extended `review.verdict` stores a review record beside the comment and the page shows the reviews. On, check H3f of
+the registration takes `review_record` (`agent_hub.operations.review_records`), the reader compares each new review
+comment with the record of its head, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and
+`head_records`, and the routes of `agent_hub.records.routes` exist; off, the field is ignored, the routes answer as
+unknown ones and nothing reads or writes the records."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
 `hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
@@ -408,8 +410,11 @@ condition of a finished task - an open to-do holds `task.complete` and the hub's
 finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
-classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
-condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+classes of finding"; ADR-2294): the review prompts of the coordinator's jobs and the record the hub posts
+(`agent_hub.coordinator.texts.CLASSES_PROMPT`), the to-dos of a review record for the task responsible for the pull
+request (`agent_hub.records.review.store_review`), and the merge condition of the executor's assessment and of the
+stored decision (rule `merge_blockers`: the pull request's count of open merge blockers is zero); `REVIEW.md` states
+both states. Off, the merge condition, the prompts and the records are as before."""
 RECORDS_DECIDE = "records_decide"
 """The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
 switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
@@ -442,6 +447,14 @@ it on. The continuation of an early stop of a main session (`agent_hub.earlystop
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
 writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
+CI_START_ACTION = "ci_start_action"
+"""The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
+"The comments end"; `agent_hub.cistart`): on, a member with write rights asks the hub with
+`POST /v1/workgroups/{wg}/ci-starts` (the web's control on the pull request page, `agent-platform pr ci-start` of a
+local agent and of the hosted orchestrator), and the CI controller takes each start once through
+`GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}`. Off, the routes do not exist (`404`), the CLI
+refuses with `ci_start_action_off`, the web shows no control, and the comment `/agent-ci run <head sha> [<check> ...]`
+is the only way, as before; the comment command works the same in both states."""
 GUEST_HUB_LINK = "guest_hub_link"
 """The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
 ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes
@@ -521,6 +534,7 @@ FEATURES = (
     RECORDS_DECIDE,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
+    CI_START_ACTION,
     GUEST_HUB_LINK,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

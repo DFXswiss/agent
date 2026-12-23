@@ -5166,22 +5166,6 @@
       ],
       "additionalProperties": false
     },
-    "body_subscription_address": {
-      "type": "object",
-      "description": "The e-mail address of a subscription that sessions of the organization may use, sealed for its members (ADR-1892 amendment of 2026-12-23; contracts/changes/SUBSCRIPTION-ADDRESS.md); header ref = the subscription's record ID. Written by a client that opened the record: an admin of the organization for a subscription the organization owns, the owner for a subscription a person shares with the organization or puts into the operator's pool. The hub never sees the address and takes the event only from an author who may open the record (agent_hub.events.addresses: an active admin of the organization for its own record, the owner or the owner's agent for a person's), at most 10 per record and scope; a reader checks it once more - the newest verified event of a ref whose author may open the record (an active admin of the scope's organization for one the organization owns, the owner for a person's, a holder of the platform role operator for one of the pool) - and ignores every other.",
-      "properties": {
-        "email": {
-          "type": "string",
-          "description": "the address the subscription signed in with, as its sealed record names it (the pattern of contracts/credentials/claude_subscription.json)",
-          "pattern": "^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){0,8}$",
-          "maxLength": 254
-        }
-      },
-      "required": [
-        "email"
-      ],
-      "additionalProperties": false
-    },
     "body_board_profile": {
       "type": "object",
       "description": "The names of a board and of its columns and the board's quick filters (ADR-906 section 3); header ref = the board ID, the newest verified event of a ref wins. The computed default board of a topic (board ID default-<topic ID>) has no event: its name is the client's and its columns are named by their statuses. A quick filter is a query of ADR-906 section 6 under a name; the client resolves and splits it when it applies it (WM-20) and edits it on the board's configuration page (WM-19). Sizes: 50 stored columns and 10 quick filters of at most 2000 characters each keep the largest body far below the event size limit (invariant 9).",

@@ -1934,6 +1934,7 @@ def _gate(
     *,
     one_review_author: bool = False,
     record: dict | None = None,
+    classes: bool = False,
 ) -> tuple[bool, list[str]]:
     return evaluate_review_gate(
         api,
@@ -1946,6 +1947,7 @@ def _gate(
         markdown_only=False,
         one_review_author=one_review_author,
         record=record,
+        **({"classes": True} if classes else {}),
     )
 
 
@@ -2158,6 +2160,27 @@ def test_gate_keeps_ready_when_second_run_defects_do_not_block() -> None:
     ok, reasons = _gate(_gate_api(), [_first_run_comment(), second])
     assert ok is True
     assert reasons == []
+
+
+def _v2_counted(*, defects: int, blockers: int) -> dict:
+    """A Review 2 block of v2 with the switch finding_classes on (ADR-2294): the count
+    merge_blockers in place of blocks_merge."""
+    payload = _v2_second(blocks_merge=False, defects=defects)
+    del payload["blocks_merge"]
+    return {**payload, "merge_blockers": blockers}
+
+
+def test_gate_counts_a_second_run_with_merge_blockers_only_with_the_switch() -> None:
+    """ADR-2294: with the switch finding_classes on, the gate counts a Review 2
+    that names merge_blockers and refuses one that names blocks_merge; off, it is
+    exactly as before."""
+    created = "2026-09-03T00:00:00Z"
+    counted = _second_run_comment(_v2_counted(defects=0, blockers=0), cid=2, created=created)
+    flagged = _second_run_comment(_v2_second(blocks_merge=False, defects=0), cid=2, created=created)
+    assert _gate(_gate_api(), [_first_run_comment(), counted], classes=True) == (True, [])
+    assert _gate(_gate_api(), [_first_run_comment(), flagged]) == (True, [])
+    assert _gate(_gate_api(), [_first_run_comment(), counted])[0] is False
+    assert _gate(_gate_api(), [_first_run_comment(), flagged], classes=True)[0] is False
 
 
 def test_gate_a_later_clear_second_run_drops_an_older_block() -> None:
