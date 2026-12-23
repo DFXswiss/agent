@@ -30,15 +30,18 @@ with the state and placements read; a build a report holds or changed meanwhile 
    a kind but the `KEPT` newest is retired - and, while the switch `vm_launcher` is on, the launcher's order to delete
    a retired image a device's launcher still reports (`agent_hub.launcher.orders.enqueue`, which never waits for the
    audit lock); the builds' claims and writes come last.
-2. `place_pass`, last: the placement of the waiting builds - the executor is the online, valid central executor with
-   the smallest device ID that announced `EXECUTOR_FEATURE` and reported its archive channel, the device the first of
-   `agent_hub.centralbuilds.store.ranked_device` for the task's workgroup, the cores and `DEVICE_FEATURE` - in a
-   transaction of its own that does nothing else, so the placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the
-   audit lock, taken only when free) is held only from the claims of its end to its commit, as the central builds
-   hold it. A pass that finds it held places nothing; the next pass places.
+2. `place_pass`, last: the placement of the oldest `PLACE_LIMIT` waiting builds - the executor is the online, valid
+   central executor with the smallest device ID that announced `EXECUTOR_FEATURE` and reported its archive channel, the
+   device the first of `agent_hub.centralbuilds.store.ranked_device` for the task's workgroup, the cores and
+   `DEVICE_FEATURE` - in a transaction of its own that does nothing else. It takes the placement's lock
+   (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free, right before it ranks its first build, and
+   holds it through the ranking, the claim and the write of each of its at most `PLACE_LIMIT` builds to its commit,
+   as the central builds rank under that lock; `PLACE_LIMIT` keeps that span short. A pass that finds the lock held
+   places nothing; the next pass places.
 
-So a report's lock of its build (`_ONE_LOCKED`) and an order's `_SUPERSEDE` wait for a pass only between the pass's
-claim of that very build and its commit, never for the pass's reads, and no statement of a pass waits for a lock.
+So a report's lock of its build (`_ONE_LOCKED`) and an order's `_SUPERSEDE` wait for a pass only from the pass's claim
+of that very build to its commit - in `place_pass` that span includes the ranking of the pass's later builds, at most
+`PLACE_LIMIT` in all -, never for the pass's reads, and no statement of a pass waits for a lock.
 
 **Duplicate digests**: a build whose stored image has the SHA-256 of an image another build published already (the
 same bytes built twice) ends `failed` with the reason `duplicate_image`; the image stays the earlier build's, with its
@@ -58,6 +61,7 @@ The image itself never enters the hub's database: the executor keeps it and serv
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -115,6 +119,17 @@ LOCK = 2020_0005
 ADDRESS = "{channel}/archive/v1/images/{sha256}"
 """Where a device fetches an image: the archive channel of the executor that keeps it (ADR-538 section 4b point 3),
 with a request the device signs; the device checks the SHA-256 before it uses the image (D-2020-8)."""
+ADDRESS_MAX = 2048
+"""The one bound of an address (and of a channel) in every contract: `$defs/image/address` of
+`contracts/launcher/objects.json` and the addresses and channels of `GET /v1/device/images` and
+`GET /v1/platform/images` (`^https://[!-~]{1,2040}$`). A channel the executor reported may be as long, so an address
+built from it can exceed the bound: it then counts as none (`bounded`)."""
+URL_RE = re.compile(rf"https://[!-~]{{1,{ADDRESS_MAX - len('https://')}}}")
+PLACE_LIMIT = 2
+"""Waiting builds one placement pass ranks at most, oldest first; the rest wait for the next pass. The placement holds
+the audit lock from the ranking of its first build to its commit and reads the scheduler's candidates of the build's
+workgroup for each build (`ranked_device`, about 15 ms at 300 devices), so two keep that transaction well below
+100 ms; builds are ordered a few per release, so two per pass of 30 s place every one at once."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"
@@ -279,9 +294,17 @@ def _channel(connection: Connection, executor: UUID, cache: dict[UUID, str | Non
     return cache[executor]
 
 
+def bounded(url: str | None) -> str | None:
+    """`url` when it has the one form of an address of the contracts (`URL_RE`: https, printable, at most
+    `ADDRESS_MAX` characters), else None: an address or channel beyond it counts as none."""
+    return url if url is not None and URL_RE.fullmatch(url) is not None else None
+
+
 def address(channel: str | None, sha256: str) -> str | None:
-    """The address of an image at its executor's archive channel (`ADDRESS`), None without a channel."""
-    return None if channel is None else ADDRESS.format(channel=channel.rstrip("/"), sha256=sha256)
+    """The address of an image at its executor's archive channel (`ADDRESS`); None without a channel or when the
+    address would exceed the contracts' bound (`bounded`): then no start order names the image and the routes answer
+    null."""
+    return None if channel is None else bounded(ADDRESS.format(channel=channel.rstrip("/"), sha256=sha256))
 
 
 # -- the order ------------------------------------------------------------------------------------------------------
@@ -578,16 +601,17 @@ def run_pass(
 
 def place_pass(connection: Connection, *, root_key: bytes, now: datetime, online_seconds: int) -> int | None:
     """The placement of a pass (module docstring, **The job**, point 2), last and in a transaction of its own: the
-    waiting builds to a device with room and an executor; the number placed, None while another pass runs. The
-    placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) is taken only when free and only right
-    before the claims, so it is held only for the pass's end; the pass never waits for it."""
+    oldest `PLACE_LIMIT` waiting builds to a device with room and an executor; the number placed, None while another
+    pass runs. The placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) is taken only when free,
+    right before the ranking of the first build, and held through the ranking, claim and write of each of the at most
+    `PLACE_LIMIT` builds to the commit; the pass never waits for it."""
     from agent_hub.centralbuilds.store import ranked_device  # noqa: PLC0415 - the build loop imports the scheduler
     from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     if not lock(connection):
         return None
     builds = _open(connection)
-    waiting = [build for build in builds if build.state == WAITING]
+    waiting = [build for build in builds if build.state == WAITING][:PLACE_LIMIT]
     if not waiting:
         return 0
     executors = serving(connection, root_key, now, online_seconds)
@@ -732,7 +756,7 @@ def device_view(connection: Connection, device: UUID) -> dict[str, Any]:
                 "max_bytes": build.max_bytes,
                 "state": build.state,
                 "executor_id": str(build.executor_id),
-                "channel": _channel(connection, build.executor_id, cache),
+                "channel": bounded(_channel(connection, build.executor_id, cache)),
                 "placements": build.placements,
             }
         )

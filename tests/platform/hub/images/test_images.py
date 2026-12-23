@@ -201,6 +201,34 @@ def test_a_start_order_names_the_current_image_only_with_an_address(bench: Bench
             store.start_image(connection, "browser")
 
 
+def test_an_address_beyond_the_bound_counts_as_none(bench: Bench) -> None:
+    build_id = bench.publish()
+    other = bench.order("work")["build"]["id"]
+    bench.place(other)
+    fits = "https://archive.example/" + "a" * (store.ADDRESS_MAX - len("https://archive.example/") - 83)
+    long = "https://archive.example/" + "a" * (store.ADDRESS_MAX - len("https://archive.example/"))
+    with bench.hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s)",
+            (bench.executor.id, fits, bench.now),
+        )
+        found = store.start_image(connection, "golden")
+        assert found is not None
+        assert len(found["address"]) == store.ADDRESS_MAX
+        bench.hub.clock.advance(1)
+        connection.execute(
+            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s)",
+            (bench.executor.id, long, bench.now),
+        )
+        assert store.start_image(connection, "golden") is None
+    seen = bench.client.get(IMAGES).json()
+    assert [image["address"] for image in seen["images"]] == [None]
+    assert [build["channel"] for build in seen["builds"]] == [long]
+    assert bench.rows("SELECT build_id::text FROM hub.vm_image") == [(build_id,)]
+    assert store.bounded(long + "a") is None
+    assert store.bounded("http://archive.example/x") is None
+
+
 def test_a_start_order_carries_the_address_in_its_signed_parameters() -> None:
     from agent_hub.launcher import orders  # noqa: PLC0415 - only this test
 

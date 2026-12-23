@@ -2,10 +2,12 @@
 `INTERVAL_SECONDS`, one pass in two transactions (`agent_hub.images.store`, module docstring, **The job**): first
 `store.run_pass` - the lost and overdue builds, the retirement of the images beyond the two newest of a kind and, while
 the switch `vm_launcher` is on too, the launcher's deletes of retired images a device still holds -, then, last and in
-a transaction of its own, `store.place_pass`, the placement of the waiting builds. Each reads the open builds without a
-lock and claims only the builds it changes at its end, each only while it is free (`SKIP LOCKED`); the pass's own lock
-and the placement's lock are taken only when free, the latter only for the end of the placement's transaction. No
-statement of a pass waits for a lock. Nothing runs while the feature `central_images` is off."""
+a transaction of its own, `store.place_pass`, the placement of the oldest `store.PLACE_LIMIT` waiting builds. Each
+reads the open builds without a lock and claims only the builds it changes, each only while it is free (`SKIP
+LOCKED`); the pass's own lock and the placement's lock are taken only when free, the latter right before the ranking
+of the first build and held through the ranking, claims and writes of at most `store.PLACE_LIMIT` builds to the
+placement's commit. No statement of a pass waits for a lock. Nothing runs while the feature `central_images` is
+off."""
 
 from __future__ import annotations
 

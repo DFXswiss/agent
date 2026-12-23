@@ -70,7 +70,7 @@
             {
               "type": "string",
               "format": "uri",
-              "pattern": "^https://[^\\s]{1,2000}$"
+              "pattern": "^https://[!-~]{1,2040}$"
             },
             {
               "type": "null"
@@ -147,7 +147,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^https://[^\\s]{1,2000}$"
+              "pattern": "^https://[!-~]{1,2040}$"
             },
             {
               "type": "null"
