@@ -114,6 +114,7 @@ BOUNDS: dict[str, str] = {
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
+    "/v1/device/core-local-ci/{owner}/{name}/{number}": "capped:20",  # pull request records (`records.device_local_ci`)
     "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next

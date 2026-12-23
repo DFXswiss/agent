@@ -1,24 +1,32 @@
-# PULL-RECORDS-LOCAL-CI – the local CI record of a pull request, stored in addition to the report comment
+# PULL-RECORDS-LOCAL-CI – the local CI record of a pull request, beside the report comment or alone
 
 The concept is [pull request records](../../docs/platform/pull-request-records.md), section "The local CI record".
 
-Additive contract change (ADR-027 section 3) behind the feature switch `pull_records` (`src/agent_hub/features.json`, off).
-While the switch is off the hub ignores the new field, stores no record, and every existing answer stays as it was.
+Additive contract change (ADR-027 section 3) behind the feature switches `pull_records` and `records_decide` (`src/agent_hub/features.json`, both off).
+While both switches are off the hub ignores the new field, stores no record, and every existing answer stays as it was.
+With `pull_records` on the record is stored beside the report comment; with `records_decide` on the record alone counts and the comment is not posted (owner decision of 2026-12-23: one hard switch, no comparison of comment and record).
 
 ## Added
 
 - Contract: `api/device-operations.request.json`
   - Added: `local_ci_record` of the registration of a `github.comment` that carries a local CI report of schema `dfx-local-ci/v2`: `{repo, number, head_sha, base_sha, ran_at, private, omitted?, jobs:[{id, result, exit_code, duration_ms, timeout_ms}]}`, at most 32 jobs.
+  - Added: `{repo, number, unreadable: true}` for a report the runner cannot carry (another schema or repository, a machine block the parser refuses, facts out of the bounds).
   - It is sent only towards a hub with `limits.api` 13 or more; it names no command, no job name and no file.
 - Contract: `api/device-operations.response.json`
-  - Added: `local_ci_record` of an accepted registration: `{accepted: true}` when the hub stored the record, `{refused: <reason>}` when it stored none.
-  - The reasons: `not_core`, `ci_facts`, `not_kept`, `stale_head`, `not_linked`, `local_ci_recorded`; none of them refuses the comment.
+  - Added: `local_ci_record` of an accepted registration: `{accepted: true}` when the hub stored the record, `{accepted: true, post: false}` when it stored it while the record alone counts (the device posts no comment), `{refused: <reason>}` when it stored none.
+  - The reasons: `not_core`, `ci_facts`, `not_kept`, `stale_head`, `not_linked`, `local_ci_recorded`; while only `pull_records` is on none of them refuses the comment.
+  - Added: `local_ci_record: {refused}` of a rejected registration, while `records_decide` is on, for every reason but `not_core`.
 - Contract: `audit/operation.accepted.json`
-  - Added: the optional detail `local_ci_record`, what check H3g decided: `accepted` or one of the reasons above.
+  - Added: the optional detail `local_ci_record`, what check H3g decided: `accepted`, `recorded` (stored while the record alone counts) or one of the reasons above.
+- Contract: `audit/operation.rejected.json`
+  - Added: the optional detail `local_ci_record`, the reason check H3g refused the registration while `records_decide` is on.
 - Contract: `ops/objects.json`
-  - Added: the optional field `local_ci_record` of the result of `github.comment` (`$defs/result_github_comment`): `{accepted: true}`, or `{refused, message}` when the comment was posted without a stored record.
+  - Added: the optional field `local_ci_record` of the result of `github.comment` (`$defs/result_github_comment`): `{accepted: true}`, `{accepted: true, posted: false}` without `comment_id` and `url` when the record alone counts and nothing was posted, or `{refused, message}` when the comment was posted without a stored record.
 - Contract: `api/objects.json`
   - Added: the optional field `local_ci` of `$defs/pull_record`: `{base_sha, ran_at, runner_version, private, omitted, passed, counts, jobs}` for a record of kind `local_ci`, null for every other kind.
+- Contract: `api/device-core-local-ci.request.json` and `api/device-core-local-ci.response.json`, route `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` (`api/INDEX.json`).
+  - `{records: false, reason}` (`switch`, `not_core`) where the comments decide, or `{records: true, head_sha, pull, local_ci: [{ran_at, base_sha, private, omitted, jobs}]}`, at most 20 records, newest run first.
+- Contract: `audit/read.device.core_local_ci.json` and the audit action `read.device.core_local_ci` (`enums/audit-actions.json`).
 
 ## Hub
 
@@ -26,12 +34,21 @@ While the switch is off the hub ignores the new field, stores no record, and eve
 - Check H3g of the registration (`agent_hub.operations.local_ci_records`) checks the facts and stores the record in the accepting transaction (`agent_hub.records.store.insert_record`).
 - The record is kept as new nullable columns of `hub.pull_record` (migration `20261223200500_pull_record_local_ci`), unique per repository, number, head, session and `ran_at`.
 - `runner_version` is the hub's own `hub.device.runner_version` of the registering device.
-- No route and no statement is added; the record reads name the new columns.
+- The route `GET /v1/device/core-local-ci/{owner}/{name}/{number}` (`agent_hub.records.device_local_ci`) reads the repository, the pull request and at most 20 records of the head, each by an index; it writes nothing.
+
+## Runner
+
+- A stored record that alone counts is not posted (`agent_runner.github.comments`).
+- The approval gate reads the records of the head from the hub while they decide (`agent_runner.github.a38_local_ci`) and the guard judges them instead of the author's report comment (`agent_cli.local_ci_gate`).
 
 ## Fixtures
 
-- `api/device-operations.request/valid/local-ci-record.json`, `valid/local-ci-record-omitted.json`, `invalid/local-ci-record-command.json`, `invalid/local-ci-record-33-jobs.json`, `invalid/local-ci-record-without-base.json`.
-- `api/device-operations.response/valid/local-ci-record-accepted.json`, `valid/local-ci-record-not-linked.json`, `invalid/local-ci-record-refused-unknown.json`.
-- `audit/operation.accepted/valid/local-ci-record.json`, `invalid/local-ci-record-unknown.json`.
-- `ops/github.comment.result/valid/local-ci-record-stored.json`, `valid/local-ci-record-not-kept.json`, `invalid/local-ci-record-refused-without-message.json`.
+- `api/device-operations.request/valid/local-ci-record.json`, `valid/local-ci-record-omitted.json`, `valid/local-ci-record-unreadable.json`, `invalid/local-ci-record-command.json`, `invalid/local-ci-record-33-jobs.json`, `invalid/local-ci-record-without-base.json`, `invalid/local-ci-record-unreadable-false.json`, `invalid/local-ci-record-unreadable-with-head.json`.
+- `api/device-operations.response/valid/local-ci-record-accepted.json`, `valid/local-ci-record-not-linked.json`, `valid/local-ci-record-alone.json`, `valid/local-ci-record-alone-refused.json`, `invalid/local-ci-record-refused-unknown.json`, `invalid/local-ci-record-post-true.json`, `invalid/local-ci-record-rejected-not-core.json`.
+- `audit/operation.accepted/valid/local-ci-record.json`, `valid/local-ci-record-alone.json`, `invalid/local-ci-record-unknown.json`.
+- `audit/operation.rejected/valid/local-ci-record.json`, `invalid/local-ci-record-not-core.json`.
+- `audit/read.device.core_local_ci/valid/basic.json`, `invalid/extra-field.json`, `invalid/wrong-type.json`.
+- `ops/github.comment.result/valid/local-ci-record-stored.json`, `valid/local-ci-record-not-kept.json`, `valid/local-ci-record-alone.json`, `invalid/local-ci-record-refused-without-message.json`, `invalid/local-ci-record-alone-with-comment.json`, `invalid/local-ci-record-alone-without-comment.json`.
+- `api/device-core-local-ci.request/valid/head.json`, `invalid/missing-head.json`, `invalid/short-head.json`, `invalid/extra-field.json`.
+- `api/device-core-local-ci.response/valid/switch.json`, `valid/not-core.json`, `valid/no-pull.json`, `valid/recorded.json`, `invalid/missing-reason.json`, `invalid/reason-with-pull.json`, `invalid/command.json`, `invalid/short-sha.json`.
 - `api/pull-records.response/valid/local-ci.json`, `invalid/local-ci-job-name.json`.

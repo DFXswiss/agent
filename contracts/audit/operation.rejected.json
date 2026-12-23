@@ -77,6 +77,17 @@
         "open_todos_limit"
       ],
       "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+    },
+    "local_ci_record": {
+      "type": "string",
+      "enum": [
+        "ci_facts",
+        "not_kept",
+        "stale_head",
+        "not_linked",
+        "local_ci_recorded"
+      ],
+      "description": "github.comment of a local CI report rejected params_invalid by check H3g while the hub's switch records_decide is on and the record alone counts (docs/platform/pull-request-records.md, \"The local CI record\"): the reason; nothing was stored or posted; a repetition of the registration answers it; missing for every other registration"
     }
   },
   "required": [

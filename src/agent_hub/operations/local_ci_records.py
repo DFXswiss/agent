@@ -1,5 +1,6 @@
 """The local CI record of a `github.comment` that posts a local CI report (docs/platform/pull-request-records.md, "The
-local CI record"; check H3g of `agent_hub.operations.register`), behind the switch `pull_records`.
+local CI record"; check H3g of `agent_hub.operations.register`), behind the switches `pull_records` and
+`records_decide`.
 
 The session that ran the tests posts its local CI report with `github.comment` (`agent a38 run`, marker
 `DFX-LOCAL-CI:v1`). Its runner reads the report's machine block (`agent_cli.local_ci`) and names its clear facts beside
@@ -9,35 +10,51 @@ the run recorded, whether the repository is private, why the report omitted its 
 code, duration and time limit. Never a command, a job's name or a file. The hub adds the runner version of the
 registering device as it keeps it (`hub.device.runner_version`, read with the device's features anyway).
 
-While `pull_records` is off the hub ignores the field: every registration is decided and answered as before. While it is
-on, `decide` checks the field of a registration that passed the local checks, in this order, before anything is
-written (ADR-1191: one statement by key or one bounded index range each, no call to GitHub):
+A report whose machine block the runner cannot read names only `{repo, number, unreadable: true}` (`Unreadable`), so
+the hub knows that the comment is a report.
+
+While both switches are off the hub ignores the field: every registration is decided and answered as before. While
+either is on, `decide` checks the field of a registration that passed the local checks, in this order, before anything
+is written (ADR-1191: one statement by key or one bounded index range each, no call to GitHub):
 
 - the repository is no listed, coordinated core repository of the task's organization: `not_core`;
-- the facts break the closed lists and limits of the columns (`agent_hub.records.store.check`): `ci_facts`;
+- the report is unreadable, or the facts break the closed lists and limits of the columns
+  (`agent_hub.records.store.check`): `ci_facts`;
 - the hub keeps no row of the pull request: `not_kept`;
 - the head is not the head the hub keeps for it: `stale_head`;
 - the session's task has no link of the pull request (`hub.core_pull_task`, any role): `not_linked`;
 - a local CI record of the same session and run (`ran_at`) exists for the head (`pull_record_local_ci`):
   `local_ci_recorded`.
 
-Every reason refuses nothing (records in addition): the report's comment is the one that counts until the kind
-`local_ci` starts, so a record the hub cannot store never holds the report. The comment is decided as without the field
-and, accepted, answers the reason (`local_ci_record: {refused}`), so the session knows that no record was stored; an
-accepted one with a record stores it (`agent_hub.operations.review_records.record`, step 5) and answers
-`local_ci_record: {accepted: true}`. The decision is the `Decision` of the review record (`kind` `local_ci`), so the
-registration carries both kinds by one path; its outcome is kept in the detail `local_ci_record` of the registration's
-audit row, which a repetition answers. The same report posted again under a new operation ID is the `duplicate` of the
-first by the dedupe slot of `github.comment`, before anything is stored.
+While only `pull_records` is on, every reason refuses nothing: the report's comment is the one that counts, so a record
+the hub cannot store never holds the report. The comment is decided as without the field and, accepted, answers the
+reason (`local_ci_record: {refused}`), so the session knows that no record was stored; an accepted one with a record
+stores it (`agent_hub.operations.review_records.record`, step 5) and answers `local_ci_record: {accepted: true}`.
 
-The record is what the session ran, not what the guard counts: the report gate of the comment
+While `records_decide` is on, the record alone counts for a core repository (`CiDecision.alone`): the report's comment
+is never posted. An accepted registration with a record stores it and answers `local_ci_record: {accepted: true, post:
+false}` (`ALONE`), and the runner posts nothing (`agent_runner.github.comments`). Every reason but `not_core`
+(`ALONE_REFUSING`) refuses the registration (`rejected` with `params_invalid`, `refusal`) and answers it, so nothing is
+posted and nothing is stored: a report that cannot become a record counts for nothing. `not_core` keeps the comment,
+as before: the records decide only for a listed coordinated core repository. A reader takes the record instead of the
+comment (`agent_hub.records.device_local_ci`).
+
+The decision is a `Decision` of the review record (`kind` `local_ci`, `CiDecision`), so the registration carries both
+kinds by one path; its outcome is kept in the detail `local_ci_record` of the registration's audit row, which a
+repetition answers. The same report posted again under a new operation ID is the `duplicate` of the first by the dedupe
+slot of `github.comment`, before anything is stored. No comparison of comment and record exists for this kind: while
+the comment counts the record is in addition, and while the record counts there is no comment.
+
+The record is what the session ran, not what the guard counts: the guard's own rules - the job set of
+`.github/a38.json`, the order to Review 1 - apply to the record where a reader takes it
+(`agent_cli.local_ci_gate`). While only `pull_records` is on, the report gate of the comment
 (`agent_runner.github.a38_report`) runs when the comment is posted, after the registration, and a refused comment
-leaves its record. The guard's own rules - the job set of `.github/a38.json`, the order to Review 1 - apply to the
-record where a reader takes it instead of the comment, from the start of the kind `local_ci` on.
+leaves its record.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -47,7 +64,7 @@ from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
-from agent_hub.features import Switches
+from agent_hub.features import PULL_RECORDS, RECORDS_DECIDE, Switches
 from agent_hub.operations import review_records
 from agent_hub.records import lists, store
 
@@ -56,7 +73,12 @@ TYPE = "github.comment"
 FIELD = "local_ci_record"
 KIND = "local_ci"
 REASONS = ("not_core", "ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded")
-"""Every reason H3g names (module docstring), in the order they are checked; none refuses the comment."""
+"""Every reason H3g names (module docstring), in the order they are checked; none refuses the comment while only
+`pull_records` is on."""
+ALONE_REFUSING = REASONS[1:]
+"""The reasons that refuse the registration while `records_decide` is on (module docstring)."""
+ALONE = "recorded"
+"""`outcome` of a registration that stored its record while the record alone counts: the comment is not posted."""
 RECORDED = (
     "SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s AND head_sha = %(head)s"
     " AND session_id = %(session)s AND ran_at = %(ran_at)s AND kind = 'local_ci'"
@@ -107,10 +129,30 @@ class CiFacts(Strict):
         )
 
 
+class Unreadable(Strict):
+    """`local_ci_record` of a report whose machine block the runner cannot read (module docstring)."""
+
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")]
+    number: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    unreadable: Literal[True]
+
+
+@dataclass(frozen=True)
+class CiDecision(review_records.Decision):
+    """The decision of H3g; `alone` while `records_decide` is on (module docstring)."""
+
+    alone: bool = False
+
+
+def taken(switches: Switches) -> bool:
+    """The hub decides local CI records: `pull_records` or `records_decide` is on."""
+    return switches.enabled(PULL_RECORDS) or switches.enabled(RECORDS_DECIDE)
+
+
 def decide(
     connection: Connection,
     operation_type: str,
-    facts: CiFacts | None,
+    facts: CiFacts | Unreadable | None,
     *,
     switches: Switches,
     org: UUID,
@@ -119,17 +161,41 @@ def decide(
     session: UUID,
     running: int | None,
     now: datetime,
-) -> review_records.Decision | None:
+) -> CiDecision | None:
     """The decision of check H3g (module docstring), None for every other type, for a registration without
-    `local_ci_record` and while `pull_records` is off."""
-    if operation_type != TYPE or facts is None or not review_records.taken(switches):
+    `local_ci_record` and while both switches are off."""
+    if operation_type != TYPE or facts is None or not taken(switches):
         return None
-    return _decide(connection, facts, org=org, wg=wg, task=task, session=session, running=running, now=now)
+    found = _decide(connection, facts, org=org, wg=wg, task=task, session=session, running=running, now=now)
+    return CiDecision(reason=found.reason, record=found.record, kind=KIND, alone=switches.enabled(RECORDS_DECIDE))
+
+
+def refusal(decision: review_records.Decision | None) -> tuple[str, str] | None:
+    """The refusal of H3g as `(state, code)`: only while the record alone counts and for a reason of
+    `ALONE_REFUSING`; None otherwise (module docstring)."""
+    if not isinstance(decision, CiDecision) or not decision.alone or decision.reason not in ALONE_REFUSING:
+        return None
+    return "rejected", review_records.CODE
+
+
+def outcome(decision: review_records.Decision | None, *, state: str, refused: bool) -> str | None:
+    """`review_records.outcome`, with `ALONE` for a record stored while the record alone counts."""
+    found = review_records.outcome(decision, state=state, refused=refused)
+    if found == review_records.ACCEPTED and isinstance(decision, CiDecision) and decision.alone:
+        return ALONE
+    return found
+
+
+def field(found: str | None, operation_type: str) -> dict[str, Any]:
+    """`review_records.field`, with `{local_ci_record: {accepted: true, post: false}}` for `ALONE`."""
+    if found == ALONE and operation_type == TYPE:
+        return {FIELD: {"accepted": True, "post": False}}
+    return review_records.field(found, operation_type)
 
 
 def _decide(  # noqa: PLR0911 - one check, its answers in their order
     connection: Connection,
-    facts: CiFacts,
+    facts: CiFacts | Unreadable,
     *,
     org: UUID,
     wg: UUID,
@@ -141,6 +207,8 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
     repo = connection.execute(review_records.REPO, {"org": org, "repo": facts.repo}).fetchone()
     if repo is None:
         return _reason("not_core")
+    if isinstance(facts, Unreadable):
+        return _reason("ci_facts")
     try:
         new = store.NewRecord(
             org=org,

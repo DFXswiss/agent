@@ -1942,6 +1942,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "type": "string",
                     "enum": [
                         "accepted",
+                        "recorded",
                         "not_core",
                         "ci_facts",
                         "not_kept",
@@ -2468,6 +2469,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_recorded",
                         "open_todos_limit",
                     ],
+                }
+            ],
+            "local_ci_record": [
+                {
+                    "type": "string",
+                    "enum": ["ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded"],
                 }
             ],
         },
@@ -3206,6 +3213,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.ci_starts": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.core_local_ci": {"properties": {}, "required": []},
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},

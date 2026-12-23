@@ -13,14 +13,20 @@ H3g).
   comment, the report's head and base, the time it recorded (`ran_at`), whether it says the repository is private, why
   it omitted its jobs (`OMITTED`) and per job its ID, result, exit code, duration and time limit in milliseconds - never
   a command, a job's name or a file. A report the parser refuses, of schema `dfx-local-ci/v1`, of another repository,
-  with more than `MAX_JOBS` jobs or a time out of the bounds of the hub's columns names nothing: the comment is
-  registered and posted as before, and the report stays a comment alone.
+  with more than `MAX_JOBS` jobs or a time out of the bounds of the hub's columns names only `{repo, number,
+  unreadable: true}` (`UNREADABLE`), so the hub knows that the comment is a report.
 - `parse(value)`: the hub's answer `local_ci_record` to an accepted registration - `{accepted: true}` (the record is
-  stored) or `{refused: <reason>}` (the comment stands, the hub stored no record); any reason of the form
-  `review_record.REASON_RE`. Every reason of H3g refuses nothing, so a rejected answer never names the field.
-- `kept(stored, reason)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks, and the
-  field `local_ci_record` the comment's result names from it (`agent_runner.github.comments`), so the session reads
-  whether its record was stored.
+  stored, the comment is posted), `{accepted: true, post: false}` (`alone`: the hub's switch `records_decide` is on and
+  the record alone counts, so the comment is not posted) or `{refused: <reason>}` (the comment stands, the hub stored no
+  record); any reason of the form `review_record.REASON_RE`. While only `pull_records` is on no reason of H3g refuses
+  the comment; while `records_decide` is on a rejected answer (`params_invalid`) names the reason (`parse_refused`),
+  whose sentence the session reads (`refusal`).
+- `kept(stored, reason, alone=...)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks,
+  and the field `local_ci_record` the comment's result names from it (`agent_runner.github.comments`), so the session
+  reads whether its record was stored and, with `posted: false`, that no comment was posted. `alone(checked)`: whether
+  the executor posts nothing.
+
+This device decides nothing about the switch: it posts no comment only when the hub's answer says so.
 """
 
 from __future__ import annotations
@@ -59,8 +65,12 @@ SENTENCES: Mapping[str, str] = {
     "not_linked": "This session's task has no link of this pull request, so the hub stored no local CI record.",
     "local_ci_recorded": "A local CI record of this run exists for this head already.",
 }
-"""The hub's reasons of H3g with their sentences; the comment is posted in every case."""
+"""The hub's reasons of H3g with their sentences; while only `pull_records` is on, the comment is posted in each."""
 UNKNOWN_SENTENCE = "The hub stored no local CI record of this report."
+ALONE_SENTENCE = "The local CI record alone counts for this repository, so the report was not posted."
+"""Added to the sentence of a refusal while the hub's switch `records_decide` is on (`refusal`)."""
+ALONE = {"accepted": True, "post": False}
+"""The hub's answer of a record stored while the record alone counts."""
 
 
 def hub_takes(desired: Mapping[str, Any] | None) -> bool:
@@ -131,10 +141,11 @@ def field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str
     """`local_ci_record` of a checked `github.comment` of a local CI report towards a hub that takes it (`enabled`;
     module docstring); empty otherwise and for every other type."""
     body = params.get("body")
-    if not enabled or op_type != TYPE or not isinstance(body, str):
+    if not enabled or op_type != TYPE or not isinstance(body, str) or MARKER not in body:
         return {}
-    found = facts_of(str(params["repo"]), int(params["number"]), body)
-    return {} if found is None else {DATA: found}
+    repo, number = str(params["repo"]), int(params["number"])
+    found = facts_of(repo, number, body)
+    return {DATA: {"repo": repo, "number": number, "unreadable": True} if found is None else found}
 
 
 def message(reason: str) -> str:
@@ -143,28 +154,49 @@ def message(reason: str) -> str:
     return f"{DATA}={reason}: {SENTENCES.get(reason, UNKNOWN_SENTENCE)}"
 
 
+def refusal(reason: str) -> str:
+    """The sentence of a registration the hub rejected for its local CI record (`records_decide` on): `message` and
+    `ALONE_SENTENCE`."""
+    return f"{message(reason)} {ALONE_SENTENCE}"
+
+
 def parse(value: object) -> tuple[bool, str | None]:
-    """The field of an accepted answer: `(True, None)` for a stored record, `(False, reason)` for a comment accepted
-    without one, `(False, None)` when the answer names none; `ValueError` otherwise (`review_record.parse`, the same
-    form)."""
+    """The field of an accepted answer: `(True, None)` for a stored record (also `ALONE`), `(False, reason)` for a
+    comment accepted without one, `(False, None)` when the answer names none; `ValueError` otherwise
+    (`review_record.parse`, the same form)."""
+    if value == ALONE:
+        return True, None
     return review_record.parse(value)
 
 
-def kept(stored: bool, reason: str | None) -> dict[str, Any]:
+def parse_refused(value: object) -> str | None:
+    """The reason of a rejected answer's `local_ci_record` (`{refused}`), None when absent; `ValueError` otherwise."""
+    return review_record.parse_refused(value)
+
+
+def kept(stored: bool, reason: str | None, *, alone: bool = False) -> dict[str, Any]:
     """What of an accepted answer of a `github.comment` the pipeline keeps with the checks (`DATA`): the stored record
-    or the reason the hub stored none; empty when the answer named neither."""
+    (`ALONE` when the record alone counts) or the reason the hub stored none; empty when the answer named neither."""
     if stored:
-        return {DATA: {"accepted": True}}
+        return {DATA: dict(ALONE) if alone else {"accepted": True}}
     if reason is not None:
         return {DATA: {"refused": reason}}
     return {}
 
 
+def alone(checked: Mapping[str, Any] | None) -> bool:
+    """Whether the hub stored the record and the comment is not posted (`ALONE` kept, `kept`)."""
+    return (checked or {}).get(DATA) == ALONE
+
+
 def result(checked: Mapping[str, Any] | None) -> dict[str, Any]:
     """The field `local_ci_record` of the comment's result (`contracts/ops/objects.json` `result_github_comment`) from
-    what the pipeline kept (`kept`): `{accepted: true}`, or `{refused, message}` with the session's sentence; empty
-    when nothing was kept or the kept value is out of form."""
+    what the pipeline kept (`kept`): `{accepted: true}`, `{accepted: true, posted: false}` when the record alone
+    counts, or `{refused, message}` with the session's sentence; empty when nothing was kept or the kept value is out
+    of form."""
     found = (checked or {}).get(DATA)
+    if alone(checked):
+        return {DATA: {"accepted": True, "posted": False}}
     try:
         stored, reason = parse(found)
     except ValueError:

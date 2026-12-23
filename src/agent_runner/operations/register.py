@@ -83,8 +83,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `local_ci_record` (pull request records): for a `github.comment` that passed the local checks and posts a local CI
   report of schema `dfx-local-ci/v2`, the clear facts of its run (`local_ci_record.field`), only towards a hub with
   `limits.api` 13 or more (`ci_records`, `local_ci_record.hub_takes`). The hub checks and stores the record itself
-  (check H3g) and refuses nothing for it; an accepted answer names `{accepted: true}` (`Decision.ci_record`) or the
-  reason it stored none (`Decision.ci_refused`).
+  (check H3g); an accepted answer names `{accepted: true}` (`Decision.ci_record`), `{accepted: true, post: false}`
+  while the record alone counts (`Decision.ci_alone`: no comment is posted) or the reason it stored none
+  (`Decision.ci_refused`), which a rejection names as well while the record alone counts.
 - `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
   that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
   hub with `limits.api` 11 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
@@ -237,8 +238,11 @@ class Decision:
     ci_record: bool = False
     """`github.comment` of a local CI report: the hub stored the local CI record its registration named (check H3g)."""
     ci_refused: str | None = None
-    """The reason check H3g stored no local CI record (`local_ci_record: {refused}`) of an accepted comment; the
-    session reads its sentence (`operations.local_ci_record.message`)."""
+    """The reason check H3g stored no local CI record (`local_ci_record: {refused}`): of an accepted comment, or of
+    the rejection while the record alone counts; the session reads its sentence (`operations.local_ci_record`)."""
+    ci_alone: bool = False
+    """The hub stored the local CI record and the record alone counts (`local_ci_record: {accepted: true, post:
+    false}`): the executor posts no comment (`github.comments`)."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
@@ -701,6 +705,20 @@ DECISION_FIELDS = frozenset(
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED}
 """The fields of an accepted decision."""
+REFUSED_FIELDS = frozenset(
+    {
+        "state",
+        "replayed",
+        "error_code",
+        dispatch_pull.DATA,
+        ready_target.DATA,
+        review_record.DATA,
+        local_ci_record.DATA,
+        OUTDATED,
+    }
+)
+"""The fields of a rejected or denied decision; `local_ci_record` names the refusal of H3g while the record alone
+counts."""
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
 form that this runner does not know yet (a newer hub's) is still the hub's decision: the operation ends at once with
@@ -783,6 +801,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             record_refused=unrecorded,
             ci_record=ci_stored,
             ci_refused=ci_unstored,
+            ci_alone=data.get(local_ci_record.DATA) == local_ci_record.ALONE,
             pull_page=pull_page.parse(data.get(pull_page.DATA)),
         )
     if state == "duplicate":
@@ -799,8 +818,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, ready_target.DATA, review_record.DATA, OUTDATED}
-    if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
+    if set(data) - REFUSED_FIELDS or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
     needs = parse_outdated(data.get(OUTDATED))
@@ -813,6 +831,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
         record_refused=review_record.parse_refused(data.get(review_record.DATA)),
+        ci_refused=local_ci_record.parse_refused(data.get(local_ci_record.DATA)),
     )
 
 

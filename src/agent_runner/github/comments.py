@@ -7,7 +7,9 @@ count it
 marker is posted only when the guard's report gate would accept it (`a38_report.check`). Both hold in every
 repository, whether or not it adopted A38. The comment gate (`text_gate`) judged the text before. A report whose
 registration named its local CI record (pull request records, check H3g) names in the result whether the hub stored it
-(`local_ci_record`, `operations.local_ci_record.result`).
+(`local_ci_record`, `operations.local_ci_record.result`). While the hub's switch `records_decide` is on the record alone
+counts: when the hub's answer says so (`local_ci_record.alone`), nothing is checked or posted, and the result names
+`local_ci_record: {accepted: true, posted: false}` without a comment.
 
 A defect-free Review 1 comment the guard would count, whose machine block names the pull request's current head, on a
 draft pull request that does not carry the label `ci` gets the label first (`label_wanted`, `add_label`, ADR-1145):
@@ -94,6 +96,11 @@ async def _post(
 async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number, body = str(ctx.params["repo"]), int(ctx.params["number"]), str(ctx.params["body"])
     found = text_rules.kind(body, a38_review=ctx.params.get("a38_review") is True)
+    kept = getattr(ctx.operation, "checked", None)
+    if local_ci_record.alone(kept):
+        # pull request records, switch `records_decide`: the hub stored the local CI record, which alone counts
+        ctx.context.log.write(f"runner.github a38_report operation_id={ctx.operation.id} posted=false record=alone\n")
+        return local_ci_record.result(kept)
     checked = await a38.check(ctx, client, repo, number, body) if found == text_rules.REVIEW else None
     if found == text_rules.REPORT:
         await a38_report.check(ctx, client, repo, number, body)
@@ -120,7 +127,7 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
         result["a38"] = a38.finish(ctx, checked, post_began)
     if found == text_rules.REPORT:
         # pull request records: whether the hub stored the local CI record of the report (check H3g)
-        result.update(local_ci_record.result(getattr(ctx.operation, "checked", None)))
+        result.update(local_ci_record.result(kept))
     return result
 
 

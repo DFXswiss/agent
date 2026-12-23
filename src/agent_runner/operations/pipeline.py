@@ -256,7 +256,7 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept.update(review_record.kept(decision.review_record, decision.record_refused))
     if op.type == local_ci_record.TYPE:
         # H3g: whether the hub stored the local CI record; the comment's result names it (`local_ci_record.result`)
-        kept.update(local_ci_record.kept(decision.ci_record, decision.ci_refused))
+        kept.update(local_ci_record.kept(decision.ci_record, decision.ci_refused, alone=decision.ci_alone))
     return kept
 
 
@@ -1201,6 +1201,9 @@ class Pipeline:
         elif decision.record_refused is not None and op.type == review_record.TYPE:
             # the hub's check H3f (pull request records): the review record it refused, by its reason
             text = review_record.message(decision.record_refused)
+        elif decision.ci_refused is not None and op.type == local_ci_record.TYPE:
+            # H3g while the local CI record alone counts (switch `records_decide`): the record it refused, by its reason
+            text = local_ci_record.refusal(decision.ci_refused)
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

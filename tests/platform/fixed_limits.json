@@ -2734,6 +2734,9 @@
    "READ_PENDING_MAX": "answer",
    "WORKGROUPS_MAX": "answer"
   },
+  "src/agent_hub/records/device_local_ci.py": {
+   "MAX_RUNS": "answer"
+  },
   "src/agent_hub/records/lists.py": {
    "MAX_FINDINGS": "answer",
    "MAX_JOB_MS": "integer",
@@ -3158,11 +3161,12 @@
    "/oneOf/0/properties/review_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/review_record/properties/passes/maximum": "integer",
    "/oneOf/0/properties/task_todo/properties/after/maximum": "integer",
-   "/oneOf/0/properties/local_ci_record/properties/number/maximum": "integer",
-   "/oneOf/0/properties/local_ci_record/properties/jobs/maxItems": "answer",
-   "/oneOf/0/properties/local_ci_record/properties/jobs/items/properties/exit_code/maximum": "integer",
-   "/oneOf/0/properties/local_ci_record/properties/jobs/items/properties/duration_ms/maximum": "integer",
-   "/oneOf/0/properties/local_ci_record/properties/jobs/items/properties/timeout_ms/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/number/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/maxItems": "answer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/exit_code/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/duration_ms/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/timeout_ms/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/1/properties/number/maximum": "integer",
    "/$defs/review_once_count/properties/defects/anyOf/0/maximum": "integer",
    "/$defs/review_once_count/properties/merge_blockers/anyOf/0/maximum": "integer",
    "/$defs/review_once_count/properties/posted/anyOf/0/maxItems": "answer",
@@ -5551,6 +5555,14 @@
   },
   "contracts/api/platform-decision.response.json": {
    "/properties/value/anyOf/1/maximum": "integer"
+  },
+  "contracts/api/device-core-local-ci.response.json": {
+   "/$defs/records/properties/local_ci/maxItems": "answer",
+   "/$defs/pull/properties/number/maximum": "integer",
+   "/$defs/run/properties/jobs/maxItems": "answer",
+   "/$defs/run/properties/jobs/items/properties/exit_code/maximum": "integer",
+   "/$defs/run/properties/jobs/items/properties/duration_ms/maximum": "integer",
+   "/$defs/run/properties/jobs/items/properties/timeout_ms/maximum": "integer"
   },
   "contracts/api/device-core-pull.response.json": {
    "/$defs/facts/properties/number/maximum": "integer",

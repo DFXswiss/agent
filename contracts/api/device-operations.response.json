@@ -297,7 +297,7 @@
           ]
         },
         "local_ci_record": {
-          "description": "github.comment of a local CI report (docs/platform/pull-request-records.md, \"The local CI record\"), only to a registration that named local_ci_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the local CI record in the transaction that accepted the registration; refused - the comment is accepted as without the field, but the hub stored no record: the repository is no listed core repository of the organization (not_core), the facts break the bounds of the record (ci_facts), the hub keeps no row of the pull request (not_kept), the head is not the one it keeps (stale_head), the session's task has no link of the pull request (not_linked) or a record of the same session and run exists for the head (local_ci_recorded); the report stays a comment",
+          "description": "github.comment of a local CI report (docs/platform/pull-request-records.md, \"The local CI record\"), only to a registration that named local_ci_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the local CI record in the transaction that accepted the registration; refused - the comment is accepted as without the field, but the hub stored no record: the repository is no listed core repository of the organization (not_core), the facts break the bounds of the record (ci_facts), the hub keeps no row of the pull request (not_kept), the head is not the one it keeps (stale_head), the session's task has no link of the pull request (not_linked) or a record of the same session and run exists for the head (local_ci_recorded); the report stays a comment. While the hub's switch records_decide is on the record alone counts for a core repository: a stored record answers accepted with post false, and the device posts no comment; every reason but not_core rejects the registration with params_invalid and is answered as refused",
           "oneOf": [
             {
               "type": "object",
@@ -305,6 +305,11 @@
                 "accepted": {
                   "type": "boolean",
                   "const": true
+                },
+                "post": {
+                  "type": "boolean",
+                  "const": false,
+                  "description": "records_decide: the record alone counts, the device posts no comment; absent: the comment is posted"
                 }
               },
               "required": [
@@ -573,6 +578,26 @@
           },
           "required": [
             "needs"
+          ],
+          "additionalProperties": false
+        },
+        "local_ci_record": {
+          "type": "object",
+          "description": "github.comment of a local CI report rejected params_invalid by check H3g while the hub's switch records_decide is on and the record alone counts (docs/platform/pull-request-records.md, \"The local CI record\"), also on a repetition: the reason - ci_facts (the report is unreadable or its facts break the closed lists or limits), not_kept (the hub keeps no row of the pull request), stale_head (not the head the hub keeps), not_linked (the session's task has no link of the pull request) or local_ci_recorded (a local CI record of the same run exists for the head); nothing was stored and no comment is posted",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "ci_facts",
+                "not_kept",
+                "stale_head",
+                "not_linked",
+                "local_ci_recorded"
+              ]
+            }
+          },
+          "required": [
+            "refused"
           ],
           "additionalProperties": false
         }

@@ -5482,6 +5482,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/github/a38.py`
   - Items: GA-01
+- Module: `src/agent_runner/github/a38_local_ci.py`
+  - Items: none - reads the hub's local CI records of a head (pull request records, switch `records_decide`, `agent_hub.records.device_local_ci`), which decide whether the records or the comments count; a failed read after the hub named the records deciding counts no report, so the approval gate holds
 - Module: `src/agent_runner/github/a38_models.py`
   - Items: GA-01
 - Module: `src/agent_runner/github/a38_report.py`

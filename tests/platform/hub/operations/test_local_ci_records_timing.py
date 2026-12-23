@@ -19,7 +19,9 @@ report under a new operation ID (`duplicate`), the same run under another tag (`
 that, a record of an earlier head (`stale_head`) and one of a pull request the hub keeps no row of (`not_kept`) - every
 single request through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`):
 every request and every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section
-2). Then every execution of the two reads of the records at that volume. The test prints the figures of the hub call
+2). Then every execution of the two reads of the records at that volume. Both states that store records are measured:
+`pull_records` alone, and `records_decide`, where the same statements answer `post: false` or refuse the registration
+after the dedupe slot. The test prints the figures of the hub call
 inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
@@ -31,11 +33,22 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.features import RECORDS_DECIDE, Switches
 from agent_hub.http import timing
 from agent_hub.records import store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_local_ci_records import DUPLICATE, STORED, report, stored_none, told
+from tests.platform.hub.operations.test_local_ci_records import (
+    ALONE,
+    DECIDING,
+    DUPLICATE,
+    STORED,
+    rejected,
+    report,
+    stored_none,
+    told,
+)
+from tests.platform.hub.operations.test_review_records import IN_ADDITION
 from tests.platform.hub.operations.test_review_records_timing import BOUND_MS, BUSY_HEADS, ROUTE, SEEDED, V7, _seed
 from tests.platform.hub.quiet import quiet
 
@@ -79,19 +92,22 @@ def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
     return told(response.json()), took
 
 
-def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
-    """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms."""
+def _measured_round(ops: Ops, session: str, round_: int, *, deciding: bool) -> dict[str, float]:
+    """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms; while the record
+    alone counts (`deciding`) a stored record answers `ALONE` and every reason a rejection."""
     head = _head(round_)
     first = report(ops, session, head_sha=head, dedupe=f"round-{round_}")
     again = report(ops, session, head_sha=head, dedupe=f"again-{round_}")
+    stored = ALONE if deciding else STORED
+    refused = rejected if deciding else stored_none
     cases: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
-        ("accepted", first, STORED),
-        ("accepted repeated", first, (*STORED[:3], True)),
+        ("accepted", first, stored),
+        ("accepted repeated", first, (*stored[:3], True)),
         ("duplicate", report(ops, session, head_sha=head, dedupe=f"round-{round_}"), DUPLICATE),
-        ("local_ci_recorded", again, stored_none("local_ci_recorded")),
-        ("local_ci_recorded repeated", again, (*stored_none("local_ci_recorded")[:3], True)),
-        ("stale_head", report(ops, session, head_sha=_head(ROUNDS + 1)), stored_none("stale_head")),
-        ("not_kept", report(ops, session, number=8, head_sha=head), stored_none("not_kept")),
+        ("local_ci_recorded", again, refused("local_ci_recorded")),
+        ("local_ci_recorded repeated", again, (*refused("local_ci_recorded")[:3], True)),
+        ("stale_head", report(ops, session, head_sha=_head(ROUNDS + 1)), refused("stale_head")),
+        ("not_kept", report(ops, session, number=8, head_sha=head), refused("not_kept")),
     ]
     took: dict[str, float] = {}
     for case, body, expected in cases:
@@ -102,9 +118,15 @@ def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("switches", [IN_ADDITION, DECIDING], ids=["records-in-addition", "records-decide"])
 def test_every_registration_of_a_local_ci_record_stays_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    ops: Ops,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    switches: Switches,
 ) -> None:
+    deciding = switches.enabled(RECORDS_DECIDE)
     task, session = ops.session()
     repo = _seed(owner, ops, task)
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "now": ops.hub.clock(), "repo": repo, "heads": BUSY_HEADS}
@@ -113,13 +135,13 @@ def test_every_registration_of_a_local_ci_record_stays_below_100_ms(
     quiet(migrated_db, *SEEDED)
     # the warm-up, not measured: one accepted record on a head of its own
     owner.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = 7", (_head(ROUNDS + 1), repo))
-    assert _timed(ops, report(ops, session, head_sha=_head(ROUNDS + 1)))[0] == STORED
+    assert _timed(ops, report(ops, session, head_sha=_head(ROUNDS + 1)))[0] == (ALONE if deciding else STORED)
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {case: [] for case in CASES}
     for round_ in range(ROUNDS):
         owner.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = 7", (_head(round_), repo))
-        for case, ms in _measured_round(ops, session, round_).items():
+        for case, ms in _measured_round(ops, session, round_, deciding=deciding).items():
             took[case].append(ms)
     stored = owner.execute(
         "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = 7 AND kind = 'local_ci'"

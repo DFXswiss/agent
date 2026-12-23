@@ -179,6 +179,9 @@
     "agent_runner.enroll.platform": {
       "/v1/device/enroll": "execution:support"
     },
+    "agent_runner.github.a38_local_ci": {
+      "/v1/device/core-local-ci/{owner}/{name}/{number}?head={head}": "execution:support"
+    },
     "agent_runner.github.autofix": {
       "/v1/device/fix-orders": "execution:support"
     },

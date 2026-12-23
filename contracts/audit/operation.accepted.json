@@ -77,6 +77,7 @@
       "type": "string",
       "enum": [
         "accepted",
+        "recorded",
         "not_core",
         "ci_facts",
         "not_kept",
@@ -84,7 +85,7 @@
         "not_linked",
         "local_ci_recorded"
       ],
-      "description": "github.comment with a local CI record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3g): accepted when the hub stored the record, else the reason it stored none (the comment is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+      "description": "github.comment with a local CI record while the hub's switch pull_records or records_decide is on (docs/platform/pull-request-records.md, check H3g): accepted when the hub stored the record beside the comment, recorded when it stored the record while records_decide is on (the record alone counts and the comment is not posted), else the reason it stored none (the comment is accepted as without it); a repetition of the registration answers it; missing for every other registration"
     },
     "task_todo": {
       "type": "string",

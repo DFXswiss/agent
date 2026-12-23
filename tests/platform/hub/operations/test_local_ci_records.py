@@ -1,8 +1,10 @@
 """U-HUB-operations (docs/platform/pull-request-records.md, "The local CI record"): check H3g of
 `POST /v1/device/operations` - the local CI record of a `github.comment` that posts a local CI report, named in clear by
-the runner beside the sealed parameters (`local_ci_record`), checked and stored by the hub in the accepting transaction,
-behind the switch `pull_records`. No reason of H3g refuses the comment; while the switch is off the field is ignored and
-every registration is decided and answered as before."""
+the runner beside the sealed parameters (`local_ci_record`), checked and stored by the hub in the accepting transaction.
+The three states of the switches: both off, the field is ignored and every registration is decided and answered as
+before; `pull_records` on, the record is stored beside the comment and no reason of H3g refuses the comment;
+`records_decide` on, the record alone counts - a stored one answers that no comment is posted, and every reason but
+`not_core` refuses the registration."""
 
 from __future__ import annotations
 
@@ -16,6 +18,8 @@ import psycopg
 import pytest
 
 from agent_cli import local_ci
+from agent_hub import features
+from agent_hub.features import Switches
 from agent_hub.operations import local_ci_records, review_records
 from agent_hub.operations.device_state import API
 from agent_hub.records import lists, store
@@ -37,10 +41,17 @@ CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-o
 STORED = ("accepted", None, {"accepted": True}, False)
 PLAIN = ("accepted", None, None, False)
 DUPLICATE = ("duplicate", None, None, False)
+ALONE = ("accepted", None, {"accepted": True, "post": False}, False)
+"""A record stored while the record alone counts: the runner posts no comment."""
+DECIDING = Switches("dev", frozenset(features.FEATURES))
+"""`records_decide` on (with `pull_records`): the record alone counts."""
+UNREADABLE = {"repo": REPO, "number": 7, "unreadable": True}
+"""The field of a report whose machine block the runner cannot read."""
 in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
 records_off = pytest.mark.parametrize("switches", [RECORDS_OFF], ids=["records-off"])
-both_states = pytest.mark.parametrize(
-    "switches", [IN_ADDITION, RECORDS_OFF], ids=["records-in-addition", "records-off"]
+records_decide = pytest.mark.parametrize("switches", [DECIDING], ids=["records-decide"])
+three_states = pytest.mark.parametrize(
+    "switches", [RECORDS_OFF, IN_ADDITION, DECIDING], ids=["records-off", "records-in-addition", "records-decide"]
 )
 
 
@@ -73,6 +84,11 @@ def told(answer: dict[str, Any]) -> tuple[Any, ...]:
 
 def stored_none(reason: str) -> tuple[Any, ...]:
     return "accepted", None, {"refused": reason}, False
+
+
+def rejected(reason: str) -> tuple[Any, ...]:
+    """A registration H3g refused while the record alone counts: nothing posted, nothing stored."""
+    return "rejected", "params_invalid", {"refused": reason}, False
 
 
 def records(ops: Ops) -> list[tuple[Any, ...]]:
@@ -233,15 +249,6 @@ def test_an_omitted_run_without_jobs_is_recorded_and_passes(ops: Ops) -> None:
     assert (ci["omitted"], ci["passed"], ci["jobs"]) == ("markdown", True, [])
 
 
-@in_addition
-def test_a_comment_without_the_field_is_decided_as_before(ops: Ops) -> None:
-    task, session = ops.session()
-    seed(ops, task)
-    assert told(ops.register(ops.request(session, TYPE)).json()) == PLAIN
-    assert records(ops) == []
-    assert audited(ops) == [("operation.accepted", None)]
-
-
 @records_off
 def test_with_the_switch_off_the_field_is_ignored_and_nothing_is_stored(ops: Ops) -> None:
     """While `pull_records` is off the comment is decided and answered as before, with or without the field, and its
@@ -257,10 +264,98 @@ def test_with_the_switch_off_the_field_is_ignored_and_nothing_is_stored(ops: Ops
     assert audited(ops) == [("operation.accepted", None)] * 3
 
 
-@both_states
+@records_decide
+def test_with_records_decide_the_record_alone_counts_and_no_comment_is_posted(ops: Ops) -> None:
+    """The record is stored as with `pull_records`, and the answer says that no comment is posted (`post: false`),
+    also on a repetition; the decision's audit row keeps `recorded`."""
+    task, session = ops.session()
+    seed(ops, task)
+    known_version(ops)
+    body = report(ops, session)
+    assert told(ops.register(body).json()) == ALONE
+    assert records(ops) == [ROW]
+    assert told(ops.register(body).json()) == (*ALONE[:3], True)
+    assert len(records(ops)) == 1
+    assert audited(ops) == [("operation.accepted", local_ci_records.ALONE)]
+
+
+@records_decide
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"ran_at": "2026-02-30T12:00:00Z"}, "ci_facts"),
+        ({"number": 8}, "not_kept"),
+        ({"head_sha": "b" * 40}, "stale_head"),
+    ],
+)
+def test_with_records_decide_a_report_that_cannot_become_a_record_is_refused(
+    ops: Ops, change: dict[str, Any], reason: str
+) -> None:
+    """A report that cannot become a record counts for nothing, so the registration is refused (`params_invalid`)
+    with the reason, also on a repetition: nothing is posted and nothing is stored."""
+    task, session = ops.session()
+    seed(ops, task)
+    body = report(ops, session, **change)
+    assert told(ops.register(body).json()) == rejected(reason)
+    assert told(ops.register(body).json()) == (*rejected(reason)[:3], True)
+    assert records(ops) == []
+    assert audited(ops) == [("operation.rejected", reason)]
+
+
+@records_decide
+def test_with_records_decide_an_unlinked_session_and_a_second_report_of_the_run_are_refused(ops: Ops) -> None:
+    _other_task, other = ops.session()
+    task, session = ops.session()
+    seed(ops, task)
+    assert told(ops.register(report(ops, other)).json()) == rejected("not_linked")
+    assert told(ops.register(report(ops, session, dedupe="one")).json()) == ALONE
+    assert told(ops.register(report(ops, session, dedupe="two")).json()) == rejected("local_ci_recorded")
+    assert len(records(ops)) == 1
+
+
+@records_decide
+def test_with_records_decide_a_repository_outside_the_core_keeps_its_comment(ops: Ops) -> None:
+    """The records decide only for a listed coordinated core repository: elsewhere the comment is posted as before."""
+    task, session = ops.session()
+    seed(ops, task)
+    body = report(ops, session, repo="invented-org/elsewhere")
+    assert told(ops.register(body).json()) == stored_none("not_core")
+    body = ops.request(session, TYPE)
+    body["local_ci_record"] = {**UNREADABLE, "repo": "invented-org/elsewhere"}
+    assert told(ops.register(body).json()) == stored_none("not_core")
+    assert records(ops) == []
+
+
+@three_states
+def test_an_unreadable_report_in_the_three_states(ops: Ops, switches: Switches) -> None:
+    """A report whose machine block the runner cannot read: ignored while both switches are off, a comment without a
+    record with `pull_records`, refused while the record alone counts."""
+    task, session = ops.session()
+    seed(ops, task)
+    body = ops.request(session, TYPE)
+    body["local_ci_record"] = dict(UNREADABLE)
+    if switches.enabled(features.RECORDS_DECIDE):
+        expected = rejected("ci_facts")
+    else:
+        expected = stored_none("ci_facts") if switches.enabled(features.PULL_RECORDS) else PLAIN
+    assert told(ops.register(body).json()) == expected
+    assert records(ops) == []
+
+
+@three_states
+def test_a_comment_without_the_field_is_decided_as_before_in_the_three_states(ops: Ops) -> None:
+    """A comment that is no local CI report names no field and is posted in every state."""
+    task, session = ops.session()
+    seed(ops, task)
+    assert told(ops.register(ops.request(session, TYPE)).json()) == PLAIN
+    assert records(ops) == []
+    assert audited(ops) == [("operation.accepted", None)]
+
+
+@three_states
 @pytest.mark.parametrize("op_type", ["review.verdict", "github.create_issue"])
 def test_the_field_belongs_to_a_comment_alone(ops: Ops, op_type: str) -> None:
-    """`local_ci_record` on another type is a malformed registration, in both states of the switch."""
+    """`local_ci_record` on another type is a malformed registration, in the three states of the switches."""
     _task, session = ops.session()
     body = ops.request(session, op_type)
     body["local_ci_record"] = facts()
@@ -269,7 +364,7 @@ def test_the_field_belongs_to_a_comment_alone(ops: Ops, op_type: str) -> None:
     assert response.json()["error"] == "request_invalid"
 
 
-@both_states
+@three_states
 @pytest.mark.parametrize(
     "change",
     [
@@ -316,7 +411,8 @@ def body_of(**change: Any) -> str:
 
 def test_the_runner_names_the_facts_of_a_report() -> None:
     """`local_ci_record.field`: the clear facts of a report of schema v2 of the same repository, never a command or
-    a job's name; nothing for another type, toward a hub that does not take them, or for a report it cannot carry."""
+    a job's name; nothing for another type, a comment that is no report or toward a hub that does not take them; for a
+    report it cannot carry only that the comment is an unreadable report."""
     params = {"repo": REPO, "number": 7, "body": body_of()}
     sent = runner_ci.field(TYPE, params, enabled=True)
     assert sent == {"local_ci_record": facts()}
@@ -324,15 +420,19 @@ def test_the_runner_names_the_facts_of_a_report() -> None:
     assert runner_ci.field(TYPE, params, enabled=False) == {}
     assert runner_ci.field("review.verdict", params, enabled=True) == {}
     assert runner_ci.field(TYPE, {**params, "body": "A plain comment."}, enabled=True) == {}
+    unreadable = {"local_ci_record": UNREADABLE}
     v1 = body_of(schema=local_ci.SCHEMA_ID, base=None, policy_path=None, policy_sha=None)
-    assert runner_ci.field(TYPE, {**params, "body": v1}, enabled=True) == {}
-    assert runner_ci.field(TYPE, {**params, "repo": "invented-org/elsewhere"}, enabled=True) == {}
+    assert runner_ci.field(TYPE, {**params, "body": v1}, enabled=True) == unreadable
+    elsewhere = runner_ci.field(TYPE, {**params, "repo": "invented-org/elsewhere"}, enabled=True)
+    assert elsewhere == {"local_ci_record": {**UNREADABLE, "repo": "invented-org/elsewhere"}}
     many = tuple(
         local_ci.LocalCiRun(f"job-{index}", "Job", "true", "pass", 0, 1.0, 60.0)
         for index in range(runner_ci.MAX_JOBS + 1)
     )
     crowded = body_of(runs=many, required=tuple(run.id for run in many))
-    assert runner_ci.field(TYPE, {**params, "body": crowded}, enabled=True) == {}
+    assert runner_ci.field(TYPE, {**params, "body": crowded}, enabled=True) == unreadable
+    broken = body_of().replace(local_ci.SCHEMA_V2, "dfx-local-ci/v9")
+    assert runner_ci.field(TYPE, {**params, "body": broken}, enabled=True) == unreadable
     omitted = body_of(runs=(), required=(), markdown_only=True, omitted="markdown-only change set")
     assert runner_ci.field(TYPE, {**params, "body": omitted}, enabled=True) == {
         "local_ci_record": facts(jobs=[], omitted="markdown")
@@ -365,6 +465,32 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     assert runner_ci.HUB_API == API
 
 
+@records_decide
+def test_the_runner_reads_the_answers_while_the_record_alone_counts(ops: Ops) -> None:
+    """A stored record answers `post: false`: the runner keeps it (`alone`), posts no comment and the comment's result
+    says so (`posted: false`); a refused one is a rejection whose reason the runner reads with its sentence."""
+    task, session = ops.session()
+    seed(ops, task)
+    sent = runner_ci.field(TYPE, {"repo": REPO, "number": 7, "body": body_of()}, enabled=True)
+    body = ops.request(session, TYPE)
+    body.update(sent)
+    accepted = parse_decision(ops.register(body).json())
+    assert (accepted.state, accepted.ci_record, accepted.ci_alone) == ("accepted", True, True)
+    kept = runner_ci.kept(accepted.ci_record, accepted.ci_refused, alone=accepted.ci_alone)
+    assert runner_ci.alone(kept)
+    assert runner_ci.result(kept) == {"local_ci_record": {"accepted": True, "posted": False}}
+    body = ops.request(session, TYPE)
+    body.update(sent)
+    again = parse_decision(ops.register(body).json())
+    assert (again.state, again.error_code, again.ci_refused) == ("rejected", "params_invalid", "local_ci_recorded")
+    sentence = runner_ci.refusal("local_ci_recorded")
+    assert sentence == f"{runner_ci.message('local_ci_recorded')} {runner_ci.ALONE_SENTENCE}"
+    unreadable = ops.request(session, TYPE)
+    unreadable["local_ci_record"] = dict(UNREADABLE)
+    assert parse_decision(ops.register(unreadable).json()).ci_refused == "ci_facts"
+    assert not runner_ci.alone(runner_ci.kept(True, None))
+
+
 def test_the_reasons_and_bounds_are_those_of_the_contracts_and_the_store() -> None:
     """The reasons of the answer and of the audit detail, and the closed lists and bounds the runner, the hub's form
     and its columns share."""
@@ -372,7 +498,13 @@ def test_the_reasons_and_bounds_are_those_of_the_contracts_and_the_store() -> No
     shapes = response["oneOf"][0]["properties"]["local_ci_record"]["oneOf"]
     assert tuple(shapes[1]["properties"]["refused"]["enum"]) == local_ci_records.REASONS
     audit = json.loads((CONTRACT.parents[1] / "audit" / "operation.accepted.json").read_text())
-    assert tuple(audit["properties"]["local_ci_record"]["enum"]) == (review_records.ACCEPTED, *local_ci_records.REASONS)
+    accepted = (review_records.ACCEPTED, local_ci_records.ALONE, *local_ci_records.REASONS)
+    assert tuple(audit["properties"]["local_ci_record"]["enum"]) == accepted
+    refusing = json.loads((CONTRACT.parents[1] / "audit" / "operation.rejected.json").read_text())
+    assert tuple(refusing["properties"]["local_ci_record"]["enum"]) == local_ci_records.ALONE_REFUSING
+    assert shapes[0]["properties"]["post"]["const"] is False
+    rejection = response["oneOf"][2]["properties"]["local_ci_record"]["properties"]["refused"]["enum"]
+    assert tuple(rejection) == local_ci_records.ALONE_REFUSING
     assert runner_ci.MAX_JOBS == lists.MAX_JOBS
     assert runner_ci.MILLIS_MAX == lists.MAX_JOB_MS
     assert tuple(runner_ci.OMITTED.values()) == lists.CI_OMITTED

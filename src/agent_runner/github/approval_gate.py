@@ -91,8 +91,9 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from agent_cli import local_ci_gate
 from agent_cli.a38_errors import GuardError
-from agent_runner.github import app, approval_policy, attribution, ops, review_once
+from agent_runner.github import a38_local_ci, app, approval_policy, attribution, ops, review_once
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUS, checks_of, checks_state, statuses_of
@@ -465,20 +466,29 @@ async def patterns_of(client: GitHubClient, repo: str, covered: str | None = Non
 
 
 def assess_sync(
-    api: GateApi, repo: str, number: int, patterns: str | None, *, classes: bool = False
+    api: GateApi,
+    repo: str,
+    number: int,
+    patterns: str | None,
+    *,
+    classes: bool = False,
+    local_ci: local_ci_gate.Records | None = None,
 ) -> tuple[tuple[str, ...], str | None]:
     """The A38 guard's own assessment of the pull request (`agent_cli.a38_guard.assess_pull`, read only: `dry_run`,
     nothing written) as the guard would publish it - the author's report, the workflows and policy migrations, the
     attribution scan with `patterns`, the reviews - against the current base (`current_pull`: the guard workflow
     judges against the base GitHub recorded for the head, which stays behind when the base branch moves), and the head
     it judged (ADR-871 section 7: the gate takes over the guard's judgment before the guard workflows go); `classes`
-    the hub's switch `finding_classes`, given to the guard as it is, so the guard reads none of its own. Its
-    reasons, none when it passes; any failure of the guard's code is a reason, never a pass; only a transient GitHub
-    failure is raised."""
+    the hub's switch `finding_classes`, given to the guard as it is, so the guard reads none of its own; `local_ci`
+    the hub's local CI records of the head while they decide (`a38_local_ci.read`, switch `records_decide`), which the
+    guard judges instead of the author's report comment. Its reasons, none when it passes; any failure of the guard's
+    code is a reason, never a pass; only a transient GitHub failure is raised."""
     from agent_cli.a38_guard import ATTRIBUTION_PATTERNS_ENV, assess_pull  # noqa: PLC0415
 
     guard: Any = api
     named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
+    if local_ci is not None:  # only named while the records decide
+        named["local_ci"] = local_ci
     with _PATTERNS_LOCK:
         before = os.environ.get(ATTRIBUTION_PATTERNS_ENV)
         os.environ[ATTRIBUTION_PATTERNS_ENV] = patterns or ""
@@ -571,14 +581,25 @@ async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
 
 
 async def _assessed(
-    client: GitHubClient, repo: str, number: int, head_sha: str, covered: str | None, *, classes: bool = False
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    head_sha: str,
+    covered: str | None,
+    *,
+    classes: bool = False,
+    context: Any = None,
 ) -> tuple[str, ...]:
-    """The gate's own A38 assessment of the head (`assess_sync`) with its attribution patterns (`patterns_of`): its
-    reasons, with the reason of an unverifiable pattern source added (the trusted patterns alone never pass then).
-    `HeadMoved` when the guard judged another head."""
+    """The gate's own A38 assessment of the head (`assess_sync`) with its attribution patterns (`patterns_of`) and, on
+    a device with a hub connection (`context`), the hub's local CI records of the head while they decide
+    (`a38_local_ci.read`): its reasons, with the reason of an unverifiable pattern source added (the trusted patterns
+    alone never pass then). `HeadMoved` when the guard judged another head."""
     patterns = await patterns_of(client, repo, covered)
+    local_ci = await a38_local_ci.read(context, repo, number, head_sha)
     api = GateApi(client, asyncio.get_running_loop())
-    named = {"classes": True} if classes else {}
+    named: dict[str, Any] = {"classes": True} if classes else {}
+    if local_ci is not None:  # only named while the records decide
+        named["local_ci"] = local_ci
     try:
         a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns.value, **named)
     except Transient as transient:
@@ -602,10 +623,12 @@ async def read_facts(
     accounts: frozenset[str] = frozenset(),
     covered: str | None = None,
     classes: bool = False,
+    context: Any = None,
 ) -> Facts:
     """The facts of pull request `number` (module docstring, "What it judges"); `covered`: the policy's
     acknowledgement of an unreadable organization variable (`patterns_of`); `classes`: the hub's switch
-    `finding_classes` the guard's code reads the review comments with (`review_once.held`, ADR-2294)."""
+    `finding_classes` the guard's code reads the review comments with (`review_once.held`, ADR-2294); `context`: the
+    daemon's, whose hub connection reads the local CI records while they decide (`_assessed`)."""
     named = {"classes": True} if classes else {}
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
@@ -658,7 +681,7 @@ async def read_facts(
             raise transient.error from None
         if judged is not None and judged != head_sha:
             raise HeadMoved
-    a38 = await _assessed(client, repo, number, head_sha, covered, **named) if inline else ()
+    a38 = await _assessed(client, repo, number, head_sha, covered, context=context, **named) if inline else ()
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
     # while it is still the head after all of them
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
@@ -873,9 +896,10 @@ async def judge(
     repo: str,
     number: int,
     classes: bool = False,
+    context: Any = None,
 ) -> Decision:
     """Read, judge, release held runs and publish for one pull request; `classes` the hub's switch `finding_classes`
-    (`review_once.held`)."""
+    (`review_once.held`); `context` the daemon's, for the local CI records (`read_facts`)."""
     inline, removed = policy.a38_for(repo)
     named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
     facts = await read_facts(
@@ -888,6 +912,7 @@ async def judge(
         guard_removed=removed,
         accounts=policy.a38_accounts,
         covered=policy.a38_org_covered,
+        context=context,
         **named,
     )
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
@@ -1045,7 +1070,7 @@ async def judge_repo(
     switch = {"classes": True} if review_once.held() else {}
     for number in sorted(targets):
         try:
-            decision = await judge(client, gate, policy, rule, repo=repo, number=number, **switch)
+            decision = await judge(client, gate, policy, rule, repo=repo, number=number, context=context, **switch)
         except HeadMoved:
             _line(context, f"head_moved repo={repo} number={number}")
             gate.wanted.add((repo, number, None))  # the next round judges the new head on consistent facts

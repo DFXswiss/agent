@@ -1,0 +1,111 @@
+"""U-RUN-github (docs/platform/pull-request-records.md, "The local CI record"): the approval gate's read of the local CI
+records of a head from the hub (`agent_runner.github.a38_local_ci`) while the switch `records_decide` is on - None while
+the comments decide, the records while they decide, and a failed read that fails closed only once the hub said that the
+records decide for the repository."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_cli import local_ci_gate
+from agent_runner.github import a38_local_ci
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+REPO = "example-org/example-repo"
+HEAD = "a" * 40
+JOB = {"id": "ruff", "result": "pass", "exit_code": 0, "duration_ms": 4200, "timeout_ms": 600_000}
+RUN = {"ran_at": "2026-12-23T19:58:00.000Z", "base_sha": "e" * 40, "private": True, "omitted": None, "jobs": [JOB]}
+DECIDING = {"records": True, "head_sha": HEAD, "pull": {"number": 7, "head_sha": HEAD}, "local_ci": [RUN]}
+
+
+class Hub:
+    """The hub's answers in order: a mapping is answered, an exception raised; the targets asked are kept."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.asked: list[str] = []
+
+    async def request(self, method: str, target: str) -> Any:
+        assert method == "GET"
+        self.asked.append(target)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture(autouse=True)
+def fresh() -> None:
+    a38_local_ci.DECIDING.clear()
+
+
+def read(monkeypatch: pytest.MonkeyPatch, hub: Hub | None, *, repo: str = REPO, head: str = HEAD) -> Any:
+    monkeypatch.setattr(a38_local_ci, "runtime", lambda _context: None if hub is None else SimpleNamespace(client=hub))
+    context = SimpleNamespace(identity=object())
+    return asyncio.run(a38_local_ci.read(context, repo, 7, head))
+
+
+def test_the_comments_decide_while_the_hub_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub({"records": False, "reason": "switch"}, {"records": False, "reason": "not_core"})
+    assert read(monkeypatch, hub) is None
+    assert read(monkeypatch, hub) is None
+    assert hub.asked == [f"/v1/device/core-local-ci/{REPO}/7?head={HEAD}"] * 2
+    # no hub connection, an unreachable or refusing hub, an answer outside the contract: the comments decide, as before
+    assert read(monkeypatch, None) is None
+    assert asyncio.run(a38_local_ci.read(None, REPO, 7, HEAD)) is None
+    assert read(monkeypatch, Hub(HubTransportError("hub_unreachable"))) is None
+    assert read(monkeypatch, Hub(HubRefusal(403, "forbidden"))) is None
+    assert read(monkeypatch, Hub({"records": False, "reason": "other"})) is None
+    assert not a38_local_ci.DECIDING
+
+
+def test_the_records_of_the_head_while_they_decide(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = read(monkeypatch, Hub(DECIDING))
+    assert found == local_ci_gate.Records(
+        records=(
+            local_ci_gate.Record(
+                datetime(2026, 12, 23, 19, 58, tzinfo=UTC),
+                "e" * 40,
+                True,
+                None,
+                (local_ci_gate.Job("ruff", "pass", 0, 4200, 600_000),),
+            ),
+        )
+    )
+    assert found.unread is None
+    assert a38_local_ci.DECIDING == {REPO}
+    none = read(monkeypatch, Hub({**DECIDING, "pull": None, "local_ci": []}))
+    assert none == local_ci_gate.Records(records=())
+
+
+def test_a_failed_read_fails_closed_once_the_records_decided(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After the hub said that the records decide for the repository, a read that fails names why and no report
+    counts; an answer that the comments decide again ends that."""
+    assert read(monkeypatch, Hub(DECIDING)) is not None
+    unreachable = read(monkeypatch, Hub(HubTransportError("hub_unreachable")))
+    assert unreachable == local_ci_gate.Records(unread=a38_local_ci.UNREACHABLE)
+    refused = read(monkeypatch, Hub(HubRefusal(403, "forbidden")))
+    assert refused.unread == a38_local_ci.REFUSED.format(code="forbidden")
+    assert read(monkeypatch, None).unread == a38_local_ci.NO_HUB
+    assert read(monkeypatch, Hub(), head="x").unread == a38_local_ci.BROKEN
+    broken = [
+        {**DECIDING, "head_sha": "b" * 40},
+        {**DECIDING, "local_ci": [{**RUN, "command": "ruff check ."}]},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{**JOB, "result": "skipped"}]}]},
+        {**DECIDING, "local_ci": [{**RUN, "ran_at": "2026-12-23T19:58:00Z"}]},
+        {**DECIDING, "local_ci": [{**RUN, "omitted": "docs"}]},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{**JOB, "exit_code": True}]}]},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{**JOB, "duration_ms": -1}]}]},
+        {**DECIDING, "pull": {"number": "7"}},
+        {**DECIDING, "local_ci": None},
+        [],
+    ]
+    for answer in broken:
+        assert read(monkeypatch, Hub(answer)).unread == a38_local_ci.BROKEN, answer
+    assert read(monkeypatch, Hub({"records": False, "reason": "switch"})) is None
+    assert read(monkeypatch, Hub(HubTransportError("hub_unreachable"))) is None
