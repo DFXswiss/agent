@@ -54,14 +54,27 @@ describe('the central work starts of a device', () => {
 
   it('orders the reasons by their count, then in the page’s order, and keeps each unknown reason by its word', () => {
     const parsed = parseWorkStarts(
-      waits(11, 600, { new: 1, refused: 1, quota: 2, moving: 1, busy: 1, turn: 3, disk: 0, cache: 1, zone: 1 }),
+      waits(12, 600, {
+        new: 1,
+        ineligible: 1,
+        refused: 1,
+        quota: 2,
+        moving: 1,
+        busy: 1,
+        turn: 3,
+        disk: 0,
+        cache: 1,
+        zone: 1,
+      }),
     );
+    // `ineligible` (ADR-1776): a placed test run no device of its workgroup may take now, a reason of the hub
     expect(parsed !== null && parsed !== 'none' && parsed.reasons).toEqual([
       { reason: 'turn', code: 'turn', count: 3 },
       { reason: 'other', code: 'quota', count: 2 },
       { reason: 'busy', code: 'busy', count: 1 },
       { reason: 'moving', code: 'moving', count: 1 },
       { reason: 'refused', code: 'refused', count: 1 },
+      { reason: 'ineligible', code: 'ineligible', count: 1 },
       { reason: 'new', code: 'new', count: 1 },
       { reason: 'other', code: 'cache', count: 1 },
       { reason: 'other', code: 'zone', count: 1 },

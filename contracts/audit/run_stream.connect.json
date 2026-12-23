@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "$id": "https://agent.dfx.swiss/contracts/audit/run_stream.connect.json",
+  "title": "audit detail run_stream.connect",
+  "description": "detail of audit rows with action run_stream.connect: the two ends of a placed run's stream were paired (rule E-92, ADR-1776) - the phase. Metadata only: nothing of the workspace, the order or the result.",
+  "properties": {
+    "phase": {
+      "type": "string",
+      "enum": [
+        "workspace",
+        "result"
+      ]
+    }
+  },
+  "required": [
+    "phase"
+  ]
+}

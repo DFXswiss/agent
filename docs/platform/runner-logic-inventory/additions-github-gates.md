@@ -33,6 +33,19 @@ RG-04 is removed since WP-29a (its section below names what went).
 - why: when a pull request may leave draft is a rule of the platform; the hub decides merges from its own GitHub reads (ADR-1660) and is to decide Ready the same way once the follow-up of ADR-1932 lands; the device carries out only a hub's order or nothing; the client's permit stays only as the backstop that no path writes Ready without that order.
 - adr538: P4
 - risk: high
+- moved: WP-29b (#1939, 2026-12-21).
+  The hub decides Ready from its own facts - a link of the session's own task (its tag and the hub's own
+  `hub.core_pull_task`), no person's draft hold as ADR-1905 reads it (`hubfacts.READY_HOLD`: only a person's Ready
+  ends a person's `convert_to_draft`; whoever asks, also where the trusted guard file sets `lifecycle.auto_ready`),
+  Review 1 and a clean Review 2 of exactly the head with the Review 2 model it decided - at the registration of
+  `github.update_pull_request` (check H3e, `agent_hub.operations.readying`, `ready_target` in plaintext from the
+  runner) and for auto-merge's Ready (`agent_hub.automerge.store._readied`); its own writer marks the draft ready
+  outside the request path (`agent_hub.prflow.ready` with the organization's `pull.lifecycle` writer of the coordinator role, `prflow.live.GitHubWriter`, by the node ID the central reader keeps).
+  `ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, `refusal` and `permit` and `automerge.ready` are gone; the device names
+  the target only (`ready_target.py`) and `ready_shapes` refuses every Ready write of a runner.
+  The check is gated on the runner feature `ready.hub`, so hub and runners may be released in any order: an older
+  runner registers as before and keeps its own old rule until it is updated; the hub's minimum runner version is
+  unchanged (ADR-1932).
 
 ### RG-02  Which reviews a merge needs into a base, and which model Review 2 must name
 - where: `src/agent_runner/github/review_rule.py` `requirement` (307), `facts` (326), `code` (249), `refusal` (338), `central_model` (267), `governed_model` (286), `review2_of` (151), `_counted` (174); `src/agent_runner/github/review2_decision.py` `take` (44), `model` (58); `src/agent_runner/github/approval-policy.json` (`bases.*.review2_model`, `review2_model_preferred`)
