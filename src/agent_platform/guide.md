@@ -2417,6 +2417,8 @@ agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
 agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
+agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
+agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
@@ -2466,6 +2468,19 @@ agent-platform security                                          # checks the we
 `audit --from`/`--to` (ISO-8601 with a time zone, each optional, both inclusive) is a time window the hub applies,
 for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same
 window.
+
+Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
+a credential or any access to the receiving device; the device itself proposes each production deploy into the
+target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+`deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
+before your user relies on the target, and give the device the reader line for its `reader.pub`.
+`deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
+You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
+user registers, in the card "Production release" of the pull requests page (ADR-1821).
+The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
+ADR-849 are not built yet; say so instead of looking for them.
+The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
+label, repository or a text.
 
 Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
 second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
@@ -2539,6 +2554,9 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+`subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
+organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
+whose renewal is due is not moved (`renewal_due` names when), and `--back --job` brings it back to you.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 A member that is no admin sees none of it.

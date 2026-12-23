@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["figure", "text"],
+    ["label", "text"],
+    ["name", "text"],
+    ["count", "bigint"]
+  ],
+  "primary_key": ["figure", "label", "name"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the running totals the mirror's figures read, moved with the rows they total (ADR-2032 S3a, migration",
+      "20261222201947_github_mirror)"
+    ],
+    "primary_key": [
+      "one total per figure, label and name (ADR-2032 S3a, migration 20261222201947_github_mirror)"
+    ],
+    "writer": [
+      "a total is added to or moved by the statement that changes its rows; nothing is deleted (E-66, ADR-2032",
+      "S3a, migration 20261222201947_github_mirror)"
+    ]
+  }
+}

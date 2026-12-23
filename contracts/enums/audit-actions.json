@@ -950,6 +950,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks.counts.status",
+      "group": "read"
+    },
+    {
       "action": "read.org.audit",
       "group": "read"
     },
@@ -1328,6 +1332,10 @@
     {
       "action": "read.platform.waiting",
       "group": "read"
+    },
+    {
+      "action": "ghmirror.rebuild",
+      "group": "platform"
     },
     {
       "action": "github.default",

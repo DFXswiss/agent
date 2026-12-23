@@ -785,26 +785,44 @@ async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str,
 
 
 @router.get(
-    "/v1/device/core-pulls/{owner}/{name}/{number}", auth="device", right="device:wg", read_resource="device.core_pull"
+    "/v1/device/core-pulls/{owner}/{name}/{number}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.core_pull",
+    query_features={"operation": features.HUB_PULL_FACTS},
 )
 async def get_core_pull(
-    context: Context, principal: ActiveDevice, owner: str, name: str, number: str, *, session: str | None = None
+    context: Context,
+    principal: ActiveDevice,
+    owner: str,
+    name: str,
+    number: str,
+    *,
+    session: str | None = None,
+    operation: str | None = None,
 ) -> dict[str, Any]:
     """One pull request of a core repository as the hub's reader keeps it, for the device's session `session`
     (`pulls.device_pull`, ADR-1417 addendum of 2026-12-21): a malformed owner, name or number names nothing (`404
-    not_found`), as for the org's pull route; a missing or malformed `session` is `400 request_invalid`."""
+    not_found`), as for the org's pull route; a missing or malformed `session` is `400 request_invalid`. `operation`
+    (only while the switch `hub_pull_facts` is on, ADR-2032 pull request B): the facts of that operation's write; a
+    malformed one is `400 request_invalid`."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     if not pull_routes.NUMBER_RE.fullmatch(number) or int(number) > pull_routes.NUMBER_MAX:
         raise HubError("not_found")
     if session is None or UUID7_RE.fullmatch(session) is None:
         raise HubError("request_invalid", detail={"pointers": ["/session"]})
+    if operation is not None and UUID7_RE.fullmatch(operation) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/operation"]})
     core_org, now = context.config.core_repos_org, context.clock()
     pull = (f"{owner}/{name}", int(number), UUID(session))
+    asking = None if operation is None else UUID(operation)
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: device_pull.device_pull(connection, view, device, core_org, pull, now=now),
+        lambda connection, view, device: device_pull.device_pull(
+            connection, view, device, core_org, pull, now=now, operation=asking
+        ),
         read=True,
     )
 

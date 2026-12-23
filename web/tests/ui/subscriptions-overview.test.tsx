@@ -689,6 +689,48 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(document.body).toHaveTextContent('Subscription (not verifiable) – not verifiable: never usable');
   });
 
+  // ADR-1882 as amended on 2026-12-23: once the login is the organization's (moved there, or logged in for it), the hub
+  // names it as a subscription of the organization (`shared.usable_by`, `summary.shared_rows`: source `shared`, provider `openai`),
+  // so the page shows it as it shows the organization's first-program subscriptions - never as the person's own
+  /** The first program's own subscription and the organization's login of the second program, which the hub lists
+   *  under `shared` of `GET /v1/me/subscriptions` and names with source `shared` in the summary. */
+  async function orgWorld() {
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [item(1, { reading: read() })],
+      shared: [{ id: PROGRAM, via: { pool: false, orgs: [] }, reading: null }],
+    }));
+    await serve(t, 1, 'Seat');
+    const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
+    const org = program({ source: 'shared' });
+    delete (org as Record<string, unknown>).program;
+    t.client.on(SUMMARY, () => asked(NOW, [], variant(NOW, [first, org])));
+    await assertServedPair(t.client);
+    return t;
+  }
+
+  it("shows the organization's login as a subscription of the organization, not as the person's own", async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions?list=1');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
+    const shared = row(PROGRAM);
+    expect(shared).toHaveTextContent('Shared subscription');
+    expect(shared).not.toHaveTextContent('Your ChatGPT subscription');
+    expect(within(shared).getByTestId('subscriptions.row.free')).toHaveTextContent('net 48% free');
+    expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
+  });
+
+  it("names the organization's login in German as a shared one, never as the person's own", async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions?list=1', 'de');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(row(PROGRAM)).toHaveTextContent('Geteiltes Abo');
+    expect(row(PROGRAM)).not.toHaveTextContent('Dein ChatGPT-Abo');
+  });
+
   it('shows no such row while the hub names none (the switch off)', async () => {
     const t = await programWorld(null);
     mount(t, PAGES, '/subscriptions?list=1');

@@ -50,6 +50,7 @@ A scope without a repository, or one that would read a permission outside
 The repository's answer of an App is fresh whatever its `permissions.push` says (`quota.keeps` with `app`): an App
 writes what its installation grants, never by that answer (`fork.app_writes_itself`), and the read token holds no
 `contents: write`.
+Amended on 2026-12-23 (#2272): an App's answer of an empty repository (`size` no int above 0) is never fresh, because the first branch pushed becomes its default branch.
 
 **Security.**
 ADR-809 rejected sharing answers across permission sets because GitHub's answer may depend on what the

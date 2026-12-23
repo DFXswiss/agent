@@ -270,7 +270,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
    restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
    with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
    The task `vm-class` asks the same way when the hub names another class of the device (reason `vm_class`,
-   `runner.vm_class changed`); that restart is planned and raises no alert.
+   `runner.vm_class changed`), and the reconcile step `decisions` when the hub's decisions change (reason
+   `decisions`, `runner.decisions changed`); those restarts are planned and raise no alert until three of them came
+   within an hour (§5, `agent-runner-self-check-failed`).
    While that
    bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
    most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
@@ -393,6 +395,30 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   counted from the memory of the hub process, no statement; hub textfile, `agent_hub.health.restarts`, §3.1; Grafana rule `agent-hub-restarts-unclean`)
   - Type: gauge / gauge / counter
   - Labels: `window` (`1h`, `24h`) / `window` (`24h`) / `event` (`max`, `oom`, `oom_kill`)
+- Metric: `agent_hub_github_mirror_position` / `agent_hub_github_mirror_behind` / `agent_hub_github_mirror_lag_seconds` (the mirror of ADR-2032 S3a: the `seq` of the last stored delivery the projector applied, the stored deliveries it has not applied yet, and the age of the oldest of them, 0 without one - the projector's lag;
+  hub textfile, `agent_hub.ghmirror.figures`, only while the switch `github_mirror` is on)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_hub_github_mirror_deliveries_total` (the stored deliveries the projector took, by outcome - `projected`, `skipped` for an event or action this version does not project, `failed`, `unreadable` - and by the event or `<event>.<action>`; `hub.gh_count`;
+  a failed or unreadable delivery whose object cannot be read is counted here only, its reason of kind `delivery` being a recorded event) / `agent_hub_github_mirror_ties_total` (ties of the order rule, by table, each tie of an object once while its reason is open)
+  - Type: counter
+  - Labels: `outcome`, `name` / `table`
+- Metric: `agent_hub_github_mirror_reasons_open` (open reasons of the mirror's objects in `hub.gh_sync_reason`, by the kind of object and the cause - `tie`, `field_missing`, `failed`, `future`; reasons of kind `delivery` are recorded closed and are no part of it)
+  / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause, `tie` among them)
+  - Type: gauge
+  - Labels: `kind`, `cause` / `subject`, `cause`
+- Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences: each change of a row's cause to a difference, counted on the UTC day of the change in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
+  - Type: counter
+  - Labels: `subject`, `cause`
+- Metric: `agent_hub_github_mirror_rebuild` (the state of a rebuild of the mirror by its projector, `agent_hub.ghmirror.rebuild`: 1 for the state, 0 for the three others; `agent_hub.ghmirror.figures.REBUILD_STATES`)
+  - Type: gauge
+  - Labels: `state` (`none`, `requested`, `clearing`, `replaying`)
+  - Reading during a rebuild: the position goes back to 0 when the clearing ends, so `agent_hub_github_mirror_behind` jumps to every stored delivery and falls again as the replay walks; the comparison pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
+    `agent_hub_github_mirror_lag_seconds` (and the route's `lag_seconds`) jumps at the same moment to the age of the oldest stored delivery and falls as the replay walks, back to the age of the newest delivery not projected yet - 0 without one - when the replay ended.
+    No alert rule reads the mirror's gauges (amended on 2026-12-23, #2110); a rule on its lag or its `behind` that comes later is held while `agent_hub_github_mirror_rebuild` names a state other than `none`, with its promtool case.
+  - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
+    An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
+    `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -503,7 +529,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: –
 - Metric: `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1;
-  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled`, `metrics_stuck` (§2) and `vm_class` (planned), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
+  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled`, `metrics_stuck` (§2),
+  and the planned ones `vm_class` and `decisions`, over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
@@ -945,7 +972,10 @@ The rules:
   - Expression (sketch): `max by (server) (agent_runner_workvm_unresponsive) > 0` (running work VMs whose control channel has not answered for 2 minutes, 13-work-vm.md §7; the runner counts the two minutes itself)
   - For: 0m
 - Rule: `agent-runner-self-check-failed` (critical)
-  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason; a restart for a new class of the device, reason `vm_class`, is planned and left out)
+  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m])) + <planned> > 0`,
+    where `<planned>` is `clamp_min(sum by (server)(increase(agent_runner_device_self_restarts_total{reason=~"vm_class|decisions"}[1h])) - 2.5, 0)` (0 for a device without such series).
+    The log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason.
+    A restart for a new class of the device (reason `vm_class`) or for new decisions of the hub (reason `decisions`) is planned (`selfcheck.check.PLANNED_REASONS`) and left out until three planned restarts came within an hour, the bound of the self-restarts, so a flapping decision that restarts the runner in a loop still fires.
   - For: 0m
 - Rule: `agent-runner-agent-start-timeout` (HOT-42)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session)

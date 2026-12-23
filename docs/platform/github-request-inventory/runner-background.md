@@ -159,7 +159,7 @@ The identity of a row is named by a letter.
 | B-016 | src/agent_runner/github/keeper.py | `merge_commit` | REST | `POST {r}/git/commits` WRITE | removed with the keeper (ADR-1316 P9a); was the keeper's merge | once per merge | write method under `keeper`, core, T | the signed merge commit | not applicable |
 | B-017 | src/agent_runner/github/keeper.py | `_merged` | REST | `PATCH {r}/git/refs/heads/{branch}` force false WRITE | removed with the keeper (ADR-1316 P9a); was the keeper's merge, under the session lock | once per merge | write method under `keeper`, core, T | moves the branch to the merge commit | not applicable |
 | B-018 | src/agent_runner/github/keeper.py | `merge_note` | REST | `GET {r}/git/commits/{merge_sha}` | removed with the keeper (ADR-1316 P9a); was a late notice of a keeper merge | per untold merge row per round | background, `keeper`, core, T | migration note of the merge commit message | immutable per SHA |
-| B-019 | src/agent_runner/github/pull_text.py | `contributing` | REST | `GET {r}/contents/{CONTRIBUTING path}?ref={base}` | `watch._rule_of`, base tip moved | up to 3 paths per base, tip and cache key | background, `keeper`, core, T | the pull request text rule of the repository | per base tip |
+| B-019 | src/agent_runner/github/pull_text.py | `contributing` | REST | `GET {r}/contents/{.github, then CONTRIBUTING path}?ref={base}` | `watch._rule_of`, base tip moved | the listing, then up to 3 paths per base, tip and cache key; `.github/CONTRIBUTING.md` only if listed | background, `keeper`, core, T | the pull request text rule of the repository | per base tip |
 | B-020 | src/agent_runner/github/pull_text.py | `markdown_only` | REST | `GET {r}/pulls/{n}/files` | `watch._text_round`, text key changed | per pull per change of head, title, text or rule | background, `keeper`, core, T | whether the pull is Markdown-only (sections rule) | per head |
 | B-021 | src/agent_runner/github/moved_target.py | `conflicted` | REST | `GET {r}/pulls/{n}` through `read_pull`, never batched | removed with ADR-1316 P9b (the hub decides); was the tick, session with a detected case not final | 1 to 3 per open pull of that session per tick | background, `keeper`, core, T | conflict or draft, so whether the turn end is a case | current `mergeable` |
 | B-022 | src/agent_runner/github/automerge.py | `merged_now` | REST | `GET {r}/pulls/{n}` | watch round, attempt row without outcome | per unsettled attempt per round | background, `auto_merge`, core, M | whether the merge of the ordered head went through | current state |
@@ -319,6 +319,7 @@ Starts early after an event:
 Skips work after an event, through the response cache only:
 
 - `events.apply` ends kept answers: `push` ends everything of the repository.
+- Since 2026-12-23 (#2272) a `push` no longer ends the repository's own answer (`GET /repos/{r}`).
 - `check_run` (`created`, `rerequested`, or `completed` without success), `check_suite`, `workflow_run` and `status` end the checks of their commit.
 - While an owner's hook is live, the fresh windows of the repository and of the checks are `FRESH_LIVE_S` (600 s).
 - No background loop skips a round because no event came: the tick always runs after `TICK_S`.
@@ -344,7 +345,8 @@ Per tick of `github_pr_watch`, in this order:
    - A link the hub's reader covers is read nowhere: its state is the hub's (ADR-1316 P3), and GitHub is read only for its title and text while the hub asks (`watch._hub_text`).
    - For the other links it sends one `BackgroundPulls` query per repository, cache key and 50 pulls (B-001), and up to two more while `mergeable` is unknown (B-002).
    - With the batch answered, a clean link costs no `core` request.
-   - A base whose tip moved costs up to 3 `contents` reads per base and key (B-019), and a pull whose text key changed costs its files (B-020).
+   - A base whose tip moved costs up to 4 `contents` reads per base and key (B-019), and a pull whose text key changed costs its files (B-020).
+     - The 4 are the listing of `.github` and up to 3 paths of `CONTRIBUTING.md`.
    - A link GitHub reports as conflicting costs its base tip (B-004), from the batch when it answered; no merge and no compare.
 2. Until ADR-1316 P9b the moved-target check read `GET {r}/pulls/{n}` with REST, 1 to 3 times per pull, only for sessions with a detected case that was not final (B-021); the hub decides it now.
 
@@ -367,7 +369,7 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 | B-002 | up to 2 x R x K per tick with unknown `mergeable` |
 | B-003, B-004 | 0 while the batch answers, else T x P x (1 to 3) and T x (conflicting uncovered links) x 1 |
 | B-005 to B-018 | 0 since ADR-1316 P9a (the keeper's compare, merge, migration reads and writes) |
-| B-019, B-020 | M x up to 3 per base and key, plus 1 per pull whose text key changed |
+| B-019, B-020 | M x up to 4 per base and key, plus 1 per pull whose text key changed |
 | B-021 | T x (1 to 3) x open pulls of sessions with a non-final case |
 | B-022, B-028, B-029 | per attempt row without outcome or order of the hub, no timer |
 | B-030, B-031 | 0 since WP-29b (#1939) (the device's Ready read and write) |
