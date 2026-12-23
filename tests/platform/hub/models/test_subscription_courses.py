@@ -319,9 +319,10 @@ def test_before_the_first_complete_pass_every_value_is_null(keys: Keys, monkeypa
     assert first.filled == 1
     assert first.left > 0
     assert keys.rows("SELECT discovered, filled_at FROM hub.subscription_course_pass") == [(False, None)]
+    # one record's series of the 5-minute step is prepared (the first in the order of the records), the other's not
     assert keys.rows(
-        "SELECT count(*) FROM hub.subscription_course_series WHERE series = %s AND step = 300",
-        courses.record_series(records[0]),
+        "SELECT count(*) FROM hub.subscription_course_series WHERE series = ANY(%s) AND step = 300",
+        [courses.record_series(record) for record in records],
     ) == [(1,)]
     answer = _course(keys, query)
     for key in ("general", "fable"):
