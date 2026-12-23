@@ -164,6 +164,8 @@ class Guest:
         }
         monkeypatch.setattr(program.urllib.request, "urlopen", self.transport)
         self.started: list[list[str]] = []
+        self.unit_answer: int | BaseException = 0
+        """What `systemctl` answers: its exit code, or the exception its run raises."""
         self.signer: Callable[[list[str], tuple[int, ...]], Any] | None = None
         """A stand-in of `openssl pkeyutl` (the signing step), run with the descriptors the program hands it."""
         real_run: Callable[..., Any] = program.run
@@ -173,7 +175,9 @@ class Guest:
         ) -> Any:
             if argv[0] == "systemctl":  # systemd at the outer boundary
                 self.started.append(argv)
-                return program.subprocess.CompletedProcess(argv, 0, b"", b"")
+                if isinstance(self.unit_answer, BaseException):
+                    raise self.unit_answer
+                return program.subprocess.CompletedProcess(argv, self.unit_answer, b"", b"")
             if self.signer is not None and "pkeyutl" in argv:
                 return self.signer(argv, fds)
             return real_run(argv, data, seconds, fds)
@@ -477,6 +481,75 @@ def test_an_ended_link_is_removed_and_one_a_newer_sign_in_wrote_stays(guest: Gue
     guest.transport.answers["/v1/guest/health"] = [refusal(401, "key_revoked")]
     guest.program.cmd_report()  # the report of the old link is answered `key_revoked` after the newer link was written
     assert path.read_text(encoding="utf-8") == newer
+
+
+def _gone(path: Path) -> None:
+    path.unlink()
+
+
+def _unreadable(path: Path) -> None:
+    path.write_text("{", encoding="utf-8")
+
+
+def _directory(path: Path) -> None:
+    path.unlink()
+    path.mkdir()
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    ("meanwhile", "line", "stays"),
+    [
+        (_gone, "workvm-guestlink: link_gone", False),
+        (_unreadable, "workvm-guestlink: link_kept error=JSONDecodeError", True),
+        (_directory, "workvm-guestlink: link_kept error=IsADirectoryError", True),
+    ],
+    ids=["gone", "no-json", "no-file"],
+)
+def test_a_kept_link_gone_or_unreadable_at_its_end_is_said_and_the_reports_still_end(
+    guest: Guest, capsys: pytest.CaptureFixture[str], meanwhile: Callable[[Path], None], line: str, stays: bool
+) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 6: while the last report is sent, the kept link is removed or replaced by
+    something that cannot be read. Its removal for the hub's `key_revoked` says so in one line - nothing is removed
+    that cannot be read, the unit's next start does that (`_kept_link`) - and the reports end all the same, without
+    a further report or wait."""
+    path = guest.state / "link.json"
+    guest.ask(GRANT)
+    capsys.readouterr()
+    guest.transport.on_request = lambda _timeout: meanwhile(path)
+    guest.transport.answers["/v1/guest/health"] = [refusal(401, "key_revoked")]
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.cmd_report()  # returns: the hub ended the link
+    errors = capsys.readouterr().err.strip().splitlines()
+    assert errors == [line, "workvm-guestlink: link_ended"]
+    assert len(guest.transport.bodies("/v1/guest/health")) == 1
+    assert slept == []
+    assert path.exists() is stays
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    ("answer", "line"),
+    [
+        (1, "workvm-guestlink: unit_failed status=1"),
+        (subprocess.TimeoutExpired(["systemctl"], 2.0), "workvm-guestlink: unit_failed error=TimeoutExpired"),
+        (FileNotFoundError("systemctl"), "workvm-guestlink: unit_failed error=FileNotFoundError"),
+    ],
+    ids=["refused", "no-end-in-time", "no-systemctl"],
+)
+def test_a_unit_that_does_not_start_is_said_and_the_ask_is_still_answered_like_the_helper(
+    guest: Guest, capsys: pytest.CaptureFixture[str], answer: int | BaseException, line: str
+) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 6: `systemctl` refuses the start of the reports (an exit code other than
+    0), does not end in time or cannot be run. The program says so in one line, keeps the link it wrote and answers
+    the ask like the job helper all the same."""
+    guest.unit_answer = answer
+    guest.ask(GRANT)
+    assert line in capsys.readouterr().err.splitlines()
+    assert json.loads((guest.state / "link.json").read_text(encoding="utf-8"))["link"] == LINK
+    assert guest.started == [["systemctl", "restart", "--no-block", "workvm-guestlink.service"]]
+    assert guest.executed == [[str(guest.helper), "list"]]
 
 
 @needs_openssl

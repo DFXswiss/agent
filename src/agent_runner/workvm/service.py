@@ -52,6 +52,8 @@ from typing import Any
 
 from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github.app_form import TIME_RE
@@ -235,8 +237,6 @@ GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 """The form of the hub's origin of the answer (its `pattern`, matched whole; `GUEST_HUB_LENGTH` its `maxLength`)."""
 GUEST_HUB_LENGTH = 256
 """The most characters of the hub's origin the contract allows (`maxLength`)."""
-GUEST_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
-"""The UTC time of `expires_at` (`contracts/common.json#/$defs/time`, whose form `TIME_RE` checks) as it is read."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -283,7 +283,10 @@ def guest_entry_valid(item: object) -> bool:
     """Whether one entry of the `links` of `GET /v1/device/guest-links` has exactly the form its contract requires
     (`contracts/api/device-guest-links.response.json`, Review 2 of #2235 at 94bde651): an object of exactly the fields
     `GUEST_ENTRY_FIELDS` (the contract closes it), a work VM ID (`wvm-<8 hex>`), a UUIDv7 `link`, a `state` of
-    `GUEST_STATES` and the boolean `enrolled`. The route is new with ML-06, so no hub answers another form."""
+    `GUEST_STATES` and the boolean `enrolled`. The route is new with ML-06, so no hub answers another form. A `live`
+    entry whose VM did not sign in (`enrolled` false) is no answer of the hub either, which reads `live` only from the
+    reports of a signed-in guest (`agent_hub.guestlink.store.LinkState.state`): its VM would be spared its ask and need
+    a code at once, so such an entry fails the read like any other (Review 2 of #2336 at 245e78c6)."""
     return (
         isinstance(item, dict)
         and set(item) == GUEST_ENTRY_FIELDS
@@ -293,6 +296,7 @@ def guest_entry_valid(item: object) -> bool:
         and isinstance(item["state"], str)
         and item["state"] in GUEST_STATES
         and isinstance(item["enrolled"], bool)
+        and (item["enrolled"] is True or item["state"] != "live")
     )
 
 
@@ -317,12 +321,13 @@ def guest_grant_expiry(answer: object) -> datetime | None:
     """The end of the code's lifetime an answer of `POST /v1/device/guest-links` names (`expires_at`, UTC), when the
     whole answer has its contract's form (`guest_grant_valid`) and the time is a real one; None otherwise, so the caller
     hands no code (Review 1 of #2336 at aa314625: the device keeps the hub's lifetime of a code it handed and chooses
-    none of its own)."""
+    none of its own). The time is read by the protocol's one reader of that form (`crypto.encoding.parse_time`, the
+    inverse of `format_time`); its refusal is this answer's None (Review 2 of #2336 at 245e78c6)."""
     if not isinstance(answer, Mapping) or not guest_grant_valid(answer):
         return None
     try:
-        return datetime.strptime(answer["expires_at"], GUEST_TIME_FORMAT).replace(tzinfo=UTC)
-    except ValueError:  # the form of a time, but no date of the calendar (`2026-02-31`)
+        return parse_time(answer["expires_at"])
+    except CryptoError:  # the form of a time, but no date of the calendar (`2026-02-31`)
         return None
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ import pytest
 
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import manager, service, tasks
+from agent_runner.workvm import jobs, manager, service, tasks
 from agent_runner.workvm.jobs import NO_GUEST_LINK, ShellResult
 from agent_runner.workvm.manager import UNRESPONSIVE_SECONDS, GuestGrant, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -862,7 +863,9 @@ def _waits_for_its_word(task: asyncio.Task[Any]) -> bool:
     probe = step.cr_await
     if not inspect.iscoroutine(probe) or inspect.getcoroutinestate(probe) != inspect.CORO_SUSPENDED:
         return False
-    names = probe.cr_frame.f_locals
+    frame = probe.cr_frame
+    assert frame is not None  # a suspended coroutine keeps its frame
+    names = frame.f_locals
     return probe.__qualname__.endswith(".probe") and "word" in names and "grant" not in names
 
 
@@ -1111,6 +1114,142 @@ def test_a_pass_cancelled_during_the_ask_that_carries_the_code_hands_nothing_ove
     assert asked == [vm_id, vm_id]
     assert _asks(world, vm_id) == ["list", "guestlink.link"]  # the hanging ask went through the replaced shell
     assert world.guest_codes == [(vm_id, STDIN)]
+
+
+def test_a_hub_without_the_link_route_is_asked_for_no_link_again_over_many_passes(world: World) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 1: the hub answers the ask for a link `404` (the switch went off at the
+    hub, or an older hub), and its state read names no enrolled link of the VM, as such a hub names none. The VM is
+    asked for no link again while it runs (`no_link_route`), whatever the following passes read, and is asked with
+    `list` at every pass; once it is deleted nothing of it is kept."""
+    calls: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, bool]:
+        async def no_route(vm: WorkVm) -> GuestGrant | None:
+            calls.append(vm.id)
+            return None  # `service.HubLink.guest_link` on a `404`
+
+        _linking(world, vms, {})
+        vms.deps.guest_link = no_route
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(5):  # 0 to 120 seconds
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        await vms.delete(vm, reason="released")
+        await asyncio.gather(*vms.guest_ends)
+        return vm.id, vm.id in vms.no_link_route
+
+    vm_id, kept = world.run(body)
+    assert calls == [vm_id]  # the first pass alone asked the hub
+    assert _asks(world, vm_id) == ["list"] * 5
+    assert world.guest_codes == []
+    assert not kept
+
+
+def test_a_vm_whose_probe_does_not_wait_is_asked_for_no_code_in_that_pass(world: World) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 2: a VM signed in with its code, then its own ask failed, so its probe
+    of the next pass asks it at once and waits for no word; in that pass the hub names no enrolled link of it any
+    more. No ask of that pass could carry a code, so the hub is asked for none; the probe of the next pass waits for
+    its word and gets the one new code."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, list[str]]:
+        _linking(world, vms, {}, asked)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        await vms.health_pass()  # the first code: its guest signs in, the hub names the enrolled link
+        await vms.health_pass()  # the hub names the enrolled link: asked with `list`
+        world.helper_fail["list"] = ShellResult(124, b"", False)
+        await vms.health_pass()  # its own ask fails: no own answer on record
+        del world.helper_fail["list"]
+        world.enrolled.discard(vm.id)  # the hub names no enrolled link of it any more
+        await vms.health_pass()  # its probe asks at once and waits for no word: no code
+        before = list(asked)
+        await vms.health_pass()  # its probe waits for its word: the new code
+        return vm.id, before
+
+    vm_id, before = world.run(body)
+    assert before == [vm_id]
+    assert asked == [vm_id, vm_id]
+    assert _asks(world, vm_id) == ["guestlink.link", "list", "list", "list", "guestlink.link"]
+    assert world.guest_codes == [(vm_id, STDIN), (vm_id, STDIN)]
+
+
+def test_an_ask_that_cannot_start_binds_its_code_and_another_vm_still_gets_one(world: World) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 3: the shell of one VM cannot even be started (`Deps.shell_for` raises),
+    also for the ask that would carry its code. The code's end is recorded before the ask is prepared, so that VM costs
+    one code within the code's lifetime, however many passes fail, and a VM started later gets its code in its first
+    pass."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        _linking(world, vms, {}, asked)
+        broken = await vms.obtain(session(), scope="task", cpus=4)
+        plain = vms.deps.shell_for
+
+        def shell_for(vm: WorkVm) -> Any:
+            if vm.id == broken.id:
+                raise OSError("the shell cannot be started")
+            return plain(vm)
+
+        vms.deps.shell_for = shell_for
+        for _ in range(4):  # 0 to 90 seconds, within the code's lifetime
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        other = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        for _ in range(2):  # its first pass hands its code, the next one reads its enrolled link
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return broken.id, other.id
+
+    broken, other = world.run(body)
+    assert asked == [broken, other]
+    assert world.guest_codes == [(other, STDIN)]  # no ask of the broken VM ever ran
+    failed = f"runner.workvm step_failed step=health_pass workvm_id={broken}"
+    assert sum(line.startswith(failed) for line in world.logs) == 6
+
+
+def test_a_missing_program_found_late_leaves_the_list_only_the_rest_of_the_asks_time(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 4: a slow VM of an image without the guest's program answers the ask with
+    the code `NO_GUEST_LINK` late. Its `list` in the same pass gets only what that call left of the one
+    `HEALTH_TIMEOUT` of the ask, so the ask stays within the pass's time."""
+    monkeypatch.setattr(manager, "HEALTH_TIMEOUT", 2.0)
+    timeouts: list[tuple[str, float]] = []
+
+    async def body(vms: WorkVms) -> tuple[str, bool]:
+        _linking(world, vms, {}, [])
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        plain = vms.deps.shell_for
+
+        def timed(given: WorkVm) -> Any:
+            shell = plain(given)
+
+            async def call(argv: Sequence[str], **kwargs: Any) -> ShellResult:
+                command = "guestlink.link" if list(argv) == jobs.link_argv() else argv[-1]
+                timeouts.append((command, kwargs["timeout"]))
+                if command == "guestlink.link":
+                    await asyncio.sleep(0.5)  # the VM is slow, and its image has no program
+                    return ShellResult(NO_GUEST_LINK, b"", False)
+                result: ShellResult = await shell(argv, **kwargs)
+                return result
+
+            return call
+
+        vms.deps.shell_for = timed
+        world.shell_calls.clear()
+        await vms.health_pass()
+        return vm.id, vm.id in vms.no_guest_link
+
+    vm_id, missing = world.run(body)
+    (link, first), (listed, rest) = timeouts
+    assert (link, first) == ("guestlink.link", 2.0)  # the whole time of the ask
+    assert listed == "list"
+    assert rest > 0
+    assert rest < 1.6  # what the slow first call left of it (at most 1.5), not a fresh 2.0
+    assert missing
+    assert _asks(world, vm_id) == ["list"]  # the `list` went through the kit's helper and answered
 
 
 def test_a_cancelled_pass_without_the_links_ends_with_its_probes(world: World) -> None:

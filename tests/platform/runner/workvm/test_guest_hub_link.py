@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +19,8 @@ import pytest
 from agent_runner.relay.grants import TOKEN_RE
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import service
-from agent_runner.workvm.manager import GuestState, WorkVms
+from agent_runner.workvm import jobs, service
+from agent_runner.workvm.manager import GuestGrant, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import World, session
@@ -138,6 +140,53 @@ def test_an_expiry_of_the_form_that_is_no_date_hands_the_vm_nothing() -> None:
         _run(_link(Hub(**{POST: answer})).guest_link(VM))
 
 
+def _stub(path: Path, body: str) -> Path:
+    """A program of the test: a shell script with `body`, executable."""
+    path.write_text("#!/bin/sh\n" + body, encoding="ascii")
+    path.chmod(0o755)
+    return path
+
+
+def _run_link(argv: list[str], tmp_path: Path) -> subprocess.CompletedProcess[bytes]:
+    """`argv` run as the VM's shell runs the ask, with the code on stdin and `sudo` replaced at the boundary: a stub
+    first on `PATH` that records its arguments, refuses anything but `-n` and runs the rest without privileges."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    record = f'printf "%s\\n" "$@" > "{tmp_path}/sudo.args"\n'
+    _stub(bin_dir / "sudo", record + '[ "$1" = -n ] || exit 90\nshift\nexec "$@"\n')
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+    return subprocess.run(argv, input=LINK_STDIN, capture_output=True, env=env, timeout=30, check=False)
+
+
+LINK_STDIN = f'{{"hub":"https://agent.example.org","code":"{CODE}"}}'.encode("ascii")
+"""The stdin of the ask that carries a code, as `HubLink.guest_link` makes it."""
+
+
+def test_the_generated_link_ask_runs_the_program_through_sudo_and_answers_127_without_it(tmp_path: Path) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 7: the real `jobs.link_argv` - its script `jobs.LINK_SCRIPT` - runs in a
+    shell, with the program's path its one argument. Without an executable at that path (none, or a file that may not
+    run) it answers `NO_GUEST_LINK` and runs nothing, also no `sudo`; with one, it runs it through `sudo -n` with the
+    single argument `link`, hands it the code on stdin and answers its output and exit code."""
+    argv = jobs.link_argv()
+    assert argv == ["/bin/sh", "-c", jobs.LINK_SCRIPT, "sh", jobs.GUEST_LINK]
+    plain = tmp_path / "plain"
+    plain.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+    plain.chmod(0o644)
+    for absent in (tmp_path / "absent", plain):
+        done = _run_link([*argv[:-1], str(absent)], tmp_path)
+        assert done.returncode == jobs.NO_GUEST_LINK
+        assert done.stdout == b""
+        assert not (tmp_path / "sudo.args").exists()  # nothing ran
+    record = f'printf "%s\\n" "$@" > "{tmp_path}/program.args"\ncat > "{tmp_path}/program.stdin"\n'
+    program = _stub(tmp_path / "workvm-guestlink", record + 'printf "[]"\nexit 3\n')
+    done = _run_link([*argv[:-1], str(program)], tmp_path)
+    assert done.returncode == 3  # the program's own exit code is the ask's
+    assert done.stdout == b"[]"
+    assert (tmp_path / "sudo.args").read_text(encoding="ascii").splitlines() == ["-n", str(program), "link"]
+    assert (tmp_path / "program.args").read_text(encoding="ascii").splitlines() == ["link"]
+    assert (tmp_path / "program.stdin").read_bytes() == LINK_STDIN
+
+
 def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() -> None:
     assert _run(_link(Hub(**{POST: HubRefusal(404, "not_found")})).guest_link(VM)) is None
     with pytest.raises(HubRefusal):
@@ -237,6 +286,7 @@ ENTRY = {"vm_id": "wvm-2c3d4e5f", "link": LINK_C, "state": "silent", "enrolled":
         {"state": 3},
         {"state": "dead"},
         {"state": ["live"]},
+        {"state": "live", "enrolled": False},
     ],
     ids=[
         "no-enrolled",
@@ -256,6 +306,7 @@ ENTRY = {"vm_id": "wvm-2c3d4e5f", "link": LINK_C, "state": "silent", "enrolled":
         "state-no-text",
         "state-unknown",
         "state-no-scalar",
+        "live-without-sign-in",
     ],
 )
 def test_an_entry_outside_its_form_fails_the_whole_read(change: dict[str, object]) -> None:
@@ -529,3 +580,32 @@ def test_a_deferred_end_sends_nothing_once_the_device_state_no_longer_names_the_
     vm_id = world.run(body)
     assert calls == [vm_id]  # the first end only: none after the wait
     assert world.sleeps == [1.0]
+
+
+def test_a_live_entry_whose_vm_did_not_sign_in_asks_for_no_code_and_the_vm_is_asked(world: World) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 5: the hub's answer names a VM `live` that never signed in. Taken as read,
+    that VM would need a code while its recent own answer and the `live` spared its ask, so the code would reach no
+    ask. The read fails instead, through the real parse of `service.HubLink.guest_states`: no code is asked for in that
+    pass, and the VM is asked itself with `list`."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
+            asked.append(vm.id)
+            return None
+
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        entry = {"vm_id": vm.id, "link": LINK_A, "state": "live", "enrolled": False}
+        hub = Hub(**{GET: {"links": [entry], "report_s": 30, "own_ask_max_s": 600}})
+        vms.deps.guest_links = lambda: True
+        vms.deps.guest_states, vms.deps.guest_link = _link(hub).guest_states, guest_link
+        vms.asked[vm.id] = world.now  # an own answer of now: a `live` taken as read would spare the ask
+        world.shell_calls.clear()
+        await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == []
+    assert [command for found, command in world.shell_calls if found == vm_id] == ["list"]
+    assert world.guest_codes == []
+    assert sum("runner.workvm guest_states_unread" in line for line in world.logs) == 1

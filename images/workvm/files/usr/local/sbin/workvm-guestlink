@@ -377,13 +377,18 @@ def cmd_link() -> None:
 
 def _start_reports(replaced: bool) -> None:
     """The unit started for a VM that holds a link, restarted when this ask wrote a new link, so the reports go on
-    with it (a running report loop holds the link it started with); a failure to reach `systemctl` is one line."""
+    with it (a running report loop holds the link it started with). A `systemctl` that cannot be run or does not end
+    in time, and one that refuses (its exit code), is one line each: the ask is answered as before, the kept link
+    stays, and the unit starts at the next boot or with the next ask (Review 2 of #2336 at 245e78c6)."""
     if not os.path.exists(LINK):
         return
     try:
-        run(["systemctl", "restart" if replaced else "start", "--no-block", UNIT], seconds=UNIT_START_SECONDS)
+        done = run(["systemctl", "restart" if replaced else "start", "--no-block", UNIT], seconds=UNIT_START_SECONDS)
     except Exception as error:  # the ask is answered as before; the unit also starts at the next boot
         note(f"unit_failed error={type(error).__name__}")
+        return
+    if done.returncode != 0:
+        note(f"unit_failed status={done.returncode}")
 
 
 @contextlib.contextmanager
@@ -398,7 +403,9 @@ def _link_locked() -> Iterator[None]:
 def _forget(ended: str) -> None:
     """`LINK` removed while it still names the link `ended` the hub ended (`link_ended`), under `LINK_LOCK`: the VM then
     holds no link, so the code the device hands it next signs it in anew and its unit starts at no boot; a link a
-    newer sign-in wrote meanwhile stays. A failure here is one line: the reports stop all the same."""
+    newer sign-in wrote meanwhile stays. A file that is gone already is one line (`link_gone`), one that cannot be
+    read stays and is one line (`link_kept`; the unit's next start removes it, `_kept_link`): the reports stop all the
+    same (Review 2 of #2336 at 245e78c6)."""
     try:
         with _link_locked():
             with open(LINK, encoding="utf-8") as handle:
@@ -406,7 +413,7 @@ def _forget(ended: str) -> None:
             if isinstance(kept, dict) and kept.get("link") == ended:
                 os.unlink(LINK)
     except FileNotFoundError:
-        return
+        note("link_gone")
     except (OSError, ValueError) as error:
         note(f"link_kept error={type(error).__name__}")
 
