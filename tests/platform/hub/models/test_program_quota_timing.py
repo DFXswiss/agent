@@ -196,11 +196,13 @@ def readers(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
     organization's record with a session on it, loaded as the fixture's setup (`statement_budget.fixture_setup`): its
     bulk loads are test data, never a call of the hub."""
     with statement_budget.fixture_setup("readers"):
+        if not BEFORE:
+            # first: `_pinned_main` starts its session while the owner has no own record of the family (its order is
+            # `shared` with the organization's record only then; with the writer's own record stored first it is `own`)
+            _org_holds_the_record(keys)
         keys.bill.meter.subscribe(keys.bill.scene.writer)
         _record(keys, "subscription")
         _estate(keys, owner, _pinned(keys, "subscription"))
-        if not BEFORE:
-            _org_holds_the_record(keys)
         quiet(migrated_db, *SEEDED)
 
 
