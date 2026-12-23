@@ -17,13 +17,18 @@ the stored configuration at the step, so a step never moves a task by a configur
 
 **A step** (`step`), in one transaction, in the order of every configuration write: the configuration it reads - the
 topic's row of `hub.topic_workflow` and the row of the workflow it uses, `FOR SHARE NOWAIT` (`_hold_configuration`),
-never the organization's lock of the configuration (`store.CONFIG_LOCK`), so no configuration request of another topic
-or workflow waits for a step -, the move's row, then at most `BATCH` tasks of the topic that hold the first of the
-move's statuses (`FOR NO KEY UPDATE SKIP LOCKED`, in the order of their IDs, through the index `task_topic_status`;
-a task another transaction holds is remembered in `skipped` and taken later), their update, the move's row written,
-and last one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause` `status_archived` or
-`workflow_change`, under the person who made the change: who archived the status, or who gave the topic its workflow -
-as before), so the global audit lock is held from the append to the commit alone. Their frames are read after the
+never the organization's lock of the configuration (`store.CONFIG_LOCK`): no configuration request of another topic
+or workflow waits for these rows, and a change of the moving topic or its workflow waits for them at most
+`store.CONFIG_ROW_WAIT_MS` and is refused `409 moving` -, the move's row, then at most `BATCH` tasks of the topic that
+hold the first of the move's statuses (`FOR NO KEY UPDATE SKIP LOCKED`, in the order of their IDs, through the index
+`task_topic_status`; a task another transaction holds is remembered in `skipped` and taken later), their update, the
+move's row written, and last one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause`
+`status_archived` or `workflow_change`, under the person who made the change: who archived the status, or who gave the
+topic its workflow - as before). From that append to its commit the step holds the global audit lock, as every audited
+write of the hub holds it from its append to its commit (`agent_hub.audit.chain`): meanwhile every other audited write,
+of any organization, waits for it - also for the commit's flush of the write-ahead log (module section "Durability").
+That wait is the chain's, shared by every audited write; the step holds the lock for one append of at most `BATCH` rows
+and its commit (inventory M-PR2190). Their frames are read after the
 commit (`announce`), so the read of the rows and the tables beside them holds no lock a request may wait for. The
 tasks of a status come in the order of their IDs above the move's cursor - the status it works on and the highest ID
 it moved of it -, so no step and no read walks the index entries of the tasks moved before (`step`). A status of
@@ -84,14 +89,16 @@ this job does not take ahead of it; a stall of the disk at a step's `COMMIT` cou
 M-PR2190 names the figures).
 
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
-tasks, so it holds its topic's configuration rows and the task rows for the time of `BATCH` rows - only a change of
-that topic's workflow or of the workflow it uses waits for them, never another configuration request of the
-organization -, and it waits for no configuration row and no task's row at all - a configuration row a write holds
-gives the move back at once, a task another transaction holds is passed over and taken later (`SKIP LOCKED`,
-`skipped`), so a person's long transaction on one task never holds a configuration write for its length - and for no
-other lock longer than `ROW_LOCK_WAIT_MS` (the move's row, the audit's), after which the move is given back for later
-(`busy`); the job
-pauses `PAUSE_SECONDS` after each step; a pass makes at most `PASS_STEPS` steps. The job runs whatever the feature
+tasks, so it holds its topic's configuration rows and the task rows for the time of `BATCH` rows and its commit - a
+change of that topic's workflow or of the workflow it uses waits for them at most `store.CONFIG_ROW_WAIT_MS` and is
+refused, never another configuration request of the organization; a person's change of a moved task waits for the
+task's row until the commit -, and it waits for no configuration row and no task's row at all - a configuration row a
+write holds gives the move back at once, a task another transaction holds is passed over and taken later (`SKIP
+LOCKED`, `skipped`), so a person's long transaction on one task never holds a configuration write for its length - and
+for no other lock longer than `ROW_LOCK_WAIT_MS` (the move's row, the audit's), after which the move is given back for
+later (`busy`). What it cannot bound alone is the time from its append to its commit, which every audited write shares
+(above): a commit that waits for the disk holds the audit lock that long, whichever write it is. The job pauses
+`PAUSE_SECONDS` after each step; a pass makes at most `PASS_STEPS` steps. The job runs whatever the feature
 `work_management` says: it finishes a write the hub already answered (ADR-1191 section 6; ADR-906 section 12, invariant
 10).
 """
@@ -567,8 +574,11 @@ def _hold_configuration(connection: Connection, topic: UUID) -> None:
     rewrites (`store.put_workflow`, `_repoint`); a status of an earlier workflow of the topic goes where the topic's
     mapping says, whatever that workflow's own archive does. So no such write commits while the step runs, and a step
     never holds the organization's lock of the configuration, which every configuration request of the organization
-    takes first: a configuration request of another workflow or topic never waits for a step. A row held by such a
-    write raises `LockNotAvailable` at once (`busy`), so a step never waits for a configuration write either."""
+    takes first: a configuration request of another workflow or topic never waits for a step's rows, and one of this
+    topic or workflow waits for them at most `store.CONFIG_ROW_WAIT_MS` and is refused (`store._briefly`), so it never
+    queues with the organization's lock held. A row held by such a write raises `LockNotAvailable` at once (`busy`), so
+    a step never waits for a configuration write either. The audit lock of the step's append is the chain's (module
+    docstring)."""
     found = connection.execute(
         "SELECT workflow_id FROM hub.topic_workflow WHERE topic_id = %s FOR SHARE NOWAIT", (topic,)
     ).fetchone()

@@ -338,7 +338,10 @@ the contract changes `contracts/changes/WM-02.md`).
      The job `workflows.moves` (`agent_hub.workflows.moves`) takes the due move, its topic's row of
      `hub.topic_workflow` and the row of the workflow it uses `FOR SHARE NOWAIT` - the rows every change of where the
      topic's tasks go holds `FOR UPDATE`, never the organization's lock of the configuration, so no configuration
-     request of another topic or workflow waits for a step, and a row a change holds gives the move back at once -, the
+     request of another topic or workflow waits for these rows, and a row a change holds gives the move back at once;
+     a change of the moving topic or of its workflow takes them under the organization's lock with a wait of at most
+     50 ms and is refused `409 moving` (`store._briefly`), so it never queues for the step with that lock held and
+     holds no other configuration change of the organization behind it -, the
      move's row, then at most 5 tasks of its first status above the move's cursor (the highest task ID
      it moved of that status, so no step and no read walks the index entries of the tasks moved before), moves them to
      their final status with one append of their audit rows, commits, then reads their frames outside every lock, and
@@ -354,7 +357,18 @@ the contract changes `contracts/changes/WM-02.md`).
      of the rows still to append and would let such a change commit its row first, and a change of the topic's
      configuration that committed before the step's tasks are visible to it would miss them in its probes (a row lock
      lasts to the commit, so the configuration rows cannot go before the append).
+     From its append to its commit a step holds the global audit lock, as every audited write of the hub holds it from
+     its append to its commit (`agent_hub.audit.chain`): meanwhile every audited write of any organization, the refusal
+     of a change included, waits for it, also while the commit waits for the disk's flush of the write-ahead log.
+     That exposure is the audit chain's, shared by every audited write; this job cannot remove it alone. Removing it
+     needs a decision at the level of the chain (where the audit lock is released: not at the commit of the writing
+     transaction) and the owner's pending decision on commits and the disk flush (ADR-063 section 3).
      The global scan of the job before (every task of every topic) is gone: the job reads only the recorded moves.
+     The handover from the previous trigger (invariant 6): a transaction that wrote a task under the trigger before
+     migration `20261223082311_topic_move`, which took no lock of the workflow's row, and committed after its backfill
+     could leave its task in a status no move names; the concurrent index build of `20261223082312_task_topic_status`
+     waits for every such writer, and once that version is recorded the job looks at every topic again, 20 per pass,
+     and records what it finds (`moves.handover`, for 7 days after the migration, once per process of the hub).
      A change the previous hub code makes during a rolling deploy writes no move; the database records it itself (the
      triggers `topic_workflow_move` and `workflow_status_move` of migration `20261223082311_topic_move`, which skip a
      transaction of the new code, `agent_hub.moves_recorded`), so the job finishes it without a manual step.
@@ -370,8 +384,8 @@ the contract changes `contracts/changes/WM-02.md`).
      A write that gives a task a status it keeps - an insert, another topic, another status: the follow job of a
      parent's sub-tasks, a change of fields, an import, the previous code - holds the row of that status's workflow
      `FOR SHARE` in that trigger until its commit, as a status change does; every change of where the topic's tasks go
-     holds it `FOR UPDATE`, so the change waits for the task's commit and records its status, or the task's write
-     waits and finds its status no live one any more.
+     takes it `FOR UPDATE`, so the change waits for the task's commit (at most 50 ms, else it is refused `409 moving`
+     and records nothing) and records its status, or the task's write waits and finds its status no live one any more.
      Without it a task that came in uncommitted kept a status no move named; develop's request had the same window,
      which its job's scan of every task closed within a pass, and that scan is gone.
      The task's category never changes, its moves and its board column start from its final status as before, and the

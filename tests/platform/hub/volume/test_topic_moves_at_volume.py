@@ -41,8 +41,16 @@ time, measured by the hub's own figures (`agent_hub.http.timing`); every request
   `steps-archive`: every step until the move of `B` is done;
 - `retry`: `POST …/workflow/move/retry` of a move that failed after 20 steps of one more change of `A` (written
   `failed` on the test's own connection before each request, its statuses and cursor as the steps left them);
+- `move-member` and `work-member`: the two reads of a member who reads one of the organization's `WORKGROUPS`
+  workgroups (the admin of the other cells reads all of them);
 - `change-beside`: `BESIDE` changes of `A` while the job runs beside them without its pause: a change of `A` waits
-  for a running step of `A`'s move, which holds `A`'s row of `hub.topic_workflow` and its workflow's row;
+  at most `store.CONFIG_ROW_WAIT_MS` for a running step of `A`'s move, which holds `A`'s row of `hub.topic_workflow`
+  and its workflow's row, and else answers `409 moving` (counted as `refused_moving`);
+- every `steps-*` cell also gives the time each step held the global audit lock (from its append to its commit,
+  `audit_held`) and, after every `SINGLE_EVERY`-th step, that of one audited write of one row in a transaction of its
+  own (`single_audit_held`): what any audited request holds it for;
+- `audited-beside-checkpoint` and `steps-beside-checkpoint`: a plain audited request (a spare workflow stored again)
+  and `CHECKPOINT_STEPS` steps while checkpoints run one after the other, each with pages to write (`_checkpoints`);
 - `config-beside-topic` and `config-beside-workflow`: `BESIDE` configuration requests each of the same organization
   that concern no moving topic - another topic `C` given the other of two spare workflows, and a spare workflow
   stored again - while the job moves `A`'s tasks beside them without its pause: a step holds no lock they take
@@ -67,12 +75,14 @@ import threading
 import time
 from collections.abc import Iterator
 from typing import Any
+from uuid import UUID
 
 import httpx
 import psycopg
 import pytest
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.db.pool import open_pool, transaction
 from agent_hub.http import limits, timing
 from agent_hub.sessions.effects import Effects
@@ -84,6 +94,7 @@ from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.volume import scene
 from tests.platform.hub.volume.test_fields_subtasks_at_volume import SESSION_REQUESTS, Cell, quiet_whole, served
 from tests.platform.hub.workflows.support import Flow, assign, capture, fields, move, status, topic
+from tests.platform.hub.workitems.support import second_wg
 
 __all__ = ["desk", "fresh_state", "published", "world"]
 
@@ -112,6 +123,15 @@ PAUSE = 0.01
 HELD = 5
 CATEGORIES = ("todo", "inProgress", "completed")
 BOUND = 0.1
+WORKGROUPS = int(os.environ.get("AGENT_HUB_MOVES_WORKGROUPS", "400"))
+"""The workgroups of the organization: the member of the cells `move-member` and `work-member` reads one of them."""
+SINGLE_EVERY = 10
+"""After every tenth step one audited write of one row in a transaction of its own (`_single_audited`): the time a
+plain audited request holds the audit lock, beside the step's."""
+CHECKPOINT_PAD = 200_000
+"""The rows each checkpoint of `_checkpoints` has to write out first (about 46 MB of pages)."""
+CHECKPOINT_STEPS = 300
+"""The steps measured while checkpoints run (`steps-beside-checkpoint`)."""
 
 
 def _flow(desk: Desk) -> Flow:
@@ -284,6 +304,40 @@ def finish(seconds: list[float]) -> dict[str, float]:
     return {"steps_seconds": round(sum(seconds), 1), "job_seconds": round(job, 1)}
 
 
+def _spread(name: str, seconds: list[float]) -> dict[str, Any]:
+    """Median, p99, slowest and the count over `BOUND` of `seconds`, in ms, under `name`."""
+    if not seconds:
+        return {f"{name}_count": 0}
+    ordered = sorted(seconds)
+    return {
+        f"{name}_count": len(ordered),
+        f"{name}_median_ms": round(statistics.median(ordered) * 1000, 1),
+        f"{name}_p99_ms": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))] * 1000, 1),
+        f"{name}_slowest_ms": round(ordered[-1] * 1000, 1),
+        f"{name}_over": sum(1 for found in ordered if found > BOUND),
+    }
+
+
+def _single_audited(pool: Any, clock: Any, org: str) -> float:
+    """One audited write of one row - the row a write request leaves (`request.write`) - in a transaction of its own:
+    the time from its append, which takes the global audit lock, to its commit, which releases it."""
+    with transaction(pool) as connection:
+        started = time.perf_counter()
+        append_audit(
+            connection,
+            AuditRow(
+                at=clock(),
+                actor_kind="user",
+                actor_id=UUID(new_id()),
+                action="request.write",
+                result="ok",
+                org_id=UUID(org),
+                detail={"method": "PUT", "route": "/v1/orgs/{org}/workflows/{workflow}", "status": 200, "code": "ok"},
+            ),
+        )
+    return time.perf_counter() - started
+
+
 class Steps:
     """The figures of the job's steps of one move: per step its time (the read of its pages before the locks, its
     transaction and the read of its frames after the commit, as the job runs it), the time of the read before the locks
@@ -302,10 +356,14 @@ class Steps:
         self.longest = 0.0
         self.longest_shape = ""
         self.statements_over = 0
+        self.audit_held: list[float] = []
+        self.single_held: list[float] = []
 
     def document(self) -> dict[str, Any]:
         ordered = sorted(self.seconds)
         return {
+            **_spread("audit_held", self.audit_held),
+            **_spread("single_audit_held", self.single_held),
             "cell": self.name,
             "batch": moves.BATCH,
             "steps": len(ordered),
@@ -352,15 +410,28 @@ def _warm_plans(database: HubDatabase, clock: Any) -> list[str]:
         return plans
 
 
-def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> Steps:
-    """Every step of the job until no move is due, each on its own connection, owned by the job."""
+def _steps(
+    name: str, database: HubDatabase, clock: Any, monkeypatch: Any, *, org: str, limit: int | None = None
+) -> Steps:
+    """Every step of the job until no move is due (at most `limit`), each on its own connection, owned by the job; per
+    step also the time it held the global audit lock (from its append to its commit), and after every
+    `SINGLE_EVERY`-th step that of one audited write of one row (`_single_audited`)."""
     found = Steps(name)
     for plan in _warm_plans(database, clock):
         print(f"moves-warm-plan {name}: {plan}", flush=True)
     pool = open_pool(parse_connection_string(database.writer_url), max_size=1)
     before = _io(database)
+    appended: list[float] = []
+
+    def timed_append(*args: Any, **kwargs: Any) -> Any:
+        appended.append(time.perf_counter())
+        return append_audits(*args, **kwargs)
+
+    patched = monkeypatch.context()
+    patched.__enter__()
+    patched.setattr(moves, "append_audits", timed_append)
     try:
-        while True:
+        while limit is None or len(found.seconds) < limit:
             figures = timing.Timings()
             monkeypatch.setattr(timing, "TIMINGS", figures)
             with pool.connection() as connection:
@@ -375,9 +446,13 @@ def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> St
                 moves.warm(connection, due, now)
             locked = time.perf_counter()
             found.warmed.append(locked - started)
+            appended.clear()
             with timing.attributed("workflows.moves"), transaction(pool) as connection:
                 count = moves.step(connection, due, now, moved_tasks)
-            found.held.append(time.perf_counter() - locked)
+            committed = time.perf_counter()
+            found.held.append(committed - locked)
+            if appended:
+                found.audit_held.append(committed - appended[-1])
             # the frames after the commit, outside every lock, as the job reads them (`moves.announce`)
             with timing.attributed("workflows.moves"), pool.connection() as connection:
                 moves.announce(connection, moved_tasks, Effects())
@@ -389,7 +464,10 @@ def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> St
                 found.statements_over += statement.over
                 if statement.largest > found.longest:
                     found.longest, found.longest_shape = statement.largest, str(statement.shape)
+            if len(found.seconds) % SINGLE_EVERY == 0:
+                found.single_held.append(_single_audited(pool, clock, org))
     finally:
+        patched.__exit__(None, None, None)
         pool.close()
     found.io = _io_delta(before, _io(database))
     return found
@@ -460,6 +538,45 @@ def _job_beside(database: HubDatabase, clock: Any) -> Iterator[list[int]]:
         pool.close()
 
 
+@contextlib.contextmanager
+def _checkpoints(database: HubDatabase) -> Iterator[list[float]]:
+    """Checkpoints one after the other while the block runs, each after `CHECKPOINT_PAD` new rows of a table of its own
+    (so it has pages to write out); the seconds of each `CHECKPOINT`."""
+    seconds: list[float] = []
+    stop = threading.Event()
+
+    def run() -> None:
+        with database.admin() as admin:
+            admin.execute("CREATE TABLE public.checkpoint_pad (id bigint, pad text)")
+            try:
+                while not stop.is_set():
+                    admin.execute("TRUNCATE public.checkpoint_pad")
+                    admin.execute(
+                        "INSERT INTO public.checkpoint_pad SELECT g, repeat('x', 200) FROM generate_series(1, %s) g",
+                        (CHECKPOINT_PAD,),
+                    )
+                    started = time.perf_counter()
+                    admin.execute("CHECKPOINT")
+                    seconds.append(time.perf_counter() - started)
+            finally:
+                admin.execute("DROP TABLE public.checkpoint_pad")
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        yield seconds
+    finally:
+        stop.set()
+        thread.join(600)
+
+
+def _workgroups(desk: Desk) -> None:
+    """The organization's workgroups up to `WORKGROUPS`: each new one read by the admin alone, so the reader of the
+    cells `move-member` and `work-member` reads one of them."""
+    for _ in range(WORKGROUPS - 1):
+        second_wg(desk)
+
+
 def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells in order
     desk: Desk, world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -467,7 +584,8 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     monkeypatch.setattr(moves, "PAUSE_SECONDS", 0.0)
     monkeypatch.setattr(moves, "BATCH", BATCH)
     began = time.perf_counter()
-    flows = [_flow(desk) for _ in range(CHANGES + 4 + BESIDE)]
+    flows = [_flow(desk) for _ in range(CHANGES + 5 + BESIDE)]
+    _workgroups(desk)
     spare = [_flow(desk) for _ in range(3)]
     c = topic(desk)
     assert assign(desk, c, spare[0].id).status_code == 200
@@ -492,20 +610,42 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     monkeypatch.setattr(timing, "SLOW_SECONDS", SLOW_SECONDS)
     monkeypatch.setattr(timing, "configure", lambda **_: None)
 
-    def cell(name: str, method: str, route: str, send: Any, count: int, *, first: int = FIRST) -> None:
+    member = desk.scene.reader.browser.auth
+
+    def cell(
+        name: str,
+        method: str,
+        route: str,
+        send: Any,
+        count: int,
+        *,
+        first: int = FIRST,
+        auth: Any = None,
+        moving: bool = False,
+    ) -> None:
+        """`count` requests of `send` through the served hub; each must answer 200, or with `moving` also
+        `409 conflict`, `moving` (a change of the moving topic beside a running step, `store._briefly`)."""
         measured = Cell(name, TASKS, 200, method, route)
         slow.lines.clear()
-        with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
+        refused = 0
+        with (
+            served(desk.hub, migrated_db) as origin,
+            httpx.Client(base_url=origin, auth=auth or admin, timeout=300) as client,
+        ):
             for index in range(count):
                 figures = timing.Timings()
                 monkeypatch.setattr(timing, "TIMINGS", figures)
                 response = send(client, index)
-                assert response.status_code == 200, f"{name}: {response.status_code} {response.text[:300]}"
+                if moving and response.status_code == 409:
+                    assert response.json()["detail"] == {"reason": "moving"}, response.text[:300]
+                    refused += 1
+                else:
+                    assert response.status_code == 200, f"{name}: {response.status_code} {response.text[:300]}"
                 measured.add(figures.snapshot(), index < first)
         print(measured.line(), flush=True)
         for line in slow.lines:
             print(f"moves-slow {name}: {line}", flush=True)
-        found.append({**measured.document(), "slow_lines": len(slow.lines)})
+        found.append({**measured.document(), "slow_lines": len(slow.lines), "refused_moving": refused})
 
     def change(client: httpx.Client, index: int) -> httpx.Response:
         old, new = flows[index], flows[index + 1]
@@ -531,7 +671,11 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     found.append(small)
     cell("move", "GET", "/v1/orgs/{org}/topics/{topic}/workflow/move", read, FIRST + WARM)
     cell("work", "GET", "/v1/orgs/{org}/topics/{topic}/work", work, FIRST + WARM)
-    stepped = _steps("steps-change", migrated_db, desk.hub.clock, monkeypatch)
+    # a member who reads one of the organization's WORKGROUPS workgroups: the check of every workgroup stops at the
+    # first one the member does not read (`rights.reads_every_wg`)
+    cell("move-member", "GET", "/v1/orgs/{org}/topics/{topic}/workflow/move", read, FIRST + WARM, auth=member)
+    cell("work-member", "GET", "/v1/orgs/{org}/topics/{topic}/work", work, FIRST + WARM, auth=member)
+    stepped = _steps("steps-change", migrated_db, desk.hub.clock, monkeypatch, org=org)
     print(json.dumps(stepped.document()), flush=True)
     found.append(stepped.document())
     # one more change makes every task of A wait again: the reads beside the running job
@@ -553,7 +697,7 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
         return response
 
     cell("archive", "PUT", "/v1/orgs/{org}/workflows/{workflow}", archive, HELD, first=1)
-    stepped = _steps("steps-archive", migrated_db, desk.hub.clock, monkeypatch)
+    stepped = _steps("steps-archive", migrated_db, desk.hub.clock, monkeypatch, org=org)
     print(json.dumps(stepped.document()), flush=True)
     found.append(stepped.document())
 
@@ -574,13 +718,19 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
 
     cell("retry", "POST", "/v1/orgs/{org}/topics/{topic}/workflow/move/retry", retry, FIRST + 50)
 
-    # changes of A while the job moves its tasks beside them: each may wait for a running step of A, which holds A's
-    # configuration rows (the retried move runs, and every change adds its statuses)
+    # changes of A while the job moves its tasks beside them: a running step of A holds A's configuration rows, which a
+    # change waits for at most `store.CONFIG_ROW_WAIT_MS` before it answers `409 moving` (the retried move runs, and
+    # every change that is taken adds its statuses)
+    taken: list[int] = []
+
     def change_beside(client: httpx.Client, index: int) -> httpx.Response:
-        return change(client, CHANGES + 2 + index)
+        response = change(client, CHANGES + 2 + len(taken))
+        if response.status_code == 200:
+            taken.append(index)
+        return response
 
     with _job_beside(migrated_db, desk.hub.clock) as beside:
-        cell("change-beside", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", change_beside, BESIDE)
+        cell("change-beside", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", change_beside, BESIDE, moving=True)
     print(f"the job moved {sum(beside)} tasks beside the changes", flush=True)
 
     # configuration requests of the organization that concern no moving topic, while the job moves A's tasks beside
@@ -604,13 +754,29 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
 
     # one more change of A, so every task of A waits again while the requests run
     with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
-        assert change(client, CHANGES + 2 + BESIDE).status_code == 200
+        assert change(client, CHANGES + 2 + len(taken)).status_code == 200
     with _job_beside(migrated_db, desk.hub.clock) as beside:
         cell("config-beside-topic", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", other_topic, BESIDE)
         cell("config-beside-workflow", "PUT", "/v1/orgs/{org}/workflows/{workflow}", other_workflow, BESIDE)
     print(f"the job moved {sum(beside)} tasks beside the other configuration requests", flush=True)
+
+    # checkpoints one after the other: a plain audited request (a spare workflow stored again) and steps of the job,
+    # each holding the global audit lock from its append to its commit, whose flush of the write-ahead log waits for
+    # the disk the checkpoint writes to (ADR-063 section 3)
+    with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
+        assert change(client, CHANGES + 3 + len(taken)).status_code == 200
+    with _checkpoints(migrated_db) as checkpoints:
+        cell("audited-beside-checkpoint", "PUT", "/v1/orgs/{org}/workflows/{workflow}", other_workflow, BESIDE)
+        stepped = _steps(
+            "steps-beside-checkpoint", migrated_db, desk.hub.clock, monkeypatch, org=org, limit=CHECKPOINT_STEPS
+        )
+    print(json.dumps(stepped.document()), flush=True)
+    found.append(stepped.document())
+    found.append({"cell": "checkpoints", **_spread("checkpoint", checkpoints)})
     print("moves-report-json: " + json.dumps(found))
     for document in found:
+        if document["cell"] == "checkpoints":
+            continue
         assert document.get("requests_over", 0) == 0, document
         assert document.get("steps_over", 0) == 0, document
         assert document.get("statements_over", 0) == 0, document

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -1109,7 +1110,7 @@ def test_a_failed_step_counts_against_the_generation_it_carried_out(
         patched.setattr(moves, "append_audits", held)
         assert moves._one_step(_context(desk), earlier) == 0
     assert _row(desk, subject)[:4] == ("running", 1, None, 2)
-    assert _next_at(desk, subject) == desk.hub.clock() + moves.timedelta(seconds=moves.BUSY_SECONDS)
+    assert _next_at(desk, subject) == desk.hub.clock() + timedelta(seconds=moves.BUSY_SECONDS)
     desk.hub.clock.advance(moves.BUSY_SECONDS)
     _drain(desk)
     assert _held(desk, changed[1]) == [c1] * 3
