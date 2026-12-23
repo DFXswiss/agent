@@ -621,9 +621,11 @@ The steps only the owner can take at GitHub, each with its check:
    Check: `GET /v1/platform/github-mirror` lists the App with no missing event.
 2. In every organization that installed the App, accept the new permissions.
    Check: a delivery `installation` `new_permissions_accepted` is stored for that installation.
+   Amended on 2026-12-23: while the App's webhook is signed with an `owner` hook, the hub refuses that delivery with the reason `owner` and GitHub sends it once, so the check is at GitHub until the App's webhook moves to an `app` hook (runbook hub-operation.md section 2.4, steps 8 and 5 of the order from 2026-12-23).
 3. In every organization, create the webhook with all events, the hub's endpoint and the secret of `agent-platform github webhook create --owner <login>`.
    Check: a `ping` of that hook is stored, and the owner shows two healthy hooks.
-4. O-3 is decided yes, so its organization permissions (Members and Administration at read, Webhooks at write) are part of step 1 and are accepted in step 2: the App's owner sets them in the App's settings, each organization's owner accepts them, and they are verified afterwards.
+4. O-3 is decided yes, so it is part of step 1.
+   Its organization permissions are Members and Administration at read and Webhooks at write; the App's owner sets them in the App's settings (step 1), each organization's owner accepts them (step 2), and they are verified afterwards.
    Check: the list of the organization hook's deliveries is compared, shown as `compared_through` of that hook.
 5. Decide O-5; if yes, deactivate the webhook of the reader App.
    Check: no delivery with that hook's target arrives for an hour.
@@ -751,7 +753,6 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.
   So `hub.github_delivery_count` can reach no refusal with the reason `owner` for an installed and bound owner, and `installation` counts what no public organization bound.
 - Amended on 2026-12-23: decision O-3 is yes (section 10), so the steps of section 7 include the organization permissions Members and Administration at read and Webhooks at write.
-  The activation pull request of `github_hook_kinds` (#2185) no longer waits for that decision; it keeps its technical conditions.
   Amended on 2026-12-23: the activation pull request #2185 is merged; the switch is `github_hook_kinds` in `src/agent_hub/features.json`, a running hub reports its value in `features` of `GET /v1/config`, and runbook section 2.4 says what waits for it.
 
 ### S3: the projector and the pull request part of the mirror

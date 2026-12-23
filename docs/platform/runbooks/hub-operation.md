@@ -326,7 +326,7 @@ The checks read stored columns and counts only, never a body, over the hub's rea
 *The part to do now.*
 It keeps the App's webhook on an `owner` hook; its only deadline is the one between steps 3 and 3a.
 
-- **Step 0:** The production hub's `GET /v1/config` reports `features.github_hook_kinds` `true`; nothing for anybody to do at GitHub.
+- **Step 0:** A condition, no change: before step 2, the production hub's `GET /v1/config` reports `features.github_hook_kinds` `true`; until it does, step 2 waits, and nothing is done at GitHub.
   The switch is `github_hook_kinds` in `src/agent_hub/features.json` (its activation pull request is #2185), and a running hub reports its value in `features` of `GET /v1/config`.
   It is the precondition of step 2 only; every other step of this part needs nothing merged or released.
   Check: the refusals by reason of the day before and after the hub first reports the switch on differ by no new reason, and the main organization's `owner` hook keeps a growing `last_delivery_at`.
@@ -383,7 +383,7 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
   The projector of S3a (`agent_hub.ghmirror`) is built and projects `pull_request`, `issue_comment`, `label` and `repository` (`agent_hub.ghmirror.facts.ACTIONS`) while the hub's `GET /v1/config` reports the switch `github_mirror` on; every other event it counts as skipped.
   Every accepted delivery is stored whatever that switch reports, and a later version of the projector projects the stored rows again.
   The organization webhooks of steps 4 and 6 send every event, so each organization with one already brings `label` and `repository` and every further event through its `owner` hook.
-  The App's owner subscribes the App to a further event when a package projects it and an installation without an organization webhook needs it; until the later step 5 the App's copies of every installation but the main organization are refused with the reason `owner`, so a subscription before it adds only second copies of the main organization's events.
+  The App's owner subscribes the App to a further event when a package projects it and an installation without an organization webhook needs it; until the later step 5 the App's copies of every installation but the main organization are refused with the reason `owner`, so a subscription before it adds only copies of the main organization's events, which are second copies once step 4 is done.
   Check: the App's settings list the event as subscribed.
   Way back: unsubscribe it in the App's settings.
 
