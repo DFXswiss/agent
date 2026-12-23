@@ -12,7 +12,8 @@ New optional field `ended_at` of an item's `pull` (`GET /v1/device/pr-watch`), p
 null for any other state or without such a time.
 A runner of this change takes a merge with its time, or the open state of a recent round, as the outcome of the link
 instead of reading the pull request at GitHub; a close, and an item without the field (an older hub, the switch off, an
-outdated row), it reads at GitHub as before. A runner before this change ignores the field.
+outdated row), it reads at GitHub as before.
+A runner before this change ignores the field.
 
 ## `config.response.json`
 
