@@ -2843,6 +2843,7 @@ Deltas of different subscriptions are not merged.
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -3493,13 +3494,22 @@ Otherwise the runner provisions the direct form:
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
-  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21, an order `shared` with the
-  record's ID) has no direct form: only a central executor's relay opens it (above; [KONZEPT E-95](../KONZEPT.md#e-95), ADR-1892 §6 as
-  amended), so on the direct path a start, resume or renewal under such an order is `order_invalid`
-  (`model.ordered._program_own`, `model.gateways._ordered_entry`), the gateway keeps no token of it and never takes the
-  owner's own record in its place, and the session takes the hub's next order.
+  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
+  with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
+  organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
+  the organization's key, else `unreadable`; never another record and never the owner's own in its place.
+  A renewal under that order renews it in place (`model.gateways._ordered_entry`; the stamp names the organization).
+  A switch away from another owner's record - an order of the owner's own record while the gateway holds the
+  organization's - is a change of the installed owner and goes through the ordered provisioning
+  (`model.gateways._ordered_entry`, `model.ordered.provide`): an own record that does not open is refused
+  (`access_refused`, `unreadable`) and the organization's credential withdrawn, never kept.
+  Without an order the renewal of the owner's own record never changes the installed owner
+  (`model.gateways.owner_target`): the gateway keeps what it holds (ADR-818 §7), and a purge of the organization's
+  record withdraws it.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
-  A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
+  A start makes no check of production logs: the family `openai` is a permitted provider family like the first
+  program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
+  (`outside`).
 - **Program of the session.**
   Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
   (`runner.session.agent_program`, migration `20261214074500_session_agent_program`, `model.access.remember`,
@@ -3507,10 +3517,11 @@ Otherwise the runner provisions the direct form:
   The migration gives every session provisioned before it (`model_access` set) the first program: no device offered
   the second program before this release (its attack-suite gate is not passed).
   The read of production logs counts a
-  session as Anthropic only while that column names the first program, whatever its access kind (`loki.reads.
+  session as inside only while that column names a program of a permitted provider family, the first or the second
+  (`provision.LOG_PROGRAMS`, ADR-775 §3 as amended on 2026-12-23), whatever its access kind (`loki.reads.
   task_outside`; NULL - a session not provisioned yet, or a row written without a program - counts as outside); the
-  hub's own check counts a task pinned to another program as outside (`agent_hub.loki.service.
-  OTHER_PROGRAM`).
+  hub's own check counts a task or session pinned to another family as outside (`agent_hub.loki.service.
+  OTHER_PROVIDER`).
   The renewal and the withdrawal take the session's family from that column first, so a session the
   hub no longer lists is withdrawn with its own family's body (`model.gateways.family_of_session`).
 - **Body.**
@@ -3559,8 +3570,8 @@ Otherwise the runner provisions the direct form:
   of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
-  `program login --org`, ADR-1882 as amended on 2026-12-21), which the hub sends only to a central executor that holds
-  the organization's credential key ([KONZEPT E-95](../KONZEPT.md#e-95)), as the organization's record under that key
+  `program login --org`, ADR-1882 as amended on 2026-12-21 and 2026-12-23), which the hub sends to a device that holds
+  the organization's credential key (like the organization's `claude.login`), as the organization's record under that key
   (`PUT /v1/device/credentials/{org}/openai_subscription`) -, never in the central
   store; any other body fails
   `upstream_error`.
@@ -4345,6 +4356,11 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
 over.
+A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
+sends the address itself; the browsers stay undisguised (ADR-100 section 4), and one round of the check reads the page and its picture with one
+call (`observe`); a page that cannot be read in a round (it navigates) neither ends the check nor sends a picture,
+the next round looks again; a page that stays unreadable for `page_timeout` ends the login as `unknown_page`
+(`verify_unknown`), as the automation's wait for a page does.
 `mailbox.check {subscription_id}` checks the subscription's own mailbox.
 Hermetic tests only (login-CLI double
 + auth-page double + mail double); live tests of logins are forbidden.
@@ -5385,9 +5401,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600; `params_invalid` with a
   pointer to every field concerned.
 - **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
-  (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
-  `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
-  only be read by sessions that run on an Anthropic model ..."); and only while every session of the task that has not
+  (`runner.session.model_access`) is one of the owner's own accesses (`api_key`, `subscription`;
+  `loki.access.PERMITTED_ACCESS`) of a program of a permitted provider family (`provision.LOG_PROVIDERS`: the first and
+  the second program's, ADR-775 §3 as amended on 2026-12-23); the platform access or an unknown one is `rights_denied`
+  ("Production logs may only be read by sessions that run on an own model access of the first or the second agent
+  program ..."); and only while every session of the task that has not
   ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
   state `resuming` counts as outside whatever its `model_access`.
 - **Logs kept** (`loki.reads.task_read`, `model.ordered.outside`): once a `loki.query` of a task is executing or
