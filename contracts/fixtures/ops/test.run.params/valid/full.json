@@ -3,5 +3,5 @@
   "command": "npm ci && npm test",
   "cwd": "/workspace/repos/octo-org/calc",
   "timeout_seconds": 1800,
-  "cpus": 8
+  "cpus": 1
 }

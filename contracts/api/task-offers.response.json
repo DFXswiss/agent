@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-offers.response.json",
+  "title": "GET /v1/tasks/{task}/offers response",
+  "description": "The offers to start an agent on the task, newest first.",
+  "type": "object",
+  "properties": {
+    "offers": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/automation_offer"
+      },
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    }
+  },
+  "required": [
+    "offers",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

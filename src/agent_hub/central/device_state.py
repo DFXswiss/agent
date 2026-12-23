@@ -67,9 +67,10 @@ they are read from), each a list of at most `PAGE` entries, oldest first:
   channel as it reported it last (`channel`, `agent_hub.central.channel`, null while it reported none).
 
 `checks` and `redeliveries` are absent for every device but a central executor, `transfers` for every device that did
-not announce `central.handover`. The outcomes, obligations and the branch keeper of pull requests are no fields of this
-section: they are the hub's own by rule E-88 (ADR-1316 P8 and P9). Nothing of `keeper` is left to the executor (ADR-538
-section 4b point 7): who writes the keeper's merge commit is ADR-1316 D-4, open.
+not announce `central.handover`. The outcomes and obligations of merged pull requests and the conflicts of open ones are
+no fields of this section: they are the hub's own by rule E-88 (ADR-1316 P8 and P9). Nothing of the branch keeper is
+left to the executor (ADR-538 section 4b point 7): ADR-1316 D-4 decided that the platform writes no merge commit on a
+task's branch, and the keeper left the runner with P9a.
 """
 
 from __future__ import annotations

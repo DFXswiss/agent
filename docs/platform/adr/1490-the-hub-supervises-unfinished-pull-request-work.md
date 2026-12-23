@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-17).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention reason `blocked/pulls_unfinished` of rule 6), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (the notice kind `supervision`) and [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) (its guard skips a head the supervision woke or escalated, section 5).
 Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): a Review 2 counts only with the model the approval policy requires for the base (section 1).
+Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back" (section 2): a task in the mode `coordinator` is decided as a task without the mode for the pull requests the mode handed back to it.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -63,6 +64,8 @@ The hub reads only its own tables (`agent_hub.supervision.facts`):
 The job `supervision.sweep` decides every candidate task once a minute, each in a transaction of its own (`agent_hub.supervision.store.step`, the rule `agent_hub.supervision.rules.decide`):
 
 - Nothing to supervise (`resolved`): the task is closed, the mode `coordinator` is on, a person stopped the session or interrupted its last turn, or no pull request of section 1 lacks a review.
+- Amended by the ADR-1417 addendum "The hand-back": a task in the mode `coordinator` is decided as a task without the mode for the pull requests the mode handed back to it (`Pull.handed`).
+  The mode runs its other pull requests, so they are left out of section 1 for it.
 - Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
   It also waits while the hub has not read a pull request since the turn ended (section 1) and the turn ended less than 17 minutes ago.
   The 17 minutes are the grace and three of the reader's longest reconciliation intervals (300 seconds); after them the stored state decides, so a reader that is not configured or keeps failing never holds a task silently for good.
@@ -91,7 +94,7 @@ A device that listed a wake just before the sweep escalated it may report `deliv
 
 - The wake is a notice of the kind `supervision` of `GET /v1/device/notices` (ADR-1316 P4), listed for the task's newest main session on its device while that session has ended its turn, while the wake is the task's newest row (section 2), was not delivered and no input of a person came after it.
 - The hub writes its text (`agent_hub.supervision.texts`): the pull requests with their heads and what is missing, the request to continue with the work the instructions authorize and to keep every limit of the instructions (for example draft only, no merge, no deployment), and the request to say in one sentence why when the instructions do not authorize it or something blocks it.
-- The device hands the text unchanged as a platform prompt with the cause of the branch keeper's notice and reports `delivered` (audit `task.supervision` by the device); it decides nothing (E-76).
+- The device hands the text unchanged as a platform prompt with the cause `branch` of the conflict watch's notice (the branch keeper's until ADR-1316 P9a) and reports `delivered` (audit `task.supervision` by the device); it decides nothing (E-76).
 - A runner of version 4 drops a notice of an unknown kind, so the runner version and the hub's minimum become 5 (E-89).
   ADR-1517 (merged on develop) adds the notice kind `pull`, the switch `open_pull_guard` and runner version 4; this pull request needs 5.
 

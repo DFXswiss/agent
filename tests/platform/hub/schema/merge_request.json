@@ -1,0 +1,43 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["base", "text"],
+    ["head_sha", "text"],
+    ["actor_kind", "text"],
+    ["actor_id", "uuid"],
+    ["origin", "text"],
+    ["grant_id", "uuid"],
+    ["order_id", "uuid"],
+    ["policy_version", "text"],
+    ["idempotency_key", "text"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["cancel_requested", "boolean"],
+    ["attempts", "integer"],
+    ["lease_until", "timestamp with time zone"],
+    ["merge_sha", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["claim_id", "uuid"],
+    ["enqueued_at", "timestamp with time zone"],
+    ["looked_at", "timestamp with time zone"],
+    ["blockers", "ARRAY"]
+  ],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "hub migration 20261219171500_merge_request_blockers (ADR-1822)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261218170000_merge_requests)"
+    ]
+  }
+}

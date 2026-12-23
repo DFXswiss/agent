@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rule-put.request.json",
+  "title": "PUT /v1/orgs/{org}/rules/{rule} request",
+  "description": "Body of PUT /v1/orgs/{org}/rules/{rule}: the whole rule (automation_rule_spec); an admin creates it under the client's ID or replaces it, and becomes its saver.",
+  "$ref": "objects.json#/$defs/automation_rule_spec"
+}

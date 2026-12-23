@@ -196,9 +196,23 @@ class RequestClosed(Exception):
         self.expected_seq = expected_seq
 
 
-ORG_KINDS = frozenset({"claude.login", "mailbox.check", "vnc.open"})
+ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
-organization's subscription, and the screen of the check for humans of its login, by an active admin."""
+organization's subscription, and the screen of the check for humans of its login, by an active admin, and the login
+of the organization's subscription of the second agent program (ADR-1882 as amended on 2026-12-21), which only a
+central executor serves and which the handler stores as the organization's `openai_subscription` record under its
+credential key (`Flow.user` is the organization)."""
+CENTRAL_ORG_KINDS = frozenset({"program.login"})
+"""The kinds of `ORG_KINDS` whose request naming an organization only a central executor serves (KONZEPT E-95, as
+`credentials.identities` re-reads the record only there): any other device refuses it `forbidden` before the handler
+starts (`RequestService.org_owner`), whatever log and key it holds."""
+
+
+def _central(context: Any) -> bool:
+    """This process runs as a central executor (`central_models.records.central`, the relay's own check)."""
+    from agent_runner.central_models import records  # noqa: PLC0415 - the role reads areas that import this module
+
+    return records.central(context)
 
 
 @dataclass(frozen=True)
@@ -561,14 +575,17 @@ class RequestService:
             raise Refused("device_not_assigned", log_dependent=True)
         return principal, owner
 
-    def org_owner(self, book: OrgBook, user: str, body: dict[str, Any]) -> str | None:
+    def org_owner(self, book: OrgBook, user: str, body: dict[str, Any], kind: str) -> str | None:
         """The organization a request of `ORG_KINDS` names in its sealed body (`owner`, ADR-1892): the requester (a
         user, or an agent of one that is not revoked) is an active admin of it in this device's verified log, and the
-        device reads the organization's credential key; None for a request without `owner`. The hub admitted the
-        request for the organization only while its switch `org_subscriptions` is on."""
+        device reads the organization's credential key; a kind of `CENTRAL_ORG_KINDS` only on a central executor, else
+        `forbidden` (KONZEPT E-95); None for a request without `owner`. The hub admitted the request for the
+        organization only while its switch `org_subscriptions` is on."""
         org = body.get("owner")
         if org is None:
             return None
+        if kind in CENTRAL_ORG_KINDS and not _central(self.context):
+            raise Refused("forbidden")
         log = book.log(org) if isinstance(org, str) else None
         if log is None:
             raise Refused("device_not_assigned", log_dependent=True)
@@ -619,7 +636,7 @@ class RequestService:
             body = None
         if not isinstance(body, dict):
             raise Refused("request_invalid")
-        org = self.org_owner(book, str(header["user"]), body) if org_request else None
+        org = self.org_owner(book, str(header["user"]), body, str(header["kind"])) if org_request else None
         if org is None and not owner:
             raise Refused("device_not_assigned", log_dependent=True)
         # the owner itself, or an admin's own identity for the organization's request - never an agent

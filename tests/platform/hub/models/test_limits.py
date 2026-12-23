@@ -18,7 +18,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits, quotas
+from agent_hub.models import access, limits, occasions, quotas
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
@@ -134,27 +134,33 @@ def _picker(keys: Keys, kind: str, model: str = OPUS) -> tuple[bool, str | None,
 def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_session(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
-    session, order = _placed(keys)
-    assert order == Order("subscription", SHARED, first)
+    (session, order), (stayer, placed) = _placed(keys), _placed(keys)
+    assert order == placed == Order("subscription", SHARED, first)
     _wait(keys, 60)
-    # one `429` defers the subscription for new placements for 300 s; the session on it stays
+    # one `429` defers the subscription for new placements for 300 s; the other session on it stays, and the refused
+    # session itself leaves it for the next by the figure at the periodic review (P1 of 2026-12-22,
+    # `limits.rate_limited`)
     assert _observe(keys, session, "429") == ("ok", None)
     deferred = _now(keys) + timedelta(seconds=300)
+    assert occasions.review(keys.hub) >= 1
     assert _held(keys, first) == [("deferred", deferred, None)]
     other, order = _placed(keys, keys.issuer)
     assert order == Order("subscription", SHARED, second)
     assert _candidates(keys, other)[first]["reason"] == "deferred"
-    assert len(_log(keys, session)) == 1
+    assert len(_log(keys, stayer)) == 1
+    assert _current(keys, session)[:5] == (2, "subscription", SHARED, second, None)
+    assert _candidates(keys, session)[first]["reason"] == "rate_limited"
     # "My subscriptions" and the picker show it as the decision sees it: not usable until the deferral ends
     assert _mine(keys, first)["state"] == {"usable": False, "binding": "five_hour", "release": format_time(deferred)}
-    # the third `429` within 300 s without a success: used up for 900 s
+    # the third `429` within 300 s without a success (late answers of requests sent under its first order): used up
+    # for 900 s
     assert _observe(keys, session, "429") == ("ok", None)
     assert _observe(keys, session, "429") == ("ok", None)
     until = _now(keys) + timedelta(seconds=900)
     assert _effects(keys, session) == ["deferred", "counted", "counted"]
     assert _held(keys, first) == [("deferred", deferred, None), ("exhausted", until, None)]
     # the hub decides again for the session on it: a central decision moves it to the other subscription
-    assert _current(keys, session)[:7] == (
+    assert _current(keys, stayer)[:7] == (
         2,
         "subscription",
         SHARED,
@@ -168,9 +174,9 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
         },
         True,  # the runner of the session's device obeys the orders: the new one is a placement as well
     )
-    moved = _log(keys, session)[1]
+    moved = _log(keys, stayer)[1]
     assert moved[:5] == (2, "observation", "subscription", SHARED, second)
-    found = _candidates(keys, session)[first]
+    found = _candidates(keys, stayer)[first]
     assert (found["reason"], found["until"], found["free"]) == ("used_up", format_time(until), 0.0)
     # one state for the page, the summary, the picker and the decision
     assert _mine(keys, first)["state"] == {"usable": False, "binding": "five_hour", "release": format_time(until)}
@@ -205,14 +211,16 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
     the hub decides again for its session; a short wait only counts towards the streak, as before."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
-    session, order = _placed(keys)
-    assert order == Order("subscription", SHARED, first)
+    (session, order), (stayer, placed) = _placed(keys), _placed(keys)
+    assert order == placed == Order("subscription", SHARED, first)
     _wait(keys, 60)
-    # a short wait (within the streak window): only the deferral, as for a 429 without a wait
+    # a short wait (within the streak window): only the deferral, as for a 429 without a wait - the other session
+    # stays, the refused one itself takes the next at the periodic review (P1 of 2026-12-22, `limits.rate_limited`)
     assert _observe(keys, session, "429", retry_after=37) == ("ok", None)
     deferred = _now(keys) + timedelta(seconds=300)
+    assert occasions.review(keys.hub) >= 1
     assert _held(keys, first) == [("deferred", deferred, None)]
-    assert _current(keys, session)[3] == first
+    assert (_current(keys, stayer)[3], _current(keys, session)[3]) == (first, second)
     # exactly the window is no longer wait either
     assert _observe(keys, session, "429", retry_after=300) == ("ok", None)
     assert [row[0] for row in _held(keys, first)] == ["deferred"]
@@ -226,7 +234,7 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
         (300,),
         (3600,),
     ]
-    current = _current(keys, session)
+    current = _current(keys, stayer)
     assert current[:4] == (2, "subscription", SHARED, second)
     assert current[5]["former"] == {"access": "operator", "why": "exhausted", "until": format_time(until)}
     # an access marked already is not marked again, neither by a long wait nor by a streak (a late answer of the

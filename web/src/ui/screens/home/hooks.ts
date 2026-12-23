@@ -1,6 +1,7 @@
 // Hooks of the situation view (06-web.md section 4.0): the counters of an org, kept current – loaded when shown, after
 // every batch of live `attention` frames and after every reconnect, at most once per second (`refreshSummary`); and
 // the way back of its sub-pages.
+import '../../../core/i18n/lazy/home';
 import { useEffect } from 'react';
 import { refreshSummary } from '../../../core/attention/load';
 import type { AttentionSummary } from '../../../core/store/slices/attention';

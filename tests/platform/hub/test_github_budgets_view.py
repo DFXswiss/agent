@@ -7,6 +7,7 @@ write reserve sized from the writes' rate, and no alarm before GitHub's 0.
 from __future__ import annotations
 
 import dataclasses
+import math
 
 import pytest
 
@@ -80,7 +81,35 @@ def test_a_word_of_an_ended_window_a_stale_or_a_future_word_counts_for_nothing()
     assert view.merge("i", "core", [word("a", 10, at=NOW - 120)], [], sessions=0, now=NOW) is not None
     two = view.merge("i", "core", [word("a", 10), word("a", 20, limit=7000)], [], sessions=0, now=NOW)
     assert two is not None
-    assert (two.limit, two.remaining, two.devices) == (7000, 10, 1)
+    assert (two.limit, two.remaining, two.devices) == (7000, 20, 1)  # the word with the most used: 6 980 of 7 000
+
+
+def test_a_limit_that_changes_within_a_window_is_paired_with_its_own_remaining() -> None:
+    """An App installation's limit grows with its repositories (5 000 and 50 per repository: the DFX App's 7 850 is 57
+    repositories); GitHub keeps what was used in the window. Red on the old state: the highest limit was paired with the
+    lowest remaining of a word before the change (7 850 with 200 left), and the read floor held every read."""
+    raised_at = NOW - 30
+    before = view.Word("a", NOW, 5000, 200, 3600.0, seen=raised_at - 5)  # 4 800 used of the old limit
+    after = view.Word("b", NOW, DFX, 3040, 3600.0, seen=raised_at + 5)  # 4 810 used of the new one
+    found = view.merge("installation:189561978", "core", [before, after], [], sessions=0, now=NOW)
+    assert found is not None
+    assert (found.limit, found.remaining) == (DFX, 3040)
+    assert found.remaining >= found.floors["read"]  # reads go on: 3 040 left above the read floor of the new limit
+    # a limit that falls: the new limit with its own remaining, never the old limit's reserve for it
+    lowered = view.Word("c", NOW, 5000, 140, 3600.0, seen=raised_at + 9)  # 4 860 used of the lower limit
+    found = view.merge("installation:189561978", "core", [before, after, lowered], [], sessions=0, now=NOW)
+    assert found is not None
+    assert (found.limit, found.remaining) == (5000, 140)
+    # equally used (a 304 counts nothing): the newer reading wins, also when it arrived first; without `seen` the
+    # hub's receipt, and then the higher limit
+    same = view.Word("b", NOW, DFX, 3050, 3600.0, seen=raised_at + 5)  # 4 800 used, as `before`
+    for words in ([before, same], [same, before]):
+        found = view.merge("installation:189561978", "core", words, [], sessions=0, now=NOW)
+        assert found is not None
+        assert (found.limit, found.remaining) == (DFX, 3050)
+    assert view.limit_and_remaining([word("a", 200, limit=5000), word("b", 3050, limit=DFX)]) == (DFX, 3050)
+    # while the limit stays, the word with the most used is the one with the lowest remaining
+    assert view.limit_and_remaining([word("a", 3000), word("b", 2500)]) == (LIMIT, 2500)
 
 
 def test_holds_of_a_read_or_a_write_in_the_last_15_minutes_are_the_hard_alarm() -> None:
@@ -124,6 +153,93 @@ def test_the_view_raises_the_low_alarm() -> None:
     found = view.merge("i", "core", [word("a", 2000, at=2700.0)], [], sessions=0, now=2700.0)
     assert found is not None
     assert not found.low
+
+
+# -- 2026-12-22: the DFX App installation 189561978, `core`, limit 7 850 per hour --------------------------------------
+
+DFX = 7850
+TURN = 36000.0
+"""The turn of a window (as 15:57:20); the next window ends an hour later."""
+
+
+def test_background_no_longer_takes_a_third_of_the_hour_at_the_turn_of_a_window() -> None:
+    """At 13:55 and 14:55 background work counted 1 852 and 2 679 requests within five minutes of a new window: its
+    floor was 40 % of the limit (3 140), so 4 710 were open to it at once, before the reads held to the reset got
+    theirs. Red on the old state: the floor stayed 3 140 while 5 171 of 7 850 were left."""
+    now = TURN + 300  # five minutes into the window
+    burst = [view.Count(TURN + 60, {"background": 2679})]
+    found = view.merge(
+        "installation:189561978",
+        "core",
+        [word("a", DFX - 2679, reset=TURN + 3600, at=now, limit=DFX)],
+        burst,
+        sessions=0,
+        now=now,
+    )
+    assert found is not None
+    assert found.remaining == 5171
+    assert found.floors["background"] == DFX  # paced: 25 % of the hour, 5 minutes of it is 164
+    assert found.remaining < found.floors["background"]  # background waits
+    assert found.remaining > found.floors["read"]  # the reads held to the reset go
+    # a paced share left: background goes again
+    calm = [view.Count(TURN + 60, {"background": 900})]
+    later = TURN + 1800  # half the window: 25 % of 7 850 times a half is 982
+    found = view.merge(
+        "i", "core", [word("a", 5000, reset=TURN + 3600, at=later, limit=DFX)], calm, sessions=0, now=later
+    )
+    assert found is not None
+    assert found.floors["background"] == max(math.ceil(DFX * view.BACKGROUND_SHARE), found.floors["read"])
+    # the floors of the following window start unpaced for its first view
+    assert found.following["background"] < DFX
+
+
+def test_the_minute_the_window_turns_in_counts_against_the_pace() -> None:
+    """A window turns at any second (as 15:57:20), and the hub counts per minute from the minute's start: what
+    background sent in the minute of the turn counts for the new window in full. Red before: that minute's bucket began
+    before the window and was left out, so background went unpaced for up to a minute after every turn."""
+    turn = TURN + 20  # the window ends an hour later, at hh:57:20 as on the day
+    burst = [view.Count(TURN, {"background": 1852})]  # the minute 15:57:00, the turn at 15:57:20 inside it
+    found = view.merge(
+        "i",
+        "core",
+        [word("a", DFX - 1852, reset=turn + 3600, at=turn + 30, limit=DFX)],
+        burst,
+        sessions=0,
+        now=turn + 30,
+    )
+    assert found is not None
+    assert found.floors["background"] == DFX  # 1 852 counted, more than a minute's paced share (33)
+    assert found.remaining < found.floors["background"]
+
+
+def test_a_quiet_quarter_hour_keeps_the_writes_reserve_of_the_hour() -> None:
+    """The write reserve stays the writes' demand at the hour's rate (ADR-1051 section 3), also after a quiet quarter
+    hour: reads that spent it would leave writes resuming at the hour's pace to meet GitHub's 0, which the replay of
+    section 4 does not run and the addendum of 2026-12-22 on the hub's orders rejects. At 14:10 (3 299 of 7 850 left, 47
+    minutes to the reset) writes went on at 247 and 251 per five minutes, about 3 000 an hour: the reads' wait there is
+    the writes' real demand, not a stale rate."""
+    now = TURN + 13 * 60
+    quiet = [view.Count(now - 3000, {"write": 3000}), view.Count(now - 600, {"write": 30})]
+    found = view.merge("i", "core", [word("a", 3299, reset=TURN + 3600, at=now, limit=DFX)], quiet, sessions=0, now=now)
+    assert found is not None
+    left = (TURN + 3600 - now) / 3600
+    margin = view.WRITE_RESERVE_END_SHARE + (view.WRITE_RESERVE_SHARE - view.WRITE_RESERVE_END_SHARE) * left
+    assert found.floors["read"] == math.ceil(DFX * margin) + math.ceil(found.rates["write"] * left)
+    assert found.floors["read"] > 3299
+
+
+def test_the_window_of_the_newest_word_sets_the_floors_not_a_stale_one() -> None:
+    """Two windows of the same installation were reported at once (resets 16:19 and 16:57); the earliest reset took
+    the floors. Red on the old state: the window of the older word won."""
+    now = 60000.0
+    stale = view.Word("a", now, DFX, 120, now + 780, seen=now - 2400)  # as 16:19, read 40 minutes ago
+    newest = view.Word("b", now, DFX, 5200, now + 3060, seen=now - 5)  # as 16:57, read now
+    found = view.merge("installation:189561978", "core", [stale, newest], [], sessions=0, now=now)
+    assert found is not None
+    assert (found.reset, found.remaining, found.devices) == (now + 3060, 5200, 2)
+    assert view.window_of([stale, newest]) == now + 3060
+    # a Word built without `seen`: the hub's receipt counts and the earliest reset of equally new words wins
+    assert view.window_of([word("a", 1, reset=2000.0), word("b", 1, reset=3000.0)]) == 2000.0
 
 
 @pytest.mark.parametrize("name", ["BACKGROUND_SHARE", "WRITE_RESERVE_SHARE", "WRITE_RESERVE_END_SHARE", "LOW_SHARE"])

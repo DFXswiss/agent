@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_runner.credentials import acting
 from agent_runner.github.merge_release import ANSWER
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
@@ -63,7 +64,11 @@ def result_of(request: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def execute(ctx: OperationContext) -> dict[str, Any]:
-    """The hub's answer kept with the checks (module docstring): its merge request as the result, or its refusal."""
+    """The hub's answer kept with the checks (module docstring): its merge request as the result, or its refusal. An
+    operation whose task owner is not known is refused first (`identity_forbidden`, `acting.OWNER_UNKNOWN`), as by
+    every GitHub executor: the step acts for the task owner and nobody else."""
+    if acting.identity_user(ctx.operation) is None:
+        raise OperationFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
     found = (ctx.operation.checked or {}).get(ANSWER)
     if not isinstance(found, Mapping):
         raise OperationFailed("upstream_error", message=NO_ANSWER)

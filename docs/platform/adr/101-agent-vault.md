@@ -17,6 +17,7 @@ Concept for [E-38](../KONZEPT.md#e-38).
 Builds on [E-37](../KONZEPT.md#e-37) (what the platform can do itself is a
 platform tool; a session never holds the secret it names), [E-33](../KONZEPT.md#e-33) (parallel, each operation in its
 own sandbox) and [E-32](../KONZEPT.md#e-32) (a working mode is never forced and never on by default).
+E-32's one exception since the owner's order of 2026-12-21 is the preselected mode `coordinator` behind the switch `coordinator_default`, the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
 
 ## Context
 Agents need accesses all the time: mailboxes, API keys, logins of web services, SSH keys, second factors.

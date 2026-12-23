@@ -24,6 +24,9 @@
   policy names the model of Review 2 for the base, the newest Review 2 only when it is of that model or invalid, never
   an older one in its place (`review2_of`); a
   head that counts none while a valid Review 2 record's model was never read leaves the pull request unread.
+- For a task in the working mode `coordinator` only the pull requests the mode handed back to it count, each marked
+  `Pull.handed` (`agent_hub.coordinator.store.handed_back`, ADR-1417 addendum "The hand-back"): the mode runs every
+  other one, which is then neither a case nor unread.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
   only when the reader or a webhook rewrites the row) or a reconciliation of its repository that started since then
   completed (`hub.core_repo.reconciled_at`, while the repository has no `read_error` and no `read_failure`). The
@@ -59,7 +62,7 @@ import psycopg
 from agent_hub.attention.derive import RUNNING_OPERATION_STATES, derive
 from agent_hub.attention.store import person_input, read_inputs_all
 from agent_hub.coordinator import texts
-from agent_hub.coordinator.store import review2_unread, reviews_of
+from agent_hub.coordinator.store import handed_back, review2_unread, reviews_of
 from agent_hub.sessions import failover
 
 from .rules import Facts, Pull
@@ -97,8 +100,9 @@ _PULLS = (
     + _REVIEWS2
     + ", p.base, (%s AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id"
     " AND o.number = p.number AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start'))),"
-    " (p.mergeable = 'conflict' AND p.mergeable_head_sha = p.head_sha)"
-    " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " (p.mergeable = 'conflict' AND p.mergeable_head_sha = p.head_sha), "
+    + handed_back(task="ct.task_id", repo="r.full_name", repo_id="p.repo_id", number="p.number")
+    + " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
     " AND r.coordinated"
@@ -165,7 +169,9 @@ def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = 
     unread = False
     if person_at is not None:
         for row in connection.execute(_PULLS, (guard, task_id, list(HEAD_ROLES), person_at)).fetchall():
-            pull_id, repo, number, head, read_at, review1, reviews2, base, guarded, conflicted = row
+            pull_id, repo, number, head, read_at, review1, reviews2, base, guarded, conflicted, handed = row
+            if coordinator and not handed:
+                continue  # the working mode `coordinator` runs it: neither a case nor unread (`rules.case`)
             review2, model_unread = review2_of(repo, base, reviews2)
             pull = Pull(
                 cast(UUID, pull_id),
@@ -176,6 +182,7 @@ def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = 
                 review2,
                 guarded=bool(guarded),
                 conflicted=bool(conflicted),
+                handed=bool(handed),
             )
             pulls.append(pull)
             # a Review 2 of the head whose model the reader has not read yet is not read either (`review2_of`)

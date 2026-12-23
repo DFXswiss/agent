@@ -4,6 +4,7 @@ Status: Accepted (2026-12-01)
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): the free sizes of step F2 are replaced by the size tables of the device classes (M6: 1, 2, 4, 8 or 12 cores; M5: 1, 2, 4, 8 or 16), `standard`, `large` and `xlarge` stay no shorthand of an input;
 the session VM takes the cores of its workgroup and the pools take `VM_POOL_CPUS`, which replace `VM_CPUS` and `VM_MEMORY_MIB`; every VM has 15 GiB disk per core in place of `VM_DISK_GIB` and the named disks; `WORKVM_MAX_SIZE` becomes `WORKVM_MAX_CPUS`; admission and capacity are unchanged.
 Amended by the [addendum of 2026-12-15](#addendum-2026-12-15-while-the-memory-is-measured-the-measured-room-alone-decides): while the host's memory is measured, the bound of §3.3 holds back nothing.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the settings below (`VM_POOL_CPUS`, `VM_CPUS`, `VM_MEMORY_MIB`, `POOL_SIZE`, `WORKVM_POOL_SIZE`, `WORKVM_IDLE_SECONDS`, `WORKVM_MAX_CPUS`, `WORKVM_MAX_SIZE`) are the hub's `vm_size`, `pool.session`, `pool.workvm`, `idle.workvm_s` and `workvm.max_size`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no

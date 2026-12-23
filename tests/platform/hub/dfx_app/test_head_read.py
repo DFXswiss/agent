@@ -34,6 +34,7 @@ from agent_hub.dfx_app.provider import VERIFY_SECONDS, DfxAppCredentials, DfxApp
 from agent_hub.dfx_app.reader_app import HeadReaderApp, ReaderApp
 from agent_hub.features import HEAD_READ_INSTALLATION, Switches
 from agent_hub.github_access import MAX_INSTALLED
+from agent_hub.github_budgets import hub_meter
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.dfx_app.support import (
     ACCOUNT_ID,
@@ -188,6 +189,35 @@ def test_the_recipe_of_the_second_account_is_read_through_its_installation(key: 
     assert read.authorization.startswith("Bearer ghs_second")
     # the provider's own installation never minted for the recipe, and no token reached the primary for it
     assert all("image-recipe" not in str(call.body) for call in accounts.primary.calls)
+
+
+def test_the_head_read_installation_s_requests_count_for_it_in_the_hub_s_meter(
+    key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1914 section 2a: the requests with a token of the head read installation - its scope read and the branch
+    read - count for that installation (`installation:<id>`) with the limit its own answers name, never for the
+    provider's own installation, whose word must not flip to another installation's limit; the mints with the App's
+    JWT count in the App's own bucket."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    accounts = Accounts()
+    rate = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4990", "x-ratelimit-reset": "1800000600"}
+    listed = accounts.second._default("GET", "/installation/repositories")
+    accounts.second.answers[("GET", "/installation/repositories")] = (listed[0], listed[1], rate)
+    accounts.second.answers[("GET", f"/repos/{RECIPE}/branches/main")] = (200, {"commit": {"sha": RECIPE_HEAD}}, rate)
+    made = _verified(accounts, key)
+    meter.drain()  # the verification's reads so far
+    assert _branch(HeadReaderApp(made)).data == {"commit": {"sha": RECIPE_HEAD}}
+    made.verify_head_read()
+    found = {item.identity: item for item in meter.drain()}
+    second_identity, own_identity = hub_meter.identity_of(SECOND_INSTALLATION), made.meter_identity
+    assert second_identity is not None
+    assert own_identity is not None
+    second = found[second_identity]
+    assert (second.limit, second.remaining, dict(second.counted)) == (5000, 4990, {"read": 2})
+    own = found.get(own_identity)
+    assert own is None or own.limit != 5000  # the provider's own installation never takes the other one's word
+    assert made.app_meter_identity in found  # the mints of both reads, with the App's JWT
 
 
 def test_the_providers_own_installation_and_reader_are_unchanged(key: rsa.RSAPrivateKey) -> None:

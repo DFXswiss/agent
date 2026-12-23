@@ -66,7 +66,7 @@ for exactly the permissions of the endpoints its path calls (`WANTED`), as GitHu
 (a public one answers every read to any token, so a missing read permission shows only there); a draft change of
 `github.update_pull_request` also writes `contents` (`writes_of`, `DRAFT`). Every write of the App that brings a change
 below `.github/workflows/` widens the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push,
-a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits
+a new branch, `github.merge` and the forced move of `github.rebase`, each decided from the commits
 between the ref's old and new tip (`push.workflows_between`), a `github.commit` whose tree entries reach there
 (`touches_workflows`, decided by its pre-check) and each replayed tree of `github.rebase` that does (`rebase._upload`):
 GitHub gates both the move of such a ref and `POST /git/trees` with such an entry (`403 Resource not accessible by
@@ -157,10 +157,10 @@ read before the token, with a permission of its own and a mint more per write, s
 ON_PULL: Mapping[str, str] = {**META, "pull_requests": "write"}
 """An A38 review comment (`REVIEW`): the A38 guard counts it only on a pull request, so `issues` is not asked."""
 DRAFT = frozenset({"contents"})
-"""What a draft change of `github.update_pull_request` also writes (`writes_of`), and auto-merge's Ready step
-(`github.ci_ready`) with it: GitHub refuses the GraphQL mutations `markPullRequestReadyForReview` and
+"""What a draft change of `github.update_pull_request` also writes (`writes_of`): GitHub refuses the GraphQL mutation
 `convertPullRequestToDraft` to an installation token without `contents: write` (`FORBIDDEN`, "Resource not accessible
-by integration"), also when it holds `pull_requests: write`."""
+by integration"), also when it holds `pull_requests: write`. A runner writes no Ready (WP-29b of ADR-1932, ADR-1939):
+the hub marks a draft ready with its own writer."""
 WANTED: Mapping[str, Mapping[str, str]] = {
     # exactly the endpoints the type's path calls, pre-check included (ADR-681 section 2; GitHub's "Permissions
     # required for GitHub Apps", as GitHub enforces them on a private repository); a type not named here gets `META`.
@@ -170,7 +170,6 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # parameters or the merge's gates add is read (`scope_of`), what a draft change adds is written (`writes_of`).
     **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
     "github.merge_base": ON_BRANCH,  # the pull request's head and base (`GET /pulls/{n}`), then git objects
-    "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
     # the pre-check's GET /pulls/{n} and contents (the pull request text rule, the migration declaration); the gates'
     # reads come from the settings (`reading`). Since ADR-1905 the device writes no merge (`merge_answer`): read only
     "github.merge": {**META, "contents": "read", "pull_requests": "read"},
@@ -198,9 +197,6 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # auto-merge's start of the CI gate of a head without light checks (ADR-695, owner decision of 2026-12-14): the
     # pull request's head (`GET /pulls/{n}`) and `POST /actions/workflows/{workflow}/dispatches`
     "github.ci_dispatch": {**META, "actions": "write", "pull_requests": "read"},
-    # auto-merge's Ready step (ADR-695, owner decision of 2026-12-14): the pull request (`GET /pulls/{n}`) and the
-    # GraphQL mutation `markPullRequestReadyForReview`, which GitHub refuses without `contents: write` (`DRAFT`)
-    "github.ci_ready": {**META, "pull_requests": "write", **dict.fromkeys(DRAFT, "write")},
     # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head (`GET /contents/...`), the comparisons
     # with the default branch (`GET /compare/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a
     # cancel
@@ -405,13 +401,14 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
 
 
 def writes_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
-    """What the parameters add to write: `DRAFT` for a draft change of `github.update_pull_request`, `GATE` for labels
-    of it that name `ci` (the dispatch of the gate, `pull_update.start_gate`)."""
+    """What the parameters add to write: `DRAFT` for `draft` true of `github.update_pull_request` (the device turns a
+    pull request into a draft; `draft` false is the hub's Ready since WP-29b, ADR-1939, and the device writes nothing
+    for it), `GATE` for labels of it that name `ci` (the dispatch of the gate, `pull_update.start_gate`)."""
     from agent_runner.github.label_names import has_ci  # noqa: PLC0415 - app is imported early
 
     if op_type != "github.update_pull_request":
         return frozenset()
-    found = DRAFT if "draft" in params else frozenset()
+    found = DRAFT if params.get("draft") is True else frozenset()
     return found | GATE if has_ci(params.get("labels")) else found
 
 

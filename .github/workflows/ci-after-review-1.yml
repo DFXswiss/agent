@@ -54,6 +54,10 @@
 # run's name names the pull request and the comment (`gate pr <n> comment <id>`; a dispatch: `gate pr <n> dispatch`),
 # so the platform's CI controller tells the run of one Review 1 comment from the runs of every other comment of the
 # repository before it starts this gate itself (ADR-1145); the name is an expression of event facts only, no code.
+# Right before each dispatch it posts the commit status `<workflow> / <job> (workflow_dispatch)` `pending` on the head,
+# linking this run, which the dispatched run then sets to its own result (ADR-2111: GitHub lists no check run of a
+# dispatched run in a pull request's checks); a dispatch GitHub refuses sets it to `error`. It posts both only when the
+# head's copy of the workflow posts that context itself, so a branch from before ADR-2111 keeps no unresolved status.
 name: ci after review 1
 run-name: >-
   ${{ github.event_name == 'issue_comment'
@@ -75,6 +79,7 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  statuses: write
 
 # No concurrency group: a skipped run of an ordinary comment must never replace a waiting gate run, and the platform
 # refuses duplicate Review 1 comments for the same head. Check existing workflow runs before dispatch below.
@@ -100,6 +105,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.issue.number || inputs.pr }}
           COMMENT_ID: ${{ github.event.comment.id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           import json, os, re, subprocess, sys
 
@@ -121,6 +127,12 @@ jobs:
           LIGHT = {
               "platform-pr-check.yml": None,
               "platform-static.yml": None,
+          }
+          # The commit status of each light workflow's dispatch (ADR-2111), the same context its run posts: GitHub lists
+          # no check run of a workflow_dispatch run in a pull request's checks. No context is a check run's name.
+          CONTEXTS = {
+              "platform-pr-check.yml": "platform-pr-check / check (workflow_dispatch)",
+              "platform-static.yml": "platform-static / static (workflow_dispatch)",
           }
 
 
@@ -252,15 +264,23 @@ jobs:
 
           def declared(repo, workflow, head):
               """The inputs the workflow file at the head declares (None: the file is missing or has no
-              workflow_dispatch). A read error other than 404 fails the gate."""
+              workflow_dispatch) and whether its run reports the status of `CONTEXTS` (`reports`). A read error other
+              than 404 fails the gate."""
               path = f"repos/{repo}/contents/.github/workflows/{workflow}?ref={head}"
               try:
                   text = gh("api", path, "-H", "Accept: application/vnd.github.raw")
               except subprocess.CalledProcessError as error:
                   if "404" not in f"{error.stdout or ''}{error.stderr or ''}":
                       raise
-                  return None
-              return dispatch_inputs(text)
+                  return None, False
+              return dispatch_inputs(text), reports(text, workflow)
+
+
+          def reports(text, workflow):
+              """Whether the workflow file posts the status of its dispatch itself (ADR-2111): a line that is exactly
+              `CONTEXT: <its context>`. A branch cut before ADR-2111 holds none, so the gate's `pending` would never be
+              resolved there and would hold the head; the gate posts no status for such a copy."""
+              return any(line.strip() == f"CONTEXT: {CONTEXTS[workflow]}" for line in text.splitlines())
 
 
           def notice(text):
@@ -284,12 +304,32 @@ jobs:
               )
 
 
-          def dispatch(repo, workflow, branch, number, head, inputs):
+          def dispatch(repo, workflow, branch, number, head, inputs, reporting):
               """`gh workflow run` with `head` and, where the head's copy declares it, `pr` - only for a copy that
               declares `head`, so its first step checks the head. There is no dispatch without inputs and no second
-              try: any error fails the gate (ADR-902)."""
+              try: any error fails the gate (ADR-902). Only for a copy that reports its status (`reporting`) the gate
+              posts `pending` before and `error` after a refused dispatch (ADR-2111)."""
               fields = [f"{name}={value}" for name, value in (("pr", number), ("head", head)) if name in inputs]
-              gh("workflow", "run", workflow, "--repo", repo, "--ref", branch, *[arg for field in fields for arg in ("-f", field)])
+              if reporting:
+                  status(repo, head, workflow, "pending", "dispatched after Review 1; waiting for the run")
+              else:
+                  print(f"ci after review 1: {workflow} at {head} posts no commit status (a branch from before ADR-2111); no status posted")
+              try:
+                  gh("workflow", "run", workflow, "--repo", repo, "--ref", branch, *[arg for field in fields for arg in ("-f", field)])
+              except subprocess.CalledProcessError:
+                  if reporting:
+                      status(repo, head, workflow, "error", "the gate's dispatch failed")
+                  raise
+
+
+          def status(repo, head, workflow, state, description):
+              """The commit status of a light workflow's dispatch on the head, linking this run (ADR-2111); any error
+              fails the gate."""
+              gh(
+                  "api", "-X", "POST", f"repos/{repo}/statuses/{head}", "-f", f"state={state}",
+                  "-f", f"context={CONTEXTS[workflow]}", "-f", f"description={description}",
+                  "-f", f"target_url={os.environ['RUN_URL']}",
+              )
 
 
           def may_write(repo, comment):
@@ -353,14 +393,14 @@ jobs:
                   if prefixes is not None and not any(name.startswith(prefixes) for name in files):
                       print(f"ci after review 1: {workflow} skipped: the change touches none of its paths")
                       continue
-                  inputs = declared(repo, workflow, head)
+                  inputs, reporting = declared(repo, workflow, head)
                   if inputs is None or "head" not in inputs:
                       notice(f"{workflow} at {head} declares no input head (a branch from before ADR-902, no workflow_dispatch or no file); skipped: {REMEDY}")
                       continue
                   if already_dispatched(repo, workflow, branch, head):
                       print(f"ci after review 1: {workflow} already dispatched for {branch} at {head}")
                       continue
-                  dispatch(repo, workflow, branch, number, head, inputs)
+                  dispatch(repo, workflow, branch, number, head, inputs, reporting)
                   print(f"ci after review 1: {workflow} dispatched for pull request {number} at {head}")
 
 

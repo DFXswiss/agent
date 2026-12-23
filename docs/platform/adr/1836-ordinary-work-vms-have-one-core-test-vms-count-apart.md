@@ -1,6 +1,7 @@
 # ADR-1836: Ordinary work VMs have exactly one core; the two kinds of test VM keep their sizes and count apart
 
 Status: Proposed (2026-12-19); a short-term, reversible rule behind the switch `work_vm_one_core`; amends [ADR-390](390-work-vm-size-from-the-script.md), [ADR-1594](1594-agent-tests-run-in-test-vms.md) and the hourly capacity of [ADR-1291](1291-device-capacity-on-the-start-page.md).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the largest work VM of a device (`WORKVM_MAX_CPUS`) is the hub's `workvm.max_size`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-84](../KONZEPT.md#e-84) (point 3, owner amendment of 2026-12-19), [E-89](../KONZEPT.md#e-89), [E-90](../KONZEPT.md#e-90)
 - Deviates from DESIGN.md: no
@@ -84,3 +85,12 @@ The one sample of state `deleted` of point 6 goes to every work VM whose deletio
 Without it an ordinary work VM that was deleted stayed in the platform overview with its last `running` sample until the 15-minute grace ended.
 A login VM gets none (its session is a login request, no hub session), a VM whose deletion failed or whose runner went silent gets none and keeps the grace, and the first round of a process looks back that grace (`agent_runner.metrics.workvm.ENDED_FIRST`).
 `work_cap.TEST_SCOPES` is gone with its last reader, so the lines of `src/agent_runner/workvm/work_cap.py` named above moved up by three.
+
+## Addendum 2 (2026-12-22, #2054): the test VM of test.run is capped too
+
+The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein" ([KONZEPT E-97](../KONZEPT.md#e-97)).
+While the switch `work_vm_one_core_all` is on, [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md) applies in place of points 2 and 5 of this decision.
+The hub names the scope `run` among the capped scopes, also while `work_vm_one_core` is off, and its admission of work starts refuses a start of the kind `work` above one core with the reason `cap`.
+The VM of one CI check and a login VM keep their sizes as this decision says.
+While only `work_vm_one_core` is on, this decision applies unchanged.
+The lines of `src/agent_hub/sessions/work_cap.py` and `src/agent_runner/workvm/work_cap.py` named above moved with that change; the names stay.

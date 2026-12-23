@@ -117,22 +117,23 @@ WARM: LiteralString = (
     " LOOP BEGIN EXECUTE format('EXPLAIN SELECT 1 FROM %s', t);"
     " EXCEPTION WHEN lock_not_available THEN NULL; END; END LOOP; END $warm$"
 )
-"""Plan one read of every table of the schema `hub` (V1 of docs/platform/hub-call-inventory.md, ADR-1191): planning
-opens each table and all of its indexes, so the backend's relation and catalog caches hold the hub's schema before the
-connection is lent. A fresh backend otherwise built them in its first requests, 6 to 12 ms of statement time per
-request, and eight requests that each met a fresh backend on one CPU went over 100 ms. `EXPLAIN` without `ANALYZE`
-reads no row and takes no lock beyond the planner's `AccessShareLock`, which ends with the block.
+"""Plan one read of every table of the schema `hub` (V1 and V7 of docs/platform/hub-call-inventory.md, ADR-1191):
+planning opens each table and all of its indexes, so the backend's relation and catalog caches hold the hub's schema
+before the connection is lent. A fresh backend otherwise built them in its first requests: 6 to 12 ms of statement time
+per device-state request, and eight requests that each met a fresh backend on one CPU went over 100 ms (V1); the first
+`POST /v1/tasks` after a restart took 15 to 20 ms longer on one CPU (V7). `EXPLAIN` without `ANALYZE` reads no row and
+takes no lock beyond the planner's `AccessShareLock`, which ends with the block.
 
 The warm-up never waits for a lock longer than `WARM_LOCK_TIMEOUT` per table (ADR-1191 section 7): it runs in the pool's
 worker threads, which also return every lent connection, so a wait behind an `ACCESS EXCLUSIVE` lock (for example
-`VACUUM FULL` of `agent-hub storage-reclaim`) would stop the device lane. A table whose lock is not granted in time is
-left cold: its first statement on this connection builds its caches as without the warm-up. `lock_timeout` is set for
-the block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
+`VACUUM FULL` of `agent-hub storage-reclaim`) would stop the lane. A table whose lock is not granted in time is left
+cold: its first statement on this connection builds its caches as without the warm-up. `lock_timeout` is set for the
+block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
 
 
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
-    """`configure`, then `WARM` (one simple query, outside a transaction, under `thread pool`): the connections of the
-    device lane of the served hub (`open_served_pool`), opened before the hub serves."""
+    """`configure`, then `WARM` (one simple query, outside a transaction, under `thread pool`): the connections of both
+    lanes of the served hub (`open_served_pool`), all opened before the hub serves."""
     configure(connection)
     _session(connection, WARM)
 
@@ -197,10 +198,12 @@ DEVICE_POOL_MAX = 10
 
 
 def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> ConnectionPool[psycopg.Connection[Any]]:
-    """The pools of the served hub (`agent_hub.app`): the device lane opens all of its `DEVICE_POOL_MAX` connections
-    before the hub serves, each warmed (`configure_warm`), so no device call waits for a connection to be opened or for
-    a fresh backend's caches (ADR-1191, V1); the general lane keeps `open_pool`'s behaviour (at most `GENERAL_POOL_MAX`,
-    opened as needed). The number of connections stays as it was: the device lane holds the 10 it could open before."""
+    """The pools of the served hub (`agent_hub.app`): both lanes open all of their connections before the hub serves,
+    each warmed (`configure_warm`). The device lane holds its `DEVICE_POOL_MAX` connections, so no device call waits for
+    a connection to be opened or for a fresh backend's caches (V1, ADR-1191); the general lane - the browser's calls,
+    the jobs and the threads of the process - holds its `GENERAL_POOL_MAX`, so no browser call waits for them either
+    (V7): before, each lane started with one connection and its first requests opened the others. The number of
+    connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`."""
     pool = _open(
         dsn,
         min_size=DEVICE_POOL_MAX,
@@ -210,7 +213,14 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> Connect
         warm=True,
     )
     try:
-        pool.general = _open(dsn, min_size=1, max_size=GENERAL_POOL_MAX, timeout=timeout, name="agent-hub-general")
+        pool.general = _open(
+            dsn,
+            min_size=GENERAL_POOL_MAX,
+            max_size=GENERAL_POOL_MAX,
+            timeout=timeout,
+            name="agent-hub-general",
+            warm=True,
+        )
     except BaseException:
         pool.close()
         raise

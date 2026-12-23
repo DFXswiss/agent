@@ -469,7 +469,16 @@ def test_a_launcher_failure_fails_the_sandbox(make_rig: Callable[[str, tuple[str
     records, _ = rig.context.journal.read(after=0, limit=1000)
     own = [r["body"] for r in records if r["kind"] == "session.state" and r["session_id"] == sid]
     failed = [body for body in own if body["state"] == "failed"]
-    assert failed == [{"state": "failed", "reason": "sandbox_failed", "at": failed[0]["at"]}]
+    # the record carries the end's details (`SessionManager._end_details`): the launcher's exit status 126 and
+    # systemd's own account of the unit, whose keys depend on the lines systemd wrote
+    assert [{k: v for k, v in body.items() if k != "details"} for body in failed] == [
+        {"state": "failed", "reason": "sandbox_failed", "at": failed[0]["at"]}
+    ]
+    details = failed[0]["details"]
+    assert details["exit_status"] == 126
+    assert isinstance(details["run_seconds"], int)
+    assert details["run_seconds"] >= 0
+    assert set(details) <= {"exit_status", "run_seconds", "main_exit", "unit_result", "runtime_limit"}
 
 
 def test_suspend_and_resume_start_the_same_session_again(

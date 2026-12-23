@@ -194,9 +194,61 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
     assert setting == ("0",)
 
 
+def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
+    """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
+    process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
+    assert GENERAL_POOL_MAX == 10
+    assert pool_module.DEVICE_POOL_MAX == 10
+
+
+def test_both_served_lanes_open_all_their_connections_warm(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V1 (#1894) and V7 (#2161): both lanes of the served hub hold all of their connections before the hub serves -
+    `DEVICE_POOL_MAX` in the device lane, `GENERAL_POOL_MAX` in the general lane - each with the hub's tables planned
+    once (`WARM`), and lend them idle, outside a transaction and with the hub's settings (no `lock_timeout` left over);
+    each lane lends to its own borrowers."""
+    sent: list[str] = []
+    real = pool_module._session
+
+    def recorded(connection: psycopg.Connection[Any], query: Any) -> None:
+        sent.append(str(query))
+        real(connection, query)
+
+    monkeypatch.setattr(pool_module, "_session", recorded)
+    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
+    try:
+        assert isinstance(pool, HubPool)
+        general = pool.general
+        assert general is not None
+        assert (general.min_size, general.max_size) == (GENERAL_POOL_MAX, GENERAL_POOL_MAX)
+        assert general.get_stats()["pool_size"] == GENERAL_POOL_MAX
+        assert (pool.min_size, pool.max_size) == (pool_module.DEVICE_POOL_MAX, pool_module.DEVICE_POOL_MAX)
+        assert pool.get_stats()["pool_size"] == pool_module.DEVICE_POOL_MAX
+        assert sent.count(pool_module.WARM) == GENERAL_POOL_MAX + pool_module.DEVICE_POOL_MAX
+        with timing.attributed("test.job"), pool.connection() as connection:
+            assert getattr(connection, "_pool", None) is general
+            assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            assert connection.execute("SHOW lock_timeout").fetchone() == ("0",)
+            assert connection.execute("SHOW search_path").fetchone() == ("pg_catalog, hub, pg_temp",)
+        token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/state"))
+        try:
+            with pool.connection() as connection:
+                assert getattr(connection, "_pool", None) is pool
+                assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+                row = connection.execute("SELECT current_user, current_setting('lock_timeout')").fetchone()
+        finally:
+            timing.CURRENT.reset(token)
+        assert row == (migrated_db.writer_role, "0")
+    finally:
+        pool.close()
+
+
 def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """`open_served_pool`: when the general lane does not open, the device lane it opened first is closed and the
+    error reaches the caller (the hub does not start with half a pool)."""
     opened: list[HubPool] = []
     real = pool_module._open
 
@@ -208,46 +260,17 @@ def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(
 
     monkeypatch.setattr(pool_module, "_open", first_only)
     with pytest.raises(PoolTimeout):
-        pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url))
+        pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
+    assert len(opened) == 1
     assert opened[0].closed
 
 
-def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
-    """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
-    process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
-    assert GENERAL_POOL_MAX == 10
-
-
-def test_the_served_device_lane_is_open_and_warm_before_the_hub_serves(migrated_db: HubDatabase) -> None:
-    """The device lane opens all of its connections at once, each warmed (`configure_warm`), and lends them idle with
-    the writer's settings; the general lane stays bounded by `GENERAL_POOL_MAX` (V1, ADR-1191)."""
-    warmed: list[int] = []
-    real = pool_module.configure_warm
-
-    def counting(connection: psycopg.Connection[Any]) -> None:
-        real(connection)
-        warmed.append(connection.info.backend_pid)
-
-    pool = None
-    try:
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(pool_module, "configure_warm", counting)
-            pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url))
-        assert isinstance(pool, HubPool)
-        assert pool.get_stats()["pool_size"] == pool_module.DEVICE_POOL_MAX == 10
-        assert len(set(warmed)) == pool_module.DEVICE_POOL_MAX
-        assert pool.general is not None
-        assert pool.general.max_size == GENERAL_POOL_MAX
-        token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/state"))
-        try:
-            with pool.connection() as connection:
-                assert getattr(connection, "_pool", None) is pool
-                assert connection.info.backend_pid in warmed
-                assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
-                row = connection.execute("SELECT current_user, current_setting('search_path')").fetchone()
-        finally:
-            timing.CURRENT.reset(token)
-        assert row == (migrated_db.writer_role, "pg_catalog, hub, pg_temp")
-    finally:
-        if pool is not None:
-            pool.close()
+def test_the_warm_up_leaves_a_locked_table_cold_instead_of_waiting(migrated_db: HubDatabase) -> None:
+    """`WARM` waits at most `WARM_LOCK_TIMEOUT` for the lock of one table: while another transaction holds an
+    `ACCESS EXCLUSIVE` lock on a hub table, a new connection of the warm lane still opens, without an error."""
+    with psycopg.connect(migrated_db.owner_url, autocommit=False) as holder:
+        holder.execute("LOCK TABLE hub.task IN ACCESS EXCLUSIVE MODE")
+        with psycopg.connect(migrated_db.writer_url) as connection:
+            pool_module.configure_warm(connection)
+            assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        holder.rollback()

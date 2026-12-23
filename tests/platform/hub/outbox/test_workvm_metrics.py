@@ -74,6 +74,54 @@ def test_the_newest_sample_of_each_entity_is_kept(outbox: Outbox) -> None:
     assert latest(outbox)[1][2] > newest
 
 
+FIGURES = (
+    "SELECT entity_id, mem_used_bytes, guest_mem_available_bytes, mem_reserve_bytes, load1, mem_psi_some_avg60,"
+    " mem_psi_full_avg60 FROM hub.metric_latest WHERE entity_kind = 'workvm' ORDER BY entity_id"
+)
+
+
+def test_the_newest_sample_keeps_its_figures(outbox: Outbox) -> None:
+    """`hub.metric_latest` keeps the figures of the newest sample with its key (`handlers_metrics.LATEST_VALUES`, read
+    by the density order of the device state): the newest of an item whatever its place, an older sample and one sent
+    twice change no figure, a newer one replaces every figure, also with none (NULL), and a sample without the memory
+    inside keeps NULL."""
+    _task, session = outbox.session()
+    first = {**MEMORY, "mem_used_bytes": 300 * 2**20, "load1": 1.5}
+    newest = {**MEMORY, "mem_used_bytes": 500 * 2**20, "load1": 2.5, "mem_psi_full_avg60": 0.5}
+    newest["mem_psi_some_avg60"] = 1.0
+    samples = [
+        sample("workvm", WVM, outbox.now(-15), session_id=session, **first),
+        sample("workvm", WVM, outbox.now(), session_id=session, **{**newest, "guest_mem_available_bytes": 3 * 2**30}),
+        sample("workvm", WVM, outbox.now(-5), session_id=session, **first),  # older, later in the item
+        sample("workvm", "wvm-0a1b2c3e", outbox.now(), session_id=session),  # without the memory inside
+    ]
+    assert outbox.statuses(item(1, "metrics", {"samples": samples})) == [(1, "ok", None)]
+    kept = [
+        (WVM, 500 * 2**20, 3 * 2**30, 820 * 2**20, 2.5, 1.0, 0.5),
+        ("wvm-0a1b2c3e", 1024, None, None, None, None, None),
+    ]
+    assert outbox.desk.rows(FIGURES) == kept
+    # the stored newest sample's figures are the kept ones
+    assert outbox.desk.rows(
+        "SELECT l.mem_used_bytes = m.mem_used_bytes AND l.guest_mem_available_bytes = m.guest_mem_available_bytes"
+        " AND l.load1 = m.load1 FROM hub.metric_latest l JOIN hub.metric_sample m USING (entity_kind, entity_id, ts)"
+        " WHERE l.entity_id = %s",
+        WVM,
+    ) == [(True,)]
+    # an older item, and the newest sample sent twice with other figures, change nothing
+    old = sample("workvm", WVM, outbox.now(-30), session_id=session, **{**first, "load1": 9.0})
+    twice = sample("workvm", WVM, samples[1]["ts"], session_id=session, **{**first, "load1": 7.0})
+    assert outbox.statuses(item(2, "metrics", {"samples": [old]}), item(3, "metrics", {"samples": [twice]})) == [
+        (2, "ok", None),
+        (3, "ok", None),
+    ]
+    assert outbox.desk.rows(FIGURES) == kept
+    # a newer sample without the memory inside replaces every figure, its missing ones with NULL
+    later = sample("workvm", WVM, outbox.now(15), session_id=session, mem_used_bytes=2048)
+    assert outbox.statuses(item(4, "metrics", {"samples": [later]})) == [(4, "ok", None)]
+    assert outbox.desk.rows(FIGURES)[0] == (WVM, 2048, None, None, None, None, None)
+
+
 def test_work_vm_sample_rights(outbox: Outbox) -> None:
     other, scene = outbox.scene.other_device, outbox.scene
     _task, mine = outbox.session()
@@ -131,6 +179,55 @@ def test_work_vm_sample_rights(outbox: Outbox) -> None:
     assert outbox.statuses(stolen, device=other) == [(1, "ok", None)]
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_kind = 'workvm'") == [(1,)]
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_kind = 'device'") == [(1,)]
+
+
+def _placed(outbox: Outbox, session: str, target: str, source: str) -> None:
+    """An attempt of a placed test run of `session` on `target` that ran and ended (ADR-1776): its ticket and its
+    attempt, as the hub writes them."""
+    ((task,),) = outbox.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    operation = new_id()
+    ((seq,),) = outbox.desk.rows(
+        "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at, operation_id, closed_at) VALUES (%s, %s, %s, 'run', 1, 2048, 15360, now(), now(),"
+        " now(), %s, now()) RETURNING seq",
+        session,
+        operation.replace("-", "")[:16],  # a ticket of its own for every attempt
+        source,
+        operation,
+    )
+    outbox.desk.execute(
+        "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus,"
+        " memory_mib, disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_nonce,"
+        " ended_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 2048, 15360, 'ended', 'passed', now(), now(), now(),"
+        " now(), %s, now())",
+        new_id(),
+        seq,
+        operation,
+        session,
+        task,
+        source,
+        target,
+        "a" * 32,
+    )
+
+
+def test_the_target_of_a_placed_run_reports_the_runs_vm(outbox: Outbox) -> None:
+    """The hub placed a session's test run on this device (ADR-1776): the target holds the run's VM under the run's
+    session, which runs on another device in a workgroup not assigned here; its samples are accepted, also once the
+    attempt ended (the VM is sampled while it stops), and the device's other samples of the item are stored with them.
+    An attempt placed on another device grants this device nothing."""
+    other, scene = outbox.scene.other_device, outbox.scene
+    _task, source = scene.start_session(other, wg=scene.draft.default_wg)
+    vm = sample("workvm", "wvm-0000000a", outbox.now(), session_id=source, state="stopping")
+    assert outbox.statuses(item(1, "metrics", {"samples": [vm]})) == [(1, "rejected", "forbidden")]
+    _placed(outbox, source, target=other.id, source=other.id)
+    assert outbox.statuses(item(2, "metrics", {"samples": [vm]})) == [(2, "rejected", "forbidden")]
+    _placed(outbox, source, target=outbox.device.id, source=other.id)
+    device = sample("device", outbox.device.id, outbox.now())
+    assert outbox.statuses(item(3, "metrics", {"samples": [vm, device]})) == [(3, "ok", None)]
+    assert outbox.desk.rows(
+        "SELECT device_id::text, session_id::text FROM hub.metric_sample WHERE entity_id = 'wvm-0000000a'"
+    ) == [(outbox.device.id, source)]
 
 
 def test_vm_and_work_vm_samples_carry_their_vcpus(outbox: Outbox) -> None:

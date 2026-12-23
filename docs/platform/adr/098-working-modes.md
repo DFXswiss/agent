@@ -23,13 +23,15 @@ Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-
 - Deviates from DESIGN.md: no
 - Summary: Working modes: everything that runs locally today becomes a selectable mode of a task (catalogue `a38`, `orchestrator`, `coordinator`, `merge_lane`, `mac_checks`, `release_ops`, `notifications`, `prod_error_fix`, `subscription_login`), never mandatory and never on by default;
   chosen in the web, with the agent tool or by a sentence of the instruction (`task.mode` with a quote the runner checks against the verified prompt), recorded, visible and revocable; deterministic work by runner drivers, the session only asks; A38 through the guard's comment formats; accesses (Apple, production, mailboxes, Telegram, subscriptions, GitHub accounts, test Macs) as owner decisions;
-  retirement of the legacy tool and hub
+  retirement of the legacy tool and hub.
+  The one preselection, `coordinator` behind the switch `coordinator_default`, is the creating person's choice (ADR-1417 addendum "The chosen default").
 
 Implements [E-32](../KONZEPT.md#e-32) (nothing runs locally; every local building block becomes a selectable way of
 working of the platform, never forced and never active by default; a session started with "halte dich an A38" or
 "baue Feature xy, nutze den Orchestrator" carries it out completely), with the interpretation
 [A19](../KONZEPT.md#a-19) (what only stores, shows or wakes up goes into the platform's basic functions and is not a
 mode).
+Since the owner's order of 2026-12-21 the one exception to "never active by default" is the preselected `coordinator` behind the switch `coordinator_default`, the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
 Under the rules [E-04](../KONZEPT.md#e-04) and [E-27](../KONZEPT.md#e-27) (an agent can do everything a person
 can), [E-05](../KONZEPT.md#e-05) (a missing prerequisite is initiated), [E-11](../KONZEPT.md#e-11) (no restriction
 nobody asked for), [E-25](../KONZEPT.md#e-25) (no protection layers beyond what is needed),
@@ -161,6 +163,7 @@ The rule of §2 (a mode whose direct needs are off is refused with
   merge-lane recipe); they act only on tasks that chose the mode.
   The web may show the modes a workgroup used before
   as suggestions; a suggestion is never a choice.
+  The one preselection is `coordinator` while the switch `coordinator_default` is on (section 3, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default"): it is ticked in the creating person's own form or named by the person's own `task create`, which the person sees and may decline, so the hub still switches on only what that person sends.
 - A mode that `needs` another is refused while the other is off (`mode_needs`).
   Nothing is switched on implicitly,
   but the missing step is initiated ([E-05](../KONZEPT.md#e-05)): the web and the tool offer to choose both in one
@@ -175,6 +178,8 @@ The rule of §2 (a mode whose direct needs are off is refused with
 - **Web**: the task form has a field "Arbeitsweisen" (empty); the task page shows the active modes as chips with
   settings and "Ausschalten".
   This is a person's choice in a browser session.
+  One exception, the owner's order of 2026-12-21 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): while the feature switch `coordinator_default` is on, the field starts with `coordinator` ticked, which the person sees and may untick.
+  Then the agent tool's `task create` names it too unless `--no-coordinator` is given; each is the person's choice, never one of the hub.
 - **Agent tool and MCP of a person's agent outside the platform** ([E-04](../KONZEPT.md#e-04)):
   `agent-platform task create --mode NAME [--mode-setting NAME.KEY=VALUE]`, `agent-platform task mode on|off --task
   ID --mode NAME`, MCP tool `set_task_mode`; rows in `agent-parity.md`.
@@ -455,8 +460,10 @@ Each package removes the local parts named with it once accepted.
 ## Alternatives considered
 - **Modes as rights profiles** (ADR-094): profiles restrict and are never on by default either, but a mode adds
   behaviour and drivers; mixing them would make a restriction switch on work.
+  A mode is never on by itself; its one preselection, `coordinator` behind the switch `coordinator_default`, is the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
   Kept separate.
 - **Default modes per organization or workgroup**: forbidden by E-32 ("auch nicht per default aktiv").
+  The one preselection of the owner's order of 2026-12-21 is no such default: `coordinator` behind the switch `coordinator_default`, the same for every organization, which the creating person sees and may decline ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
 - **Recognising the sentence at the hub**: the hub cannot read prompts (zero knowledge).
 - **Switching on by the model without a quote**: a sentence in a repository file or a comment could switch on
   `release_ops`; the quote check is the minimal formal proof that a person asked (E-25: nothing more).

@@ -1,10 +1,10 @@
 """U-RUN-github HOT-52: GitHub's request quota - measured, used sparingly, waited for at its end.
 
 On 2026-12-01 the `core` quota of the one GitHub account every session works through was used up within the hour
-(0 of 5 000 at 19:08 UTC): 92 operations were rejected with `upstream_error`, the keeper failed 79 times. Each test
-here is red on the old state: the runner counted nothing, asked GitHub again for what it already had, downloaded the
-same commit again for every checkout and merge, refused a step at once when the quota was used up, and the branch
-keeper polled at full cost while people waited.
+(0 of 5 000 at 19:08 UTC): 92 operations were rejected with `upstream_error`, the branch keeper failed 79 times.
+Each test here is red on the old state: the runner counted nothing, asked GitHub again for what it already had,
+downloaded the same commit again for every checkout and merge, and refused a step at once when the quota was used up.
+The branch keeper, which polled at full cost while people waited, left the runner with ADR-1316 P9a.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import archives, keeper, merge_base, ops, quota, snapshot
+from agent_runner.github import archives, merge_base, ops, quota, snapshot
 from agent_runner.github.client import GitHubError, GitHubSettings, RateGate, resource_of
 from agent_runner.metrics import sampler, textfile
 from agent_runner.operations import pipeline as pipeline_module
@@ -30,8 +30,7 @@ from agent_runner.sessions import records as session_records
 from .conftest import REPO, TOKEN, GitHub
 from .run10_kit import R10, run10
 from .test_client import Sleeps, answering, make, mock_client
-from .test_keeper import MINE, SIGNED, THEIRS, guest, item, ready
-from .test_merge_base import advance, repo, root_of, world
+from .test_merge_base import advance, root_of, world
 
 SHA = "a" * 40
 
@@ -523,26 +522,6 @@ def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github:
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_failing_candidate_does_not_stop_the_round(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
-
-    github = start_github(world=world())
-    files = guest(tmp_path)
-
-    async def failing(*_args: Any) -> None:
-        raise OperationFailed("timeout")
-
-    async def body(r: R10) -> None:
-        _sid, deliverer = await ready(r)
-        monkeypatch.setattr(keeper, "keep", failing)
-        await keeper.run_once(deliverer)
-        assert any("keeper failed" in line and "error=OperationFailed" in line for line in r.ok.lines)
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
-
-
 def test_a_merge_with_many_missing_contents_takes_the_kept_base_archive(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
@@ -587,100 +566,6 @@ def test_more_contents_than_any_merge_reads_are_size_exceeded(
     run10(store_dsn, github, tmp_path, body)
 
 
-# -- the branch keeper -----------------------------------------------------------------------------------------------
-
-
-def test_the_keeper_leaves_a_low_quota_to_the_steps_people_wait_for(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
-    advance(github, "main", {**THEIRS, "docs/new.md": "new\n"})  # a clean base the keeper merges (ADR-497)
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        sid, deliverer = await ready(r)
-        budget = r.ok.env.context.github_settings.gate("account:101").budget("core")
-        budget.limit, budget.remaining, budget.reset = 5000, 999, github.clock() + 3600
-        with pytest.raises(keeper.Skip, match="quota_low"):
-            await keeper.keep(deliverer, item(sid))
-        await keeper.run_once(deliverer)
-        assert any("keeper skipped" in line and "reason=quota_low" in line for line in r.ok.lines)
-        assert files.prompts == []
-        budget.remaining = 5000
-        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
-
-
-def test_a_told_conflict_costs_one_free_ref_read_per_round(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github(world=world())
-    advance(github, "main", {"src/app.py": "x = 3\n"})
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        sid, deliverer = await ready(r)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT
-        assert await keeper.keep(deliverer, item(sid)) is None  # told: remembered with its base tip
-        meter = r.ok.env.context.github_settings.meter
-        before = dict(meter.calls)
-        asked = len(r.journal())
-        for _ in range(3):
-            assert await keeper.keep(deliverer, item(sid)) is None
-        assert len(r.journal()) == asked + 3  # one ref read per round
-        new = {key: value - before.get(key, 0) for key, value in meter.calls.items() if value != before.get(key, 0)}
-        assert new == {("keeper", "GET /repos/{r}/git/ref/heads/*", "not_modified"): 3}  # none of them counted
-        assert len(files.prompts) == 1
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
-
-
-def test_a_round_names_a_github_refusal(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github(world=world())
-    advance(github, "main", {"docs/new.md": "new\n"})
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        _sid, deliverer = await ready(r)
-        # the round's GraphQL query fails, so the REST read of the pull request (the fallback) meets the refusal
-        unbatched = {"route": "POST /graphql", "kind": "error", "status": 502, "times": 1}
-        github.faults(unbatched, {"route": "GET /repos/{owner}/{repo}/pulls/{number}", **LIMITED})
-        await keeper.run_once(deliverer)
-        refused = {"route": "GET /repos/{owner}/{repo}/pulls/{number}", "kind": "error", "status": 502, "times": 1}
-        github.faults(unbatched, refused)
-        github.clock.now += 601
-        await keeper.run_once(deliverer)
-        skipped = [line for line in r.ok.lines if "keeper skipped" in line]
-        assert any("reason=rate_limited" in line for line in skipped)
-        assert any("reason=github_server_error" in line for line in skipped)
-        assert files.prompts == []
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
-
-
-def test_the_keeper_merges_many_base_files_from_the_kept_archive(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
-    many = {f"docs/{n:02d}.md": f"{n}\n" for n in range(merge_base.BLOB_READS_CHEAP + 5)}
-    advance(github, "main", {**THEIRS, **many})
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        sid, deliverer = await ready(r)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
-        # none of the many base files is read one by one (only the few files of the migration finding are)
-        objects = repo(github).objects
-        docs = {e.sha for path, e in objects.files(objects.commit(repo(github).refs["refs/heads/main"]).tree).items()
-                if path.startswith("docs/")}  # fmt: skip
-        read = {path.rsplit("/", 1)[1] for path in r.journal() if "/git/blobs/" in path}
-        assert docs
-        assert not read & docs
-        assert (root_of(r, sid) / "docs" / "07.md").read_text() == "7\n"
-        assert repo(github).refs["refs/heads/feature"] != repo(github).refs["refs/heads/main"]
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
-
-
 async def empty_archive(*args: Any, task_id: Any = None) -> Path:
     """An archive without any content (stands in for `merge_base._archive`): in the plain folder `repository` of the
     scratch directory, where the real one keeps the archive GitHub serves (ADR-776 section 2b)."""
@@ -690,39 +575,3 @@ async def empty_archive(*args: Any, task_id: Any = None) -> Path:
     with tarfile.open(path, "w"):
         pass
     return path
-
-
-def test_the_keeper_does_not_merge_what_it_cannot_read(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
-    advance(github, "main", {**THEIRS, "docs/a.md": "a\n", "docs/b.md": "b\n"})
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        sid, deliverer = await ready(r)
-        monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)
-        monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 0)
-        monkeypatch.setattr(merge_base, "_archive", empty_archive)
-        # nothing both sides changed, but the base's new files can be read neither from an archive nor one by one
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
-
-
-def test_the_keeper_skips_a_merge_with_more_contents_than_it_reads(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    github = start_github(world=world())
-    advance(github, "main", {"src/app.py": "x = 1\n# base\n"})
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        sid, deliverer = await ready(r)
-        monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)
-        monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 0)
-        # the common ancestor's version of the file both sides changed is in neither the workspace nor the base
-        with pytest.raises(keeper.Skip, match="too_many_blobs"):
-            await keeper.keep(deliverer, item(sid))
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

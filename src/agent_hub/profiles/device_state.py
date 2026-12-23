@@ -71,6 +71,7 @@ def device_json(profile: Profile, *, lookups: bool, tools: bool) -> dict[str, An
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `agent_profiles` for the device of `request` (module docstring)."""
+    # both flags from the request's one read of the device (`StateRequest.device`, ADR-1191): no statement of its own
     lookups = request.announced(ORCHESTRATOR_LOOKUPS)
     tools = request.announced(PROFILE_TOOLS)
     wgs = [wg for _org, wg in request.view.assigned()]

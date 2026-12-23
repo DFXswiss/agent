@@ -31,6 +31,12 @@ while `central` is empty: without a central executor nothing changes.
 
 The same rule decides which `quota` items the hub accepts (`agent_hub.usage.outbox`) and which device renews a further
 subscription (`agent_hub.subscriptions.routes`): only the polling device may report an owner's windows.
+
+**The second program's quota** (`reads_family`; decision of 2026-12-22, variant B, ADR-1027): the quota of the owner's
+login of the second program is read only by a central executor that takes the measurement, never by a device that
+provides VMs (rule E-62; decision A of KONZEPT E-78 allows no further extension). The device that reads it is the
+polling device above when that device is such an executor; otherwise no device is elected for it - also for every
+owner while `central` is empty. The election of the first program's subscription stays as above.
 """
 
 from __future__ import annotations
@@ -186,6 +192,25 @@ def polls_for(
 ) -> bool:
     """The device is the one that polls the owner's quota now."""
     return bool(poll_owners(connection, device_id, now, window, owner_id, central=central, kinds=kinds))
+
+
+def reads_family(
+    connection: Connection,
+    device_id: UUID | str,
+    owner_id: UUID | str,
+    now: datetime,
+    window: int,
+    *,
+    central: Iterable[UUID | str] = (),
+    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
+) -> bool:
+    """The device reads the quota of the owner's login of the second program now (module docstring, "The second
+    program's quota"): it is one of the central executors that take the measurement and the device that polls the
+    owner. With no such executor no device is elected, and nothing is read from the database for it."""
+    listed = {str(UUID(str(item))) for item in central}
+    if str(UUID(str(device_id))) not in listed:
+        return False
+    return polls_for(connection, device_id, owner_id, now, window, central=listed, kinds=kinds)
 
 
 def central_for(

@@ -271,6 +271,13 @@
       ],
       "description": "a size of the class sold, M6, in CPU cores (the catalogue vm/packages.json): what every organization can order and the public offers name (ADR-1085 D14)"
     },
+    "work_vm_cpus": {
+      "type": "integer",
+      "enum": [
+        1
+      ],
+      "description": "the size of a work VM in CPU cores as a request names it (work_vm.cpus of the catalogue vm/packages.json): a work VM - task, session, subagent and browser VM and the test VM of test.run - has exactly 1 core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); a larger work VM is offered nowhere, kept only for compatibility as the one value 1, and any other value is refused with vm_size_invalid; the session VM of a workgroup and the VM of a CI check are not touched by this rule and keep vm_cpus"
+    },
     "vm_class": {
       "type": "string",
       "pattern": "^[A-Z][A-Z0-9]{0,15}$",
@@ -388,7 +395,8 @@
         "combination_unavailable",
         "vm_size_invalid",
         "backup_unhealthy",
-        "confirmation_required"
+        "confirmation_required",
+        "decision_ignored"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -1059,6 +1067,7 @@
         "topic.key",
         "board.profile",
         "sprint.profile",
+        "rule.profile",
         "milestone.profile",
         "milestone.item",
         "task.worklog",
@@ -1315,6 +1324,10 @@
           "$ref": "#/$defs/count",
           "description": "what every VM disk that is not deleted may still take, summed, rounded up (DISK-MEASURED.md): its nominal size less only the blocks known to be its own"
         },
+        "disk_container_size_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the size of the APFS container of the VM storage, measured (statfs of the volume), rounded down (FREE-FIGURE.md): the whole the hub relates the disk share of a device's free figure to; reported with disk_container_free_mib"
+        },
         "disk_work_free_mib": {
           "$ref": "#/$defs/count",
           "description": "the free space of the work volume while it has a limit of its own (a legacy APFS quota), measured, rounded down (DISK-MEASURED.md); absent otherwise"
@@ -1391,6 +1404,7 @@
             "workvm_disk_base_mib": {},
             "disk_container_free_mib": {},
             "disk_container_growth_mib": {},
+            "disk_container_size_mib": {},
             "disk_work_free_mib": {},
             "disk_work_growth_mib": {},
             "vm_pool_cpus": {},
@@ -1440,6 +1454,7 @@
               "workvm_disk_base_mib",
               "disk_container_free_mib",
               "disk_container_growth_mib",
+              "disk_container_size_mib",
               "disk_work_free_mib",
               "disk_work_growth_mib",
               "vm_pool_cpus",
@@ -1494,6 +1509,75 @@
             },
             "fresh": {
               "type": "boolean"
+            },
+            "free": {
+              "description": "the free capacity of the device at the same measurement (FREE-FIGURE.md, ADR-2020 D-2020-15): the smallest of free_shares, 0 at the limit, 1 wholly free, three decimals; null for a device that reports no disk figures or no container size, and for a measurement from before the figure",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/free_share"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "free_binding": {
+              "description": "the resource whose share is free (the first of cpu, memory, disk among equal shares); null exactly when free is null",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "cpu",
+                    "memory",
+                    "disk"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "free_shares": {
+              "type": "object",
+              "description": "the three free shares of the whole device (FREE-FIGURE.md): cpu 1 - cpu_pct/100, memory 1 - memory_pct/100, disk the room a new session VM may still be promised in the container less the hub's reservations over the container's size; each null where it is not known (disk without the disk figures or the size, all three for a measurement from before the figure)",
+              "properties": {
+                "cpu": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/free_share"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "memory": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/free_share"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "disk": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/free_share"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "cpu",
+                "memory",
+                "disk"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1501,11 +1585,20 @@
             "cpu_pct",
             "memory_pct",
             "measured_at",
-            "fresh"
+            "fresh",
+            "free",
+            "free_binding",
+            "free_shares"
           ],
           "additionalProperties": false
         }
       ]
+    },
+    "free_share": {
+      "type": "number",
+      "description": "a free share of a device from 0 (at the limit) to 1 (wholly free), in thousandths (FREE-FIGURE.md)",
+      "minimum": 0,
+      "maximum": 1
     },
     "capacity_reasons": {
       "type": "array",
@@ -1678,6 +1771,8 @@
                 "task_orchestrator",
                 "hierarchy",
                 "keys_exhausted",
+                "follow_running",
+                "follow_not_failed",
                 "personal_agent_only",
                 "rank",
                 "readers_changed",
@@ -2027,6 +2122,7 @@
             "topic.key",
             "board.profile",
             "sprint.profile",
+            "rule.profile",
             "milestone.profile",
             "milestone.item",
             "task.worklog",
@@ -5525,7 +5621,7 @@
           ]
         },
         "turns": {
-          "description": "ADR-1417 addendum of 2026-12-21 (agent_hub.coordinator.turns): the turn rules the device carries out for a task with a mode whose next turn the hub gives - answer_turn_end false: the turn-end guard answers no turn end of the task; quiet_operations: the end of these operation types wakes no session of the task; wake_on_stopped_child false: the end of a child the session stopped wakes it not. Null for every other mode; absent from an older hub, which the device reads as null.",
+          "description": "ADR-1417 addendum of 2026-12-21 (agent_hub.coordinator.turns): the turn rules the device carries out for a task with a mode whose next turn the hub gives - answer_turn_end false: no turn end of the task is answered - since ADR-1316 P9b the hub's own decision (agent_hub.movedtarget.store, final unanswered), the device only keeps the flag; quiet_operations: the end of these operation types wakes no session of the task; wake_on_stopped_child false: the end of a child the session stopped wakes it not. Null for every other mode, and for the mode coordinator while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417 addendum The hand-back: the turn rules of a task without the mode, and the hub answers its turn ends); absent from an older hub, which the device reads as null.",
           "anyOf": [
             {
               "type": "object",

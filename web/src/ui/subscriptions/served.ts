@@ -7,6 +7,7 @@
 // last use (any other record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in
 // use now is marked; a session on no subscription says so with its access (the names the notifications use); the
 // tokens no subscription holds; an older hub's answer "not reported".
+import '../../core/i18n/lazy/notifications';
 import { useCallback, useEffect, useState } from 'react';
 import type { ServedBy, SessionSubscriptions } from '../../core/consumption/consumption';
 import { relativeTime } from '../../core/calm/time';

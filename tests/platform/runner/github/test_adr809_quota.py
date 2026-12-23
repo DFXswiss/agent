@@ -4,12 +4,13 @@ Each test here is red on the state before ADR-809:
 
 1. the kept answers of a GitHub App's installation tokens were keyed by the token, and GitHub renews an installation
    token every hour (the daemon mints a new one after a `401` too), so every new token started with an empty cache;
-2. the branch keeper's merge commit and `github.rebase` posted every merged text as a blob of its own;
-3. the keeper's and the watch's rounds read every pull request and the tips of its branches with REST, one pull
-   request at a time, on the `core` quota.
+2. `github.rebase` (and the branch keeper's merge commit, which left the runner with ADR-1316 P9a) posted every merged
+   text as a blob of its own;
+3. the background rounds (the branch keeper's then, the conflict watch's now) read every pull request and the tips of
+   its branches with REST, one pull request at a time, on the `core` quota.
 
 The load figure of ADR-809 (`test_ten_tasks_waiting_for_ci_through_the_app_cost_less_with_adr_809`) runs the load of
-ADR-798 - ten tasks waiting for CI for 20 minutes - through the organization's App, with the keeper's rounds, and prints
+ADR-798 - ten tasks waiting for CI for 20 minutes - through the organization's App, with the watch's rounds, and prints
 the counted requests before and after.
 """
 
@@ -29,7 +30,7 @@ import httpx
 import pytest
 
 from agent_doubles.github.repos import CheckRun, CommitStatus, Repo
-from agent_runner.github import app, commit, gitobj, keeper, merge, merge_base, ops, pullbatch, pulls, quota, watch
+from agent_runner.github import app, commit, events, gitobj, merge, merge_base, ops, pullbatch, pulls, quota, watch
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings, RateGate
 from agent_runner.operations.extensions import CheckFailed
 
@@ -37,10 +38,9 @@ from .conftest import PUBLIC, REPO, TOKEN, GitHub, seed
 from .run10_kit import R10, run10
 from .test_app import APP_ID, BOT_ID, CLIENT, PEM, PUBLIC_PEM, SLUG
 from .test_client import Sleeps
-from .test_keeper import SIGNED, guest, item, ready
-from .test_keeper_review import clean_line_merge, two_sided_world
 from .test_merge_base import world as merge_world
 from .test_watch import Hub, assign, checked_out, with_hub
+from .watch_kit import SIGNED, guest
 
 A, B = "a" * 40, "b" * 40
 SECOND_TOKEN = "double-user-second-token"  # not a secret: the double only compares it
@@ -136,7 +136,7 @@ def test_every_token_of_one_installation_key_finds_the_answers_of_the_one_before
     context = context_of(github)
     settings = context.github_settings
     found = the_app()
-    scope = app.Scope(keeper.MERGE_TYPE, REPO)  # `contents: write`, `pull_requests: read`
+    scope = app.Scope("github.merge_base", REPO)  # `contents: write`, `pull_requests: read`
     head = hello(github).refs["refs/heads/main"]
     paths = (f"/repos/{REPO}/git/commits/{head}", f"/repos/{REPO}", f"/repos/{REPO}/pulls/1/files")
 
@@ -174,30 +174,7 @@ def test_every_token_of_one_installation_key_finds_the_answers_of_the_one_before
     run(main)
 
 
-# -- 2. inline texts for the keeper's merge commit and for rebase ------------------------------------------------------
-
-
-def test_the_keepers_merge_of_a_text_writes_its_tree_and_commit_only(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """The clean line merge of README.md is a text neither side has: it goes inline into the merge commit's tree, so
-    the merge writes one tree and one commit whatever the number of merged texts (before: one blob each first)."""
-    github = start_github(world=two_sided_world())
-    clean_line_merge(github)
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        sid, deliverer = await ready(r)
-        before = len(r.journal())
-        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
-        writes = [line for line in r.journal()[before:] if line.startswith(("POST", "PATCH"))]
-        assert writes == [
-            f"POST /repos/{REPO}/git/trees",
-            f"POST /repos/{REPO}/git/commits",
-            f"PATCH /repos/{REPO}/git/refs/heads/feature",
-        ]
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+# -- 2. inline texts for rebase ---------------------------------------------------------------------------------------
 
 
 def tree_of(files: dict[str, str]) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
@@ -345,7 +322,7 @@ def batch_of(*numbers: int, repo: str = REPO) -> pullbatch.Batch:
 
 
 async def round_reads(client: GitHubClient, numbers: range) -> list[tuple[str, str, str]]:
-    """What a quiet round of the keeper reads of each pull request: the pull request, the tips of its base and head."""
+    """What a background round reads of each pull request: the pull request, the tips of its base and head."""
     found = []
     for number in numbers:
         pull = await pulls.read_pull(client, REPO, number, settled=False)
@@ -526,7 +503,7 @@ def test_a_repository_the_token_does_not_reach_is_read_with_rest(start_github: A
 
 
 def test_an_app_token_reads_the_query_with_its_scope(start_github: Any) -> None:
-    """Every App client of the repository reads with its read token (`app.AppTokens.reader`): the keeper's and an
+    """Every App client of the repository reads with its read token (`app.AppTokens.reader`): the watch's and an
     issue reader's client share one key, so the round's one query answers both."""
     github = start_github(world=app_world(tasks=1))
     context = context_of(github)
@@ -534,7 +511,7 @@ def test_an_app_token_reads_the_query_with_its_scope(start_github: Any) -> None:
 
     async def main() -> None:
         with pullbatch.running(batch_of(2)):
-            async with ops.app_client(context, found, app.Scope(keeper.MERGE_TYPE, REPO)) as client:
+            async with ops.app_client(context, found, app.Scope(ops.READ_CONTENTS, REPO)) as client:
                 assert (await pulls.read_pull(client, REPO, 2, settled=False))["number"] == 2
             async with ops.app_client(context, found, app.Scope("github.list_issues", REPO)) as client:
                 assert (await pulls.read_pull(client, REPO, 2, settled=False))["number"] == 2
@@ -616,28 +593,9 @@ def test_a_query_is_a_read_of_its_type_of_work_and_marks_no_write() -> None:
     run(main)
 
 
-def test_a_round_of_the_keeper_reads_its_pull_request_from_the_query(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    github = start_github(world=two_sided_world())
-    clean_line_merge(github)
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        _sid, deliverer = await ready(r)
-        before = len(r.journal())
-        await keeper.run_once(deliverer)
-        made = r.journal()[before:]
-        assert "POST /graphql" in made
-        assert f"GET /repos/{REPO}/pulls/1" not in made
-        assert f"GET /repos/{REPO}/git/ref/heads/main" not in made
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
-
-
 def test_a_read_that_does_not_use_mergeable_reads_once(start_github: Any) -> None:
-    """The keeper's read of a pull request (`settled` False) is one `GET`, also while GitHub computes `mergeable`; a
-    read that uses it is read again until GitHub has computed it."""
+    """A read of a pull request that does not use `mergeable` (`settled` False) is one `GET`, also while GitHub
+    computes `mergeable`; a read that uses it is read again until GitHub has computed it."""
     github = start_github(world=app_world(tasks=2))
     settings = context_of(github).github_settings
 
@@ -687,7 +645,7 @@ def test_a_round_of_the_watch_reads_a_settled_pull_request_from_the_query(
 
 TASKS = 10
 POLL_S = 20.0
-ROUND_S = keeper.TICK_S
+ROUND_S = events.TICK_S
 MINUTES = 20
 OTHER_PUSH_S = 120.0
 AGE_S = 50 * 60.0
@@ -710,7 +668,7 @@ class Figures:
 
 @contextlib.contextmanager
 def before_adr_809(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """The code paths before ADR-809: every installation token keeps its answers under its own digest, the keeper's
+    """The code paths before ADR-809: every installation token keeps its answers under its own digest, the background
     rounds read with REST only (no `pullbatch.running`), and its read of a pull request is read again while GitHub
     computes `mergeable`, as every read was (`pulls.read_pull` without `settled`)."""
     grant, read_pull = app.AppTokens.grant, pulls.read_pull
@@ -733,16 +691,14 @@ def before_adr_809(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 class Load:
     """`TASKS` sessions poll the checks of their own head every `POLL_S` for `MINUTES` (what `github.get_checks` asks:
     the repository, the check runs, the status), CI changes every head between two polls, another task pushes to the
-    base every `OTHER_PUSH_S`; the keeper's round (`TICK_S`) reads each pull request as a round does that finds nothing
-    to do (step 4a: the tips of its base and head, the pull request and its merge base when one moved). Everything
+    base every `OTHER_PUSH_S`; the background round (`TICK_S`, then the branch keeper's, now the conflict watch's) reads
+    each pull request once without waiting for `mergeable`. Everything
     acts through the App's installation tokens, which are `AGE_S` old at the start."""
 
     def __init__(self, github: GitHub) -> None:
         self.github, self.context, self.app = github, context_of(github), the_app()
         self.repo = hello(github)
         self.heads = [self.repo.refs[f"refs/heads/task-{n}"] for n in range(TASKS)]
-        self.seen: dict[int, tuple[str, str]] = {}
-        self.quiet: dict[int, tuple[str, str]] = {}
 
     async def wait_for_ci(self, n: int) -> None:
         token = quota.CALLER.set(("github.get_checks", f"s{n}"))
@@ -753,27 +709,20 @@ class Load:
         finally:
             quota.CALLER.reset(token)
 
-    async def keep(self, n: int) -> None:
-        candidate = keeper.Candidate(f"s{n}", REPO, n + 2)
+    async def read(self, n: int) -> None:
         token = quota.CALLER.set(("keeper", f"s{n}"))
         try:
-            async with ops.app_client(self.context, self.app, app.Scope(keeper.MERGE_TYPE, REPO)) as client:
-                if await keeper._unchanged(client, candidate, self.seen.get(n)) and await keeper._head_unchanged(
-                    client, candidate, self.quiet.get(n)
-                ):
-                    return
-                pull = await keeper.read(client, REPO, n + 2)
-                assert pull is not None
-                self.seen[n], self.quiet[n] = (pull.base_ref, pull.base_sha), (pull.branch, pull.head_sha)
+            async with ops.app_client(self.context, self.app, app.Scope(ops.READ_CONTENTS, REPO)) as client:
+                assert (await pulls.read_pull(client, REPO, n + 2, settled=False))["number"] == n + 2
         finally:
             quota.CALLER.reset(token)
 
-    async def keeper_round(self) -> None:
+    async def background_round(self) -> None:
         batch = pullbatch.Batch()
         for n in range(TASKS):
             batch.want(REPO, n + 2)
         with pullbatch.running(batch):
-            await asyncio.gather(*(self.keep(n) for n in range(TASKS)))
+            await asyncio.gather(*(self.read(n) for n in range(TASKS)))
 
     async def step(self, at: float, number: int) -> None:
         for n, sha in enumerate(self.heads):
@@ -787,7 +736,7 @@ class Load:
             self.repo.pushed = int(self.github.clock.now)
         await asyncio.gather(*(self.wait_for_ci(n) for n in range(TASKS)))
         if at % ROUND_S == 0:
-            await self.keeper_round()
+            await self.background_round()
 
     async def figures(self) -> Figures:
         """The counted requests of the window (the double's journal: neither `304` nor the App's own JWT requests) on

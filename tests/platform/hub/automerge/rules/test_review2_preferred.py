@@ -2,8 +2,8 @@
 
 A base names `review2_model` and, beside it, a preferred model with its agent program (`review2_model_preferred`).
 The hub alone decides which one Review 2 must name now (`policy.decide`): the preferred model while the release's
-acceptance artifact names its program accepted and every device the hub gives work takes the decision (ADR-1932
-section 2), else `review2_model`. The device state carries the decision
+acceptance artifact names its program accepted and every device the hub gives gate work takes the decision (ADR-1932
+section 2 as amended on 2026-12-22), else `review2_model`. The device state carries the decision
 (`review2_models`) and the device's gates take it (`review2_decision`), deciding nothing of their own; before the first
 device state they refuse. The acceptance is injected here; the generated artifact itself is tested in
 `tests/platform/hub/agents/test_acceptance_record.py`, the real path through the hub in
@@ -33,9 +33,7 @@ from agent_hub.sessions import review2 as state_review2
 from agent_runner.github import (
     a38_models,
     approval_policy,
-    automerge,
     pulls,
-    ready_rule,
     review2_decision,
     review_rule,
     vendor_names,
@@ -56,8 +54,8 @@ def _no_state() -> Iterator[None]:
 
 
 def accepting(monkeypatch: pytest.MonkeyPatch, accepted: bool, *, gates: bool = True) -> None:
-    """The release's acceptance of the second program, and whether every device takes the hub's decision
-    (`hub.gates_take_decision`, ADR-1932 section 2)."""
+    """The release's acceptance of the second program, and whether every device the hub gives gate
+    work takes the hub's decision (`hub.gates_take_decision`, ADR-1932 section 2 as amended on 2026-12-22)."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == CODEX)
     monkeypatch.setattr(hub, "gates_take_decision", lambda: gates)
 
@@ -128,16 +126,19 @@ class _Unread:
         raise AssertionError("no statement for a preferred model that is not in effect")
 
 
-def test_an_accepted_program_keeps_the_base_model_while_runners_of_the_minimum_get_work(
+def test_an_accepted_program_keeps_the_base_model_while_runners_below_the_review2_version_get_gate_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ADR-1932 section 2: while the hub gives work to runners whose GitHub gates take the base's `review2_model`
-    themselves (its minimum runner version below `REVIEW2_MODELS_RUNNER`), an accepted program changes nothing. The
-    hub names the base's model everywhere - its own gates, the device state, the coordinator's job and the answer of
-    `github.get_pull_request` - and admits no reviewer of the second program. Before this fix the accepted program
-    alone made the hub name the preferred model, which no review subagent could be started with
-    (DFXswiss/agent#1964)."""
+    """ADR-1932 section 2: while the hub gives gate work to runners whose GitHub gates take the base's `review2_model`
+    themselves (its minimum runner version and `GATE_WORK_MINIMUM` both below `REVIEW2_MODELS_RUNNER`), an accepted
+    program changes nothing. The hub names the base's model everywhere - its own gates, the device state, the
+    coordinator's job and the answer of `github.get_pull_request` - and admits no reviewer of the second program.
+    Before this fix the accepted program alone made the hub name the preferred model, which no review subagent could be
+    started with (DFXswiss/agent#1964). Since the amendment of 2026-12-22 either condition ends it: every runner the hub
+    expects takes `review2_models`, or the hub gives gate work only to such runners (`GATE_WORK_MINIMUM`), while
+    `MINIMUM` stays a VM-only minimum."""
     monkeypatch.setattr(runner_version, "MINIMUM", hub.REVIEW2_MODELS_RUNNER - 1)
+    monkeypatch.setattr(hub, "GATE_WORK_MINIMUM", hub.REVIEW2_MODELS_RUNNER - 1)
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
     assert not hub.gates_take_decision()
     assert not hub.in_effect(CODEX)
@@ -160,15 +161,21 @@ def test_an_accepted_program_keeps_the_base_model_while_runners_of_the_minimum_g
     # a program that is not accepted is pending for that reason first
     monkeypatch.setattr(acceptance, "accepted", lambda _program: False)
     assert hub.decide(hub_base()) == (FABLE, hub.ACCEPTANCE)
-    # once every device the hub gives work takes the decision, the accepted program's model applies
+    # once every device the hub gives gate work takes the decision, the accepted program's model applies: by the gate
+    # work's own minimum (the release of this amendment, `MINIMUM` unchanged) or by `MINIMUM` itself
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
-    monkeypatch.setattr(runner_version, "MINIMUM", hub.REVIEW2_MODELS_RUNNER)
-    assert hub.gates_take_decision()
-    assert hub.in_effect(CODEX)
-    assert hub.decide(hub_base()) == (ASTRA, None)
-    assert hub.decide(hub_base(), lambda program: program == CODEX) == (ASTRA, None)
-    assert hub.decide(hub_base(), lambda _program: False) == (FABLE, hub.ACCEPTANCE)
-    assert state_review2.models() == {"develop": ASTRA}
+    for minimum, gate_work in (
+        (hub.REVIEW2_MODELS_RUNNER - 1, hub.REVIEW2_MODELS_RUNNER),
+        (hub.REVIEW2_MODELS_RUNNER, hub.REVIEW2_MODELS_RUNNER - 1),
+    ):
+        monkeypatch.setattr(runner_version, "MINIMUM", minimum)
+        monkeypatch.setattr(hub, "GATE_WORK_MINIMUM", gate_work)
+        assert hub.gates_take_decision()
+        assert hub.in_effect(CODEX)
+        assert hub.decide(hub_base()) == (ASTRA, None)
+        assert hub.decide(hub_base(), lambda program: program == CODEX) == (ASTRA, None)
+        assert hub.decide(hub_base(), lambda _program: False) == (FABLE, hub.ACCEPTANCE)
+        assert state_review2.models() == {"develop": ASTRA}
 
 
 def test_the_review2_runner_is_the_version_that_takes_the_decision() -> None:
@@ -429,13 +436,13 @@ def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch
         assert texts.REVIEW2_POSTING.format(run=2) not in review2
         assert texts.REVIEW2_LOOP[-1] in review2
         assert texts.REVIEW_LOOP[-1] not in review2
-    # Review 1 is unchanged: no model, no profile, it posts its own comment, whatever the acceptance says
+    # Review 1 is unchanged by the policy: no model, whatever the acceptance says; its subagent of the profile `review`
+    # answers with the comment and the session posts it (ADR-1417 section 6, amendment of 2026-12-23)
     review1 = texts.text(_order("review_1", 1), REPO, 7)
     assert review1 == review1_before
-    assert "Request subagent.request with an explicit model_id, the purpose" in review1
-    assert "profile" not in review1
-    assert texts.REVIEW2_POSTING.format(run=1) in review1
-    assert texts.REVIEW_LOOP[-1] in review1
+    assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in review1
+    assert texts.REVIEW2_ANSWER.format(run=1) in review1
+    assert texts.REVIEW2_LOOP[-1] in review1
     assert ASTRA not in review1
     assert FABLE not in review1
     # outside the centrally governed scope (a repository the policy does not serve, a release base, no base): the
@@ -511,46 +518,3 @@ def test_the_name_rule_lets_the_verified_astra_texts_through_only_in_the_record(
     assert vendor_names.findings(text) != []
     prose = text.replace("No defects.", "GPT-6.3 Astra found nothing.")
     assert vendor_names.findings(prose, permitted) != []
-
-
-def test_the_ready_rule_refuses_visibly_while_the_decision_is_unknown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The Ready rule of a base with a preferred model refuses with `decision_missing review2_models` while the device
-    holds no decision of the hub (ADR-820 sections 4 and 5), like the merge's review rule. The real path: the shipped
-    policy with its preferred model serving the repository, the device's branches, its trusted file and the rule's own
-    `need_of`; only GitHub is faked (the repository and its files, `rule_github`)."""
-    shipped = json.loads(approval_policy.PATH.read_text("utf-8"))
-    assert "review2_model_preferred" in shipped["bases"]["develop"]  # the base names a preferred model
-    data = {**shipped, "environments": SWITCHES, "repositories": ["octo-org/*"]}
-    path = tmp_path / "policy.json"
-    path.write_text(json.dumps(data), "utf-8")
-    monkeypatch.setattr(approval_policy, "PATH", path)
-    pull = {"head": {"sha": HEAD}, "node_id": "PR_node", "base": {"ref": "develop", "repo": {"default_branch": "main"}}}
-
-    class Refused(Exception):
-        def __init__(self, code: str, *, message: str) -> None:
-            super().__init__(message)
-            self.code = code
-
-    # no device state, and a device state of an older hub without the field: refused visibly, never the base's model
-    states: tuple[dict[str, Any] | None, ...] = (None, {"sessions": []})
-    for state in states:
-        review2_decision.forget()
-        review2_decision.take(state)
-        github = rule_github()
-        with pytest.raises(Refused) as refused:
-            asyncio.run(ready_rule.refusal(github, RULE_REPO, 7, pull=pull, failure=Refused))
-        assert refused.value.code == "rights_denied"
-        assert str(refused.value).startswith("ready_rule=review_unreadable: ")
-        assert str(refused.value).endswith(f"({review2_decision.MISSING})")
-        # ADR-1905: the rule reads a person's draft hold (the issue timeline) first and no longer the trusted guard file
-        # (`guard_owns_ready` is withdrawn), then the approval policy before it judges the reviews
-        assert github.calls[0] == f"/repos/{RULE_REPO}/issues/7/timeline"
-        assert f"/repos/{RULE_REPO}/contents/{automerge.CONFIG_PATH}" not in github.calls
-    # with the hub's decision the requirement the rule judges by is that model, never `review_unreadable`
-    for named in (FABLE, ASTRA):
-        review2_decision.take({"review2_models": {"develop": named}})
-        need = asyncio.run(ready_rule.need_of(rule_github(), RULE_REPO, "develop"))
-        assert need == review_rule.Requirement(named)
-    assert ready_rule.refusal_text("review_unreadable") == ready_rule.refusal_text("review_unreadable", None, None)

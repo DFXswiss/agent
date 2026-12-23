@@ -35,8 +35,10 @@ figure and the list agree; `uncounted` names the repositories of the setting wit
 requests no row holds (as `overview.counts` names them). The filters are the hub's, checked by the route: `repo`
 (an entry of the setting, any case, else `404 not_found`), `state` (`STATES`), `person` (a user: the open pull
 requests whose responsible task in a workgroup the caller reads is that person's, by `overview.candidates`; `none`:
-those without a responsible task, `tasks.none_where`), `age` (`AGES`: open for longer than a day, a week or 30 days)
-and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest change,
+those without a responsible task, `tasks.none_where`), `age` (`AGES`: open for longer than a day, a week or 30 days;
+while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age filter at the top: longer than 24 hours,
+3 days or 7 days, ADR-1516 section 11 - one definition of age, the time since GitHub opened the pull request) and the
+order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest change,
 `state` by the order of precedence of `state`, then newest first). A page holds at most `OPEN_ALL_MAX` rows; `after`
 is the ID of the last row of the page before (keyset paging in the chosen order).
 
@@ -59,7 +61,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import overview, tasks
+from agent_hub.pulls import age, overview, tasks
 
 Connection = psycopg.Connection[Any]
 
@@ -88,7 +90,13 @@ running, or no check at all), Review 1 and Review 2 (missing on the head, or wit
 "superseded", and a release pull request, which a person merges."""
 NEXT = ("person", "author", "merge", "ci", "release")
 AGES = {"day": 24, "week": 24 * 7, "month": 24 * 30}
-"""The filter `age`: open for longer than this many hours."""
+"""The filter `age` of the list's own filter bar: open for longer than this many hours (while the feature
+`pulls_age_filter` is off)."""
+PAGE_AGES = age.AGES
+"""The filter `age` while the feature `pulls_age_filter` is on (ADR-1516 section 11): the page's age filter at the top,
+`24h`, `3d` and `7d` (`agent_hub.pulls.age`), in place of `AGES`; the route takes the one set or the other."""
+HOURS = {**AGES, **PAGE_AGES}
+"""The bound in hours of every value of either set; both mean open for longer than that since GitHub opened it."""
 SORTS = ("newest", "oldest", "changed", "state")
 NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
@@ -312,11 +320,10 @@ def open_all(
     if found.state is not None:
         params["rank"] = STATES.index(found.state) + 1
     if found.age is not None:
-        params["hours"] = AGES[found.age]
+        params["hours"] = HOURS[found.age]
     if found.person is not None:
-        mine = overview.candidates(connection, org_id, found.person, wgs)
-        params["tasks"] = mine
-        params["prefixes"] = sorted({str(task)[:8] for task in mine})
+        # the person's open pull requests by their stored responsible task (`overview.mine_sql`)
+        params["tasks"] = overview.candidates(connection, org_id, found.person, wgs)
     query = _statement(
         repo=found.repo is not None,
         state=found.state is not None,
@@ -326,7 +333,13 @@ def open_all(
         sort=found.sort,
         after=found.after is not None,
     )
-    row = connection.execute(query, params).fetchone()
+    # with a person the read runs without JIT and unprepared, as the person's reads of `overview` do (`overview.NO_JIT`,
+    # `overview._prepare`): the planner's estimate of one probe per task of the person passes `jit_above_cost`, and
+    # compiling took up to 2 s per request on one core (ADR-1191 V47)
+    filtered = found.person is not None
+    if filtered:
+        connection.execute(overview.NO_JIT)
+    row = connection.execute(query, params, prepare=False if filtered else None).fetchone()
     assert row is not None  # an aggregate without GROUP BY answers one row
     total, uncounted, named, items = row
     if found.repo is not None and named == 0:

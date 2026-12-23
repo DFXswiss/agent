@@ -7,6 +7,7 @@ Amended 2026-12-19 by the owner's order of the open pull requests over time (sec
 Amended 2026-12-21 by the owner's order of one complete page (section 9, the feature `pulls_one_page`): `/o/:org/pulls` shows every view of the pull requests on one page in place of the calm overview of section 4, and the workgroup pages lead there.
 Amended 2026-12-21 by the owner's second order (section 9): the filter "Responsible person" with its numbers per person stands at the very top, above the chart, and filters the whole page.
 Amended 2026-12-22 by the owner's order of a complete view of every open pull request (section 10): the full list holds every open pull request of the setting's repositories, also those linked to no task.
+Amended 2026-12-22 by the owner's order of the age filter (section 11, the feature `pulls_age_filter`): "> 24h", "> 3d" and "> 7d" beside the person filter replace the figure "Older than 24 h", and the chart counts per age.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -132,7 +133,9 @@ This section is the owner's decision of 2026-12-19; the semantics were decided b
 - Only a task in a workgroup the caller reads by its own access (one statement over its workgroup access, as the live channel decides it; a support release widens nothing) names a person, so the filter reveals nothing of another workgroup, and the options are the people of the organization the page already knows.
 - The person a member sets on one workgroup link by hand is not part of it: those links are sealed and name no repository the hub could count (ADR-014), so a hub count by them is impossible and a count in the browser would break E-58 and read every link page.
 - A repository the hub reads only for the overview links no task (section 2): with a person chosen it counts zero.
-- Cost: the person's tasks are read once, the rule runs once in one grouped pass over the task links of the claimed open pull requests (`agent_hub.pulls.tasks.RESPONSIBLE_BY_ROWS`) and only for the unclaimed ones whose title names one of the person's tasks; measured in `test_pull_overview_timing.py`.
+- Cost: the person's tasks are read once; until #2094 the rule ran in one grouped pass over the task links of the claimed open pull requests (`agent_hub.pulls.tasks.RESPONSIBLE_BY_ROWS`) at each request, up to 154 ms on one core (ADR-1191 V47).
+- Since #2094 the reads take the person's open pull requests by their stored responsible task (`hub.core_pull.responsible_task`, the index `core_pull_open_responsible`).
+- The database keeps it in the transaction of every write of its inputs (ADR-1137 section 6, amendment of 2026-12-22), so the answer stays the rule's; measured in `test_pull_overview_timing.py` and `test_open_counts_person_timing.py`.
 
 ### 8. The open pull requests over time
 
@@ -195,12 +198,41 @@ It is part of the one page of section 9 and follows its switch `pulls_one_page` 
 - What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects (Review 2 never under the one-review waiver), "superseded" and, for a release pull request, the person's merge.
 - Who acts next is the responsible person, else the author for a pull request without a responsible task the reader reads, also for a waiting one without any check; "the checks run" for a waiting one whose checks still run, or whose checks passed while GitHub computes its merge state; "merge" for a ready one; "a person merges" for a release pull request.
 - The responsible task and person follow the rule of section 6 and name only a task of a workgroup the reader reads; a task of another workgroup shows as such, without its number or person.
-- The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days) and the responsible person of the filter at the top of the page.
+- The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days; with the switch of section 11 the age filter at the top instead) and the responsible person of the filter at the top of the page.
 - While no person is chosen there, the list also filters the pull requests without a responsible task ("No task").
 - The orders are newest, oldest, last change and state; each list has "Load more" and "Load all" over pages of 50.
 - The total of each list is counted in the same statement as its page, so the figure and the rows agree; the web client counts nothing.
 - The persisted decision of every open pull request with every blocker of [KONZEPT E-93](../KONZEPT.md#e-93) is not built yet ([part D](../KONZEPT.md#d-offen)): the hub keeps the auto-merge state per sealed link of a workgroup only, so the blockers of the list are the stored facts of the pull request.
 - The workgroup's list of linked pull requests (`#list`) stays below with its figures, filters and actions (auto-merge, responsible person, unlink), retitled "Linked to tasks of the workgroup", because those actions belong to a sealed link the hub cannot name by its pull request.
+
+### 11. The age filter at the top
+
+The owner's order of 2026-12-22 about the choices "älter als 24 h 318 · sollte 0 sein", verbatim:
+
+> "das entspricht nicht meiner vorstellung von schöner ux. oben beim filter soll man nach person filtern können (kann man jetzt schon) und dort soll man auch auswählen können "> 24h" und dann bekommt man in diagramm und co nur pr angezeigt die älter sind als 24h. zusätzlich als option bitte auch noch "> 3d" und ">7d""
+
+The change is behind the feature switch `pulls_age_filter` (`src/agent_hub/features.json`, contracts/changes/PULLS-AGE-FILTER.md); while it is off, section 9 stands as it is.
+The web client shows and sends the age only while `pulls_one_page` is on as well, so with the one page off the former pages of sections 4 to 6 show no age control and send no `age`, whatever the address says.
+
+- Beside "Responsible person" at the very top stands the filter "Age": All (the default), > 24h, > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).
+- Age and person combine, and both act on everything the person filter acts on: the chart, the figures, the numbers per person, the repository table, the list of every open pull request, the workgroup's list and the merged pull requests, and the page of one repository; the sentence beside the filters names both.
+- The choice stands in the address as `age` (`24h`, `3d`, `7d`) and goes with the links between the pages, so a reload, back and a shared link show it again; the former `age=stale` of the figure "Older than 24 h" reads as `24h`.
+- The figure "Older than 24 h" with its "should be 0", the old pull requests per person in the choices of the person filter and the list's own filter "Age" leave the page: the age filter replaces them.
+- The hub filters and counts: every read of the page takes the query `age`, and the web client counts nothing (E-58).
+- One definition of age for the whole page: the time since GitHub opened the pull request, as the central synchronizer stored it (`hub.core_pull.created_at`).
+- A pull request opened exactly 24 hours, 3 days or 7 days before the hub's time is not older than that bound.
+- A link of a workgroup is sealed and names no pull request in the clear; its age is the one of the pull request that the link's involvement rows name in the clear for the core organization (`hub.core_pull_task`, under the involvement row's own ID, ADR-1137 section 6).
+- For a link the hub cannot name that way (a repository outside the core list, or a person's link without an involvement row that names it), the closest time the hub holds is the time of the link itself; this decision is recorded here.
+- The chart counts at each slot the pull requests that were open and older than the chosen age at that time, never today's old ones projected back.
+- The snapshots of section 8 therefore count, from the very rows the job reads for each complete snapshot, the open pull requests older than 24 hours, 3 days and 7 days, in total and per responsible person and workgroup (migration `20261222132551_core_pull_open_history_age`), whatever the switch, so the figures exist once it is switched on.
+- A snapshot written before the migration holds no such figure: its point is `absent`, the chart shows a gap there and one sentence says since when the figures exist, never a zero and never an estimate.
+- Every read stays one bounded statement or the reads of section 8; the figures of the 100 ms bound are in [hub-call-inventory.md](../hub-call-inventory.md).
+- The list of every open pull request of section 10 (#2021) follows the age filter as well, with the same definition of age: its rows and the total of each list are those older than the chosen age, at the hub.
+- Its own filter "Age" (older than 24 hours, 7 days or 30 days) leaves its filter bar while the switch is on, so the page has one age filter and no two that contradict each other.
+- The hub interface: `GET /v1/orgs/{org}/pulls/open-all` takes the page's values `24h`, `3d` and `7d` as `age` while the switch is on and refuses its own `day`, `week` and `month` at `/age`.
+- While the switch is off it takes `day`, `week` and `month` exactly as section 10 built them and refuses the page's values, so the list stays as it was merged.
+- One parameter with the set chosen by the switch, rather than a second parameter beside the list's own, keeps one age per read, and the request schema names both sets.
+- #2045 reached `develop` second, so it made this connection.
 
 ## Rejected alternatives
 
@@ -212,6 +244,8 @@ It is part of the one page of section 9 and follows its switch `pulls_one_page` 
 - The sum of the counts computed in the web client: the page computes no figure (E-58), so the hub answers it.
 - A history rebuilt from `created_at`, `closed_at` and the change feed: it would miss every pull request closed before the listing and count a reopened one as open across its closed spans.
 - Gaps filled by the neighbours or drawn as zero: a figure the hub never counted would look like a count.
+- The age filter's chart from today's old pull requests projected back, or the slots before the migration estimated from `created_at`: a pull request closed since would be missing and the figure would not be the one of that time.
+- A second figure "Older than 24 h" beside the age filter: the owner's order replaces it with the filter.
 
 ## Consequences
 

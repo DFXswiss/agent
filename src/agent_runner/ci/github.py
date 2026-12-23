@@ -19,6 +19,9 @@ written anywhere and never leave the controller.
   (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
+- `archive_url` (ML-20): the same request with the redirect not followed: the short-lived codeload link of the head,
+  which carries GitHub's own grant for that one archive, for the device a check is placed on (spec 16 section 18.1a);
+  the installation token stays here;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url` - while the repository reports as statuses
   (`Repository.reports`), and as check run while it reports as check runs (`check_run`);
@@ -633,6 +636,10 @@ class AppGitHub:
     app_id: int | None = None
     """The App's numeric ID as `GET /app` named it (`app_slug`); the configuration's `app.app_id` comes first."""
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
+    meter: quota.Meter = field(default_factory=quota.Meter)
+    """The controller's one meter (ADR-2032 S0): every client counts its requests here by type of work, endpoint and
+    outcome, and the controller's textfile shows them (`controller.Metrics.requests`,
+    `agent_ci_github_requests_total`); before, each client counted into a meter of its own that nobody read."""
     events: list[str] | None = None
     """The webhook events of the App as `GET /app` named them last (`app_slug`), None before the first read."""
     slug: str | None = None
@@ -660,6 +667,7 @@ class AppGitHub:
             transport=self.transport,
             cache=self.cache,
             cache_key=key,
+            meter=self.meter,
         )
 
     def _jwt(self) -> str:
@@ -790,6 +798,17 @@ class AppGitHub:
             target.unlink(missing_ok=True)
             raise
         return written
+
+    async def archive_url(self, repository: Repository, sha: str) -> str:
+        """The short-lived codeload link of the tarball of `sha` (`GET /repos/{repo}/tarball/<sha>`, the redirect not
+        followed): the download of a CI check the hub placed on another device (ML-20). The link carries GitHub's own
+        grant for that one archive for a few minutes; the installation token stays here."""
+
+        async def read(client: GitHubClient) -> str:
+            return await client.location(f"/repos/{repository.repo}/tarball/{sha}")
+
+        found: str = await self._call(repository, read)
+        return found
 
     async def status(
         self,

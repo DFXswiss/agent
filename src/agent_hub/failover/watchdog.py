@@ -24,9 +24,9 @@ every hub process) ends a session that stays longer:
   `resuming`, and 20 minutes later `stalled` on a device that was online throughout; a resume that answers `retry`
   after its `resuming` transition leaves the session `resuming`, and no caller retries it by itself - the prompt
   delivery only for a prompt of the queue, a terminal wake only when a person opens the terminal, the continuations of
-  a credit or model pause only for a recorded pause, and the runner's notice callers (pull request watch, keeper,
-  moved target, auto-fix) resume only a `suspended` session and skip a `resuming` one, `agent_runner.prompts.resume`):
-  ended the same way, and the attempt
+  a credit or model pause only for a recorded pause, and the runner's notice callers (pull request watch, moved target,
+  auto-fix, merge obligations) resume only a `suspended` session and skip a `resuming` one,
+  `agent_runner.prompts.resume`): ended the same way, and the attempt
   goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When the session's turn ended
   to wait for a subagent or an operation at work below it, the attempt takes its last instruction again
   (`recovery._repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
