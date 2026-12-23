@@ -71,7 +71,7 @@
   "hub/models/test_subscription_summary_rules.py": 3.4,
   "hub/modes/test_driver_timing.py": 24.1,
   "hub/monitoring/test_capacity_timing.py": 32.9,
-  "hub/monitoring/test_delivery_ledger_timing.py": 33.8,
+  "hub/monitoring/test_delivery_ledger_timing.py": 31.9,
   "hub/monitoring/test_fleet_timing.py": 66.5,
   "hub/monitoring/test_github_breakdown_read_timing.py": 34.0,
   "hub/monitoring/test_github_budgets_fold_timing.py": 53.7,
