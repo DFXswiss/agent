@@ -1395,7 +1395,8 @@ audit row.
     class `projection`, not exported
 - Table: `gh_pull_event`
   - Columns: `id` uuid PK, `pull_id`, `repository_id`, `number`, `action`, `at`, `actor_id` NULL, `actor_login` NULL, `detail` NULL, `seq` NULL, `written_at`, `source`; UNIQUE index (`pull_id`, `action`, `at`, `actor_id`, `detail`) NULLS NOT DISTINCT
-  - Notes: one action of a pull request a delivery named (ADR-2032 S3a), the sender as its actor; the same event over a second hook is one row, and so is an identical action of the same actor in the same second (a limit until the import of S3c reads the timeline); none for a refused fact of its pull request; append-only (E-66: the triggers refuse every change); not exported
+  - Notes: one action of a pull request a delivery named (ADR-2032 S3a), the sender as its actor; the same event over a second hook is one row, and so is an identical action of the same actor in the same second (a limit until the import of S3c reads the timeline);
+    a rebuild's replay writes it too, a second copy being nothing, so the event of a delivery whose first projection failed is written then; append-only (E-66: the triggers refuse every change); not exported
 - Table: `gh_label`
   - Columns: `id` bigint PK (GitHub's label ID), `repository_id`, `name`, `color` NULL, `deleted`, `fact_digest`, `seq` NULL, `written_at`, `source`; index (`repository_id`)
   - Notes: a label of the mirror (ADR-2032 S3a): inserted when new from a pull request's labels or a `label` `created`, replaced by a `label` `edited` in the order of the deliveries (a label object carries no time), `deleted` final; class `projection`, not exported
@@ -1415,8 +1416,9 @@ audit row.
   - Notes: the projector's deliveries per UTC day by outcome and event or action, its ties by table, and the comparison's new differences by subject and cause (ADR-2032 S3a; class `additive`), for the hub's textfile; not exported
 - Table: `gh_position`
   - Columns: `name` PK (`projector`, `compare_pull`, `compare_review`), `seq` (the projector's position in `github_delivery_raw`), `after_id` NULL (the comparison's position in `core_pull` or `core_review`), `moved_at` NULL;
-    `rebuild_requested_at` NULL, `clearing`, `replay_until` NULL (the projector's rebuild of the mirror, only on the row `projector`)
-  - Notes: the positions of the jobs `ghmirror.project` and `ghmirror.compare` (ADR-2032 S3a), seeded by the migration (class `cursor`), and the state of a rebuild: the operator's marker, the clearing of the tables, the position up to which the projector replays; not exported
+    `rebuild_requested_at` NULL, `clearing`, `clear_table` NULL, `cleared_through` NULL (both set exactly while clearing), `replay_until` NULL (the projector's rebuild of the mirror, only on the row `projector`)
+  - Notes: the positions of the jobs `ghmirror.project` and `ghmirror.compare` (ADR-2032 S3a), seeded by the migration (class `cursor`), and the state of a rebuild: the operator's marker, the clearing of the tables forward by key from the last cleared ID of the table being cleared, the position up to which the projector replays;
+    a page of the comparison share-locks the row `projector`; not exported
 - Table: `gh_compare`
   - Columns: `id` uuid PK (the row of `core_pull` or `core_review`), `subject` (`pull`, `review`), `cause` (`equal`, `repository_unknown`, `not_projected`, `mirror_behind`, `core_behind`, `projection`, `ended`, `tie`), `fields` text[], `since`; partial index (`subject`, `cause`) WHERE `cause` <> 'equal'
   - Notes: the comparison's current result per row of the pull reader (ADR-2032 S3a, section 3.7), `tie` for a difference while the mirror's object has an open reason `tie`; each change of a row's cause to a difference is counted in `gh_count` on the UTC day of the change (class `3c`); not exported
@@ -2263,7 +2265,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `audit_read_wait` (`chained_seq` set once when the row is appended to `audit`, no DELETE grant; `20261218173012_audit_read_wait`),
     `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
-  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, by a rebuild's replay that writes the object's fact for its `failed` and `field_missing` reasons, or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
 
 Every other table is append-only ([AO]).
 The catalog test `tests/platform/hub/storage/test_history.py` compares

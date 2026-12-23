@@ -663,6 +663,11 @@ DELIVERY_ERRORS: list[type[Exception]] = [
         psycopg.errors.SerializationFailure,
         psycopg.errors.DiskFull,
         psycopg.InterfaceError,
+        psycopg.InternalError,
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.UndefinedColumn,
+        psycopg.errors.InsufficientPrivilege,
+        MemoryError,
     ],
 )
 def test_an_error_of_the_database_inside_the_savepoint_leaves_the_position(
@@ -679,6 +684,29 @@ def test_an_error_of_the_database_inside_the_savepoint_leaves_the_position(
     assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (0,)
     assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason") == (0,)
     assert counts(writer) == {}
+
+
+@pytest.mark.parametrize(
+    ("statement", "error"),
+    [
+        ("SELECT 1 FROM hub.gh_table_scope", psycopg.errors.UndefinedTable),  # a migration not applied yet
+        ("SELECT not_yet_a_column FROM hub.gh_pull", psycopg.errors.UndefinedColumn),
+        ("TRUNCATE hub.gh_count", psycopg.errors.InsufficientPrivilege),  # a grant missing
+    ],
+)
+def test_a_schema_or_grant_error_inside_the_savepoint_leaves_the_position(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, statement: str, error: type[Exception]
+) -> None:
+    stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+
+    def half_applied(connection: Connection, *_: Any, **__: Any) -> None:
+        connection.execute(statement)
+
+    monkeypatch.setattr(store, "apply", half_applied)
+    with pytest.raises(error), writer.transaction():
+        projector.project_one(writer, NOW)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (0,)
+    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason") == (0,)
 
 
 def test_a_cancelled_statement_inside_the_savepoint_leaves_the_position(

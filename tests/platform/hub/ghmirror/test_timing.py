@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import functools
 import json
+import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -216,9 +217,14 @@ def test_every_statement_of_the_mirror_stays_within_100_ms(
     _store(writer)
     _compare(writer)
     _figures(writer)
-    _rebuild(writer)
+    _held_by_pages(writer, migrated_db)
+    _rebuild(writer, migrated_db)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
+    print(
+        f"clearing with a held snapshot: {CLEARING['steps']:.0f} steps, slowest {CLEARING['slowest']:.1f} ms,"
+        f" all {CLEARING['total']:.0f} ms"
+    )
     for label, plan in PLANS.items():
         print(f"plan {label}: {plan}")
 
@@ -349,6 +355,32 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         )
 
 
+def _held_by_pages(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """The projector's `ADVANCE` while pages of the comparison run beside it: a page share-locks the projector's row
+    (`compare.POSITION`), so `ADVANCE` - and a rebuild's `START` - waits at most for the page in flight."""
+    done = threading.Event()
+
+    def pages() -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+            for _ in range(CALLS):
+                for subject in ("pull", "review"):
+                    with other.transaction():
+                        compare.compare_page(other, subject, NOW)
+        done.set()
+
+    thread = threading.Thread(target=pages)
+    thread.start()
+    advance = (RAW - 50, NOW, RAW - 50, RAW - 50)
+    while not done.is_set():
+        started = time.perf_counter()
+        with writer.transaction(force_rollback=True):
+            writer.execute(projector.ADVANCE, advance)
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"projector.ADVANCE beside the comparison took {took * 1000:.1f} ms (ADR-1191)"
+        SLOWEST["projector.ADVANCE beside pages"] = max(SLOWEST.get("projector.ADVANCE beside pages", 0.0), took * 1000)
+    thread.join()
+
+
 def _compare(writer: psycopg.Connection[Any]) -> None:
     """The comparison: a page of each table by its primary key, the stored results and the changed ones."""
     _uses(
@@ -414,21 +446,48 @@ def _figures(writer: psycopg.Connection[Any]) -> None:
     _each_call("figures.measure", lambda: figures.measure(writer, NOW))
 
 
-def _rebuild(writer: psycopg.Connection[Any]) -> None:
-    """The rebuild's own statements: the request, its start, a batch of each table it empties and its end."""
-    assert set(rebuild.STATEMENTS) == {*rebuild.CLEAR.values(), rebuild.REQUEST, rebuild.START, rebuild.CLEARED}
+CLEARING: dict[str, float] = {}
+"""The clearing of the whole volume under a held snapshot: its steps and their slowest and total time in ms."""
+
+
+def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """The rebuild's own statements: the request, its start, the progress and the end of the clearing; then every step
+    of the clearing of the whole volume, each a transaction of its own, while another transaction holds a REPEATABLE
+    READ snapshot that keeps every deleted row (a backup's export, a long report): forward by key, no batch passes
+    over the rows deleted before."""
+    assert set(rebuild.STATEMENTS) == {
+        *rebuild.CLEAR.values(),
+        rebuild.REQUEST,
+        rebuild.START,
+        rebuild.CLEARED_THROUGH,
+        rebuild.CLEARED,
+    }
     for statement in (rebuild.START, rebuild.CLEARED):
         _uses(writer, statement, (NOW,), "gh_position_pkey")
+    _uses(writer, rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW), "gh_position_pkey")
+    for table, statement in rebuild.CLEAR.items():
+        _uses(writer, statement, (0, rebuild.BATCH), f"{table}_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
         _each_call("rebuild.START", lambda: writer.execute(rebuild.START, (NOW,)))
+        _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW)))
         _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW,)))
-    # the last part: each batch commits on its own, as each step of the projector's clearing does (one transaction
-    # that deleted many batches would make each next batch pass over the rows it deleted itself)
-    for table, statement in rebuild.CLEAR.items():
-        _uses(writer, statement, (rebuild.BATCH,), f"{table}_pkey")
-        batch = functools.partial(writer.execute, statement, (rebuild.BATCH,))
-        _each_call(f"rebuild.CLEAR {table}", batch)
+    writer.execute(rebuild.START, (NOW,))
+    took: list[float] = []
+    with migrated_db.connect(migrated_db.writer_role) as reader:
+        reader.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        reader.execute("SELECT count(*) FROM hub.gh_comment").fetchone()
+        while True:
+            started = time.perf_counter()
+            with writer.transaction():
+                step = projector.project_one(writer, NOW)
+            took.append(time.perf_counter() - started)
+            assert took[-1] <= BOUND, f"{step} took {took[-1] * 1000:.1f} ms with a held snapshot (ADR-1191)"
+            assert step is not None
+            if step.name == "cleared":
+                break
+        reader.rollback()
+    CLEARING.update(steps=len(took), slowest=max(took) * 1000, total=sum(took) * 1000)
 
 
 REPLAYED = 600

@@ -166,6 +166,12 @@ CLOSE = (
     "UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
     " WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
 )
+REPAIR = (
+    "UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
+    " WHERE kind = %s AND object_id = %s AND closed_at IS NULL AND cause IN ('failed', 'field_missing') AND seq <= %s"
+)
+"""A replay's close of the reasons a failed first projection left: of the delivery replayed and of earlier ones, never
+of a later delivery that fails again in the replay."""
 OPEN = (
     "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
@@ -189,6 +195,7 @@ STATEMENTS = (
     WRITE_REVIEW,
     END_REVIEW,
     CLOSE,
+    REPAIR,
     OPEN,
     FIND_OPEN,
     RECORD,
@@ -266,7 +273,8 @@ class _Step:
     now: datetime
     applied: Applied
     record: bool
-    """False for a rebuild's replay (`agent_hub.ghmirror.rebuild`): the rows only, no reason, event or count."""
+    """False for a rebuild's replay (`agent_hub.ghmirror.rebuild`): the rows and the event, no new reason, no count;
+    the reasons of a failed first projection of a written object closed."""
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one."""
@@ -278,11 +286,17 @@ class _Step:
     def settle(self, subject: Subject, decision: str) -> None:
         """The reasons of one decision: a tie opens one - none while the object has an open one, so a second hook's
         copy of the losing fact neither opens nor counts a second -, and a fact written as new or newer closes the
-        open ones of the object."""
+        open ones of the object. A rebuild's replay opens none and closes only the reasons a failed first projection
+        left (`REPAIR`: `failed`, `field_missing`) when it writes the object's fact; an open `tie` stays open."""
+        if not self.record:
+            if decision in WRITES:
+                seq = self.delivery.seq
+                self.connection.execute(REPAIR, (self.now, seq, subject.kind, subject.object_id, seq))
+            return
         if decision in TIES:
             if self.open_once(subject, "tie"):
                 self.applied.ties.append(TABLES[subject.kind])
-        elif decision in (INSERT, REPLACE) and self.record:
+        else:  # INSERT or REPLACE: a skipped fact never comes here (`_guarded`)
             self.connection.execute(CLOSE, (self.now, self.delivery.seq, subject.kind, subject.object_id))
 
 
@@ -470,8 +484,9 @@ def _comment(step: _Step, comment: CommentFact) -> None:
 
 def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, record: bool = True) -> Applied:
     """Write the facts of `delivery` (module docstring); `now` is the time of the reasons it opens or closes. Without
-    `record` (a rebuild's replay) only the rows of the class `projection` are written: no reason, no event, no tie
-    counted."""
+    `record` (a rebuild's replay) the rows of the class `projection` and the event are written (a second copy of an
+    event is nothing), no reason is opened and no tie counted, and the `failed` and `field_missing` reasons of an
+    object whose fact the replay writes are closed (`REPAIR`)."""
     step = _Step(connection, delivery, now, Applied(), record)
     if found.repo is not None:
         _repo(step, found.repo)
@@ -481,7 +496,7 @@ def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, r
         _labels(step, found.labels)
     if found.label is not None:
         _label(step, found.label)
-    if found.pull_event is not None and record:
+    if found.pull_event is not None:  # also in a replay: a second copy is nothing (gh_pull_event_once)
         event = found.pull_event
         connection.execute(
             ADD_EVENT,

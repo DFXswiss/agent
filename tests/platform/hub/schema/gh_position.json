@@ -6,6 +6,8 @@
     ["moved_at", "timestamp with time zone"],
     ["rebuild_requested_at", "timestamp with time zone"],
     ["clearing", "boolean"],
+    ["clear_table", "text"],
+    ["cleared_through", "bigint"],
     ["replay_until", "bigint"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],

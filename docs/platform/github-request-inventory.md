@@ -250,7 +250,12 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Amended on 2026-12-23 (S3a, #2110): a reason for a delivery whose object cannot be read (kind `delivery`) names the repository where the payload does and is a recorded event, closed as it is recorded and counted with the delivery's outcome; the reasons of objects stay open until a newer fact closes them, one per object and cause.
 - Amended on 2026-12-23 (S3a, #2110): the tables of the class `projection` are rebuilt by their own projector on an operator's request (`agent-hub ghmirror rebuild`, `agent_hub.ghmirror.rebuild`), not by `agent-hub rebuild-projections`, whose one transaction would hold every hub write for the whole replay (ADR-2032 section 3.10, amendment of the same day).
   The projector empties the tables in batches, each a transaction of its own, then replays the stored deliveries from the start in its normal steps up to the position it had, and the comparison pauses until then.
-  Each row's `written_at` is its delivery's `received_at`, so the replay writes the rows the projector wrote; it writes no second event, reason or count - `gh_pull_event`, `gh_sync_reason` and `gh_count` keep what the first projection wrote - so a rebuild is idempotent.
+  Each row's `written_at` is its delivery's `received_at`, so the replay writes the rows the projector wrote.
+  Amended on 2026-12-23 (S3a, #2110, after the second review): the replay also writes each pull request's event, and a second copy is nothing (the unique index `gh_pull_event_once`), so a delivery whose first projection failed gets its event now and a second rebuild writes none.
+  The replay opens no reason of any kind, also none of kind `delivery`; when it writes an object's fact it closes the object's open `failed` and `field_missing` reasons of that delivery and earlier ones, never a `tie` reason, which stays open through a rebuild.
+  `gh_count` keeps each delivery's count as its first projection counted it, also as `failed`; a rebuild is idempotent.
+  The clearing goes forward by the primary key from the last cleared ID, which the projector's row of `gh_position` keeps, so no batch passes over the rows deleted before, also while another transaction's snapshot keeps them.
+  A page of the comparison share-locks the projector's row, so a rebuild's start waits for the page in flight and no page reads tables being cleared.
 
 ### 4.2 The projector
 

@@ -121,17 +121,184 @@ def test_a_rebuild_ends_in_the_rows_the_projector_wrote_and_writes_no_second_eve
     assert (digests(writer), one(writer, KEPT)) == (before, kept)
 
 
-def test_a_replayed_fact_writes_its_rows_only(writer: Connection) -> None:
+def test_a_replayed_fact_writes_its_rows_and_its_event_once_and_opens_no_reason(writer: Connection) -> None:
     one_way = gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000)
     other = gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000)
     future = gh.pull_request(double(), pull(), "edited", int(NOW.timestamp()) + 3600)
     with writer.transaction():
-        for payload in (one_way, other, future):
+        for payload in (one_way, gh.through_app(one_way, 1), other, future):
             found = facts.read("pull_request", payload)
             assert store.apply(writer, found, store.Delivery(1, NOW), NOW, record=False).ties == []
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
-    for table in ("gh_pull_event", "gh_sync_reason", "gh_count"):
+    events = "SELECT action, at FROM hub.gh_pull_event ORDER BY at, action"
+    assert [row[0] for row in writer.execute(events).fetchall()] == ["labeled", "edited"]  # one copy over two hooks
+    for table in ("gh_sync_reason", "gh_count"):
         assert one(writer, f"SELECT count(*) FROM hub.{table}") == (0,), table
+
+
+def _failing_for(monkeypatch: pytest.MonkeyPatch, seqs: set[int]) -> None:
+    """Let `store.apply` fail with an ordinary exception - a programming error of the projector - for the deliveries
+    `seqs`, as the first projection met it."""
+    applied = store.apply
+
+    def apply(connection: Connection, found: Any, delivery: store.Delivery, now: Any, **kwargs: Any) -> Any:
+        if delivery.seq in seqs:
+            raise RuntimeError("a programming error, fixed later")
+        return applied(connection, found, delivery, now, **kwargs)
+
+    monkeypatch.setattr(store, "apply", apply)
+
+
+def test_a_rebuild_repairs_a_delivery_that_failed_at_its_first_projection(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+    _failing_for(monkeypatch, {first})
+    assert [step.outcome for step in project_all(writer, NOW)] == ["failed"]
+    deliver(writer, both("pull_request", gh.pull_request(double(), pull(14), "opened", 2000)), NOW)
+    monkeypatch.undo()  # the error is fixed
+    reasons = "SELECT kind, object_id, cause, closed_seq FROM hub.gh_sync_reason ORDER BY seq"
+    assert writer.execute(reasons).fetchall() == [("pull", 1212, "failed", None)]
+    assert one(writer, "SELECT count(*) FROM hub.gh_pull_event WHERE pull_id = 1212") == (0,)
+    counted = one(writer, "SELECT sum(count) FILTER (WHERE outcome = 'failed'), sum(count) FROM hub.gh_count")
+    for when in (NOW, NOW + timedelta(minutes=1)):  # a second rebuild changes nothing more
+        rebuilt(writer, when)
+        assert one(writer, "SELECT count(*) FROM hub.gh_pull WHERE id = 1212") == (1,)
+        assert one(writer, "SELECT count(*) FROM hub.gh_pull_event") == (2,)  # 1212's once, 1214's once over 2 hooks
+        assert writer.execute(reasons).fetchall() == [("pull", 1212, "failed", first)]
+        assert one(writer, "SELECT sum(count) FILTER (WHERE outcome = 'failed'), sum(count) FROM hub.gh_count") == (
+            counted
+        )  # the counts stay as first counted
+
+
+def test_a_replay_closes_no_reason_of_a_later_delivery_that_fails_again(writer: Connection) -> None:
+    broken = gh.pull_request(double(), pull(), "edited", 3000)
+    broken["pull_request"] = {**broken["pull_request"], "updated_at": None}
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
+    late = deliver(writer, [Sent("pull_request", broken)], NOW)[0].seq
+    open_reasons = "SELECT cause, seq FROM hub.gh_sync_reason WHERE closed_at IS NULL"
+    assert writer.execute(open_reasons).fetchall() == [("field_missing", late)]
+    rebuilt(writer)
+    assert writer.execute(open_reasons).fetchall() == [("field_missing", late)]
+
+
+@pytest.mark.parametrize("cause", ["failed", "field_missing"])
+def test_a_replay_records_no_reason_again_that_a_newer_fact_closed(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    payload = gh.pull_request(double(), pull(), "opened", 2000)
+    if cause == "field_missing":
+        payload["pull_request"] = {**payload["pull_request"], "updated_at": None}
+    first = stored(writer, Sent("pull_request", payload), NOW)
+    _failing_for(monkeypatch, {first} if cause == "failed" else set())
+    project_all(writer, NOW)
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "edited", 3000))], NOW)
+    reasons = "SELECT cause, closed_at IS NOT NULL FROM hub.gh_sync_reason"
+    assert writer.execute(reasons).fetchall() == [(cause, True)]
+    kept = one(writer, KEPT)
+    rebuilt(writer)  # the first delivery fails again in the replay
+    assert writer.execute(reasons).fetchall() == [(cause, True)]
+    assert one(writer, KEPT) == kept
+
+
+def test_an_open_tie_stays_open_through_a_rebuild_and_the_comparison_reads_it(
+    writer: Connection, owner: Connection
+) -> None:
+    deliver(
+        writer,
+        [
+            Sent("pull_request", gh.pull_request(double(), pull(labels=["a"]), "labeled", 2000)),
+            Sent("pull_request", gh.pull_request(double(), pull(labels=["b"]), "labeled", 2000)),
+            Sent("pull_request", gh.pull_request(double(), pull(labels=["a"]), "labeled", 2000), APP_HOOK),
+        ],
+        NOW,
+    )  # whichever digest is the larger, one of the three keeps the held row: the replay meets a kept tie too
+    rebuilt(writer)
+    assert one(writer, "SELECT cause, closed_at FROM hub.gh_sync_reason") == ("tie", None)
+    org = "01a2a000-0000-7000-8000-0000000000c0"
+    repo = one(
+        owner,
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (gen_random_uuid(), %s,"
+        " 'invented-org/mirror', now()) RETURNING id",
+        org,
+    )[0]
+    pull_id = one(
+        owner,
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head,"
+        " head_sha, created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " VALUES (gen_random_uuid(), %s, %s, 12, 'Invented', 'dev-one', false, '{c}', 'open', 'develop', 'feature',"
+        " %s, now(), now(), 'waiting', true, false, false, now(), 'reconcile') RETURNING id",
+        org,
+        repo,
+        "a" * 40,
+    )[0]
+    with writer.transaction():
+        compare.compare_page(writer, "pull", NOW)
+    assert one(writer, "SELECT cause FROM hub.gh_compare WHERE id = %s", pull_id) == ("tie",)
+
+
+def test_the_future_margin_is_measured_from_the_arrival_also_in_a_replay(writer: Connection) -> None:
+    """Projected an hour after the arrival, a fact ten minutes after the arrival is refused and one four minutes after
+    it is taken; the replay of a rebuild two hours later takes and refuses the same."""
+    arrival = NOW
+    near = int((arrival + timedelta(minutes=4)).timestamp())
+    far = int((arrival + timedelta(minutes=10)).timestamp())
+    stored(writer, Sent("pull_request", gh.pull_request(double(), pull(12), "opened", near)), arrival)
+    stored(writer, Sent("pull_request", gh.pull_request(double(), pull(13), "opened", far)), arrival)
+    project_all(writer, arrival + timedelta(hours=1))
+    taken = "SELECT number FROM hub.gh_pull ORDER BY number"
+    assert writer.execute(taken).fetchall() == [(12,)]
+    assert one(writer, "SELECT object_id, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (1213, "future")
+    rebuilt(writer, arrival + timedelta(hours=2))
+    assert writer.execute(taken).fetchall() == [(12,)]
+
+
+PROGRESS = "SELECT clear_table, cleared_through FROM hub.gh_position WHERE name = 'projector'"
+
+
+def test_the_clearing_goes_forward_by_key_while_another_snapshot_is_held(
+    writer: Connection, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rebuild, "BATCH", 2)
+    history(writer)
+    before = digests(writer)
+    with migrated_db.connect(migrated_db.writer_role) as reader:
+        reader.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        reader.execute("SELECT count(*) FROM hub.gh_comment").fetchone()  # the snapshot keeps every deleted row
+        with writer.transaction():
+            cli.request_rebuild(writer, NOW)
+            projector.project_one(writer, NOW)
+        progress = []
+        while True:
+            with writer.transaction():
+                step = projector.project_one(writer, NOW)
+            assert step is not None
+            if step.name == "cleared":
+                break
+            progress.append(one(writer, PROGRESS))
+        reader.rollback()
+    for table in rebuild.TABLES:
+        through = [after for name, after in progress if name == table]
+        assert through == sorted(through), table  # each batch starts behind the one before
+    project_all(writer, NOW)
+    assert digests(writer) == before
+
+
+def test_a_page_of_the_comparison_holds_back_a_rebuild_s_start_until_it_ends(
+    writer: Connection, migrated_db: HubDatabase
+) -> None:
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
+    with writer.transaction():
+        cli.request_rebuild(writer, NOW)
+    with migrated_db.connect(migrated_db.writer_role) as page:
+        assert compare.compare_page(page, "pull", NOW) == 0  # a page in flight, its transaction open
+        with migrated_db.connect(migrated_db.writer_role) as other:
+            other.execute("SET lock_timeout = '100ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable), other.transaction():
+                projector.project_one(other, NOW)
+        page.commit()
+    with writer.transaction():
+        assert projector.project_one(writer, NOW) == projector.Step(0, "rebuild", "start")
 
 
 def test_a_rebuild_repairs_a_damaged_mirror(writer: Connection, owner: Connection) -> None:
@@ -192,7 +359,7 @@ def test_the_comparison_pauses_while_the_mirror_is_rebuilt(writer: Connection, o
     )
     states = [
         "rebuild_requested_at = now()",
-        "clearing = true",
+        "clearing = true, clear_table = 'gh_pull', cleared_through = 0",
         "replay_until = 1",
     ]
     for state in states:
@@ -200,7 +367,8 @@ def test_the_comparison_pauses_while_the_mirror_is_rebuilt(writer: Connection, o
         with writer.transaction():
             assert compare.compare_page(writer, "pull", NOW) == 0
         owner.execute(
-            "UPDATE hub.gh_position SET rebuild_requested_at = NULL, clearing = false, replay_until = NULL"
+            "UPDATE hub.gh_position SET rebuild_requested_at = NULL, clearing = false, clear_table = NULL,"
+            " cleared_through = NULL, replay_until = NULL"
             " WHERE name = 'projector'"
         )
     assert one(writer, "SELECT after_id, moved_at FROM hub.gh_position WHERE name = 'compare_pull'") == (None, None)
@@ -284,7 +452,7 @@ def test_a_database_error_of_a_rebuild_step_rolls_it_back(writer: Connection, mo
         cli.request_rebuild(writer, NOW)
         projector.project_one(writer, NOW)
 
-    def cancelled(connection: Connection, _now: Any) -> str:
+    def cancelled(connection: Connection, *_: Any) -> str:
         connection.execute("SET LOCAL statement_timeout = '10ms'")
         connection.execute("SELECT pg_sleep(1)")
         return "never"

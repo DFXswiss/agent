@@ -9,21 +9,21 @@ like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. 
    instead of a delivery (`agent_hub.ghmirror.rebuild`, each step a transaction of its own);
 3. `NEXT` reads the next stored delivery by the primary key of `hub.github_delivery_raw`;
 4. its facts (`agent_hub.ghmirror.facts.read`) are written in a savepoint (`agent_hub.ghmirror.store.apply`) - during
-   a rebuild's replay up to `replay_until` the rows only;
+   a rebuild's replay up to `replay_until` the rows and the event, without new reasons;
 5. `COUNT` counts the delivery per UTC day by its outcome and name in `hub.gh_count` (not during a replay: each delivery
    is counted once), and `ADVANCE` moves the position and ends a replay that reached its end.
 
 A delivery the projector cannot apply does not stop it: the savepoint is rolled back alone, the failure is recorded in
 `hub.gh_sync_reason` - `unreadable` for a body that is no JSON object, `field_missing` with the field for a known event
 whose payload lacks one, `failed` with the class of the error for every other error inside the savepoint that is not
-one of the database itself (`DATABASE_ERRORS`) -, counted, and the position moves on. The reason names the repository
+one of `DATABASE_ERRORS` -, counted, and the position moves on. The reason names the repository
 and the object of the payload as far as it can be read (`facts.named`): an object's reason stays open until a newer
 fact of it closes it, and a reason of kind `delivery` - no object readable - is a recorded event, closed as it is
 recorded (`store.record_reason`); a body that is no JSON object names nothing, and its repository is the stored
-delivery's (`hub.github_delivery_raw.repository` of its `seq`). An error of the database itself (`DATABASE_ERRORS`) -
-inside the savepoint or outside it - rolls the whole step back, so the position stays and the next pass takes the
-delivery again. An event or action this version does not project is counted `skipped` by its name; its repository is
-still kept.
+delivery's (`hub.github_delivery_raw.repository` of its `seq`). An error that is no delivery's fault
+(`DATABASE_ERRORS`) - inside the savepoint or outside it - rolls the whole step back, so the position stays and the
+next pass takes the delivery again. An event or action this version does not project is counted `skipped` by its name;
+its repository is still kept.
 
 A pass projects at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS` while the switch `github_mirror`
 is on (`src/agent_hub/features.json`), and reads and writes nothing while it is off.
@@ -50,7 +50,8 @@ PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
 LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
 STATE = (
-    "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL FROM hub.gh_position WHERE name = 'projector'"
+    "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through"
+    " FROM hub.gh_position WHERE name = 'projector'"
 )
 NEXT = "SELECT seq, event, body, received_at FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
 ADVANCE = (
@@ -64,12 +65,22 @@ COUNT = (
 )
 STATEMENTS = (LOCK, STATE, NEXT, ADVANCE, COUNT)
 """The projector's own statements beside those of `store.STATEMENTS`."""
-DATABASE_ERRORS: tuple[type[Exception], ...] = (psycopg.OperationalError, psycopg.InterfaceError)
-"""The errors of the database itself (module docstring): a cancelled statement, a lock or statement timeout, a
-deadlock, a serialization failure, a full disk (`psycopg.OperationalError` and its subclasses) and a lost connection
-(`psycopg.InterfaceError`). They propagate, the step rolls back and the position stays. Every other error inside the
-savepoint is the delivery's own: whatever is deterministic in a delivery fails it alone and never stalls the
-projector for every owner."""
+DATABASE_ERRORS: tuple[type[Exception], ...] = (
+    psycopg.OperationalError,
+    psycopg.InterfaceError,
+    psycopg.InternalError,
+    psycopg.errors.UndefinedTable,
+    psycopg.errors.UndefinedColumn,
+    psycopg.errors.InsufficientPrivilege,
+    MemoryError,
+)
+"""The errors that are no delivery's fault (module docstring): of the database itself - a cancelled statement, a lock
+or statement timeout, a deadlock, a serialization failure, a full disk (`psycopg.OperationalError` and its subclasses),
+a lost connection (`psycopg.InterfaceError`), an internal error (`psycopg.InternalError`) -, of its schema or grants - a
+half-applied migration or a missing privilege (`UndefinedTable`, `UndefinedColumn`, `InsufficientPrivilege`) - and of
+the hub process (`MemoryError`). They propagate, the step rolls back and the position stays. Every other error inside
+the savepoint is the delivery's own (a `DataError`, an `IntegrityError`, any other exception): whatever is
+deterministic in a delivery fails it alone and never stalls the projector for every owner."""
 
 
 @dataclass(frozen=True)
@@ -101,7 +112,8 @@ def _project(
     connection: Any, delivery: store.Delivery, event: str, body: bytes, now: datetime, *, record: bool
 ) -> tuple[str, str]:
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
-    (a rebuild's replay) it writes the rows only: no reason, no event, no tie counted (`agent_hub.ghmirror.rebuild`)."""
+    (a rebuild's replay) it writes the rows and the event, records no reason - also none of kind `delivery` - and counts
+    nothing (`agent_hub.ghmirror.rebuild`)."""
     seq = delivery.seq
     payload = payload_of(body)
     if payload is None:
@@ -137,12 +149,12 @@ def project_one(connection: Any, now: datetime) -> Step | None:
     (`agent_hub.ghmirror.rebuild`), else the next stored delivery; None when none waits or another projector runs."""
     if not connection.execute(LOCK).fetchone()[0]:
         return None
-    position, replay_until, clearing, requested = connection.execute(STATE).fetchone()  # seeded by the migration
+    position, replay_until, clearing, requested, table, after = connection.execute(STATE).fetchone()  # seeded
     if requested and not clearing:
         connection.execute(rebuild.START, (now,))
         return Step(0, "rebuild", "start")
     if clearing:
-        return Step(0, "rebuild", rebuild.clear_step(connection, now))
+        return Step(0, "rebuild", rebuild.clear_step(connection, now, table, int(after)))
     row = connection.execute(NEXT, (position,)).fetchone()
     if row is None:
         return None

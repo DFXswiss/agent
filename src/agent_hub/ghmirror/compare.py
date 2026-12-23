@@ -26,11 +26,11 @@ comment deleted or no longer holding a record, `tie` for a difference while its 
 
 Each page is one transaction of seven kinds of statement, at most seven statements, every one by a primary key, a
 unique index or the partial index of the open reasons: the try lock (`LOCK`; a second comparison takes no page and
-counts nothing), the position with the state of a rebuild of the mirror (`POSITION`; while one is requested, clears or
-replays, `agent_hub.ghmirror.rebuild`, no page is taken), the page with the mirror's rows (`PULLS`, `REVIEWS`), the
-stored results of its rows (`STORED`), the changed results (`WRITE`), the new differences by cause in one statement
-(`COUNT`) and the new position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at
-most `PAGES` pages per table.
+counts nothing), the position with the state of a rebuild of the mirror (`POSITION`, share-locking the projector's
+row for the page; while one is requested, clears or replays, `agent_hub.ghmirror.rebuild`, no page is taken), the
+page with the mirror's rows (`PULLS`, `REVIEWS`), the stored results of its rows (`STORED`), the changed results
+(`WRITE`), the new differences by cause in one statement (`COUNT`) and the new position (`MOVE`). The job runs every
+`PASS_SECONDS` while the switch `github_mirror` is on, at most `PAGES` pages per table.
 """
 
 from __future__ import annotations
@@ -89,8 +89,11 @@ COUNT = (
 )
 POSITION = (
     "SELECT p.after_id, r.replay_until IS NOT NULL OR r.clearing OR r.rebuild_requested_at IS NOT NULL"
-    " FROM hub.gh_position p, hub.gh_position r WHERE p.name = %s AND r.name = 'projector'"
+    " FROM hub.gh_position p, hub.gh_position r WHERE p.name = %s AND r.name = 'projector' FOR SHARE OF r"
 )
+"""The comparison's position and the state of a rebuild, with a share lock on the projector's row until the page's
+transaction ends: a rebuild's `START` (and the projector's `ADVANCE`) waits for the page in flight, at most the time
+of one page, so no page reads tables the rebuild is clearing."""
 MOVE = "UPDATE hub.gh_position SET after_id = %s, moved_at = %s WHERE name = %s"
 STATEMENTS = (LOCK, PULLS, REVIEWS, STORED, WRITE, COUNT, POSITION, MOVE)
 FIRST = UUID(int=0)

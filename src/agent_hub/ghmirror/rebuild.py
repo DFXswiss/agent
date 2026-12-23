@@ -11,13 +11,21 @@ Their projector rebuilds them instead, in its normal bounded steps:
 2. the projector's next step takes the marker (`START`): it remembers the position reached as `replay_until` and starts
    clearing;
 3. each further step deletes one batch of `BATCH` rows of the first table that still holds rows (`CLEAR`, by the
-   primary key), in a transaction of its own; when all five are empty (`CLEARED`) the position goes back to 0;
+   primary key forward from the last cleared ID, which the position row keeps in `clear_table` and `cleared_through`,
+   `CLEARED_THROUGH`), in a transaction of its own; when all five are empty (`CLEARED`) the position goes back to 0;
 4. the projector then takes the stored deliveries from the start, one per transaction as always, and up to
-   `replay_until` it writes their rows only (`agent_hub.ghmirror.store.apply` without `record`): the replay writes no
-   second copy of what is append-only or additive - no event of `gh_pull_event` (its rows stay, a replay's copy would
-   be the same row), no reason of `gh_sync_reason` (the reasons are the record of the first projection and stay as they
-   are), no count of `gh_count` (each delivery is counted once, at its first projection). A rebuild is so idempotent:
-   two in a row end in the same rows, events, reasons and counts;
+   `replay_until` it writes their rows and their events (`agent_hub.ghmirror.store.apply` without `record`). What a
+   replay writes besides the rows:
+   - `gh_pull_event`: the event of each pull request delivery, with `ON CONFLICT DO NOTHING` on the unique index
+     `gh_pull_event_once` (NULLS NOT DISTINCT), so an event the first projection wrote is not written twice - also not
+     over two hooks or by a second rebuild - and an event a failed first projection never wrote is written now;
+   - `gh_sync_reason`: no new reason, of any kind - a delivery that fails again records nothing, and a reason of kind
+     `delivery` (recorded closed) is not recorded again; when the replay writes an object's fact it closes the object's
+     open `failed` and `field_missing` reasons, which a failed first projection left (`store.REPAIR`), and never a
+     `tie` reason: an open tie stays open through a rebuild;
+   - `gh_count`: nothing - each delivery stays counted once, as its first projection counted it (also as `failed`).
+
+   A rebuild is so idempotent: two in a row end in the same rows, events, reasons and counts;
 5. the step that reaches `replay_until` ends the rebuild (`replay_until` back to NULL); deliveries after it are
    projected as new ones.
 
@@ -36,30 +44,46 @@ BATCH = 2_000
 """Rows one step of the clearing deletes, each step a transaction of its own."""
 CLEAR = {
     "gh_a38_review": (
-        "DELETE FROM hub.gh_a38_review WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_a38_review ORDER BY id LIMIT %s))"
+        "WITH d AS (DELETE FROM hub.gh_a38_review WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_a38_review WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
     ),
     "gh_comment": (
-        "DELETE FROM hub.gh_comment WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_comment ORDER BY id LIMIT %s))"
+        "WITH d AS (DELETE FROM hub.gh_comment WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_comment WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
     ),
-    "gh_label": "DELETE FROM hub.gh_label WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_label ORDER BY id LIMIT %s))",
-    "gh_pull": "DELETE FROM hub.gh_pull WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_pull ORDER BY id LIMIT %s))",
-    "gh_repo": "DELETE FROM hub.gh_repo WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_repo ORDER BY id LIMIT %s))",
+    "gh_label": (
+        "WITH d AS (DELETE FROM hub.gh_label WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_label WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
+    ),
+    "gh_pull": (
+        "WITH d AS (DELETE FROM hub.gh_pull WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_pull WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
+    ),
+    "gh_repo": (
+        "WITH d AS (DELETE FROM hub.gh_repo WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_repo WHERE id > %s"
+        " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
+    ),
 }
-"""One batch of each table, written out, so the scan of the hub's deletes (`tests/platform/hub/storage/test_history.py`)
-reads each table."""
+"""One batch of each table forward from the last cleared ID, written out, so the scan of the hub's deletes
+(`tests/platform/hub/storage/test_history.py`) reads each table. Forward by key, the batch starts behind the rows
+deleted before and never passes over them, also while another transaction's snapshot keeps them in the index."""
 REQUEST = (
     "UPDATE hub.gh_position SET rebuild_requested_at = %s WHERE name = 'projector'"
     " RETURNING seq, replay_until, clearing"
 )
 START = (
-    "UPDATE hub.gh_position SET clearing = true, replay_until = GREATEST(COALESCE(replay_until, 0), seq),"
-    " rebuild_requested_at = NULL, moved_at = %s WHERE name = 'projector'"
-)
-CLEARED = (
-    "UPDATE hub.gh_position SET clearing = false, seq = 0, replay_until = NULLIF(replay_until, 0), moved_at = %s"
+    "UPDATE hub.gh_position SET clearing = true, clear_table = 'gh_a38_review', cleared_through = 0,"
+    " replay_until = GREATEST(COALESCE(replay_until, 0), seq), rebuild_requested_at = NULL, moved_at = %s"
     " WHERE name = 'projector'"
 )
-STATEMENTS = (*CLEAR.values(), REQUEST, START, CLEARED)
+CLEARED_THROUGH = (
+    "UPDATE hub.gh_position SET clear_table = %s, cleared_through = %s, moved_at = %s WHERE name = 'projector'"
+)
+CLEARED = (
+    "UPDATE hub.gh_position SET clearing = false, clear_table = NULL, cleared_through = NULL, seq = 0,"
+    " replay_until = NULLIF(replay_until, 0), moved_at = %s WHERE name = 'projector'"
+)
+STATEMENTS = (*CLEAR.values(), REQUEST, START, CLEARED_THROUGH, CLEARED)
 """The statements of the rebuild beside the projector's; `tests/platform/hub/ghmirror/test_timing.py` times each."""
 
 
@@ -69,11 +93,15 @@ def request(connection: Any, now: datetime) -> dict[str, Any]:
     return {"position": int(seq), "rebuilding": replay_until is not None or bool(clearing)}
 
 
-def clear_step(connection: Any, now: datetime) -> str:
-    """One step of the clearing (module docstring, step 3): the table it deleted rows of, or `cleared` when every table
-    is empty and the position went back to 0."""
-    for table in TABLES:
-        if connection.execute(CLEAR[table], (BATCH,)).rowcount:
-            return table
+def clear_step(connection: Any, now: datetime, table: str, after: int) -> str:
+    """One step of the clearing (module docstring, step 3) from the table `table` on, behind its ID `after` (the
+    position row's `clear_table` and `cleared_through`): the table it deleted rows of, or `cleared` when every table is
+    empty and the position went back to 0."""
+    for name in TABLES[TABLES.index(table) :]:
+        deleted, last = connection.execute(CLEAR[name], (after, BATCH)).fetchone()
+        if deleted:
+            connection.execute(CLEARED_THROUGH, (name, last, now))
+            return name
+        after = 0
     connection.execute(CLEARED, (now,))
     return "cleared"

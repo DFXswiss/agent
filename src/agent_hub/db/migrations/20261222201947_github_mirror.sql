@@ -203,7 +203,12 @@ CREATE TABLE hub.gh_position (
   -- tables and the position up to which the projector replays the stored deliveries; only on the row `projector`
   rebuild_requested_at  timestamptz,
   clearing              boolean     NOT NULL DEFAULT false,
+  -- the table the clearing deletes from and its last cleared ID: each batch goes on forward by the key
+  clear_table           text        CHECK (clear_table IN ('gh_a38_review', 'gh_comment', 'gh_label', 'gh_pull',
+                                                         'gh_repo')),
+  cleared_through       bigint      CHECK (cleared_through >= 0),
   replay_until          bigint      CHECK (replay_until >= 0),
+  CHECK (clearing = (clear_table IS NOT NULL) AND clearing = (cleared_through IS NOT NULL)),
   CHECK (name = 'projector' OR (rebuild_requested_at IS NULL AND NOT clearing AND replay_until IS NULL))
 );
 INSERT INTO hub.gh_position (name) VALUES ('projector'), ('compare_pull'), ('compare_review');

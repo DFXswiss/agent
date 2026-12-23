@@ -32,7 +32,7 @@ from tests.platform.hub.orgs.support import new_id
 Pool = ConnectionPool[psycopg.Connection[Any]]
 SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
     "github_delivery_relay": [("(1,0,)",)],
-    "gh_position": [("(compare_pull,0,,,,f,)",), ("(compare_review,0,,,,f,)",), ("(projector,0,,,,f,)",)],
+    "gh_position": [("(compare_pull,0,,,,f,,,)",), ("(compare_review,0,,,,f,,,)",), ("(projector,0,,,,f,,,)",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
