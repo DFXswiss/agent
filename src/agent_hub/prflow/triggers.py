@@ -200,6 +200,7 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "auto-release-pr.yaml",
                 "ci-after-review-1.yml",
                 "platform-guest-linux.yml",
+                "platform-hub-volume.yml",
                 "platform-pr-check.yml",
                 "platform-release-gate.yml",
                 "platform-release-suites.yml",
