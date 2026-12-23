@@ -76,6 +76,8 @@
    "MAX_INSTALLED": "page"
   },
   "src/agent_hub/deliveryledger/ledger.py": {
+   "MAX_ASKS": "retry",
+   "MAX_ASKS_PER_HOUR": "rate",
    "MAX_MISSING": "answer",
    "MAX_STATS_HOOKS": "answer"
   },

@@ -1414,11 +1414,8 @@ class _Handler(DoubleHandler):
         for an attempt the App's webhook does not list, ``422`` while the hook is not active, and the status a test set
         with `HookLedger.refuse`."""
         assert call.app is not None
-        raw = call.params["attempt_id"]
-        if not raw.isdigit():
-            raise not_found()
         status = self.double.hooks.redeliver(
-            call.app.id, int(raw), sink=self.double.hook_sink, now=int(self.double.clock())
+            call.app.id, int(call.params["attempt_id"]), sink=self.double.hook_sink, now=int(self.double.clock())
         )
         if status == 202:
             return 202, {}, []

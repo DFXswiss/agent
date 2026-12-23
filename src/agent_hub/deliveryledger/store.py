@@ -267,8 +267,6 @@ DUE = (
 def due(connection: Any, hook: str, now: datetime, limit: int) -> list[Due]:
     """The open gaps of the hook due for a redelivery at `now`, in the order they became due, at most `limit` (the
     index `gh_delivery_gap_due`)."""
-    if limit <= 0:
-        return []
     rows = connection.execute(DUE, {"hook": hook, "now": now, "n": limit}).fetchall()
     return [Due(str(row[0]), int(row[1]), int(row[2])) for row in rows]
 

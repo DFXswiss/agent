@@ -101,6 +101,19 @@ def test_the_redelivery_is_listed_as_a_new_attempt_and_settles_nothing_twice(sce
     assert len(asks(scene)) == 1
 
 
+def test_an_unstored_delivery_is_redelivered_too(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub lists an answer `2XX` for a delivery the hub does not hold (another receiver answered): the gap is due
+    at once like a failed one, and the redelivery to this hub's route stores it."""
+    monkeypatch.setattr(scene, "sink", lambda url, headers, body: 200)
+    lost = scene.push()
+    monkeypatch.undo()
+    scene.watch.hub.clock.advance(ledger.SETTLE_SECONDS + 1)
+    scene.run()
+    assert scene.source.redeliveries == [lost.id]
+    scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "unstored", 200, "stored")]
+
+
 def test_a_pass_asks_at_most_its_bound_the_rest_in_the_next_passes(scene: Scene) -> None:
     """The bound of a burst (ledger docstring): `REDELIVER_PER_PASS` a pass, in the order the gaps became due."""
     lost = lost_ones(scene, ledger.REDELIVER_PER_PASS + 3)
@@ -128,6 +141,8 @@ def test_the_hour_bounds_the_asks_of_a_hook(scene: Scene, monkeypatch: pytest.Mo
     assert rows[0][1] == 5
     scene.later()  # the next hour
     assert len(scene.source.redeliveries) == 9
+    rows = scene.watch.desk.rows("SELECT ask_hour, ask_count FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    assert rows[0][1] == 4  # the count of the new hour starts anew
 
 
 def test_a_refused_redelivery_is_asked_again_only_after_its_wait_and_at_most_max_asks_times(scene: Scene) -> None:
@@ -245,6 +260,21 @@ def test_a_wrong_secret_is_asked_only_once_a_later_delivery_was_accepted(scene: 
     assert scene.reasons() == []
 
 
+def test_a_signature_gap_whose_asks_are_spent_is_never_made_due_again(scene: Scene) -> None:
+    refused = scene.push(secret=b"\x01" * 32)
+    scene.run()
+    scene.hooks.refuse = 500
+    for index in range(ledger.MAX_ASKS):
+        scene.watch.hub.clock.advance(ledger.REASK_SECONDS * 2**index)
+        scene.push(after=f"{index + 1:040x}")  # each walk sees a later delivery accepted
+        scene.later()
+    assert gap_state(scene, refused.delivery.delivery_id)[:2] == (ledger.MAX_ASKS, None)
+    scene.watch.hub.clock.advance(3600)
+    scene.push(after=f"{99:040x}")
+    scene.later()
+    assert len(asks(scene)) == ledger.MAX_ASKS
+
+
 def test_signature_gaps_are_made_due_in_batches(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "BATCH", 2)
     monkeypatch.setattr(ledger, "REDELIVER_PER_PASS", 10)
@@ -300,6 +330,10 @@ def test_the_switch_off_asks_nothing(scene: Scene) -> None:
     scene.later()
     assert scene.source.redeliveries == []
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
+    assert scene.arrive(lost) == 200  # a person's redelivery from GitHub's list
+    scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
+    assert ledger.STATS.arrived == {}  # the measurement counts only the hub's own redeliveries
 
 
 def test_an_import_is_the_other_path_and_its_gaps_are_never_asked(

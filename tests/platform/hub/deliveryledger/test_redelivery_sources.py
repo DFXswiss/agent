@@ -17,11 +17,13 @@ from typing import Any
 
 import pytest
 
-from agent_doubles.github import hubseed
+from agent_doubles.github import hookdeliveries, hubseed
 from agent_doubles.github import webhooks as gh
+from agent_doubles.github.hookdeliveries import HookLedger
 from agent_doubles.github.server import GitHubDouble
 from agent_hub import github_access, github_calls, github_echo
 from agent_hub.deliveryledger import listing, sources
+from agent_hub.dfx_app import provider as provider_module
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import OWNER_HOOK_PERMISSIONS, DfxAppError, DfxAppProvider
 from agent_hub.features import GITHUB_OWNER_HOOK_LEDGER, Switches
@@ -167,6 +169,29 @@ def test_the_double_refuses_what_github_refuses(double: GitHubDouble) -> None:  
     assert double.hooks.requests == 2  # the request without an attempt ID never reached the webhook
 
 
+def test_the_double_redelivers_only_what_its_list_shows() -> None:
+    """GitHub redelivers a listed attempt of its three days only: one kept out of the list or older is `404`."""
+    hooks = HookLedger()
+    hooks.configure(1, "https://hub.invalid/v1/github/webhooks", b"s" * 32)
+    posted: list[bytes] = []
+
+    def sink(url: str, headers: Any, body: bytes) -> int:
+        posted.append(body)
+        return 200
+
+    hidden = hooks.send(1, "ping", gh.ping("synthetic-org", 9, 1), sink=sink, now=1000, drop=True, listed=False)
+    old = hooks.send(1, "ping", gh.ping("synthetic-org", 9, 2), sink=sink, now=1000, drop=True)
+    assert hidden is not None
+    assert old is not None
+    assert hooks.redeliver(1, hidden.id, sink=sink, now=1000) == 404
+    assert hooks.redeliver(1, old.id, sink=sink, now=1000 + hookdeliveries.WINDOW_SECONDS + 1) == 404
+    assert hooks.redeliver(2, old.id, sink=sink, now=1000) == 404  # an App without a webhook
+    assert hooks.redeliver(1, old.id, sink=sink, now=1000, drop=True) == 202  # GitHub took it; the post failed
+    assert posted == []
+    assert hooks.redeliver(1, old.id, sink=sink, now=1000) == 202
+    assert len(posted) == 1
+
+
 def test_the_echo_takes_no_redelivery_for_a_write_of_a_repository() -> None:
     """S1b's echo sees every request of the counted clients; a redelivery changes no repository, and its echo is the
     delivery itself, which the ledger measures (`agent_hub_github_redelivery_seconds`)."""
@@ -209,10 +234,21 @@ def test_without_the_permission_no_owner_token_is_minted() -> None:
             (201, {"token": "ghs_" + "x" * 36, "permissions": dict(OWNER_HOOK_PERMISSIONS), "expires_at": iso(NOW)}),
             "invalid_answer",
         ),
+        (
+            (
+                201,
+                {
+                    "token": "ghs_" + "x" * 36,
+                    "permissions": dict(OWNER_HOOK_PERMISSIONS),
+                    "expires_at": iso(NOW + provider_module.RENEW_MARGIN_SECONDS),
+                },
+            ),
+            "invalid_answer",  # a token that would be renewed at once is no token
+        ),
     ],
 )
 def test_a_mint_github_does_not_answer_as_asked_is_refused(answer: tuple[int, Any], code: str) -> None:
-    github = hooks_double()
+    github = hooks_double(**{"GET /orgs/DFXswiss/hooks": (200, [], {})})  # a good token would read the list
     github.mint = lambda body, token: answer
     made = verified(github)
     with pytest.raises(DfxAppError) as refused:
@@ -251,7 +287,10 @@ def test_the_owner_s_webhooks_are_read_from_github_s_list() -> None:
     assert made.owner_hooks() == ("DFXswiss", [(7, HOOK_URL), (12, "https://elsewhere.invalid/hook")])
 
 
-@pytest.mark.parametrize(("answer", "code"), [((500, {}), "unavailable"), ((200, {}), "invalid_answer")])
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [((500, {}), "unavailable"), ((200, {}), "invalid_answer"), ((404, []), "invalid_answer")],
+)
 def test_a_list_of_webhooks_github_does_not_give_is_refused(answer: tuple[int, Any], code: str) -> None:
     made = verified(hooks_double(**{"GET /orgs/DFXswiss/hooks": (*answer, {})}))
     with pytest.raises(DfxAppError) as refused:
