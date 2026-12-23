@@ -66,10 +66,22 @@ export const stateWord = (t: T, state: RuleState): string => t(`automation.state
 /** The words of a run's outcome. */
 export const outcomeWord = (t: T, outcome: Outcome): string => t(`automation.outcome.${outcome}`);
 
-/** A duration in seconds as hours and minutes ("2 h 30 min"). */
-function durationWords(t: T, seconds: number): string {
-  const minutes = Math.round(seconds / 60);
-  return t('automation.duration', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+/** A duration in whole seconds as its hours, minutes and seconds that are not zero ("2 h 30 min", "1 min 30 s"), each
+ *  number as the reader's language writes it; no time at all is "0 min". */
+function durationWords(t: T, locale: string, seconds: number): string {
+  const whole = Math.round(Math.abs(seconds));
+  const number = new Intl.NumberFormat(locale);
+  const parts = (
+    [
+      ['hours', Math.floor(whole / 3600)],
+      ['minutes', Math.floor((whole % 3600) / 60)],
+      ['seconds', whole % 60],
+    ] as const
+  )
+    .filter(([, count]) => count > 0)
+    .map(([unit, count]) => t(`automation.duration.${unit}`, { count: number.format(count) }));
+  if (parts.length === 0) return t('automation.duration.none');
+  return `${seconds < 0 ? '-' : ''}${parts.join(' ')}`;
 }
 
 /** The names a rule's words put in, and the sentences built with them. */
@@ -123,7 +135,7 @@ export function useRuleWords(org: string, readable: boolean): RuleWords {
     const fieldValue = (field: string, value: string | number): string => {
       if (typeof value === 'number') {
         return field === 'estimate_seconds' || field === 'remaining_seconds'
-          ? durationWords(t, value)
+          ? durationWords(t, locale, value)
           : new Intl.NumberFormat(locale).format(value);
       }
       // a day as the reader's language writes it, the UTC day it is (invariant 15)
