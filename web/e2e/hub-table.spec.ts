@@ -22,9 +22,16 @@ test.describe.configure({ timeout: 150_000 });
 
 const SHOTS = process.env.DESIGN_ACCEPTANCE ?? '';
 
-async function picture(page: Page, info: TestInfo, name: string): Promise<void> {
+async function picture(page: Page, info: TestInfo, name: string, shown: string): Promise<void> {
   if (SHOTS === '' || info.project.name === 'mobile-iphone') return;
   mkdirSync(SHOTS, { recursive: true });
+  // the table's header at the top of the viewport, so the picture shows the filters and the rows the hub answered, and
+  // the element the picture is about scrolled into the table's view sideways
+  await page
+    .getByTestId('table.header')
+    .first()
+    .evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await page.getByTestId(shown).evaluate((element) => element.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   const device = info.project.name.startsWith('mobile') ? 'phone' : 'desktop';
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -113,7 +120,7 @@ test('the ranges of the number and of the last activity are the hub part of a qu
   });
   await expect(page.getByTestId('table.filter.number.min')).toHaveValue('2');
   await checks(page);
-  await picture(page, info, '01-number-range-by-the-hub');
+  await picture(page, info, '01-number-range-by-the-hub', 'table.filter.number.max');
   // a range of days of the last activity: from today, in the reader's zone - every task was active today
   const today = await page.evaluate(() => {
     const now = new Date();
@@ -131,7 +138,7 @@ test('the ranges of the number and of the last activity are the hub part of a qu
   await page.getByTestId('table.filter.activity.max').fill('2000-01-01');
   await expect(page.getByTestId('table.filter.activity.invalid')).toBeVisible();
   await checks(page);
-  await picture(page, info, '02-range-of-days-refused-order');
+  await picture(page, info, '02-reversed-range-of-days-marked', 'table.filter.activity.invalid');
 });
 
 test('with the switch off the table sorts and filters the loaded rows as before', async ({ page, baseURL }) => {

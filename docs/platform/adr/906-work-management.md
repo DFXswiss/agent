@@ -1900,8 +1900,10 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   So the table keeps its sorts (three descending hub orders, the rest over the loaded rows) until a hub package
   repairs the order; this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
   history entries and import columns, and the agent tool's list.
-- **No hub call is added or changed**; the ranges were measured through the served hub at 100,000 tasks
-  (hub-call-inventory `V16`).
+- **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
+  at 5,000 tasks in a workgroup every cell answers within 100 ms; at 100,000 tasks a narrow range does, while a range
+  that leaves most tasks is over 100 ms, as the same list without any range is, because its own order of the latest
+  activity has no index over a whole workgroup - a finding of the list, open with V16.
 - **Design acceptance.** [design-acceptance/WM-25a](../design-acceptance/WM-25a/README.md).
 
 ### 7. Reports and dashboards
@@ -3529,6 +3531,17 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
 - Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
   `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
+
+**Reused and added by WM-25a** (pull request #2181; places as on its branch).
+
+- Reused: the table's filters `ColumnFilter` and `RangeFilter` (`web/src/core/tasks/table.ts:121`, `:128`) with the check of a range `checkRange` (`web/src/core/tasks/table.ts:178`) and the columns the hub filters already `HUB_COLUMNS` (`web/src/core/tasks/table.ts:53`)
+  - For: which ranges have a bound the hub takes, so a range with a problem narrows nothing there either
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) with its hub part, and the list key `withQuery` (`web/src/core/tasks/filters.ts:73`)
+  - For: the ranges joined with the query field's hub part into the one key of the list and of the counters
+- Reused: the list `listTarget` (`web/src/core/tasks/list.ts:59`), the counters `countsTarget` (`web/src/core/tasks/counts.ts:82`), the reader's zone `readWithZone` (`web/src/core/work/zone.ts:69`) and the switch `workManagementOn` (`web/src/core/work/features.ts:33`)
+  - For: the ranges sent with the list's own order and the reader's zone while the switch is on, no target of its own
+- Added: `HUB_RANGE_FIELDS`, `hubRange`, `hubRangeClauses` and `withTableQuery` (`web/src/core/tasks/table.ts:320`, `:327`, `:335`, `:355`)
+- Changed: `OverviewScreen` (`web/src/ui/screens/tasks/OverviewScreen.tsx:255`), its list key and the browser's filters (lines 389 and 397 of the file), and `TableView` (`web/src/ui/screens/tasks/TableView.tsx:1019`), its browser's filters (lines 1034 to 1047): a range the hub applies is filtered there no more
 
 ## 14. Open decisions of the owner
 
