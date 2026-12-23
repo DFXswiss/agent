@@ -23,7 +23,9 @@ device or executor is lost, or that is overdue, waits again (`lost`, `executor_l
 ends it `failed`. The executor's `refused` (the archive does not match what the device reported, or is too large) ends
 it `failed`. A build whose task the hub no longer holds (the tables name no task by a foreign key) ends `failed` with
 `no_task`: the job ends it, a waiting one also while no executor serves, a report of it ends it under its row's lock
-before anything of it is published, and no read names it.
+before anything of it is published, and neither list of a device's read names it (the builds placed on the device
+and the builds its executor keeps, `device_view`); the operator's `listing` shows it among the newest builds with its
+failure `no_task`, on purpose.
 
 **Attempts**: every placement counts one more in `placements`, the build's attempt; the device's and the executor's
 part of a build name it (`device_view`), every report names it again, and a report of another attempt - a delayed
@@ -63,7 +65,9 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    the lock held places nothing; the next pass places. While the switch is on, every live build counts as a work unit
    on its device in the scheduler's occupancy (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`, ADR-1452).
 
-So a report's lock of its build (`_MINE_LOCKED`) and an order's `_SUPERSEDE` wait for a pass only from the pass's claim
+A report never waits for its build's row: its claim (`_MINE_LOCKED`, `FOR UPDATE SKIP LOCKED`) skips a row a pass or
+another report holds and answers `503 unavailable` with `Retry-After` (**Reports**). An order's `_SUPERSEDE` is a
+plain update of the kind's waiting builds and so blocks on such a row: it waits for a pass only from the pass's claim
 of that very build to its commit - in `place_pass` that span includes the ranking of the pass's later builds, at most
 `PLACE_LIMIT` in all -, never for the pass's reads, and no statement of a pass waits for a lock.
 
@@ -978,7 +982,8 @@ def device_view(
 def listing(connection: Connection, *, root_key: bytes, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`GET /v1/platform/images` (module docstring, **Reads**): the newest builds and images, each newest first, the
     images with their state from one statement (`_NEWEST_IMAGES`); an image's address only while it is not retired and
-    its executor serves images."""
+    its executor serves images. A build whose task is gone is listed on purpose, with its failure `no_task` once the
+    job or a report ended it, so the operator sees it."""
     now_serving = serving(connection, root_key, now, online_seconds)
     images = []
     for row in connection.execute(_NEWEST_IMAGES, (LIST_LIMIT,)).fetchall():

@@ -64,7 +64,7 @@ Release order of part 1, the hub alone:
    Way back: the previous hub; it never names the two tables, and its occupancy counts no image build.
 2. With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
    All twelve request paths that count the occupancy are measured with the switch off and on in their own timing scenes, listed in `contracts/changes/ML-05.md` and `tests/platform/hub/images/occupancy_switch.py`.
-   The entries V2, V7, V17, V25, V33, V42, V48, V66, M54, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry and is held to 100 ms by its own scene.
+   The entries V2, V7, V17, V23, V25, V33, V42, V48, M54, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry and is held to 100 ms by its own scene, as are the other four new scenes.
    The jobs that count it are no calls, as ADR-1191 section 3 says.
 3. Switch `central_images` on in one environment (one line of `features.json`).
    Check: the hub's log names no `images.loop` line while nothing is ordered.

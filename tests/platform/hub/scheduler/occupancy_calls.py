@@ -1,28 +1,31 @@
-"""The shared parts of the timing scenes (rule E-87, ADR-1191 sections 2 and 6, ML-05) of the request paths that count
-the occupancy (`occupancy.counts`, ADR-1452) and had no timing scene of their own for that path, each measured at a
-volume like production's with the switch `central_images` off and on (`tests/platform/hub/images/occupancy_switch.py`:
-on, one live image build per device and 200,000 ended ones, and one `occupancy.IMAGE_BUILDS` per occupancy count). One
-file per call, so each stays within a part of the job `timing`:
+"""The shared parts of the timing scenes (rule E-87, ADR-1191 sections 1, 2 and 6, ML-05) of the request paths that
+count the occupancy (`occupancy.counts`, ADR-1452) and had no timing scene of their own for that path, each measured at
+a volume like production's with the switch `central_images` off and on (`tests/platform/hub/images/occupancy_switch.py`:
+on, one live image build per device and 200,000 ended ones, and one `occupancy.IMAGE_BUILDS` per call of
+`occupancy.counts`). One file per call, so each stays within a part of the job `timing`:
 
-- `test_occupancy_task_placement_timing.py`: `PUT /v1/tasks/{task}/placement`, the task's main session waits for a
-  device, so the call's rescheduling places it (`agent_hub.scheduler.reschedule`, `load.refreshed`); held to the bound.
-- `test_occupancy_task_model_timing.py`: `PUT /v1/tasks/{task}/model` (the open violation V25), the task's main session
-  waits to start on a device that runs no chosen model, so the choice takes it back and places its successor
-  (`agent_hub.models.choice.replace_outdated`, `load.decide`); recorded.
-- `test_occupancy_my_login_timing.py` and `test_occupancy_device_login_timing.py`: `PUT /v1/me/credentials/{kind}`
-  (the open violation V48, recorded) and `PUT /v1/device/credentials/{owner}/{kind}` (M54, held to the bound), the
-  owner's task failed for want of model access, so the stored login starts its next attempt
-  (`agent_hub.sessions.model_retry.after_credential`, `load.decide`).
-- `test_occupancy_pr_watch_timing.py`: `POST /v1/device/pr-watch` (the open violation V17), a conflict of a pull request
-  whose task's main session failed, so the watch starts a new main session (`agent_hub.contexts.watch`, `load.decide`);
-  recorded.
+- `tests/platform/hub/scheduler/test_occupancy_task_placement_timing.py`: `PUT /v1/tasks/{task}/placement`, the task's
+  main session waits for a device, so the call's rescheduling places it (`agent_hub.scheduler.reschedule`,
+  `load.refreshed`).
+- `tests/platform/hub/scheduler/test_occupancy_task_model_timing.py`: `PUT /v1/tasks/{task}/model` (the inventory
+  entry V25), the task's main session waits to start on a device that runs no chosen model, so the choice takes it back
+  and places its successor (`agent_hub.models.choice.replace_outdated`, `load.decide`).
+- `tests/platform/hub/credentials/test_occupancy_my_login_timing.py` and `test_occupancy_device_login_timing.py` there:
+  `PUT /v1/me/credentials/{kind}` (V48) and `PUT /v1/device/credentials/{owner}/{kind}` (M54), the owner's task failed
+  for want of model access, so the stored login starts its next attempt (`agent_hub.sessions.model_retry`,
+  `load.decide`), over the estate of those entries' own measurements (`login_timing.placed`).
+- `tests/platform/hub/contexts/test_occupancy_pr_watch_timing.py`: `POST /v1/device/pr-watch` (V17), a conflict of a
+  pull request whose task's main session failed, so the watch starts a new main session (`agent_hub.contexts.watch`,
+  `load.decide`), over the volume of V17's own measurements (`tests/platform/hub/automerge/reasons_timing.py`).
 
-The estate is the one of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`_estate`: 300 online devices of
-the scene's workgroup, 100,000 tasks, 500,000 ended and 20,000 resting main sessions). Each call is measured at the hub
-(`HubTime`, ADR-1191 section 2), `TRIES` calls each, every one after an unmeasured preparation that puts it on the path
-that counts the occupancy. A recorded call (an open violation) keeps the form of its entry: the figures of both runs
-are printed, before and after, and the bound decides nothing; every run asserts its path and the count of
-`occupancy.IMAGE_BUILDS`."""
+Every scene has the scheduler's candidate population of `tests/platform/hub/scheduler/test_runner_version_timing.py`
+(`_estate`: 300 online devices of the scene's workgroup, 100,000 tasks, 500,000 ended and 20,000 resting main
+sessions). Each call is measured at the hub (`HubTime`, ADR-1191 section 2), `TRIES` calls each, every one after an
+unmeasured preparation that puts it on the path that counts the occupancy, and every single call is held to 100 ms
+with the switch off and on (ADR-1191 section 1); the figures of both runs are printed, the run with the switch off the
+figure before, the run with it on the figure after. V25, V48 and V17 are inventory entries of these routes, no
+exemption: a call over the bound fails the scene with the switch off as well, a finding about the existing call that
+the scene shows."""
 
 from __future__ import annotations
 
@@ -33,6 +36,8 @@ import psycopg
 import pytest
 
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.credentials.login_timing import PLACED_SEEDED, placed
+from tests.platform.hub.credentials.support import Desk as Credentials
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
@@ -49,21 +54,33 @@ _FAILED_TASK = "UPDATE hub.task SET state = 'failed', state_reason = %s WHERE id
 
 
 def scene(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Desk:
-    """The estate of the module docstring, quieted."""
+    """The scheduler's candidate population of the module docstring alone, quieted."""
     desk = Desk(org_device_scene(world))
     _estate(desk, owner)
     quiet(migrated_db, *SEEDED)
     return desk
 
 
+def login_estate(desk: Credentials, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Desk:
+    """The estate of V48's and M54's own measurements (`login_timing.placed`: the session volume of the limit
+    statements and the requests, records, notices and access limits of other users, with the writer's records of both
+    programs and two live placed sessions) and the scheduler's candidate population, quieted; the tasks desk of the
+    same scene."""
+    placed(desk, owner)
+    tasks = Desk(desk.scene)
+    _estate(tasks, owner)
+    quiet(migrated_db, *dict.fromkeys((*PLACED_SEEDED, *SEEDED)))
+    return tasks
+
+
 def measured(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch, prepare: Callable[[int], object], call: Callable[[int], object]
+    hub: Any, monkeypatch: pytest.MonkeyPatch, prepare: Callable[[int], object], call: Callable[[int], object]
 ) -> list[float]:
     """`TRIES` calls, each one request at the hub after its unmeasured `prepare`; their durations at the hub."""
-    stack = desk.hub.app.middleware_stack
+    stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
-    monkeypatch.setattr(desk.hub.app, "middleware_stack", hub_time)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     found = []
     for index in range(TRIES):
         prepare(index)
@@ -74,12 +91,14 @@ def measured(
     return found
 
 
-def report(name: str, central: Switched, found: list[float]) -> None:
-    """The slowest call (the figure of the entry), then every call in milliseconds."""
+def held(name: str, central: Switched, found: list[float]) -> None:
+    """Print the slowest call and every call in milliseconds (the run with the switch off the figure before, on the
+    figure after), then hold every single call to the bound."""
     print(
-        f"E-87 {name} (central_images {'on' if central.on else 'off'}): {max(found) * 1000:.1f} ms; every call ms"
-        f" {[round(value * 1000, 1) for value in found]}"
+        f"E-87 {name} ({'after: central_images on' if central.on else 'before: central_images off'}):"
+        f" {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
     )
+    assert max(found) < BOUND, found
 
 
 def sessions(started: list[tuple[str, str]]) -> list[str]:

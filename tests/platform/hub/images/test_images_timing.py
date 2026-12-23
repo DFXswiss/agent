@@ -385,6 +385,7 @@ class Scene:
             return psycopg.connect(writer_url)
 
         build = self.seeded[0]
+        ordinal = int(bench.rows("SELECT ordinal FROM hub.vm_image_build WHERE id = %s", build)[0][0])
         current = [str(row[0]) for row in bench.rows(store._CURRENT, "golden", store.KEPT)]
         device, executor = uuid.UUID(bench.device.id), uuid.UUID(bench.executor.id)
         devices = [str(row[0]) for row in bench.rows("SELECT id FROM hub.device")]
@@ -404,7 +405,7 @@ class Scene:
             "live builds of every device": (store._DEVICE_LOAD, None),
             "live builds of the serving executors": (store._EXECUTOR_LOAD, ([executor],)),
             "classes of the candidates": (centralbuilds.CLASSES, (devices,)),
-            "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, now, now)),
+            "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, ordinal, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
             "builds on a device": (store._ON_DEVICE, (device, store.DEVICE_BUILDS)),
             "builds of an executor": (store._ON_EXECUTOR, (executor, store.DEVICE_BUILDS)),
