@@ -2184,11 +2184,12 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, fallback, admit
-  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `read_facts`, `_judge_pull` (85-173); `src/agent_runner/github/pull_text.py` `rule_at`, `markdown_only`, `compared`, `release_of`, `facts_of`, `written`, `judged`, `broken_of`
+  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `read_facts`, `_judge_pull` (85-173); `src/agent_runner/github/pull_text.py` `rule_at`, `contributing`, `_known_absent`, `markdown_only`, `compared`, `release_of`, `facts_of`, `written`, `judged`, `broken_of`
   - Decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:`, `Title:` and `Required sections:` lines at the base branch (three paths in order), else the team rule;
     an unreadable rule or changed-file list is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80);
     whether a pull request is Markdown-only (its changed files, or GitHub's compare for a new one; 500 or more changed files are not) and a release pull request of the release automation (exempt);
     the same judgement of an existing pull request for `github.merge`, auto-merge's facts and the watch's report (only where the repository states its rule; ADR-702 amendment of 2026-12-14).
+    Since #2245 (2026-12-23) it also decides that the comment gate does not ask a `CONTRIBUTING.md` path GitHub answered `404` for at the same ref less than `quota.FRESH_REPO_S` ago, while the watch and `github.merge` ask every path.
   - Package: WP-29
 - ID: GB-42
   - Risk: medium

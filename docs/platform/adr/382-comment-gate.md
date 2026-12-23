@@ -63,6 +63,7 @@ guest (a session's sandbox, not the platform); rewriting the text (the session m
    2026-12-22 (ahead of package S6 of ADR-2032, which later replaces this read by the mirror): the hub's facts build (`agent_hub.automerge.rules.text_read.contributing`) asks
    `.github/CONTRIBUTING.md` only when the listing of `.github` at the same ref names it; the order and the file that
    binds stay as above (inventory row H-45 of docs/platform/github-request-inventory/hub.md, note 19).
+   2026-12-23 (#2245): the device's comment gate (`agent_runner.github.pull_text.contributing`) does not ask a path GitHub answered `404` for at the same ref less than 300 s ago; the watch and `github.merge` ask every path, and the order and the file that binds stay as above (R-035 and section 1.4 of docs/platform/github-request-inventory/runner-operations.md).
    The rule it states is the line `Visible summary: at most <n> sentences of English, then at most <m>
    sentences of German, labeled `EN:` / `DE:` on their own lines.` (one to ten, in words or digits; the German part
    may be left out).

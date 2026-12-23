@@ -122,6 +122,7 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
   `GET /repos/{r}` is fresh for 300 s, or 600 s while the owner's webhooks are live.
   `GET /repos/{r}/commits/<full sha>/check-runs` and `.../status` are fresh for 60 s, or 600 s while live.
   Nothing else has a window: a pull request never has one, and a read of the checks by a branch name does not match the pattern.
+  The one exception since #2245 (2026-12-23) is a kept `404` of a `CONTRIBUTING.md` path, which only the comment gate uses (next point).
   A window ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
   The type of `UNFRESH_KINDS` (`github.merge`) never uses a window.
   The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is always eligible.
@@ -468,12 +469,12 @@ Counts that depend on data are per page or per item, as the code says.
   - Fact reads: R-043, R-046, R-048.
   - Content reads: R-049, R-044, R-045.
 - `github.create_pull_request`
-  - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 one to three times, [R-036].
+  - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 up to three times (none for a path whose `404` is kept, 1.4), [R-036].
   - Executor: R-033, R-034 (a write), [R-033 again].
   - Fact reads: R-033.
   - Content reads: R-035, R-036.
 - `github.update_pull_request`, text or labels
-  - Pre-check: P, R-037, R-035 one to three times, [R-038], [R-054, R-055, R-056].
+  - Pre-check: P, R-037, R-035 up to three times (none for a path whose `404` is kept, 1.4), [R-038], [R-054, R-055, R-056].
   - Executor: R-062, [R-063], [R-064], R-062, [R-067].
   - Fact reads: R-037, R-038, R-054, R-055, R-062.
   - Content reads: R-035.

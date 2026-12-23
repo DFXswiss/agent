@@ -165,7 +165,8 @@ every watching session in every live state itself, and computes nothing of a con
    identity for all pull requests of that base read with that identity (`_rule_of`, `Memory.rules`; the tip as
    `_deliver` reads it, `merge_base._tip`, from the round's batch, never the pull request's `base.sha`, which GitHub
    does not move with the branch; a read that fails in any way ends every round waiting for it, unjudged): a move of
-   the base costs that one shared read per base and identity (`CONTRIBUTING.md` in GitHub's order), and the changed
+   the base costs that one shared read per base and identity (`CONTRIBUTING.md` in GitHub's order, every path asked,
+   never a `404` the comment gate keeps), and the changed
    files of a pull
    request are read again only when the rule or the pull request changed (ADR-809 section 3). The round reports the
    codes with the link (`text`, empty when the text keeps the rule; absent when the tip, the rule or the changed files
@@ -1303,7 +1304,8 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     newest tip per key is kept. The read is resolved on every way out (as `pullbatch.Batch.facts`): a read that fails
     is dropped, so the next round reads again, and every round that waits gets a `GitHubError` - the read's own, or
     `unreachable` for any other failure or a cancellation, which the reading round raises as it is - so no round ever
-    waits for a read that never ends."""
+    waits for a read that never ends. As the rule is read only once per tip, the read asks every path and never skips
+    one whose `404` the comment gate keeps (`kept=False`, `pull_text` "A missing path")."""
     key = (repo.lower(), base_ref, client.cache_key)
     kept.rules_asked.add(key)
     known = kept.rules.get(key)

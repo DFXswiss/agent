@@ -15,7 +15,9 @@ is refused at once (`summary_missing`). Then:
    (`text_rules.pull_shape`, also for its title, pointer `/params/title`; KONZEPT E-80), then the visible rule its
    repository states: the `Visible summary:` line of its `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's
    own order) at the base branch of the pull request (`params.base` of a new one, `base.ref` of an existing one, the
-   default branch when GitHub names none). A file without that line, or no file, leaves the team rule. Under either
+   default branch when GitHub names none); a path GitHub answered `404` for at that ref less than
+   `quota.FRESH_REPO_S` ago is not asked again (`pull_text` "A missing path"). A file without that line, or no file,
+   leaves the team rule. Under either
    rule the summary may be followed by the visible sections `Production impact` and `Depends on`
    (`text_rules.sections`, ADR-702).
 3. The required parts of that rule (CONTRIBUTING.md "Pull request text", the single binding definition; ADR-702 as
