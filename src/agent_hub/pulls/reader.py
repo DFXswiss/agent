@@ -67,6 +67,7 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.ghmirror import anchor
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
@@ -324,6 +325,7 @@ class Reader:
                 if _differs(stored.get(listed.number), listed, counting_base, waiver, models):
                     queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
+            self._anchor(context, repo, page, seen)
             if page.cursor is None:
                 break
             cursor = page.cursor
@@ -337,6 +339,18 @@ class Reader:
         else:
             self._complete(context, repo, now)
         return changed
+
+    def _anchor(self, context: Any, repo: store.Repo, page: Page, seen: set[int]) -> None:
+        """Hand an answered page to the anchor's comparison with the mirror (ADR-2032 S7, `agent_hub.ghmirror.anchor`)
+        while its switches are on, the last page with every number listed before; it sends no request, and a failure
+        of the comparison is logged and counted and never ends the reconciliation."""
+        if not anchor.enabled(context):
+            return
+        try:
+            anchor.run_page(context, repo.id, str(repo.full_name), page.pulls, seen, page.cursor is None)
+        except Exception as error:  # the comparison is measured beside the reader, never in its way
+            anchor.COUNTS.failed()
+            LOG.warning("pulls.read repo=%s anchor failed: %s", repo.id, type(error).__name__)
 
     def _waiver(self, repo: store.Repo) -> tuple[str, ...]:
         """The waiver list this process read last, else the one the database keeps (`hub.core_repo.one_review_authors`,

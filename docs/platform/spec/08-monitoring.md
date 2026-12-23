@@ -419,6 +419,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
     An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
     `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
+- Metric: `agent_hub_github_anchor_total` (the anchor of ADR-2032 S7 in comparison: under `compared` the pull requests the reader's reconciliation compared with the mirror, and per cause the differences that outlasted the settling time, `delivery_late` for one that ended before; hub textfile, `agent_hub.ghmirror.anchor`) / `agent_hub_github_anchor_failures_total` (pages whose comparison failed; the reconciliation went on)
+  - Type: counter
+  - Labels: `cause` (`compared`, `delivery_late`, `repository_unknown`, `not_projected`, `tie`, `delivery_missing`, `projection`, `unexplained`) / –
+  - Source: kept in the hub process since its start, no statement, and written only once the process compared a page, so only while the switches `github_mirror_reader` and `github_mirror` are on; the same counts per UTC day are the rows of `hub.gh_anchor_count`, which a restart keeps.
+  - A clean day: `compared` above 0 and none of `delivery_missing`, `projection` and `unexplained` in `hub.gh_anchor_count` for that UTC day; seven clean days in production are the condition before the reader stops reading after a delivery (ADR-2032 plan section 8, S7).
+    No alert rule reads these counters.
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`

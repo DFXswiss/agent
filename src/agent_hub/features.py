@@ -361,6 +361,13 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+GITHUB_MIRROR_READER = "github_mirror_reader"
+"""The pull reader's reconciliation as the anchor of the mirror (ADR-2032 package S7, first slice,
+`agent_hub.ghmirror.anchor`): on, and while `github_mirror` is on as well, every page of the reconciliation that GitHub
+answered is compared with the mirror's rows of the same pull requests, with no request of its own, and each difference
+that outlasts the settling time is counted per UTC day and cause in `hub.gh_anchor_count`. The reader reads and writes
+as before; nothing reads the comparison to decide anything. Off, no statement of the comparison runs; the rows stay.
+No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -418,6 +425,7 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    GITHUB_MIRROR_READER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

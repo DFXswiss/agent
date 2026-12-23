@@ -58,6 +58,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_github_anchor_total` | counter | `cause` (the anchor's compared pull requests and counted differences, S7) |
+| `agent_hub_github_anchor_failures_total` | counter | - (pages whose comparison with the mirror failed, S7) |
 
 `agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
 `agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
@@ -143,7 +145,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.ghmirror import figures
+from agent_hub.ghmirror import anchor, figures
 from agent_hub.github_budgets import defects, hub_meter, view
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.health import restarts
@@ -488,7 +490,11 @@ def write(
             ),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
-            pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
+            pulls_reads=[
+                *pull_metrics.READ_SECONDS.lines(),
+                *pull_metrics.READ_FAILURES.lines(),
+                *anchor.COUNTS.lines(),
+            ],
             timings=taken,
             holds=urgency_holds(connection),
             github_counts=[

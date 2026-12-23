@@ -379,7 +379,11 @@ def branch_checks(nodes: Sequence[Any]) -> list[Check]:
 
 @dataclass(frozen=True)
 class Listed:
-    """The state fields of an open pull request in the reconciliation's list."""
+    """The state fields of an open pull request in the reconciliation's list.
+
+    `draft`, `base`, `head` and `labels` are read for the anchor's comparison with the mirror only (ADR-2032 S7,
+    `agent_hub.ghmirror.anchor`), from fields the query asked before; each is None when GitHub's answer lacks it or
+    holds it in another form, so they never make a page invalid that was valid before (`_lenient`)."""
 
     number: int
     updated_at: datetime
@@ -387,6 +391,10 @@ class Listed:
     mergeable: str
     rollup: str | None
     comments: int
+    draft: bool | None = None
+    base: str | None = None
+    head: str | None = None
+    labels: tuple[str, ...] | None = None
 
 
 def _rollup(node: Any) -> str | None:
@@ -397,6 +405,23 @@ def _rollup(node: Any) -> str | None:
     return None if rollup is None else _text(rollup, "state")
 
 
+def _lenient(read: Any, node: Any, *path: str | int) -> Any:
+    """`read(node, *path)`, None where it would refuse the answer: a field only the anchor's comparison reads."""
+    try:
+        return read(node, *path)
+    except AnswerInvalid:
+        return None
+
+
+def _label_names(node: Any) -> tuple[str, ...] | None:
+    """The names of the listed labels, sorted (the mirror keeps them as GitHub names them); None out of form."""
+    found = _lenient(_list, node, "labels", "nodes")
+    if found is None:
+        return None
+    names = [_lenient(_text, label, "name") for label in found]
+    return None if any(name is None for name in names) else tuple(sorted(names))
+
+
 def _listed(node: Any) -> Listed:
     return Listed(
         _int(node, "number"),
@@ -405,6 +430,10 @@ def _listed(node: Any) -> Listed:
         _text(node, "mergeable"),
         _rollup(node),
         _int(node, "comments", "totalCount"),
+        _lenient(_bool, node, "isDraft"),
+        _lenient(_text, node, "baseRefName"),
+        _lenient(_text, node, "headRefName"),
+        _label_names(node),
     )
 
 
