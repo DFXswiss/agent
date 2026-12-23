@@ -129,8 +129,7 @@ END = (
 )
 """The one end of an open start of a current head in one of the device's workgroups (module docstring)."""
 ONE = (
-    f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS}"
-    " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
 )
 
 
