@@ -266,11 +266,16 @@ runner announced that it admits such an order (`agent_hub.device.features.ADMIN_
 relay while every central executor of the relay did (`RELAY_ADMITS`) - the runner's check admits no other organization
 (`agent_runner.model.hosted.admin_orgs`: the organizations of its verified logs, ADR-788 section 2 h), and an older
 runner or executor would refuse the order (ADR-1907 section 4)."""
+RUNS_SESSIONS = " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate cc0 WHERE cc0.device_id = dv.id)"
+"""Over a device `dv`: a central certificate names no such device - a central executor runs no session VM, so the
+placement puts no session on it (`agent_hub.scheduler.load`, ADR-538 section 1) and it carries no session of the
+private organization (`ON_ORG_DEVICE`, with its `dv.state = 'active'`, the placement's other device condition)."""
 ON_ORG_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member pd JOIN hub.org_member xd ON xd.principal_id = pd.principal_id"
     " AND xd.org_id = a.org_id AND xd.kind = 'device' AND xd.removed_seq IS NULL"
-    " JOIN hub.device dv ON dv.id = pd.principal_id AND %(feature)s = ANY(dv.features)"
+    " JOIN hub.device dv ON dv.id = pd.principal_id AND %(feature)s = ANY(dv.features) AND dv.state = 'active'"
     " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL"
+    + RUNS_SESSIONS
     + IN_PRIVATE
     + ASSIGNED
     + RELAY_ADMITS
@@ -281,7 +286,8 @@ least one device that is assigned to a workgroup of the private organization (`I
 workgroup while its runner (and the relay,
 `RELAY_ADMITS`) admits such an order - `ON_DEVICE` for some
 device of it, so no view counts an organization no decision of a session of it could place it on (ADR-1907 section
-2)."""
+2). Only a device the placement could put a session of it on counts: an active one (`dv.state = 'active'`) that no
+central certificate names (`RUNS_SESSIONS`), as `agent_hub.scheduler.load` places sessions."""
 FEATURE_NAMES = {"feature": ADMIN_PRIVATE, "relay_runner": RELAY_RUNNER, "relay": RELAY_EXECUTOR}
 """The capabilities the readings above ask for (`ON_DEVICE`, `ON_ORG_DEVICE`, `RELAY_ADMITS`)."""
 ADMIN_PRIVATE_OF = (

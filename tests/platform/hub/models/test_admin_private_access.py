@@ -26,6 +26,7 @@ from agent_hub.agents import combinations, defaults, review_child
 from agent_hub.agents import relay as agents_relay
 from agent_hub.central import relay as central_relay
 from agent_hub.config import HubConfig, load_config
+from agent_hub.credentials import eligibility
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
@@ -35,6 +36,7 @@ from agent_hub.health.subscriptions import StateStore
 from agent_hub.models import access, explain, occasions
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.scheduler import settings
+from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import shared
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
@@ -1323,3 +1325,213 @@ def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_orga
             )
             is None
         )
+
+
+# --- the second program's reads in a pass of `decide_again`, and the lazy steps (ADR-1191 section 4) ---
+
+
+class _Reads:
+    """What the decisions of a test read of the second program's admin records: `records` one entry per call of
+    `access._admin_records`, True when it ran the statement (`_read_admin_records`), False when the pass's kept reads
+    answered; `holders` the organizations
+    each `eligible_owners_of` asked for; `relays` the calls of `agents.relay.runs_relay`; `relayed` the calls of
+    `access._admin_relayed`; `steps` the organizations whose record step was read (`access._record_step`)."""
+
+    def __init__(self, keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.records: list[bool] = []
+        self.holders: list[list[str]] = []
+        self.relays = 0
+        self.relayed = 0
+        self.steps: list[str] = []
+        records, read, holders, relayed, steps = (
+            access._admin_records,
+            access._read_admin_records,
+            eligibility.eligible_owners_of,  # the function `access` imported
+            access._admin_relayed,
+            access._record_step,
+        )
+
+        def counted_records(connection: Any, admin: Any, kind: str, kept: Any = None) -> Any:
+            self.records.append(False)
+            return records(connection, admin, kind, kept)
+
+        def counted_read(connection: Any, admin: Any, kind: str) -> Any:
+            self.records[-1] = True  # the statement itself, not the pass's kept reads
+            return read(connection, admin, kind)
+
+        def counted_holders(connection: Any, devices: Any, owners: Any) -> Any:
+            self.holders.append(sorted(str(owner) for owner in owners))
+            return holders(connection, devices, owners)
+
+        def counted_relays(_connection: Any, _device: Any) -> bool:
+            self.relays += 1
+            return True
+
+        def counted_relayed(*args: Any) -> Any:
+            self.relayed += 1
+            return relayed(*args)
+
+        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, executors: Any) -> Any:
+            self.steps.append(str(org))
+            return steps(connection, facts, org, record, executors)
+
+        monkeypatch.setattr(access, "_admin_records", counted_records)
+        monkeypatch.setattr(access, "_read_admin_records", counted_read)
+        monkeypatch.setattr(access, "eligible_owners_of", counted_holders)
+        monkeypatch.setattr(agents_relay, "runs_relay", counted_relays)
+        monkeypatch.setattr(access, "_admin_relayed", counted_relayed)
+        monkeypatch.setattr(access, "_record_step", counted_steps)
+
+
+def _pass(keys: Keys, sessions: list[str], at: Any = T0) -> None:
+    """One pass of `access.decide_again` over `sessions` (its kept reads, `Pass.shared`)."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.decide_again(
+            connection, [UUID(found) for found in sessions], at, trigger=access.TIMER, effects=Effects()
+        )
+
+
+def _second_admin_org(keys: Keys, *, first: bool = False) -> tuple[str, str]:
+    """A further organization the writer is an active admin of (`_admin_org`), holding the second program's record
+    whose key the relay's executor holds. `(organization, record)`."""
+    org = _admin_org(keys, first=first)
+    record = _program_record(keys, org)
+    _holds_key(keys, org, keys.device)
+    return org, record
+
+
+def test_a_pass_reads_the_admin_records_and_their_relays_once_for_every_private_session(
+    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two sessions of the private organization on the same device in one pass of `decide_again`: the records of the
+    organizations they are served for and their relays are read once for the pass (`Pass.shared`), and each session is
+    ordered the first free record."""
+    private, record, first = _program_scene(keys)
+    other, other_record = _second_admin_org(keys)
+    second = _pinned_session(keys, org_id=private)
+    reads = _Reads(keys, monkeypatch)
+    _pass(keys, [first, second])
+    expected = record if keys.org < other else other_record
+    for session in (first, second):
+        assert _current(keys, session)[1:4] == ("subscription", SHARED, expected)
+    assert reads.records == [True, False]  # one statement for the pass
+    assert reads.relayed == 2
+    assert reads.holders == [sorted([keys.org, other])]  # one `eligible_owners_of` for both organizations
+    assert reads.relays == 1
+
+
+def test_a_pass_reads_only_the_relays_it_has_not_read(
+    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mixed kept and missing relays: a session of X decided first in the pass reads X's relay (`org_relayed`); the
+    private organization's session after it reads only the relay of the other organization it is served for."""
+    theirs = _pinned_session(keys)  # an earlier ID: decided first (`decide_again` decides in the order of the IDs)
+    _private, record, mine = _program_scene(keys)
+    other, other_record = _second_admin_org(keys)
+    assert theirs < mine
+    reads = _Reads(keys, monkeypatch)
+    _pass(keys, [theirs, mine])
+    assert _current(keys, theirs)[1:4] == ("subscription", SHARED, record)
+    expected = record if keys.org < other else other_record
+    assert _current(keys, mine)[1:4] == ("subscription", SHARED, expected)
+    assert reads.holders == [[keys.org], [other]]
+    assert reads.relays == 2  # once for X's session, once for the one organization missing
+
+
+def test_a_pass_without_admin_records_reads_their_statement_once_and_no_relay(
+    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No organization the private organization is served for holds the second program's record: one statement for
+    the pass finds none (kept also when empty), no relay is read, and no session gets an access of them."""
+    private, _claude, first = _scene(keys)
+    _pin(keys, first)
+    second = _pinned_session(keys, org_id=private)
+    reads = _Reads(keys, monkeypatch)
+    _pass(keys, [first, second])
+    assert reads.records == [True, False]
+    assert (reads.relayed, reads.holders, reads.relays) == (0, [], 0)
+    for session in (first, second):
+        assert _current(keys, session)[2] is None
+
+
+def test_the_steps_after_the_first_free_record_are_not_read(
+    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`admin_program_steps` is lazy: the decision reads no record of an organization it is served for while the
+    private organization's own record is free, only the first one while that is free, and all of them only when none
+    is; the selection is the same."""
+    private, record, session = _program_scene(keys)
+    early, early_record = _second_admin_org(keys, first=True)  # sorts before the scene's organization
+    own = _program_record(keys, private)
+    _holds_key(keys, private, keys.device)
+    reads = _Reads(keys, monkeypatch)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, own)
+    assert reads.steps == []
+    _limit(keys, own, "exhausted", session, until=LATER)
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, early_record)
+    assert reads.steps == [early]
+    _limit(keys, early_record, "exhausted", session, until=LATER)
+    assert _decide(keys, session, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
+    assert reads.steps == [early, early, keys.org]
+    _limit(keys, record, "exhausted", session, until=LATER)
+    order = _decide(keys, session, T0 + timedelta(seconds=3))
+    assert order is not None
+    assert order.wait_until is not None
+    assert reads.steps == [early, early, keys.org, early, keys.org]
+
+
+def test_leaving_a_record_the_decision_did_not_read_names_its_state(
+    keys: Keys, bound: None, program_relay: None
+) -> None:
+    """`Reader.org_program_of`: the session runs on the second organization's record; the first becomes free and the
+    session's record used up. The decision stops at the first, and the former access reads the record of the current
+    order on demand: `exhausted` with its release, not `removed`."""
+    _private, record, session = _program_scene(keys)
+    _early, early_record = _second_admin_org(keys, first=True)
+    _limit(keys, early_record, "exhausted", session, until=LATER)
+    _obeying(keys)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    keys.execute(
+        "UPDATE hub.access_limit SET ended_at = %s, ended_by = 'reading' WHERE access_key = %s", T0, early_record
+    )
+    until = (LATER + timedelta(hours=1)).replace(microsecond=0)
+    _limit(keys, record, "exhausted", session, until=until)
+    assert _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True) == Order(
+        "subscription", SHARED, early_record
+    )
+    [(cause,)] = keys.rows("SELECT cause FROM hub.session_access WHERE session_id = %s", session)
+    assert cause["former"] == {"access": "operator", "why": "exhausted", "until": format_time(until)}
+
+
+# --- only a device that can run a session of the private organization counts for its views ---
+
+
+def test_a_central_executor_or_an_inactive_device_promises_nothing_to_the_views(keys: Keys, bound: None) -> None:
+    """`shared.ON_ORG_DEVICE` counts the admin's organization only through a device the placement could put a session of
+    the private organization on: an active device no central certificate names (`RUNS_SESSIONS`), as
+    `agent_hub.scheduler.load` places sessions. Where the only common device is inactive or a central executor, the
+    views promise nothing."""
+    private, _record, _session_id = _scene(keys)
+    writer = keys.bill.scene.writer.id
+
+    def views() -> list[str]:
+        with keys.hub.pool.connection() as connection:
+            found = shared.admin_orgs(connection, private, writer, on=True)
+            assert shared.admin_orgs_of(connection, [private], on=True) == found
+            assert shared.admin_private_of(connection, [keys.org], on=True) == ([private] if found else [])
+            return found
+
+    assert views() == [keys.org]
+    assert _offered(keys, private)
+    keys.execute("UPDATE hub.device SET state = 'decertified' WHERE id = %s", keys.device.id)
+    assert views() == []
+    keys.execute("UPDATE hub.device SET state = 'active' WHERE id = %s", keys.device.id)
+    assert views() == [keys.org]
+    keys.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+        keys.device.id,
+        bytes(64),
+        T0,
+    )
+    assert views() == []
+    assert not _offered(keys, private)

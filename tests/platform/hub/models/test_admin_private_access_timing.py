@@ -50,7 +50,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import ADMIN_PRIVATE
+from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.models import access
 from agent_hub.operations import placement
@@ -272,7 +272,7 @@ def _plan(keys: Keys, statement: str, params: Any) -> str:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
-    keys: Keys, estate: tuple[str, list[str], str, str]
+    keys: Keys, estate: tuple[str, list[str], str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
     private, orgs, session, theirs = estate
     writer = keys.bill.scene.writer
@@ -305,30 +305,46 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
     order = _decide(keys, session, next(moments))
     assert order is not None
     assert order.source == access.SHARED
-    figures["GET /v1/orgs/{org}/models (private organization)"] = _slowest(
-        lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models"))
-    )
-    figures["GET /v1/orgs/{org}/quotas (private organization)"] = _slowest(
-        lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/quotas"))
-    )
-    # the explanation of the decision (`models.explain.shown`: `serving` for a member of the session's organization)
-    figures["GET /v1/sessions/{session} (private organization)"] = _slowest(
-        lambda: _ok(writer.browser.get(f"/v1/sessions/{session}"))
-    )
     with keys.hub.pool.connection() as connection:
         figures["urgency live_figures (the job, with the admin's organizations)"] = _slowest(
             lambda: urgency_store.live_figures(connection, T0, None, admin=True)
         )
+    # every request by the hub's own measure of each single request (`_hub_each`, `ANY_LINE`); the client's is printed
+    # beside it, ancillary
     record = str(order.key)
     body = {**usage_body(session, requests=1, input_tokens=10), "subscription_id": record}
-    figures["POST /v1/device/outbox (usage of the private organization's session)"] = _slowest(
-        lambda: keys.bill.meter.status("usage", dict(body), keys.device)
-    )
-    [(kept,)] = keys.rows("SELECT count(*) FROM hub.subscription_usage WHERE org_id = %s", UUID(private))
-    assert kept >= 1
+    pushed: list[tuple[str, str | None]] = []
+    requests = {
+        "GET /v1/orgs/{org}/models (private organization)": lambda: _ok(
+            writer.browser.get(f"/v1/orgs/{private}/models")
+        ),
+        "GET /v1/orgs/{org}/quotas (private organization)": lambda: _ok(
+            writer.browser.get(f"/v1/orgs/{private}/quotas")
+        ),
+        # the explanation of the decision (`models.explain.shown`: `serving` for a member of the session's organization)
+        "GET /v1/sessions/{session} (private organization)": lambda: _ok(writer.browser.get(f"/v1/sessions/{session}")),
+        "POST /v1/device/outbox (usage of the private organization's session)": lambda: pushed.append(
+            keys.bill.meter.status("usage", dict(body), keys.device)
+        ),
+    }
+    measured = {name: _hub_each(call, caplog, line=ANY_LINE) for name, call in requests.items()}
+    # each usage push was taken and kept on the record under the private organization
+    assert pushed == [("ok", None)] * TRIES, pushed
+    [(kept,)] = keys.rows("SELECT sum(requests) FROM hub.subscription_usage WHERE org_id = %s", UUID(private))
+    assert kept == TRIES
     print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    print(
+        "".join(
+            f"\nE-87 {name}: hub {max(hub for hub, _client in found) * 1000:.1f} ms (slowest); every request hub ms"
+            f" {_ms(found, 0)}, client ms {_ms(found, 1)}"
+            for name, found in measured.items()
+        )
+    )
     print(json.dumps({"admin_orgs": ADMIN_ORGS, "released": ADMIN_ORGS * RELEASED, "noise_orgs": 2 * NOISE}))
     assert all(seconds < BOUND for seconds in figures.values()), figures
+    assert all(hub < BOUND for found in measured.values() for hub, _client in found), {
+        name: _ms(found, 0) for name, found in measured.items()
+    }
 
 
 def _ok(response: Any) -> None:
@@ -528,7 +544,7 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
-def _relay_executor(keys: Keys, private: str, orgs: list[str]) -> Actor:
+def _relay_executor(keys: Keys, private: str, orgs: list[str], seen: Any = T0) -> Actor:
     """The real relay of the second program's decision, as #1979's `test_org_program_subscription_timing.py` builds
     its central executor: a certified platform device (`Fleet.platform_device`) whose root-signed central certificate
     the operator stored (`POST /v1/platform/central`), announcing `central.relay` and `model.admin_private`, online, an
@@ -558,7 +574,8 @@ def _relay_executor(keys: Keys, private: str, orgs: list[str]) -> Actor:
         [(wg,)] = keys.rows("SELECT id::text FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", org)
         keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, executor.id)
         _holds_key(keys, org, executor)
-    keys.bill.meter.desk.online(executor, seen=T0)
+    # online at `seen` (`T0` for decisions at `T0`; None: the hub's clock, for requests)
+    keys.bill.meter.desk.online(executor, seen=seen)
     keys.bill.platform(keys.device)
     keys.execute(
         "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [shared.RELAY_RUNNER], keys.device.id
@@ -631,3 +648,129 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     )
     assert all(seconds < BOUND for found in decided.values() for seconds in found), decided
     assert all(hub < BOUND for hub, _client in picker), _ms(picker, 0)
+
+
+PROGRAM_ORGS = ((3, "first"), (20, "first"), (20, "last"))
+"""The scenes of `test_a_second_program_task_of_the_private_organization_is_measured`: how many organizations the writer
+is an active admin of, each holding its own subscription of the second program, and which of their records is free -
+the first (the lazy walk reads one record's step) or only the last (it reads every record's step, the most a decision
+reads)."""
+
+
+def _program_task_scene(keys: Keys, count: int) -> list[str]:
+    """The scene's organization as the writer's private organization (as `_private_scene`), whose workgroup's default
+    combination is the second program's subscription; `count` organizations the writer is an active admin of, each
+    holding its own record of that subscription; the real relay of `_relay_executor` holding all their keys; the scene's
+    device announcing the program's runtime and admitting such orders; the noise organizations. The organizations."""
+    writer = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.org SET private = true WHERE id = %s", keys.org)
+    keys.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id <> %s AND removed_seq IS NULL",
+        keys.org,
+        writer,
+    )
+    orgs = [_admin_org(keys, writer) for _ in range(count)]
+    for org in orgs:
+        _program_record(keys, org)
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
+        [ADMIN_PRIVATE, MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+        keys.device.id,
+    )
+    keys.execute(
+        "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, set_by, set_at)"
+        " VALUES (%s, %s, 'codex-app-server', 'openai', 'subscription', %s, %s)",
+        keys.bill.meter.desk.wg,
+        keys.org,
+        writer,
+        T0,
+    )
+    _relay_executor(keys, keys.org, orgs, seen=None)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_NOISE, {"t0": T0, "count": 2 * NOISE})
+        connection.execute("ANALYZE " + ", ".join(SEEDED))
+    return orgs
+
+
+@pytest.fixture(params=PROGRAM_ORGS, ids=lambda param: f"{param[0]}-orgs-{param[1]}-free")
+def program_task_scene(
+    keys: Keys, migrated_db: HubDatabase, bound: None, request: pytest.FixtureRequest
+) -> tuple[str, str]:
+    """`_program_task_scene` of `PROGRAM_ORGS` organizations, loaded as the fixture's setup
+    (`statement_budget.fixture_setup`): its bulk loads are test data, never a call of the hub. With `last` every record
+    but the last organization's is used up (a limit the hub keeps under its ID, until long after the test). `(the
+    scene's name, the record every decision takes)`."""
+    count, free = request.param
+    with statement_budget.fixture_setup("program_task_scene"):
+        orgs = sorted(_program_task_scene(keys, count))
+        records = [
+            keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", org)[
+                0
+            ][0]
+            for org in orgs
+        ]
+        if free == "last":
+            session, now = _session(keys, keys.device, org_id=orgs[0]), keys.hub.clock()
+            for used in records[:-1]:
+                keys.execute(
+                    "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id,"
+                    " created_at) VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+                    new_id(), used, now - timedelta(minutes=1), now + timedelta(days=365), orgs[0], session,
+                    keys.device.id, now,
+                )  # fmt: skip
+        quiet(migrated_db, *SEEDED)
+    return f"{count} admin organizations with a record, the {free} free", records[0 if free == "first" else -1]
+
+
+def _each_ordered(keys: Keys, record: str) -> Callable[[], object]:
+    """An `after` of `_hub_each`: the request just measured placed exactly one new main session of the private
+    organization, ordered the second program's subscription of `record` (`shared` with its ID; the decision log names
+    no source for a further family's session, ADR-1882 as amended, so the order is read)."""
+    query = (
+        "SELECT count(*) FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
+        " WHERE s.org_id = %s AND a.kind = 'subscription' AND a.source = 'shared' AND a.key = %s"
+    )
+    seen = [keys.rows(query, keys.org, record)[0][0]]
+
+    def check() -> None:
+        [(now,)] = keys.rows(query, keys.org, record)
+        assert now == seen[0] + 1, (seen[0], now)
+        seen[0] = now
+
+    return check
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_second_program_task_of_the_private_organization_is_measured(
+    keys: Keys, program_task_scene: tuple[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`POST /v1/tasks` of a task of the private organization pinned to the second program's subscription (its
+    workgroup's default), the request that carries the extended decision (ADR-1907, the decision of 2026-12-23): its
+    placement decides the new main session over the records of `count` organizations the writer is an active admin of,
+    each holding its own record, through the real relay (`_relay_executor`, no stub). Every one of `TRIES` requests by
+    the hub's own measure (`_hub_each`), held to `BOUND` each; each placed one new main session ordered the record of
+    the first free organization (`_each_ordered`). The private organization holds no record of its own, so each
+    decision reads the records' statement, the relays once and the steps of the records up to the free one - one with
+    the first free, all of them with only the last free (`PROGRAM_ORGS`)."""
+    scene, record = program_task_scene
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    combinations: list[tuple[str, str]] = []
+
+    def created() -> None:
+        response = desk.create(writer)
+        _ok(response)
+        found = response.json()["task"]["combination"]
+        combinations.append((found["provider_family"], found["access_kind"]))
+
+    _only_scene_device(keys)
+    desk.online(keys.device)
+    found = _hub_each(created, caplog, after=_each_ordered(keys, record))
+    figure = max(hub for hub, _client in found)
+    print(
+        f"\nE-87 POST /v1/tasks (private organization, second program, {scene}):"
+        f" hub {figure * 1000:.1f} ms (slowest); every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
+    )
+    assert set(combinations) == {("openai", "subscription")}
+    assert figure < BOUND, f"POST /v1/tasks, second program, {scene}: slowest {figure * 1000:.1f} ms (hub)"
