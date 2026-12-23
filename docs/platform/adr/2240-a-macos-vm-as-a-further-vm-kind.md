@@ -5,8 +5,8 @@ A concept only: nothing is built and no rule changes until the owner takes the d
 
 - [KONZEPT](../KONZEPT.md): [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-96](../KONZEPT.md#e-96), [E-84](../KONZEPT.md#e-84), [E-97](../KONZEPT.md#e-97), [E-86](../KONZEPT.md#e-86), [E-88](../KONZEPT.md#e-88), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89), [E-34](../KONZEPT.md#e-34), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
-- Summary: A release tag of an allowed app repository becomes an order "iOS build" at the hub, which places it on any runner device with room; the launcher starts a macOS VM from one central image with Xcode, the VM builds and is deleted, and the central executor signs and uploads to TestFlight.
-  No device is prepared for iOS and none has a role; pull request code never runs where a signing key is; a failed device only means the hub orders the same build on another one.
+- Summary: A release tag of an allowed app repository becomes an order "iOS build" at the hub, which places it on any runner device with room; the launcher starts a macOS VM from one central image with Xcode, and the VM builds, signs, uploads to TestFlight and is deleted.
+  The VM receives the signing secrets from their central place for this one order only, into its memory, never onto the device's disk or into the image; no device is prepared for iOS and none has a role; pull request code never runs in such a VM; a failed device only means the hub orders the same build on another one.
   The ADR answers the technical, licence and resource questions from sources and lists what only the owner decides, above all the conflict with E-96 if Lima cannot run macOS guests unattended.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -53,17 +53,28 @@ Meaning for this concept:
 3. **The launcher starts a macOS VM like any VM.**
    The launcher ([E-96](../KONZEPT.md#e-96), ADR-2020 section 3) starts a macOS VM from one central image with Xcode, named by its address and SHA-256, with a size of the class table ([E-84](../KONZEPT.md#e-84)).
    Nothing else is added to the macOS of the host: no Xcode, no keychain, no account, no certificate, no cache.
-4. **The VM builds; it holds no signing key.**
-   The central executor fetches the tag's commit as an archive (ADR-538 section 4c) and hands it to the VM; the VM builds an unsigned archive of the app, returns it and is deleted.
-   The central executor signs the app and uploads it to TestFlight; the signing key and the App Store Connect key never reach a runner device ([E-78](../KONZEPT.md#e-78) point 5, [E-62](../KONZEPT.md#e-62)).
-   Whether signing outside macOS is reliable enough is open (question Q7, decision D-2240-2); if it is not, the fallback is that the VM receives the signing identity for this one order only, which needs the owner's decision because it puts a private key on a runner device for the time of one build.
-5. **A failed device repeats the build, never the upload.**
+4. **The VM builds, signs, uploads to TestFlight and is deleted.**
+   The central executor fetches the tag's commit as an archive (ADR-538 section 4c) and hands it to the VM; the VM builds the app with Xcode, signs it with Apple's own tools, uploads it to TestFlight and is deleted with everything in it.
+   The VM receives the signing secrets for this one order only, from where they live centrally (section "Security"); they are never stored on the device, in the image or in GitHub.
+   The delivery:
+   - **Per-order release.**
+     The hub releases the secrets of the repository's release record to exactly this order and this VM, and only after the VM signed in with its own key created at its first boot (D-2020-9); a second VM, a repeated attempt or another order gets its own release, and every release is audited with its order.
+   - **Directly into the VM.**
+     The central executor sends them over the guest's own connection to the hub (D-2020-7), end to end encrypted to a key the VM created for this order; the launcher and the host see ciphertext only, as for the relay of D-2020-13.
+   - **Into memory only.**
+     The guest writes them only to a RAM disk of its own: the signing certificate with its private key into a temporary keychain on it, the App Store Connect API key as a file on it, the provisioning profile beside them; nothing of them is written to the VM's disk, which lies on the device's disk.
+   - **As late as possible.**
+     The release follows the build step, so the secrets are present only for signing, export and upload; the build scripts of the tagged commit run before them (section "Security" names what remains).
+   - **Gone with the VM.**
+     After the upload the guest deletes the keychain and the RAM disk, and the hub orders the VM's deletion; a VM that fails takes them with it, and its disk never held them.
+   - **The owner's decision.**
+     Whether this delivery is accepted against [E-78](../KONZEPT.md#e-78) point 5, and the alternative of signing at the central executor, are D-2240-2.
+5. **A failed device repeats the build; a confirmed upload is never repeated.**
    The hub fixes the version and the build number of the order before the first attempt and never changes them for that order.
-   If the device or the VM fails, the hub orders the same build again on another device ([E-78](../KONZEPT.md#e-78) point 6, [E-92](../KONZEPT.md#e-92) point 4); a build has no effect outside its VM, so repeating it is safe.
-   The upload is one step of the central executor and is never repeated blindly.
-   Before an upload, and after an upload whose answer was lost, the executor reads from App Store Connect whether a build of this bundle ID, version and build number exists.
-   - It exists and is processing or processed: the order is done; no second upload.
-   - Only a failed delivery exists: the executor uploads again with the same number, which App Store Connect allows after a failed delivery (Q6).
+   If the device or the VM fails, the hub orders the same build again on another device ([E-78](../KONZEPT.md#e-78) point 6, [E-92](../KONZEPT.md#e-92) point 4).
+   Before every attempt after the first, and before the VM of any attempt uploads, the state of the build in App Store Connect is read by bundle ID, version and build number: by the central executor before a repeated attempt is ordered, by the VM right before its upload.
+   - It exists and is processing or processed: the order is done; no further attempt and no second upload.
+   - Only a failed delivery exists, or none: the attempt uploads with the same number, which App Store Connect allows after a failed delivery (Q6).
    - App Store Connect refuses the upload as a duplicate (ITMS-90189, "Redundant Binary Upload") and the existing build is not this order's: the order ends as a conflict and is shown to a person; the hub never raises the number by itself.
 6. **Only a release tag of an allowed repository reaches a release build.**
    App repositories may be public; code of a pull request, of a fork or of any branch never runs in a VM of a release order, and a release order never runs code that is not the tagged commit (section "Security").
@@ -84,7 +95,7 @@ The ways compared:
   - For it: the workflow stays as it is, with GitHub's log view.
 - **B. A tag order at the hub, no workflow at all (recommended).**
   The hub reads the tag from the stored webhook delivery, runs the order of section "Decision" and reports the result as a commit status or check at the tag's commit, written by the central executor ([E-93](../KONZEPT.md#e-93) point 7).
-  - For it: no GitHub runner, no label to hijack, no queue to poll, no secret in GitHub and no path by which a pull request reaches the build; it fits D-2 as changed, [E-34](../KONZEPT.md#e-34) (every self-hosted run through agent.dfx.swiss), E-93 (only the central synchronization reads GitHub) and [E-88](../KONZEPT.md#e-88) (the hub coordinates).
+  - For it: no GitHub runner, no label to hijack, no queue to poll, no secret in GitHub and no path by which a pull request reaches a VM that receives the secrets; it fits D-2 as changed, [E-34](../KONZEPT.md#e-34) (every self-hosted run through agent.dfx.swiss), E-93 (only the central synchronization reads GitHub) and [E-88](../KONZEPT.md#e-88) (the hub coordinates).
   - Against it: the release job leaves the repository's workflow file; its log is served by the Agent API instead of GitHub; the repository needs the webhook and the App that writes statuses (Q9).
 - **C. A workflow that asks the hub.**
   A GitHub-hosted workflow on the tag (or a `workflow_dispatch`) calls the Agent API to order the build and waits for it.
@@ -93,7 +104,7 @@ The ways compared:
   - Against it: the failure of the context is GitHub's capacity, which a retry does not create.
 
 Recommendation: B.
-Reasons: it is the only way in which no code but the tagged commit can reach the build and no signing secret is ever held by GitHub or a runner device; it adds no GitHub read and no runner registration, which the owner removed on 2026-11-30; and it needs nothing on a device beyond a VM.
+Reasons: it is the only way in which no code but the tagged commit can reach a VM that receives the signing secrets, and the secrets are never held by GitHub; it adds no GitHub read and no runner registration, which the owner removed on 2026-11-30; and it needs nothing on a device beyond a VM.
 
 ## Answers from sources
 
@@ -120,7 +131,7 @@ Assumptions are marked as such.
   Lima's macOS guest agent is removed by the own-device package ([HOT-20](../decisions/HOT-20.md), spec 16 section 8.3); a device with macOS VMs needs a Lima build that keeps it.
 - **Login keychain.**
   [TART-FAQ] of spec 16: since macOS 15 a VM started without a login needs an unlocked login keychain; whether this binds a Lima guest started by the launcher is M-12 of spec 16, **open**.
-  The concept needs no keychain in the guest as long as the guest does not sign (Decision point 4).
+  The concept signs with a temporary keychain on a RAM disk of the guest, created and unlocked by the order's own commands (Decision point 4); whether `codesign` uses it in a guest without a login session is **open** (Q-open 3).
 - **Xcode in the guest.**
   Xcode 27.3 needs macOS Tahoe 26.6 or later (Apple, Xcode system requirements page, read 2026-12-23); App Store Connect takes iOS apps built with Xcode 26 or later (Apple, App Store Connect Help "Upload builds", read 2026-12-23).
   So the guest runs macOS 26.6 or later, and the host is the same or newer.
@@ -155,7 +166,7 @@ This is a reading of the text, **no legal advice**; the legal reading is open fo
   Spec 16 section 8.1 assessed "Production deployments, continuous services in macOS VMs" as not covered.
   A release build compiles DFX's own source and hands the result to Apple for testing and distribution; the VM itself serves nobody and runs no service.
   Section 3 counts "building software from source" among "Permitted Developer Services", which suggests that Apple sees building as developer activity, but that sentence defines leasing, not 2B(iii).
-  Whether a release build and its upload count as "software development" under 2B(iii) is **open** for the legal review (D-2240-3); the upload itself runs at the central executor, outside every macOS VM.
+  Whether a release build, its signing and its upload from the VM count as "software development" under 2B(iii) is **open** for the legal review (D-2240-3).
 
 ### Q3 May Xcode be in VM images on DFX's Macs, and how is it obtained?
 
@@ -165,7 +176,7 @@ No legal advice.
 - 2.2A allows to "Install a reasonable number of copies of the Apple Software on Apple-branded computers that are owned or controlled by You to be used internally".
   The agreement does not mention VMs; a VM on a DFX device runs on an Apple-branded computer DFX owns, which the wording plausibly covers (reading, **open** for D-2240-3, as in spec 16 section 8.1).
 - The head of the agreement: use is "AUTHORIZED ONLY FOR EXECUTION ON AN APPLE-BRANDED PRODUCT RUNNING MACOS"; 2.7 forbids to "install, use or run the Apple Software … on any non-Apple-branded computer".
-  So no part of Xcode or an Apple SDK may run on the central executor's Linux host; the signing of Decision point 4 must use a tool that is no Apple software (Q7).
+  The concept signs inside the macOS VM with Apple's own tools, which this allows; the alternative of signing at the central executor (D-2240-2) may run no part of Xcode or an Apple SDK on its Linux host and must use a tool that is no Apple software (Q7).
 - 2.7 forbids to "rent, lease, lend, upload to or host on any website or server, sell, redistribute, or sublicense the Apple Software".
   Whether keeping the image with Xcode, or the Xcode archive, in the platform's internal image store for DFX's own devices is "host on any … server" is **open** for the legal review; the image is never public (spec 16 section 8.1).
 - How Xcode is obtained: as the `.xip` archive from Apple's developer downloads, signed in with an Apple Account; the command-line tool `xcodes` downloads it with an Apple Account and asks for the second factor interactively (XcodesOrg/xcodes on GitHub, read 2026-12-23).
@@ -212,18 +223,18 @@ No legal advice.
 
 - "The build string is used to uniquely identify the build throughout the system" (Apple, App Store Connect Help "Upload builds", read 2026-12-23); "A build is uniquely identified by the combination of the bundle ID, version number, and build string" (Apple, App Store Connect Help "App and compliance information", seen through a search on 2026-12-23).
 - "You'll be able to reuse a build number should your app delivery fail with an error" (Apple, WWDC25 session 328 "What's new in App Store Connect", transcript at 3:16, read 2026-12-23).
-- Builds can be uploaded with the App Store Connect API (Help "Upload builds"; WWDC25 sessions 324 and 328), so the upload needs no Mac.
+- Builds can be uploaded with Xcode, `altool`, Transporter or the App Store Connect API (Help "Upload builds"; WWDC25 sessions 324 and 328); the VM uses one of them with the API key of its order, and the API also lets the central executor read a build's state without a Mac.
 - A second upload of a number App Store Connect already holds is refused as ITMS-90189 "Redundant Binary Upload" (secondary sources found by a search on 2026-12-23; Apple's own error list was not read).
 - Upload needs the role Account Holder, Admin, App Manager or Developer (Help "Upload builds").
 - Hence Decision point 5: the number is fixed per order, a confirmed upload is never repeated, and a refusal as a duplicate is resolved by reading the existing build, never by a new number chosen by the hub.
   Which API answer distinguishes "this order's build" from another one with certainty is **open** (Q-open 7).
 
-### Q7 Can the app be signed outside macOS?
+### Q7 Could the app be signed outside macOS (the alternative of D-2240-2)?
 
 - `rcodesign` (apple-codesign, Apache-2.0 or MIT, written in Rust, "doesn't require any 3rd party or proprietary software") signs directory bundles such as `.app` on Linux with a certificate from a PKCS#12 file, a PEM file or a smartcard (its documentation 0.29.0, read 2026-12-23).
 - Its author wrote that iOS app bundles are reported to sign correctly, but "we don't yet have good end-user documentation for signing iOS apps", and its documentation lists a "Long Tail of Random Discrepancies from Apple's Tooling" (blog post of 2022-04-25 and documentation, read 2026-12-23).
 - Several open projects package and upload iOS apps from Linux with it (found by a search on 2026-12-23); none of them is a source for DFX's apps.
-- So signing at the central executor is plausible but **unproven** for DFX's apps: Q-open 6 and MV-01 decide it.
+- So signing at the central executor is plausible but **unproven** for DFX's apps: Q-open 6 and the optional check of MV-01 decide it.
   Apple supports only its own `codesign`; a rejection by App Store Connect would show at the first upload, never in production, because TestFlight processes and checks every build first (assumption from the upload flow of Q6).
 
 ## Security
@@ -233,18 +244,19 @@ No legal advice.
   No pull request, fork, branch or workflow can start a release order: the order comes from the hub's own rule on a tag, not from anything the repository's code asks for (way B).
   A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, the tag is protected by a ruleset of the repository against creation by others, and its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)).
 - **Where the secrets live.**
-  The signing certificate with its private key and the App Store Connect API key are central records of the central executor on the hub host ([E-62](../KONZEPT.md#e-62), [E-78](../KONZEPT.md#e-78) point 5, [E-50](../KONZEPT.md#e-50), [ADR-538](538-a-runner-is-only-hardware.md)), never on a runner device, never in an image and never in GitHub.
+  The signing certificate with its private key, the provisioning profile and the App Store Connect API key are central records of the central executor on the hub host ([E-62](../KONZEPT.md#e-62), [E-78](../KONZEPT.md#e-78) point 5, [E-50](../KONZEPT.md#e-50), [ADR-538](538-a-runner-is-only-hardware.md)).
+  At rest they are never on a runner device, never in an image and never in GitHub.
+  They leave that place only by the per-order release of Decision point 4, into the memory of one VM for the time of one order; [ADR-101](101-agent-vault.md) as amended by ADR-904 decision 3 is the precedent of a secret delivered into one VM for one job.
   [E-95](../KONZEPT.md#e-95) concerns subscriptions and does not apply to them.
-  [E-92](../KONZEPT.md#e-92) holds DFX's own credentials apart, "nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts …); DFX braucht keinen Tresor"; whether the signing key of DFX's apps is such a credential and so must stay in that regime instead of a central record is D-2240-2.
+  [E-92](../KONZEPT.md#e-92) holds DFX's own credentials apart, "nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts …); DFX braucht keinen Tresor"; whether the signing key of DFX's apps is such a credential and so must stay in that regime instead of a central record is part of D-2240-2.
 - **Who releases them.**
-  The owner, or a person the owner names, adds a repository to the release list and the secrets as central records; every use is one order of the hub and is audited with the order.
-  The first release of each repository waits for a person's approval in the web before the executor signs (D-2240-7).
-- **The fallback with the key in the VM.**
-  If D-2240-2 chooses it: the VM receives the signing identity once, for this order, in a temporary keychain removed with the VM ([ADR-101](101-agent-vault.md) as amended by ADR-904 decision 3 is the precedent of a vault item in one VM for one job).
-  The tagged commit's build scripts and dependencies run in the same VM and can read that key; this risk is the owner's to accept, and a forged or leaked key is revoked at Apple.
-- **What the VM can still do.**
-  The VM, or a compromised host, can change the app it returns; the executor signs what it receives, so the signature names what the executor checked, not what a device built, the same residual as ADR-538 section 8 names for image builds.
-  The App Store Connect key never leaves the executor, so a VM can upload nothing itself.
+  The owner, or a person the owner names, adds a repository to the release list and its secrets as central records; the hub then releases them per order, only to the VM of that order, and audits each release with the order.
+  The first release of each repository waits for a person's approval in the web before the secrets are released (D-2240-7).
+- **What stays a risk.**
+  While the secrets are in the VM, a compromised host can read the VM's memory, because the host controls its VMs (ADR-538 section 8); this is why the release is per order, as late as possible and never to the disk.
+  The tagged commit's build scripts and dependencies run in the same VM before the release; code they leave running in the guest could read the secrets once they arrive, so the release follows the build step and the order's own commands, not the repository's, do the signing and the upload.
+  The owner accepts this risk with D-2240-2; a leaked signing certificate or API key is revoked at Apple and replaced in the central record.
+  Pull request code never runs in such a VM (way B and "Which code runs"), the property public app repositories require.
 - **Isolation.**
   Spec 16 section 9.3 applies unchanged: no shared folders, no SSH agent, no clipboard, no USB in a macOS guest; the network boundary of the VMs is O-2020-2 of ADR-2020 and package ML-07.
   Dependencies the build fetches (Swift packages, CocoaPods, a Flutter SDK) are the repository's supply chain; caches follow spec 16 section 9.5 (no writable cache shared with other VMs).
@@ -261,7 +273,7 @@ No legal advice.
   A member with write access, or an agent of the workgroup with `mac.request`, books the Mac; the agent builds, signs and uploads there.
   - Cost: at least 24 hours at the price of 12 packages, 12 × 0.072 = 0.864 USD per hour, so at least 20.74 USD per booking once billing is switched on ([E-84](../KONZEPT.md#e-84) points 5 and 10, [E-86](../KONZEPT.md#e-86)).
   - Who acts: a person or agent of the workgroup that holds the booking; a box must be free in the stock, and the requesting session must run on the box's controller device ([spec 17](../spec/17-dedicated-mac.md) section 2a, today's state, itself an open deviation of E-78 point 6).
-  - Secrets: they reach the job only as an agent vault item the owner released for that task, never typed into a prompt; the keychain and every file with the key are deleted when the build ends, because the Mac is erased only at the end of the booking, not when another agent of the workgroup takes it.
+  - Secrets: as in the concept, they come from their central place for this one build only, as agent vault items the owner released for that task, never typed into a prompt and never stored on the Mac; they go into a temporary keychain and files on a RAM disk, which are deleted when the build ends, because the Mac is erased only at the end of the booking, not when another agent of the workgroup takes it.
     Whether `workvm_exec` delivers vault items on the target `mac` is **open** (Q-open 11).
   - It is an interim only, and it is no runner device: nothing of it is set up on a runner device.
 
@@ -271,16 +283,16 @@ No legal advice.
 - Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27 needs macOS 26.6 or later.
 - Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
 - Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; this follows D-2 as changed on 2026-11-30.
-- Adds: signing and upload at the central executor, outside every VM.
+- Adds: the per-order delivery of the signing secrets into the memory of one VM (Decision point 4), and the alternative of signing at the central executor as an owner decision (D-2240-2).
 
 ## Consequences
 
-- A runner device gains no software, file, account or role: a macOS VM is one more kind of VM the launcher starts from an image.
+- A runner device gains no software, file, account or role: a macOS VM is one more kind of VM the launcher starts from an image, and the signing secrets pass through it only in the memory of one VM.
 - The launcher's start order gets a second kind of guest, and its boot data take another way into a macOS guest (Q-open 2); that is VM operation, so the runner (launcher) version rises with the kind `vm` ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
   Because every device must be able to take an order, the minimum rises with it when the kind ships, instead of a per-device capability (D-2240-5).
 - The macOS VM kind is built in the launcher only: adding it to today's runner would extend an open deviation that [E-96](../KONZEPT.md#e-96) point 4 forbids to extend; so it comes after ML-04 and ML-05 of ADR-2020 unless the owner decides otherwise (D-2240-5).
 - [E-88](../KONZEPT.md#e-88) names "Ubuntu-VMs" among the three things a runner device does; a macOS build VM fits there as the execution of a build, a CI-like job, but the wording does not name it (D-2240-5).
-- The hub's work for an order (the tag rule, the build number, the placement, the retry, the status) runs on the hub ([E-88](../KONZEPT.md#e-88), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); signing, upload and every call with a credential run at the central executor; only the build runs on a device.
+- The hub's work for an order (the tag rule, the build number, the placement, the retry, the status) runs on the hub ([E-88](../KONZEPT.md#e-88), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); the code archive, the release of the secrets and the state checks in App Store Connect run at the central executor; build, signing and upload run in the VM.
 - The licence limit lowers the macOS parallelism to two per device and binds the image builds too; Linux VMs keep their room except for the packages a macOS VM takes.
 - The release job of DFXswiss/btc-wallet leaves GitHub-hosted runners once the kind runs; until then the interim of `mac.request` or GitHub's queue remain.
 
@@ -292,10 +304,17 @@ No legal advice.
   - Option (c): the launcher calls the Virtualization framework itself, which also needs the owner's change of E-96.
   - Recommendation: (a), because it keeps E-96 as it is; (b) only if MV-01 shows that Lima cannot do it, and then as the owner's change of E-96, never as an exception of a text.
 - **D-2240-2 Where the app is signed.**
-  - Options: (a) at the central executor with a signing tool that is no Apple software, the key a central record (Decision point 4); (b) in the VM for one order, the key released for it; (c) in DFX's own per-device regime of [E-92](../KONZEPT.md#e-92), which binds a key to a device and so contradicts the interchangeable devices.
-  - Recommendation: (a) if MV-01 shows that App Store Connect accepts the result; otherwise (b), with the risk of the section "Security" accepted in writing.
+  - Option (a), the concept of Decision point 4: the VM signs and uploads with Apple's own tools, the secrets released from their central place for this one order into its memory.
+    For it: Apple's supported tool chain, the way every iOS release is built today, so no new acceptance risk at App Store Connect; within the Xcode agreement, which allows Xcode only on Apple hardware running macOS (Q3).
+    Against it: for the time of one order a private key is in the memory of a VM on a runner device, which [E-78](../KONZEPT.md#e-78) point 5 ("nie auf einem Runner-Gerät") does not foresee; the host and code left running in the guest could read it (section "Security").
+  - Option (b): the VM builds an unsigned archive; the central executor signs it with `rcodesign`, a tool that is no Apple software, and uploads it with the App Store Connect API.
+    For it: no secret ever reaches a runner device, which keeps E-78 point 5 literally and follows ADR-538 section 4c (a build VM without credentials).
+    Against it: `rcodesign` is not Apple's tool, its iOS signing is not documented by its author and differs from Apple's tooling in details (Q7); no part of Xcode may run on the executor's Linux host (Q3), so every step there must do without Apple's tools.
+    Open check: Q-open 6, one TestFlight upload of a DFX app signed this way, with its extensions and frameworks.
+  - Option (c): DFX's own per-device regime of [E-92](../KONZEPT.md#e-92), which binds a key to a device and so contradicts the interchangeable devices.
+  - Recommendation for the owner: (a) as ordered, for the first releases, because it works with Apple's tools today; and the check of (b) in MV-01, because if App Store Connect accepts it, (b) removes the key from the runner devices entirely and the owner may then switch to it.
 - **D-2240-3 The licence reading.**
-  - Question: does 2B(iii) cover release builds of DFX's own apps on DFX's devices, with the upload outside the VM, for the installation type of each device (D-21 of spec 16), and does keeping Xcode in the internal image store fit 2.7 of the Xcode agreement?
+  - Question: does 2B(iii) cover release builds of DFX's own apps on DFX's devices, with signing and upload in the VM, for the installation type of each device (D-21 of spec 16), and does keeping Xcode in the internal image store fit 2.7 of the Xcode agreement?
   - Recommendation: a legal review on the original texts before the first production build; until it answers, only DFX's own apps, never another organization's (D-16 of spec 16).
 - **D-2240-4 The trigger.**
   - Options: A, B, C or D of section "How a GitHub workflow uses it".
@@ -321,14 +340,14 @@ Each with the check that settles it.
    Check: MV-01 on a test device with the Lima release that ships the headless mode.
 2. How do the launcher's boot data and the guest's single-use enrollment code (D-2020-9) reach a macOS guest, which has no cloud-init?
    Check: MV-01, with Lima's provisioning of issue 5516 or a file on a second disk the guest reads at its first boot.
-3. Does a build in the guest need an unlocked login keychain or a GUI session (M-12 of spec 16)?
-   Check: an unattended `xcodebuild archive` with signing switched off in MV-01; for the fallback of D-2240-2 (b), a temporary keychain unlocked over SSH.
+3. Do build, signing and upload in the guest work without a login session, with only a temporary keychain on a RAM disk (M-12 of spec 16)?
+   Check: an unattended `xcodebuild archive`, `-exportArchive` and upload in MV-01, with a test certificate in a keychain created and unlocked over SSH on a RAM disk, and a look at the guest's disk afterwards for any trace of it.
 4. Size of the image (macOS, Xcode, tools) and of DerivedData of a release build, and whether a release archive needs a simulator runtime.
    Check: MV-01 measures each with the release of one DFX app.
 5. Cores, RAM and time a release build needs.
    Check: MV-01 builds the same tag on 4 and on 8 cores and records the duration and the peak memory.
-6. Does App Store Connect accept an app built unsigned in the guest and signed with `rcodesign` at the executor, with its extensions and frameworks?
-   Check: one TestFlight upload of a test build of one DFX app in MV-01.
+6. For the alternative (b) of D-2240-2: does App Store Connect accept an app built unsigned in the guest and signed with `rcodesign` at the executor, with its extensions and frameworks?
+   Check: one TestFlight upload of a test build of one DFX app in MV-01, beside the upload of the concept's own way.
 7. Which App Store Connect API answer identifies an existing build by bundle ID, version and build number, and its state, reliably enough for Decision point 5?
    Check: MV-05 with a test app: upload, upload the same number again, fail a delivery on purpose, and read the answers.
 8. Transfer time and storage of the image to every device, and where it is kept within the Xcode agreement.
@@ -351,8 +370,9 @@ Each package is one pull request; none starts before the owner's decisions it de
   - Acceptance:
     - a macOS guest of the pinned IPSW starts, runs and is deleted from a LaunchDaemon without a login session, also while `opendirectoryd` is stopped (ADR-2020 L10);
     - Xcode from the pinned `.xip` is installed in the guest only, and nothing is added to the host;
-    - one release tag of one DFX app builds to an unsigned archive; the figures of Q-open 4 and 5 are recorded;
-    - the archive signed with `rcodesign` is accepted by TestFlight (Q-open 6), or the failure is recorded and D-2240-2 falls back.
+    - one release tag of one DFX app builds, is signed with a test identity delivered into a keychain on a RAM disk, and reaches TestFlight from the guest; the figures of Q-open 4 and 5 are recorded and Q-open 3 is answered;
+    - after the VM's deletion no trace of the identity is on the device's disk;
+    - optional, for D-2240-2 (b): the same build, unsigned and signed with `rcodesign`, is uploaded and its acceptance by TestFlight is recorded (Q-open 6).
 - **MV-02 The macOS image, built centrally.**
   - Depends on: MV-01, ML-05, D-2240-3.
   - Acceptance:
@@ -371,20 +391,23 @@ Each package is one pull request; none starts before the owner's decisions it de
     - a stored tag delivery of an allowed repository makes exactly one order; a second delivery of the same tag makes none;
     - a tag that fails a condition of section "Security" makes no order and is shown with its reason;
     - version and build number are fixed in the order before its first attempt;
-    - a failed device or VM leads to the same order on another device, never to a second upload;
+    - a failed device or VM leads to the same order on another device, never to a second upload of a build App Store Connect already holds;
     - every request and statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)).
-- **MV-05 Sign and upload at the central executor.**
+- **MV-05 Code, secrets and upload state through the central executor.**
   - Depends on: D-2240-2, MV-01.
   - Acceptance:
-    - the executor fetches the tagged commit, receives the archive over the archive channel, signs it and uploads it with the App Store Connect API;
-    - the check before and after an upload follows Decision point 5, with a test for each of its three cases;
-    - no key, certificate or API key reaches a runner device or a VM (with D-2240-2 (a)).
+    - the executor fetches the tagged commit and hands it to the VM;
+    - the executor releases the secrets of the release record to exactly the VM of the order, after its build step, end to end encrypted to the VM's key; a second VM, a repeated attempt and another order each need their own release;
+    - the guest keeps them on a RAM disk only, signs, uploads and deletes them; a test shows that neither the VM's disk nor the device's disk nor the image holds them;
+    - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its three cases;
+    - with D-2240-2 (b) instead: the executor signs with `rcodesign` and uploads, and no secret reaches a runner device or a VM.
 - **MV-06 Security tests.**
   - Depends on: MV-04, MV-05.
   - Acceptance:
     - a pull request, a fork, a branch and an unprotected or unlisted tag never start a release order;
     - a release order never receives code other than its tagged commit;
-    - the audit names every use of a signing record with its order.
+    - no VM but the one of a release order ever receives a release of the secrets, and none before its build step;
+    - the audit names every release of a signing record with its order and VM.
 - **MV-07 Status and log through the Agent API.**
   - Depends on: MV-04.
   - Acceptance:
