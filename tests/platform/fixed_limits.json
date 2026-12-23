@@ -3006,7 +3006,7 @@
   },
   "contracts/api/org-topic-move.response.json": {
    "/$defs/move/properties/attempts/maximum": "retry",
-   "/$defs/move/properties/pending/anyOf/0/maximum": "page"
+   "/$defs/move/properties/pending/maximum": "page"
   },
   "contracts/api/workgroup-logs.response.json": {
    "/properties/queries/items/properties/attempt/maximum": "retry",

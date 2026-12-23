@@ -2107,7 +2107,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
     A topic the list does not name uses the built-in default workflow
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Right: org:member
-  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03); `move_state` `running|done|failed|null` the state of the move of its tasks below (inventory V-PR2190-b), null for a caller who does not read every workgroup of the organization (ADR-906 §12 invariant 2: a move exists only when a change left a task to move)
+  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03).
+    `move_state` `running|done|failed|null` is the state of the move of its tasks below (inventory V-PR2190-b), null for a caller who does not read every workgroup of the organization (ADR-906 §12 invariant 2: a move exists only when a change left a task to move)
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/workflow`
   - Right: org:admin
   - Body / response: `{workflow_id:uuid|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow.
