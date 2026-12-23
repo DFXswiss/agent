@@ -7,9 +7,9 @@ sample.
 sample was stored since the last pass for an earlier step (`stored_at` of `hub.subscription_sample` and
 `hub.operator_sample`, read back `LATE_SECONDS` further than the last pass, so a transaction that committed late is not
 missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however long the passes failed before): the
-steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days. A pass that
-left fills over its budget keeps the position of the pass before it (`seen_at`), so the next pass reads the late
-samples that asked for them again and does them.
+steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days. A computation
+a pass leaves over its budget stays on its series (`redo_from`, `REDO`) and the pass moves on: the next pass computes
+those series from there, and what a pass did is done, so passes that each do part of a backlog finish it.
 
 **Scope.** A record's series reads only the samples stored under the record's owner (`history.record_rows`, as the
 request read the caller's own samples before); a shared record (`OWNERS`) has a second series of every sample of the
@@ -94,11 +94,18 @@ PASSED = (
 )
 """The pass's row; `filled_at` moves only with a pass that prepared every series with samples."""
 KNOWN = (
-    "SELECT series, step, since, prepared_at, scope FROM hub.subscription_course_series"
+    "SELECT series, step, since, prepared_at, scope, redo_from FROM hub.subscription_course_series"
     " WHERE (series, step) > (%(series)s, %(step)s) ORDER BY series, step LIMIT %(page)s"
 )
-"""One page of the prepared series after a key, along the primary key (`_known`), with the scope of a token file's
-series (`file_scope`)."""
+"""One page of the prepared series after a key, along the primary key (`_known`), with its scope (`file_scope`) and
+the step a pass left to compute again (`redo_from`)."""
+REDO = (
+    "UPDATE hub.subscription_course_series SET redo_from = least(coalesce(redo_from, %(from)s), %(from)s)"
+    " WHERE series = %(series)s AND step = %(step)s"
+)
+"""A computation a pass left over its budget, kept on its series (one row through the primary key): the next pass
+computes the series again from there, whatever samples it reads as stored since; a series not prepared yet has no row
+and is filled anyway."""
 DIRTY_RECORDS = (
     "SELECT stored_at, credential_id, bucket FROM hub.subscription_sample"
     " WHERE (stored_at, credential_id, bucket) > (%(at)s, %(id)s, %(bucket)s)"
@@ -141,10 +148,11 @@ STORE = (
     "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable, scope)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
     " prepared_at = EXCLUDED.prepared_at, codes = EXCLUDED.codes, general = EXCLUDED.general,"
-    " fable = EXCLUDED.fable, scope = EXCLUDED.scope"
+    " fable = EXCLUDED.fable, scope = EXCLUDED.scope, redo_from = NULL"
     " WHERE hub.subscription_course_series.prepared_at <= EXCLUDED.prepared_at"
 )
-"""A series replaced by a newer preparation only (a pass that took longer never overwrites a later one)."""
+"""A series replaced by a newer preparation only (a pass that took longer never overwrites a later one); a stored
+series has done every computation left on it (`REDO`: its start was at most the left step, `_start`)."""
 ZERO = UUID(int=0)
 
 
@@ -303,19 +311,22 @@ def _write(
                 cursor.executemany(STORE, values)
 
 
-Known = tuple[datetime, datetime, str]
-"""A prepared series: its start, its preparation and its scope (`courses.record_scope`, `courses.file_scope`)."""
+Known = tuple[datetime, datetime, str, datetime | None]
+"""A prepared series: its start, its preparation, its scope (`courses.record_scope`, `courses.file_scope`) and the
+step a pass left to compute it again from (`REDO`, None: none)."""
 file_scope = courses.file_scope
 
 
 def _start(known: Known | None, dirty: datetime | None, window: history.Query, scope: str) -> datetime:
     """Where a series is computed again: the window's start without a preparation inside it or with another scope
-    (module docstring), else the step that held its last preparation or, earlier, the step of a sample stored since."""
+    (module docstring), else the step that held its last preparation or, earlier, the step of a sample stored since or
+    the step a pass left (`REDO`)."""
     if known is None or known[1] < window.since or known[2] != scope:
         return window.since
     start = _step_start(known[1], window.step)
-    if dirty is not None:
-        start = min(start, _step_start(dirty, window.step))
+    for moment in (dirty, known[3]):
+        if moment is not None:
+            start = min(start, _step_start(moment, window.step))
     return max(start, window.since)
 
 
@@ -343,6 +354,15 @@ def _owners(context: Any, records: list[str]) -> tuple[dict[str, str], set[str]]
         found.update({str(record): str(owner) for record, owner, _shared in page})
         shared.update(str(record) for record, _owner, is_shared in page if is_shared)
     return found, shared
+
+
+def _redo(context: Any, left: dict[tuple[str, int], datetime]) -> None:
+    """Keep the computations a pass left on their series (`REDO`), `WRITE_BATCH` series per transaction."""
+    keys = sorted(left)
+    for first in range(0, len(keys), WRITE_BATCH):
+        batch = keys[first : first + WRITE_BATCH]
+        with transaction(context.pool) as connection, connection.cursor() as cursor:
+            cursor.executemany(REDO, [{"series": key, "step": step, "from": left[(key, step)]} for key, step in batch])
 
 
 def _page(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
@@ -380,7 +400,7 @@ def _known(connection: Any) -> dict[tuple[str, int], Known]:
     after: tuple[str, int] = ("", 0)
     while True:
         page = connection.execute(KNOWN, {"series": after[0], "step": after[1], "page": PAGE}).fetchall()
-        found.update({(str(row[0]), int(row[1])): (row[2], row[3], str(row[4])) for row in page})
+        found.update({(str(row[0]), int(row[1])): (row[2], row[3], str(row[4]), row[5]) for row in page})
         if len(page) < PAGE:
             return found
         after = (str(page[-1][0]), int(page[-1][1]))
@@ -398,6 +418,15 @@ class _Scope:
     """Per granted organization of an operator the devices that list each token file (`history.file_devices`)."""
     reads: dict[tuple[str, tuple[str, ...], datetime, datetime], list[tuple[Any, ...]]] = field(default_factory=dict)
     """An organization's samples of a piece and a few token files, read once per pass for every operator shown them."""
+    left: dict[tuple[str, int], datetime] = field(default_factory=dict)
+    """Per series and step the start of a computation the pass left over its budget (`REDO`)."""
+
+    def leave(self, keys: list[str], step: int, start: datetime) -> None:
+        """The computations of the series `keys` from `start`, left over the budget: counted, and kept for a later
+        pass (`_redo`)."""
+        self.done.left += len(keys)
+        for key in keys:
+            self.left[(key, step)] = start
 
 
 def _advance_records(
@@ -426,7 +455,7 @@ def _advance_records(
         size = batch_size(seconds)
         for first in range(0, len(group), size):
             if fill and time.monotonic() - scope.began > BUDGET_SECONDS:
-                scope.done.left += len(group) - first
+                scope.leave([_series_of(record, every) for record in group[first:]], window.step, start)
                 break
             batch = group[first : first + size]
             span = history.Query(start, window.until, window.step)
@@ -477,7 +506,8 @@ def _advance_files(
         size, longest = file_sizes(seconds, devices, window.step)
         for first in range(0, len(group), size):
             if fill and time.monotonic() - scope.began > BUDGET_SECONDS:
-                scope.done.left += len(group) - first
+                left = [courses.file_series(user, row.key.removeprefix("operator:")) for row in group[first:]]
+                scope.leave(left, window.step, start)
                 break
             batch = group[first : first + size]
             span = history.Query(start, window.until, window.step)
@@ -521,12 +551,13 @@ def prepare_courses(context: Any) -> Pass:
         _advance_records(context, scope, {unit: dirty.get(unit[0]) for unit in units}, owners, window)
         for user, rows in files.items():
             _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
-    # a pass that left fills keeps the position of the last pass: a sample stored since then that asks for one of the
-    # fills left (a late one, which no later sample marks) is read again by the next pass, until every fill is done
-    began_at = seen[0] if seen is not None else now
-    position = last if done.left and last is not None else began_at
+    # the computations left over the budget stay on their series (`REDO`), so the pass moves on: the next pass does them
+    # without reading the samples that asked for them again, and what this pass did is done
+    _redo(context, scope.left)
     with transaction(context.pool) as connection:
-        connection.execute(PASSED, {"at": now, "seen": position, "discovered": done.left == 0})
+        connection.execute(
+            PASSED, {"at": now, "seen": seen[0] if seen is not None else now, "discovered": done.left == 0}
+        )
     done.seconds = time.monotonic() - began
     LOG.info(
         "subscriptions.prepare_courses advanced=%d filled=%d left=%d seconds=%.1f",

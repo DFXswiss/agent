@@ -7,7 +7,8 @@
     ["codes", "bytea"],
     ["general", "bytea"],
     ["fable", "bytea"],
-    ["scope", "text"]
+    ["scope", "text"],
+    ["redo_from", "timestamp with time zone"]
   ],
   "primary_key": ["series", "step"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

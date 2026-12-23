@@ -603,9 +603,9 @@ def test_a_late_sample_of_one_token_file_fills_only_that_file(keys: Keys, monkey
 
 def test_a_refill_left_over_the_budget_is_done_by_a_later_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """A late sample of seat-b ten days back asks for a refill of seat-b, and the pass after it runs out of its budget:
-    the refill is left, the pass keeps the position of the one before (`seen_at`), so a pass long after it - when the
-    sample is far older than `LATE_SECONDS` - still reads it and does the refill; only then is the pass row
-    `discovered`, and the course equals the computed one."""
+    the refill is left on seat-b's series (`redo_from`) and the pass moves on (`seen_at`), so the next pass - which no
+    longer reads the sample as stored since - still does the refill; only then is the pass row `discovered`, and the
+    course equals the computed one."""
     writer = keys.bill.meter.scene.writer
     query = fixed_scene(keys)
     _operator(keys, writer.id)
@@ -626,13 +626,68 @@ def test_a_refill_left_over_the_budget_is_done_by_a_later_pass(keys: Keys, monke
     assert over.filled == 0
     assert over.left == len(courses.STEPS)  # seat-b of every step
     assert keys.rows("SELECT discovered FROM hub.subscription_course_pass") == [(False,)]
-    assert keys.rows("SELECT seen_at FROM hub.subscription_course_pass") == position
+    assert keys.rows("SELECT seen_at FROM hub.subscription_course_pass") != position  # the pass moved on
+    left = keys.rows(
+        "SELECT step FROM hub.subscription_course_series WHERE series = %s AND redo_from IS NOT NULL ORDER BY step",
+        courses.file_series(writer.id, "seat-b"),
+    )
+    assert [row[0] for row in left] == sorted(courses.STEPS)
     monkeypatch.undo()
     keys.hub.clock.advance(300)
     later = run_pass(keys.hub)
     assert (later.filled, later.left) == (len(courses.STEPS), 0)
     assert keys.rows("SELECT discovered FROM hub.subscription_course_pass") == [(True,)]
+    assert keys.rows("SELECT count(*) FROM hub.subscription_course_series WHERE redo_from IS NOT NULL") == [(0,)]
     _same_course(keys, writer.id, query)
+
+
+def test_passes_that_each_do_one_fill_finish_a_backlog(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Late samples of both records ten days back ask for 8 refills (2 records, 4 steps), and every pass can do one fill
+    of one record before its budget is spent: each pass does the next one left (the finished ones are done, the left
+    ones stay on their series), so after 8 passes the course equals the computed one."""
+    user, records, query = _records(keys)
+    run_pass(keys.hub)
+    _settled(keys)
+    for record in records:
+        reading, state, fable = keys.rows(
+            "SELECT reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s LIMIT 1", record
+        )[0]
+        bucket = bucket_start(keys.hub.clock()) - timedelta(days=10)
+        keys.bill.meter.execute(
+            "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state,"
+            " stored_at) VALUES (%s, %s, %s, %s, %s, %s, %s, now() - interval '30 minutes')",
+            record,
+            user,
+            bucket,
+            bucket + timedelta(seconds=30),
+            Jsonb({**reading, "windows": [window("five_hour", 77, keys.bill.meter.time(3600))]}),
+            Jsonb(state),
+            Jsonb(fable),
+        )
+    keys.execute("UPDATE hub.subscription_course_pass SET seen_at = now() - interval '45 minutes'")
+    fill = prepared._record_steps
+
+    def one(context: Any, owners: dict[str, str], span: Any, now: int, origin: Any, **kwargs: Any) -> Any:
+        found = fill(context, owners, span, now, origin, **kwargs)
+        if span.since == origin or (span.until - span.since).total_seconds() > prepared.PIECE_SECONDS:
+            monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)  # a fill: the budget is spent
+        return found
+
+    monkeypatch.setattr(prepared, "batch_size", lambda _seconds: 1)
+    monkeypatch.setattr(prepared, "_record_steps", one)
+    done = []
+    for _ in range(12):
+        monkeypatch.setattr(prepared, "BUDGET_SECONDS", 20.0)
+        keys.hub.clock.advance(300)
+        found = run_pass(keys.hub)
+        done.append((found.filled, found.left))
+        if found.left == 0:
+            break
+    assert done == [(1, 7), (1, 6), (1, 5), (1, 4), (1, 3), (1, 2), (1, 1), (1, 0)]
+    assert keys.rows("SELECT discovered FROM hub.subscription_course_pass") == [(True,)]
+    span = courses.window(300, keys.hub.clock())
+    query = {"since": format_time(span.until - timedelta(days=1)), "until": format_time(span.until), "step": "300"}
+    assert _without_time(_answered(keys, user, query)) == _computed(keys, user, query)[False]
 
 
 def _second_device(keys: Keys) -> tuple[Any, list[dict[str, Any]]]:

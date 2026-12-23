@@ -19,7 +19,9 @@
 -- every sample, of a token file's series the
 -- fingerprint of the (organization, device) pairs that list the file for the operator at its preparation; a pass whose
 -- scope differs computes the series again over its whole window, since no sample marks such a change, and a request
--- reads no series of another scope. Replaced by the next pass, derived from the samples, which
+-- reads no series of another scope. `redo_from`: the earliest step a pass found to compute again (a sample stored
+-- late) but left over its budget, so a later pass does it without reading that sample again; null once done.
+-- Replaced by the next pass, derived from the samples, which
 -- stay (rule E-66: `agent_hub.storage.history.EXEMPT`, class 3c, as `task_attention`); in no export.
 --
 -- `subscription_course_pass`: one row: the hub's time of the last pass, the database's time it began (`seen_at`, the
@@ -45,6 +47,7 @@ CREATE TABLE hub.subscription_course_series (
   general      bytea       NOT NULL CHECK (octet_length(general) = 8 * octet_length(codes)),
   fable        bytea       NOT NULL CHECK (octet_length(fable) = 8 * octet_length(codes)),
   scope        text        NOT NULL,
+  redo_from    timestamptz,
   PRIMARY KEY (series, step)
 );
 

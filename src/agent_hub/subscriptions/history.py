@@ -188,15 +188,22 @@ SHARED_BEFORE = RECORD_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which
 PIECE_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM"
     " (SELECT DISTINCT w.id, w.owner FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner)) c"
-    " CROSS JOIN LATERAL (SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
-    " WHERE s.credential_id = c.id AND s.bucket <= %(since)s AND s.at < %(since)s"
-    " AND (s.owner_id = c.owner OR (s.bucket <= %(origin)s AND s.at < %(origin)s))"
-    " ORDER BY s.bucket DESC LIMIT 1) b ORDER BY c.id"
+    " CROSS JOIN LATERAL (SELECT u.at, u.reading, u.state, u.fable_state FROM ("
+    "(SELECT s.bucket, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
+    " WHERE s.credential_id = c.id AND s.owner_id = c.owner AND s.bucket <= %(since)s AND s.at < %(since)s"
+    " ORDER BY s.credential_id, s.owner_id, s.bucket DESC LIMIT 1)"
+    " UNION ALL (SELECT s.bucket, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
+    " WHERE s.credential_id = c.id AND s.bucket <= least(%(origin)s, %(since)s)"
+    " AND s.at < least(%(origin)s, %(since)s)"
+    " ORDER BY s.bucket DESC LIMIT 1)) u ORDER BY u.bucket DESC LIMIT 1) b ORDER BY c.id"
 )
 """Per record of `ids`, of any kind, its newest sample before the span (`record_rows`): one stored under its owner of
 `owners`, or one from before `origin` (the start of the prepared window) whoever stored it - so the window starts with
 the newest sample before it, as `OWN_BEFORE` gave the request, and inside it only the owner's samples count, as
-`OWN_SAMPLES` read them."""
+`OWN_SAMPLES` read them. Two probes of one index row each, the newer wins: the owner's newest before the span along the
+index `subscription_sample_owner_bucket` (`credential_id`, `owner_id`, `bucket`), and the newest before `origin` along
+the primary key - never a walk past the samples of a former owner (195.6 ms and more for 50 transferred records at 2.88
+million samples, V11)."""
 PIECE_EVERY_SAMPLE = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
 PIECE_EVERY_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id")
 """`SHARED_SAMPLES` and the newest sample before the span of the records `ids`, whoever stored them: the pieces of a

@@ -13,7 +13,8 @@
   "indexes": [
     "(owner_id, bucket)",
     "(bucket)",
-    "(stored_at, credential_id, bucket)"
+    "(stored_at, credential_id, bucket)",
+    "(credential_id, owner_id, bucket)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -27,7 +28,8 @@
     "indexes": [
       "SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c); (stored_at, credential_id, bucket): what a",
       "pass of the job subscriptions.prepare_courses has not seen (20261223001407_subscription_course_indexes, built",
-      "concurrently)"
+      "concurrently); (credential_id, owner_id, bucket): the owner's newest sample of a record before a piece of that",
+      "job (history.PIECE_BEFORE, the same migration)"
     ]
   }
 }
