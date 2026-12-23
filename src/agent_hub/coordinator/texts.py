@@ -62,9 +62,9 @@ CLASSES_PROMPT = (
 )
 """The paragraph of the fixed prompt of a review run while the switch `finding_classes` is on (`run_prompt`;
 docs/platform/pull-request-records.md, "What a review does with the list"; ADR-2294); off, the prompt is as before."""
-CLASSES_RECORD = (
-    CLASSES_PROMPT.replace("never hold the comment", "never hold the review").split(" In the machine block")[0]
-)
+CLASSES_RECORD = CLASSES_PROMPT.replace("never hold the comment", "never hold the review").split(
+    " In the machine block"
+)[0]
 """`CLASSES_PROMPT` while the record decides (`run_prompt` with `records`): the record is the review, so the paragraph
 names no comment and no machine block of one."""
 REVIEW2_POSTING = (

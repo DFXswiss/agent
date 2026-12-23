@@ -907,9 +907,7 @@ def _light_red(facts: Facts, state: State, now: datetime, make_id: MakeId, revie
         left = (open_run, _began(state))
     elif state.running == open_run:
         left = (open_run, state.running_since)
-    return _red(
-        facts, state, now, make_id, review=open_run == 1, comment_id=comment_id, findings=findings, left=left
-    )
+    return _red(facts, state, now, make_id, review=open_run == 1, comment_id=comment_id, findings=findings, left=left)
 
 
 def _carried(facts: Facts, state: State, run: int) -> Review | None:

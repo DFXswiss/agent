@@ -20,7 +20,7 @@ from agent_hub import github_access
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.features import Switches
+from agent_hub.features import RECORDS_DECIDE, Switches
 from agent_hub.merging import jobs as merging_jobs
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -309,7 +309,7 @@ def test_while_the_record_decides_the_hub_writes_no_label_and_no_review_comment(
     assert _state(ops, task).writes[0].outcome == machine.STALE_WRITE
     assert _state(ops, task).writes[0].failed is False  # stale: never given back to the session
     task, _session_id, _repo = _labelled(ops, now)
-    switches = SimpleNamespace(enabled=lambda name: name == writes.RECORDS_DECIDE)
+    switches = SimpleNamespace(enabled=lambda name: name == RECORDS_DECIDE)
     on = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
     assert writes.sweep(on) == {"stale": 1}
     assert writer.calls == []
