@@ -88,7 +88,6 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { WindowedList } from '../../lists/WindowedList';
 import { NetFreeChart, useSubscriptionsRead } from '../../subscriptions/NetFree';
-import { AddressOutcomes } from '../../subscriptions/AddressOutcomes';
 import { OrgSubscriptions } from '../../subscriptions/OrgSubscriptions';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
@@ -125,7 +124,7 @@ function useSubscriptionsPage(rangeId: string | null) {
   // the reads the start page of net free shares (`NetFree.tsx`), in the variant of the switch "Fable": only that
   // variant is read (SUB-VARIANT), `page.asking` names the subscriptions that ask their owner to act, as the hub names
   // them, and `listed` holds while a variant just switched to is read
-  const { locked, rows, listed, now, page, read, load, reload, addresses } = useSubscriptionsRead(rangeId, fable);
+  const { locked, rows, listed, now, page, read, load, reload } = useSubscriptionsRead(rangeId, fable);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -184,7 +183,6 @@ function useSubscriptionsPage(rangeId: string | null) {
     round,
     closeLogin: () => setLoginKey(null),
     reload,
-    addresses,
   };
 }
 
@@ -592,9 +590,6 @@ export function SubscriptionsScreen() {
       )}
       {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}
       {state.listed && <LoginSection state={state} />}
-      {/* the members' addresses of the own records this load could not store, each with why and its step (ADR-1892
-          section 6c) */}
-      <AddressOutcomes outcomes={state.addresses} testId="subscriptions.addresses" />
       {/* the subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892): the first
           ten, then the way to the full list of the waiting ones */}
       <OrgSubscriptions now={state.now} />

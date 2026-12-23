@@ -32,7 +32,6 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
       'admins_login',
       'owner_login',
       'outside',
-      'absent',
       'unopened',
       'none',
       'unverifiable',
@@ -45,13 +44,6 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
       'a subscription whose address is not known has no name: its title is the sentence why, and the ID beside ' +
         'the sentence tells several such rows apart (a known address is the title instead; the justified deviation ' +
         'from C4 and C9 of ADR-1892 section 6c as amended on 2026-12-23)',
-    ]),
-  ),
-  ...Object.fromEntries(
-    ['unreadable', 'unwritable', 'failed'].map((status) => [
-      `subscriptions.address.write.${status}`,
-      "a write of the members' addresses that failed names its record by the ID, the one fact its repair and the " +
-        'agent tool name, as the rows without an address do (the same deviation of ADR-1892 section 6c)',
     ]),
   ),
 };

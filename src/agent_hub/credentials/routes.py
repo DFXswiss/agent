@@ -462,10 +462,9 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
-        if body.request_id is not None and kind in addresses.KINDS and change.stored:
+        if body.request_id is not None and kind in addresses.KINDS:
             # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
-            # the stored addresses of the record end with its write; a renewal is the same account and keeps them, and
-            # an idempotent repeat of the login stores no version and keeps an address written since
+            # the stored addresses of the record end with its write; a renewal is the same account and keeps them
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)

@@ -421,7 +421,7 @@ class AddressBody(BaseModel):
 
 class AddressesBody(BaseModel):
     """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the record the writer
-    opened and at most `addresses.MAX_WRITE` addresses."""
+    opened and its addresses."""
 
     model_config = ConfigDict(extra="forbid")
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
@@ -435,11 +435,11 @@ async def put_subscription_addresses(
     """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
     section 6c): the owner's client for a person's own record, an active admin's client for a record of the
     organization; every other caller `404 not_found`; a version other than the stored one `409 version_conflict`.
-    Appends one row per changed address in one statement."""
+    Appends one row per address in one statement."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
     written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, body.version, items, now))
-    return written.body()
+    return {"written": written}
 
 
 @router.get("/v1/device/subscriptions", auth="device", right="device_eligible", read_resource="device.subscriptions")
@@ -532,10 +532,9 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
-        if body.request_id is not None and change.stored:
+        if body.request_id is not None:
             # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
-            # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
-            # idempotent repeat of a login whose version is stored already (an address written since stays)
+            # the stored addresses are cleared with the record's write; renewals and re-seals keep them
             addresses.clear_for_login(connection, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now)
         return change

@@ -45,7 +45,7 @@ import { type RequestsContext, RequestError, requestErrorCode } from '../request
 import { logsIncomplete } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import {
-  type AddressOutcome,
+  type AddressesWritten,
   addressEntries,
   addressWrites,
   type HubAddress,
@@ -352,18 +352,18 @@ export async function openSharedAddresses(
  * The owner's writes after a load opened its records (`core/subscriptions/addresses.ts`): the addresses of `rows` (the
  * opened own records, by the address each names) and of the own login of the second program (opened from its stored
  * record when the list names one, one request) for every organization `own_addresses` of `list` names due or where the
- * stored one is another - and, for a verified record that names none, ends the stored ones -; each request only while
- * `live()`. A record that did not open is written nothing (`unreadable`). Returns the outcome of every record with work
- * (`AddressOutcome`).
+ * stored one is another; each request only while `live()`.
+ * A verified record that names no address ends its stored ones; a record that did not open is written nothing.
+ * `stale` when the hub refused a version a login replaced since the load: the page loads again.
  */
 export async function syncOwnAddresses(
   context: RequestsContext,
   list: SubscriptionList,
   rows: readonly SubscriptionRow[],
   live: () => boolean,
-): Promise<AddressOutcome[]> {
+): Promise<AddressesWritten> {
   const entries = addressEntries(isRecord(list.body) ? list.body.own_addresses : undefined);
-  if (entries.length === 0) return [];
+  if (entries.length === 0) return { written: 0, stale: false };
   const opened = new Map<string, string | null>();
   for (const row of rows) {
     // a verified, opened own record: its address, or null when it names none (`shownEmail` checks it opened)
@@ -374,8 +374,8 @@ export async function syncOwnAddresses(
     const program = await ownProgramAddress(context);
     if (program !== null && program !== 'unopened') opened.set(program.id, program.email);
   }
-  const { writes, outcomes } = await addressWrites(context.store.getState(), entries, opened);
-  return [...outcomes, ...(await writeAddresses(context, writes, live))];
+  const writes = await addressWrites(context.store.getState(), entries, opened);
+  return writeAddresses(context, writes, live);
 }
 
 /** The organization a shared row is listed under (ADR-754): the first of the organizations its use names (by ID), null

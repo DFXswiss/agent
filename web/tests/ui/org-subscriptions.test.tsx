@@ -13,7 +13,6 @@ import { OrgSubscriptions, type OrgView } from '../../src/ui/subscriptions/OrgSu
 import { ORG_MAILBOX, orgDevices, orgWorld } from '../core/credentials/org-hub';
 import { A, B, C } from '../core/credentials/sub-hub';
 import { TS } from '../core/log/world';
-import { memberKey } from './addresses-world';
 import { mount } from './chat-world';
 import { device } from './device-requests';
 
@@ -229,46 +228,6 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
       expect(screen.queryByTestId('orgsubs.org')).toBeNull();
     }
-  });
-
-  it('names each address not stored for the members with its step, and reads again on a stale write', async () => {
-    const { t, answer } = await orgWorld();
-    memberKey(t.store, t.org);
-    const entry = (id: string) => ({ id, kind: 'claude_subscription', version: 2, sealed: [], due: [t.org] });
-    t.client.on(list(t), () => ({ ...answer, addresses: [entry(A), entry(B), entry(C)] }));
-    // A is refused by the hub; C does not open with the organization's key; B is written
-    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
-      throw new HubError('forbidden', 403);
-    });
-    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
-    mount(t, page(), '/subscriptions');
-    const shown = await screen.findByTestId('orgsubs.addresses');
-    const items = within(shown).getAllByTestId('orgsubs.addresses.item');
-    expect(items.map((item) => [item.dataset.key, item.dataset.status, item.dataset.code])).toEqual([
-      [C, 'unreadable', undefined],
-      [A, 'failed', 'forbidden'],
-    ]);
-    // each with its ID and the step that works, never the generic visit of the page alone
-    expect(items[0]).toHaveTextContent(`Subscription ${C}`);
-    expect(items[0]).toHaveTextContent('log the subscription in again');
-    expect(items[1]).toHaveTextContent('Reload the page');
-    // a login stored a newer version of B meanwhile: the hub refuses the write as stale and the page reads again
-    cleanup();
-    const stale = await orgWorld();
-    memberKey(stale.t.store, stale.t.org);
-    stale.t.client.on(list(stale.t), () => ({
-      ...stale.answer,
-      addresses: [{ id: B, kind: 'claude_subscription', version: 1, sealed: [], due: [stale.t.org] }],
-    }));
-    let refusals = 1;
-    stale.t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => {
-      if (refusals-- > 0) throw new HubError('version_conflict', 409);
-      return { written: 1, unchanged: 0 };
-    });
-    mount(stale.t, page(), '/subscriptions');
-    await waitFor(() => expect(stale.t.client.of(`PUT /v1/subscriptions/${B}/addresses`)).toHaveLength(2));
-    expect(stale.t.client.of(list(stale.t))).toHaveLength(2);
-    expect(screen.queryByTestId('orgsubs.addresses')).toBeNull();
   });
 
   it('shows a plain member nothing of it', async () => {

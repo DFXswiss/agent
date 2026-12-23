@@ -27,7 +27,7 @@ import type { TasksContext } from '../tasks/pull';
 import { featureOn } from '../work/features';
 import {
   type AddressEntry,
-  type AddressOutcome,
+  type AddressesWritten,
   addressEntries,
   addressWrites,
   isAddress,
@@ -190,18 +190,18 @@ async function programAddress(
  * answer `loadOrgSubscriptions` read: an active admin's browser opens every record of that answer with the
  * organization's key - also its record of the second program, whose address its access token carries -, compares the
  * address with the stored ones (`addressWrites`), seals each new one with the organization's current member key and
- * stores it under the version the answer names, in requests of at most `MAX_WRITE` addresses, each only while `live()`.
- * No further read: the requests are the writes alone. A verified record that names no address ends the stored ones; a
- * record that does not open is written nothing (`unreadable`). Returns the outcome of every record with work; nothing
- * for a non-admin or while the switch is off.
+ * stores it under the version the answer names, one request per record, each only while `live()`. No further read:
+ * the requests are the writes alone. A verified record that names no address ends the stored ones; a record that does
+ * not open is written nothing, and its rows keep saying why the address is missing. `stale` when the hub refused a
+ * version a login replaced since the read; nothing for a non-admin or while the switch is off.
  */
 export async function syncOrgAddresses(
   context: TasksContext,
   found: OrgSubscriptions,
   live: () => boolean,
-): Promise<AddressOutcome[]> {
+): Promise<AddressesWritten> {
   const { org } = found;
-  if (!adminOrgIds(context.store.getState()).includes(org)) return [];
+  if (!adminOrgIds(context.store.getState()).includes(org)) return { written: 0, stale: false };
   const { entries, sealed, keys } = found.addresses;
   const opened = new Map<string, string | null>();
   for (const row of found.rows) if (row.code === null) opened.set(row.key, isAddress(row.email) ? row.email : null);
@@ -216,11 +216,11 @@ export async function syncOrgAddresses(
         opened.set(entry.id, isAddress(body.email) ? body.email : null);
       }
     } catch {
-      // not opened: nothing of it is written (`unreadable`), and its rows keep the hub's reason
+      // not opened: nothing of it is written, and its rows keep the hub's reason
     }
   }
-  const { writes, outcomes } = await addressWrites(context.store.getState(), entries, opened);
-  return [...outcomes, ...(await writeAddresses(context, writes, live))];
+  const writes = await addressWrites(context.store.getState(), entries, opened);
+  return writeAddresses(context, writes, live);
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest
