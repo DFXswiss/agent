@@ -238,13 +238,19 @@ def test_the_reports_of_a_file_in_pieces_add_up(tmp_path: Path) -> None:
     the sum, the seconds of the whole file."""
     table = tmp_path / "seconds"
     shard.write_seconds(table, {"test_old.py": 9.0})
-    pieces = {"test_big.py": [1, 2]}
     reports = [tmp_path / "one.json", tmp_path / "two.json"]
-    one = {"shard": "1/2", "files": {"test_big.py": 100.2, "a.py": 1.0}, "split": pieces}
+    one = piece("1/2", {"test_big.py": 100.2, "a.py": 1.0}, {"test_big.py": [1, 2]})
     reports[0].write_text(json.dumps(one), encoding="utf-8")
-    reports[1].write_text(json.dumps({"shard": "2/2", "files": {"test_big.py": 99.9}, "split": pieces}), "utf-8")
+    reports[1].write_text(json.dumps(piece("2/2", {"test_big.py": 99.9}, {"test_big.py": [1, 2]})), "utf-8")
     assert shard.main([str(table), *map(str, reports)]) == 0
     assert shard.load_seconds(table) == {"test_old.py": 9.0, "test_big.py": 200.1, "a.py": 1.0}
+
+
+def piece(
+    at: str, files: dict[str, float], split: dict[str, list[int]], plan: str = "p1", complete: bool = True
+) -> dict[str, object]:
+    """The report of shard `at` that holds pieces of the split files `split`, as `Report` writes it at its end."""
+    return {"shard": at, "files": files, "split": split, "plan": plan, "complete": complete}
 
 
 def _renew(tmp_path: Path, *reports: dict[str, object]) -> int:
@@ -267,8 +273,8 @@ def _renew(tmp_path: Path, *reports: dict[str, object]) -> int:
         # also when the shard holds a piece of it (tool/hostchrome/test_hostchrome_actions.py: split, and timing)
         (
             {"shard": "", "files": {"test_a.py": 5.0}},
-            {"shard": "1/2", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
-            {"shard": "2/2", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+            piece("1/2", {"test_a.py": 7.0}, {"test_a.py": [1, 2]}),
+            piece("2/2", {"test_a.py": 7.0}, {"test_a.py": [1, 2]}),
         ),
         # two reports without a shard
         ({"shard": "", "files": {"test_a.py": 5.0}}, {"shard": "", "files": {"test_a.py": 5.0}}),
@@ -279,23 +285,35 @@ def _renew(tmp_path: Path, *reports: dict[str, object]) -> int:
         ({"shard": "1/4", "files": {"test_a.py": 7.0}}, {"shard": "2/4", "files": {"test_a.py": 7.0}}),
         # pieces that disagree, or a report that names the file without its pieces
         (
-            {"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
-            {"shard": "2/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [2, 3]}},
+            piece("1/4", {"test_a.py": 7.0}, {"test_a.py": [1, 2]}),
+            piece("2/4", {"test_a.py": 7.0}, {"test_a.py": [2, 3]}),
         ),
         (
-            {"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+            piece("1/4", {"test_a.py": 7.0}, {"test_a.py": [1, 2]}),
             {"shard": "2/4", "files": {"test_a.py": 7.0}},
         ),
         # a shard that holds no piece of the file
         (
-            {"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
-            {"shard": "3/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+            piece("1/4", {"test_a.py": 7.0}, {"test_a.py": [1, 2]}),
+            piece("3/4", {"test_a.py": 7.0}, {"test_a.py": [1, 2]}),
+        ),
+        # pieces of two plans that deal the file alike and differ elsewhere: {big.py: 300, a.py: 1, b.py: 1} and
+        # {big.py: 300, x.py: 50, a.py: 1} both deal big.py to [1, 2] of two shards
+        (
+            piece("1/2", {"big.py": 150.0}, {"big.py": [1, 2]}, plan="a"),
+            piece("2/2", {"big.py": 150.0}, {"big.py": [1, 2]}, plan="b"),
         ),
         # the same shard twice
         ({"shard": "1/4", "files": {"test_a.py": 7.0}}, {"shard": "1/4", "files": {"test_b.py": 7.0}}),
-        # malformed: pieces without a shard, pieces that are no list of shards
-        ({"shard": "", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},),
-        ({"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": "1,2"}},),
+        # malformed: pieces without a shard, pieces that are no list of shards, a piece beyond the shard count, pieces
+        # without their plan, a plan without pieces, a shard that is no text, a completion that is no flag
+        ({"shard": "", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}, "plan": "p1"},),
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": "1,2"}, "plan": "p1"},),
+        (piece("1/2", {"test_big.py": 5.0}, {"test_big.py": [1, 3]}),),
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},),
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}, "plan": "p1"},),
+        ({"shard": 3, "files": {"test_a.py": 7.0}},),
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}, "complete": "yes"},),
     ],
 )
 def test_the_renewal_refuses_seconds_counted_twice(
@@ -312,52 +330,103 @@ def test_the_renewal_refuses_seconds_counted_twice(
     "reports",
     [
         # one report of a split file, the other pieces missing
-        ({"shard": "1/4", "files": {"test_big.py": 0.2, "test_a.py": 3.0}, "split": {"test_big.py": [1, 2, 3]}},),
+        (piece("1/4", {"test_big.py": 0.2, "test_a.py": 3.0}, {"test_big.py": [1, 2, 3]}),),
         # a subset: the shards 1 and 4 reported, shard 2 and 3 of the pieces [1, 2, 3] did not
         (
-            {"shard": "1/4", "files": {"test_big.py": 0.2}, "split": {"test_big.py": [1, 2, 3]}},
-            {"shard": "4/4", "files": {"test_a.py": 3.0}},
+            piece("1/4", {"test_big.py": 0.2}, {"test_big.py": [1, 2, 3]}),
+            {"shard": "4/4", "files": {"test_a.py": 3.0}, "complete": True},
         ),
         (
-            {"shard": "1/4", "files": {"test_big.py": 0.2}, "split": {"test_big.py": [1, 2, 3]}},
-            {"shard": "3/4", "files": {"test_big.py": 0.2, "test_a.py": 3.0}, "split": {"test_big.py": [1, 2, 3]}},
+            piece("1/4", {"test_big.py": 0.2}, {"test_big.py": [1, 2, 3]}),
+            piece("3/4", {"test_big.py": 0.2, "test_a.py": 3.0}, {"test_big.py": [1, 2, 3]}),
+        ),
+        # every piece reported, but shard 2 ran out of its time: its report has no `complete`
+        (
+            piece("1/4", {"test_big.py": 0.2}, {"test_big.py": [1, 2, 3]}),
+            piece("2/4", {"test_big.py": 0.2}, {"test_big.py": [1, 2, 3]}, complete=False),
+            piece("3/4", {"test_big.py": 0.2, "test_a.py": 3.0}, {"test_big.py": [1, 2, 3]}),
         ),
     ],
 )
 def test_a_split_file_with_a_missing_piece_keeps_its_seconds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], reports: tuple[dict[str, object], ...]
 ) -> None:
-    """A split file counts only when the reports of exactly the shards of its pieces name it: from a subset its sum is
-    a fraction of the file (0.2 of 0.6 here), which the next plan would deal out whole. It keeps its entry of the table,
-    as a file no report names does, the output names it, and the other files of the reports are written."""
+    """A split file counts only when the reports of exactly the shards of its pieces name it and each of them finished
+    its run: from a subset, or with a piece cut off by the job's time limit, its sum is a fraction of the file (0.2 of
+    0.6 here), which the next plan would deal out whole. It keeps its entry of the table, as a file no report names
+    does, the output names it, and the other files of the reports are written."""
     table = tmp_path / "seconds"
     shard.write_seconds(table, {"test_big.py": 400.0, "test_a.py": 1.0})
     assert _renew(tmp_path, *reports) == 0
     out, err = capsys.readouterr()
-    assert "test_big.py: not every shard of its pieces reported it" in err
+    assert "test_big.py: not every shard of its pieces reported it complete" in err
     assert "1 test files written" in out
     assert shard.load_seconds(table) == {"test_big.py": 400.0, "test_a.py": 3.0}
-    # with the reports of all its pieces it is renewed
-    complete: list[dict[str, object]] = [
-        {"shard": f"{index}/4", "files": {"test_big.py": 0.2}, "split": {"test_big.py": [1, 2, 3]}}
-        for index in (1, 2, 3)
-    ]
+    # with the finished reports of all its pieces it is renewed
+    complete = [piece(f"{index}/4", {"test_big.py": 0.2}, {"test_big.py": [1, 2, 3]}) for index in (1, 2, 3)]
     assert _renew(tmp_path, *complete) == 0
     assert shard.load_seconds(table) == {"test_big.py": 0.6, "test_a.py": 3.0}
 
 
+def finished(exitstatus: int = 0, shouldfail: object = False, shouldstop: object = False) -> dict[str, Any]:
+    """The arguments pytest gives `pytest_sessionfinish`."""
+    return {"session": SimpleNamespace(shouldfail=shouldfail, shouldstop=shouldstop), "exitstatus": exitstatus}
+
+
 def test_the_report_names_the_pieces_of_its_split_files(tmp_path: Path) -> None:
     path = tmp_path / "times.json"
-    report = shard.Report(str(path), "2/4", {"tests/test_a.py": [2, 3], "tests/test_c.py": [1, 4]})
+    report = shard.Report(str(path), "2/4", {"tests/test_a.py": [2, 3], "tests/test_c.py": [1, 4]}, "p1")
     report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_a.py::x", duration=1.0))
     report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_b.py::y", duration=2.0))
-    report.pytest_sessionfinish()
-    # only the split files it names
+    # while it runs: no `complete`, so a shard cut off by its time limit leaves its report without it
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "shard": "2/4",
+        "files": {"tests/test_a.py": 1.0},
+        "split": {"tests/test_a.py": [2, 3]},
+        "plan": "p1",
+    }
+    report.pytest_sessionfinish(**finished())
+    # only the split files it names, with its plan, and `complete` at its end
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "shard": "2/4",
         "files": {"tests/test_a.py": 1.0, "tests/test_b.py": 2.0},
         "split": {"tests/test_a.py": [2, 3]},
+        "plan": "p1",
+        "complete": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("arguments", "complete"),
+    [
+        (finished(0), True),
+        (finished(1), True),  # failed tests ran to their end
+        (finished(2), False),  # interrupted, as by the job's time limit
+        (finished(3), False),
+        (finished(1, shouldfail="stopping after 1 failures"), False),  # --maxfail
+        (finished(1, shouldstop="-x"), False),
+    ],
+)
+def test_a_report_is_complete_only_when_its_tests_ran_to_the_end(
+    tmp_path: Path, arguments: dict[str, Any], complete: bool
+) -> None:
+    path = tmp_path / "times.json"
+    report = shard.Report(str(path), "1/2", {"test_a.py": [1, 2]}, "p1")
+    report.pytest_runtest_logreport(SimpleNamespace(nodeid="test_a.py::x", duration=1.0))
+    report.pytest_sessionfinish(**arguments)
+    assert json.loads(path.read_text(encoding="utf-8")).get("complete", False) is complete
+
+
+def test_the_plan_identity_tells_two_plans_apart() -> None:
+    """Two plans of two shards that deal big.py alike (Review 2 of #2201) have different identities; the same plan has
+    the same one on every shard."""
+    first = {"big.py": 300.0, "a.py": 1.0, "b.py": 1.0}
+    second = {"big.py": 300.0, "x.py": 50.0, "a.py": 1.0}
+    one, two = shard.deal(first, 2, first, 180.0), shard.deal(second, 2, second, 180.0)
+    assert one["big.py"] == two["big.py"] == [1, 2]
+    assert shard.plan_id(one, 2) != shard.plan_id(two, 2)
+    assert shard.plan_id(one, 2) == shard.plan_id(dict(reversed(list(one.items()))), 2)
+    assert shard.plan_id(one, 2) != shard.plan_id(one, 3)
 
 
 def test_a_file_above_the_split_limit_is_dealt_out_in_pieces() -> None:
@@ -398,6 +467,7 @@ def test_the_pieces_of_a_split_file_are_disjoint_and_together_the_file(
         config = SuiteConfig(suite, ["a", "b"])
         shard.pytest_configure(config)
         assert getattr(config, shard.SPLIT) == {"a/test_one.py": dealt["a/test_one.py"]}
+        assert getattr(config, shard.PLAN) == shard.plan_id(dealt, count)  # one plan, the same on every shard
         found = collect(config, paths)
         collected = {item.nodeid.split("::")[0] for item in found}
         assert ("a/test_one.py" in collected) == (index in dealt["a/test_one.py"])
@@ -464,7 +534,7 @@ def test_the_report_renews_the_table(tmp_path: Path) -> None:
     path = tmp_path / "times.json"
     report = shard.Report(str(path), "")
     report.pytest_runtest_logreport(SimpleNamespace(nodeid="test_a.py::x", duration=2.0))
-    report.pytest_sessionfinish()
+    report.pytest_sessionfinish(**finished())
     assert shard.load_seconds(path) == {"test_a.py": 2.0}
 
 
@@ -492,8 +562,8 @@ def test_the_report_sums_the_seconds_per_file_and_keeps_them_after_every_file(tm
     report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_b.py::z", duration=0.5))
     # test_a.py finished: a run killed now still leaves it
     assert written() == {"shard": "2/12", "files": {"tests/test_a.py": 3.2}}
-    report.pytest_sessionfinish()
-    assert written() == {"shard": "2/12", "files": {"tests/test_a.py": 3.2, "tests/test_b.py": 0.5}}
+    report.pytest_sessionfinish(**finished())
+    assert written() == {"shard": "2/12", "files": {"tests/test_a.py": 3.2, "tests/test_b.py": 0.5}, "complete": True}
 
 
 class PluginManager:

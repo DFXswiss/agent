@@ -51,14 +51,16 @@ With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker)
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
 "files": {...}}` to that file, rewritten whenever the next report belongs to another test file (and at the end), so a
 job that runs out of time still leaves what it measured: the measurement the table is renewed from. A shard that holds
-a piece of a split file adds `"split": {<file>: [<shard of each piece>]}` for those files, so the renewal (`main`) adds
-up the pieces of one file of one plan and nothing else. The report is a run artifact (`.gitignore`), never part of the
+a piece of a split file adds `"split": {<file>: [<shard of each piece>]}` for those files and `"plan"`, the identity of
+its plan (`plan_id`), and a run that finished its tests adds `"complete": true` at its end, so the renewal (`main`)
+adds up only the finished pieces of one file of one plan. The report is a run artifact (`.gitignore`), never part of the
 change under test.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -66,7 +68,7 @@ import re
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 REALHUB = "tool/realhub/"
 """The test files of `tests/platform/tool/realhub` (as pytest names them): they serve a hub, the agent tool and device
@@ -210,6 +212,8 @@ LISTED = "_pytest_shard_listed"
 SPLIT = "_pytest_shard_split"
 """The attribute of the pytest config that holds `{listed test file dealt out in pieces: the shard of each piece}`
 (`pytest_configure`, `SPLIT_VARIABLE`)."""
+PLAN = "_pytest_shard_plan"
+"""The attribute of the pytest config that holds the identity of the shards' plan (`plan_id`) while files are split."""
 
 
 def listed_files(config: Any) -> list[str] | None:
@@ -291,14 +295,17 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
 
 class Report:
     """The seconds per test file of this run, written to `path` whenever the reported test file changes; with the
-    pieces of every split file it names (`split`: {file: the shard of each piece}, `SPLIT`)."""
+    pieces of every split file it names (`split`: {file: the shard of each piece}, `SPLIT`), the plan they belong to
+    (`plan`, `plan_id`) and, once the session finished its tests, `complete` (`pytest_sessionfinish`)."""
 
-    def __init__(self, path: str, shard: str, split: Mapping[str, list[int]] | None = None) -> None:
+    def __init__(self, path: str, shard: str, split: Mapping[str, list[int]] | None = None, plan: str = "") -> None:
         self.path = Path(path)
         self.shard = shard
         self.split = dict(split or {})
+        self.plan = plan
         self.files: dict[str, float] = {}
         self.current = ""
+        self.complete = False
 
     def pytest_runtest_logreport(self, report: Any) -> None:
         name = report.nodeid.split("::", 1)[0]
@@ -307,7 +314,11 @@ class Report:
         self.current = name
         self.files[name] = self.files.get(name, 0.0) + float(report.duration)
 
-    def pytest_sessionfinish(self) -> None:
+    def pytest_sessionfinish(self, session: Any, exitstatus: int) -> None:
+        """The last write; `complete` only when every collected test ran: the session ended with its tests passed or
+        failed (not interrupted, as by the job's time limit, nor stopped early by `--maxfail` or `-x`). A shard that
+        ran out of time leaves its report without it, and the renewal counts none of its pieces (`_renewed`)."""
+        self.complete = int(exitstatus) in (0, 1) and not session.shouldfail and not session.shouldstop
         self.write()
 
     def write(self) -> None:
@@ -318,7 +329,17 @@ class Report:
         split = {name: list(self.split[name]) for name in sorted(self.files) if name in self.split}
         if split:
             payload["split"] = split
+            payload["plan"] = self.plan
+        if self.complete:
+            payload["complete"] = True
         self.path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def plan_id(dealt: Mapping[str, list[int]], count: int) -> str:
+    """The identity of a plan of `count` shards (`deal`): a hash of every listed file with the shards of its pieces, so
+    the reports of two plans that deal one split file alike but differ elsewhere never add up (`_renewed`)."""
+    text = json.dumps({"count": count, "files": {name: list(dealt[name]) for name in sorted(dealt)}}, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def pytest_configure(config: Any) -> None:
@@ -336,25 +357,34 @@ def pytest_configure(config: Any) -> None:
                 whole = {name: shards[0] for name, shards in dealt.items() if len(shards) == 1}
                 setattr(config, LISTED, (index, whole))
                 setattr(config, SPLIT, {name: shards for name, shards in dealt.items() if len(shards) > 1})
+                setattr(config, PLAN, plan_id(dealt, count))
     path = os.environ.get(REPORT_VARIABLE, "")
     # an xdist worker sends its reports to the controller, which counts every test once
     if path and not hasattr(config, "workerinput"):
-        report = Report(path, os.environ.get(VARIABLE, ""), getattr(config, SPLIT, {}))
+        report = Report(path, os.environ.get(VARIABLE, ""), getattr(config, SPLIT, {}), getattr(config, PLAN, ""))
         config.pluginmanager.register(report, "pytest_shard_report")
 
 
-def _report_meta(path: Path) -> tuple[tuple[int, int] | None, dict[str, list[int]]]:
-    """The shard (`(index, count)`, None for a report of a run without `PYTEST_SHARD`) and the pieces of the split files
-    (`{file: [shard of each piece]}`) a report names; a shard or pieces that are malformed stop the renewal."""
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise ShardError(f"{path}: no report ({error})") from error
-    value = payload.get("shard", "") if isinstance(payload, dict) else ""
+class _Meta:
+    """What a report says besides its seconds (`_report_meta`)."""
+
+    def __init__(self, shard: tuple[int, int] | None, split: dict[str, list[int]], plan: str, complete: bool) -> None:
+        self.shard = shard
+        self.split = split
+        self.plan = plan
+        self.complete = complete
+
+
+def _report_meta(path: Path) -> _Meta:
+    """The shard (`(index, count)`, None for a report of a run without `PYTEST_SHARD`), the pieces of the split files
+    (`{file: [shard of each piece]}`, each among the shards of its count), their plan (`plan_id`) and whether the run
+    finished (`complete`) of a report `load_seconds` has read; anything malformed stops the renewal."""
+    payload = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    value = payload.get("shard", "")
     if not isinstance(value, str):
         raise ShardError(f"{path}: the shard must be <index>/<count> or empty")
     shard = parse(value) if value.strip() else None
-    split = payload.get("split", {}) if isinstance(payload, dict) else {}
+    split = payload.get("split", {})
     if not isinstance(split, dict) or not all(
         isinstance(name, str)
         and isinstance(shards, list)
@@ -365,7 +395,15 @@ def _report_meta(path: Path) -> tuple[tuple[int, int] | None, dict[str, list[int
         raise ShardError(f"{path}: split must map test files to the shards of their pieces")
     if split and shard is None:
         raise ShardError(f"{path}: pieces of split files without a shard")
-    return shard, {name: list(shards) for name, shards in split.items()}
+    if shard is not None and any(number > shard[1] for shards in split.values() for number in shards):
+        raise ShardError(f"{path}: pieces on shards beyond the count {shard[1]}")
+    plan = payload.get("plan", "")
+    if not isinstance(plan, str) or bool(split) != bool(plan):
+        raise ShardError(f"{path}: the plan must name the split files' plan, and only beside them")
+    complete = payload.get("complete", False)
+    if not isinstance(complete, bool):
+        raise ShardError(f"{path}: complete must be true or false")
+    return _Meta(shard, {name: list(shards) for name, shards in split.items()}, plan, complete)
 
 
 def _renewed(reports: list[Path]) -> tuple[dict[str, float], list[str]]:
@@ -374,42 +412,49 @@ def _renewed(reports: list[Path]) -> tuple[dict[str, float], list[str]]:
     split file of one plan: every report names a shard of the same count, each shard once, each of them names the file
     with the same pieces (`split`) and holds one of them; they add up. Every other file several reports name is
     refused, in any order: a whole file of two shards or of two plans (counts that differ), and a file a report without
-    a shard (the jobs `timing` and `realhub`) names beside any other report. A split file counts only when the reports
-    of exactly the shards of its pieces name it: from fewer (a shard that was cancelled or whose report never uploaded)
-    its sum is a fraction of the file, which would deal it out whole and too long in the next plan, so it is left out
-    and keeps its entry of the table, as a file no report names does (`main`)."""
+    a shard (the jobs `timing` and `realhub`) names beside any other report. The pieces of a split file belong to one
+    plan only when every report names the same `plan_id` (two plans may deal the file alike and differ elsewhere): other
+    pieces are refused. A split file counts only when the reports of exactly the shards of its pieces name it and each
+    of them finished its run (`complete`): from fewer (a shard that was cancelled or whose report never uploaded), or
+    from a shard cut off by the job's time limit, its sum is a fraction of the file, which would deal it out whole and
+    too long in the next plan, so it is left out and keeps its entry of the table, as a file no report names does
+    (`main`)."""
     seen: set[tuple[int, int]] = set()
     counts: set[int] = set()
-    named: dict[str, list[tuple[Path, tuple[int, int] | None, list[int] | None, float]]] = {}
+    named: dict[str, list[tuple[Path, _Meta, float]]] = {}
     for report in reports:
         measured = load_seconds(report)
-        shard, split = _report_meta(report)
-        if shard is not None:
-            if shard in seen:
-                raise ShardError(f"{report}: shard {shard[0]}/{shard[1]} another report names too")
-            seen.add(shard)
-            counts.add(shard[1])
+        meta = _report_meta(report)
+        if meta.shard is not None:
+            if meta.shard in seen:
+                raise ShardError(f"{report}: shard {meta.shard[0]}/{meta.shard[1]} another report names too")
+            seen.add(meta.shard)
+            counts.add(meta.shard[1])
             if len(counts) > 1:
                 raise ShardError(f"{report}: shards of plans of different counts {sorted(counts)}")
         for name, seconds in measured.items():
-            named.setdefault(name, []).append((report, shard, split.get(name), seconds))
+            named.setdefault(name, []).append((report, meta, seconds))
     files: dict[str, float] = {}
     incomplete: list[str] = []
     for name, entries in sorted(named.items()):
-        paths = [str(entry[0]) for entry in entries]
-        if len(entries) > 1 and any(entry[1] is None for entry in entries):
+        paths = [str(path) for path, _meta, _seconds in entries]
+        metas = [meta for _path, meta, _seconds in entries]
+        if len(entries) > 1 and any(meta.shard is None for meta in metas):
             raise ShardError(f"{name}: a report without a shard and another report name it: {paths}")
-        pieces = entries[0][2]
-        if len(entries) > 1 and (pieces is None or any(entry[2] != pieces for entry in entries)):
+        pieces = metas[0].split.get(name)
+        if len(entries) > 1 and (pieces is None or any(meta.split.get(name) != pieces for meta in metas)):
             raise ShardError(f"{name}: several reports name it, not as the pieces of one split file: {paths}")
         if pieces is not None:
-            reported = {entry[1][0] for entry in entries if entry[1] is not None}
+            if any(meta.plan != metas[0].plan for meta in metas):
+                raise ShardError(f"{name}: its pieces belong to different plans: {paths}")
+            # a report with pieces names its shard (`_report_meta`)
+            reported = {cast(tuple[int, int], meta.shard)[0] for meta in metas}
             if not reported <= set(pieces):
                 raise ShardError(f"{name}: a report of a shard that holds no piece of it names it: {paths}")
-            if reported != set(pieces):
+            if reported != set(pieces) or not all(meta.complete for meta in metas):
                 incomplete.append(name)
                 continue
-        files[name] = round(sum(entry[3] for entry in entries), 1)
+        files[name] = round(sum(seconds for _path, _meta, seconds in entries), 1)
     return files, incomplete
 
 
@@ -432,7 +477,10 @@ def main(argv: list[str]) -> int:
         print(error, file=sys.stderr)
         return 1
     for name in incomplete:
-        print(f"{name}: not every shard of its pieces reported it; its seconds stay as they were", file=sys.stderr)
+        print(
+            f"{name}: not every shard of its pieces reported it complete; its seconds stay as they were",
+            file=sys.stderr,
+        )
     print(f"{len(files)} test files written to {table}")
     return 0
 
