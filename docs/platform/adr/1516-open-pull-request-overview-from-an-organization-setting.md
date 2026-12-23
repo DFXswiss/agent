@@ -133,7 +133,9 @@ This section is the owner's decision of 2026-12-19; the semantics were decided b
 - Only a task in a workgroup the caller reads by its own access (one statement over its workgroup access, as the live channel decides it; a support release widens nothing) names a person, so the filter reveals nothing of another workgroup, and the options are the people of the organization the page already knows.
 - The person a member sets on one workgroup link by hand is not part of it: those links are sealed and name no repository the hub could count (ADR-014), so a hub count by them is impossible and a count in the browser would break E-58 and read every link page.
 - A repository the hub reads only for the overview links no task (section 2): with a person chosen it counts zero.
-- Cost: the person's tasks are read once, the rule runs once in one grouped pass over the task links of the claimed open pull requests (`agent_hub.pulls.tasks.RESPONSIBLE_BY_ROWS`) and only for the unclaimed ones whose title names one of the person's tasks; measured in `test_pull_overview_timing.py`.
+- Cost: the person's tasks are read once; until #2094 the rule ran in one grouped pass over the task links of the claimed open pull requests (`agent_hub.pulls.tasks.RESPONSIBLE_BY_ROWS`) at each request, up to 154 ms on one core (ADR-1191 V47).
+- Since #2094 the reads take the person's open pull requests by their stored responsible task (`hub.core_pull.responsible_task`, the index `core_pull_open_responsible`).
+- The database keeps it in the transaction of every write of its inputs (ADR-1137 section 6, amendment of 2026-12-22), so the answer stays the rule's; measured in `test_pull_overview_timing.py` and `test_open_counts_person_timing.py`.
 
 ### 8. The open pull requests over time
 
