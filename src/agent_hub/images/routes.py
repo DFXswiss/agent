@@ -8,8 +8,10 @@ in `agent_hub.images.store`; feature `central_images`).
 | `POST /v1/platform/image-builds` | `root` | `store.order` |
 | `GET /v1/platform/images` | `root` | `store.listing` |
 
-A device - today's runner during the transition, the launcher of ML-04 later - reads the images it may fetch with their
-address and SHA-256, the retired ones it deletes, the builds placed on it and the builds whose image it keeps; it
+A device - today's runner during the transition; the launcher of ML-04 takes the address from its signed start order
+instead - reads the images it may fetch with their address and SHA-256 (an address only while the image's executor
+serves images, `store.serving`), the retired ones it deletes, the builds placed on it and the builds whose image it
+keeps; it
 fetches an image from the address with a request it signs and checks the SHA-256 before it uses it (D-2020-8). No route
 carries an image: it passes between the build device, the executor and the fetching device over the executor's archive
 channel (ADR-538 section 4b point 3), never through the hub, and the hub keeps no image content.
@@ -93,8 +95,18 @@ async def _run[T](context: HubContext, work: Callable[[Any], T], *, device: UUID
 @router.get("/v1/device/images", auth="device", right="device", read_resource="device.images", feature=CENTRAL_IMAGES)
 async def get_device_images(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     """The images a device may fetch, the retired ones it deletes and its part of the builds (`store.device_view`)."""
-    device = device_id(principal)
-    return await _run(context, lambda connection: store.device_view(connection, device), device=device)
+    device, now, config = device_id(principal), context.clock(), context.config
+    return await _run(
+        context,
+        lambda connection: store.device_view(
+            connection,
+            device,
+            root_key=config.platform_root_key,
+            now=now,
+            online_seconds=config.device_online_seconds,
+        ),
+        device=device,
+    )
 
 
 @router.post("/v1/device/image-builds/{id}/report", auth="device", right="device", feature=CENTRAL_IMAGES)
@@ -139,4 +151,10 @@ async def post_image_build(context: Context, body: OrderRequest) -> dict[str, An
 @router.get("/v1/platform/images", auth="root", right="root", read_resource="platform.images", feature=CENTRAL_IMAGES)
 async def get_platform_images(context: Context) -> dict[str, Any]:
     """The newest builds and images for the operator (`store.listing`)."""
-    return await _run(context, store.listing)
+    now, config = context.clock(), context.config
+    return await _run(
+        context,
+        lambda connection: store.listing(
+            connection, root_key=config.platform_root_key, now=now, online_seconds=config.device_online_seconds
+        ),
+    )

@@ -110,6 +110,22 @@ FROM m w, d
 """
 """`ENDED + RUNNING` attempts on closed tickets of the estate, the first `RUNNING` running on every device in turn
 (their IDs shaped as version 7 from a hash, like every ID of the contracts)."""
+IMAGE_BUILDS = 200_000
+"""Ended builds of images of the VMs (ML-05) besides one live build on every device: since #2231 `occupancy.COUNTS`
+reads the live ones through the partial index `vm_image_build_device`, so every call here that counts the occupancy
+runs with them (ADR-1191 section 6: the figures of the whole calls after the change)."""
+_IMAGE_BUILDS = """
+WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device)
+INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason,
+  device_id, executor_id, placements, created_at, placed_at, ended_at)
+SELECT gen_random_uuid(), 'golden', substr(md5('image' || n) || md5('i' || n), 1, 40), gen_random_uuid(), 4, 3600,
+  17179869184, CASE WHEN n <= cardinality(d.a) THEN 'placed' ELSE 'failed' END,
+  CASE WHEN n <= cardinality(d.a) THEN NULL ELSE 'exit' END, d.a[1 + n %% cardinality(d.a)], d.a[1], 1,
+  %(now)s - interval '1 hour', %(now)s - interval '1 hour',
+  CASE WHEN n <= cardinality(d.a) THEN NULL ELSE %(now)s - interval '30 minutes' END
+FROM d, generate_series(1, cardinality(d.a) + %(count)s) n
+"""
+"""`IMAGE_BUILDS` ended and one live build of an image of the VMs per device of the estate (ML-05)."""
 _PLATFORM = (
     "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
     " features = array_append(array_remove(features, 'run.placed'), 'run.placed')"
@@ -155,8 +171,11 @@ def estate(world: World, fleet: Fleet, migrated_db: HubDatabase) -> tuple[Desk, 
             connection.execute(_PLATFORM)
             connection.execute(_OPERATIONS, {**values, "ids": list(operations.values()), "sessions": list(operations)})
             connection.execute(_ATTEMPTS, {**values, "count": RUNNING + ENDED, "running": RUNNING})
-            connection.execute("ANALYZE hub.work_start, hub.device, hub.operation, hub.run_placement")
-        quiet(migrated_db, *SEEDED, "hub.work_start", "hub.operation", "hub.run_placement")
+            connection.execute(_IMAGE_BUILDS, {**values, "count": IMAGE_BUILDS})
+            connection.execute(
+                "ANALYZE hub.work_start, hub.device, hub.operation, hub.run_placement, hub.vm_image_build"
+            )
+        quiet(migrated_db, *SEEDED, "hub.work_start", "hub.operation", "hub.run_placement", "hub.vm_image_build")
         with hub.pool.connection() as connection:
             booked = connection.execute(_BOOKED_SESSIONS, values).fetchall()
     BOOKED[:] = [(str(row[0]), str(row[1])) for row in booked]

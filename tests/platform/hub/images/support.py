@@ -1,20 +1,32 @@
-"""The scene of the images suite (ADR-2020 D-2020-8, ML-05): two platform devices with signed clients (one builds, one
-keeps the images as the executor), the fixed task of the builds, and builds ordered and placed through
-`agent_hub.images.store` (the job's placement needs a scheduler scene of its own; the suite places a build by setting
-its row the way `store._place` does)."""
+"""The scenes of the images suite (ADR-2020 D-2020-8, ML-05).
+
+- `Bench`: two platform devices with signed clients (one builds, one keeps the images as the executor) and the fixed
+  task of the builds, for the reports, the order and the reads. Where a test is about a report, a publication or a
+  read and not about the placement, `Bench.place` sets the placed row as the placement writes it; the placement itself
+  is tested with `Placing`.
+- `Placing`: the scheduler's real scene - the two devices of a workgroup (`tests/platform/hub/tasks/support.py`), online
+  with room, made platform devices of the class sold that announced `vm.image_build` - and a certified central
+  executor, online, that announced `central.images` and reported its archive channel, so `store.place_pass`,
+  `store.run_pass` and the job run as in production; doubles only at the outer boundary (the clock).
+"""
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.images import store
+from agent_hub.images import jobs, store
+from tests.platform.hub.central.test_central import certificate, features, post
+from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.conftest import HubHarness, SignedClient
-from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.credentials.support import Desk as CentralDesk
+from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.tasks.support import Desk as TaskDesk
 
 IMAGES = "/v1/device/images"
 BUILDS = "/v1/platform/image-builds"
@@ -24,10 +36,36 @@ OTHER_COMMIT = "89abcdef0123456789abcdef0123456789abcdef"
 SHA = "3f" * 32
 OTHER_SHA = "a1" * 32
 SIZE = 4 * 1024**3
+CHANNEL = "https://executor.test:8443"
+PLATFORM = (
+    "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
+    " features = array_append(array_remove(coalesce(features, '{}'::text[]), %s), %s) WHERE id = ANY(%s::uuid[])"
+)
+"""Platform devices of the class sold that announced `vm.image_build` (the pattern of
+`tests/platform/hub/capacity/test_run_placement_timing.py`)."""
+TASK = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+    " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)"
+)
 
 
 def report_path(build_id: object) -> str:
     return f"/v1/device/image-builds/{build_id}/report"
+
+
+def order(hub: HubHarness, task: uuid.UUID, kind: str = "golden", commit: str = COMMIT, **sizes: Any) -> dict[str, Any]:
+    """`store.order` in a transaction of its own at the hub's clock."""
+    with hub.pool.connection() as connection, connection.transaction():
+        return store.order(
+            connection,
+            kind=kind,
+            source_commit=commit,
+            task_id=task,
+            cpus=sizes.get("cpus"),
+            timeout_seconds=sizes.get("timeout_seconds"),
+            max_bytes=sizes.get("max_bytes"),
+            now=hub.clock(),
+        )
 
 
 @dataclass
@@ -47,13 +85,9 @@ class Bench:
         device, executor = world.device("platform"), world.device("platform")
         task = uuid.UUID(uuid7())
         now = world.hub.clock()
+        org = uuid7()
         with world.hub.pool.connection() as connection, connection.transaction():
-            org = uuid7()
-            connection.execute(
-                "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-                " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
-                (task, org, org, org, now, now, now),
-            )
+            connection.execute(TASK, (task, org, org, org, now, now, now))
         return cls(world.hub, world, device, executor, fleet.client(device), fleet.client(executor), task)
 
     @property
@@ -61,20 +95,11 @@ class Bench:
         return self.hub.clock()
 
     def order(self, kind: str = "golden", commit: str = COMMIT, **sizes: Any) -> dict[str, Any]:
-        with self.hub.pool.connection() as connection, connection.transaction():
-            return store.order(
-                connection,
-                kind=kind,
-                source_commit=commit,
-                task_id=self.task,
-                cpus=sizes.get("cpus"),
-                timeout_seconds=sizes.get("timeout_seconds"),
-                max_bytes=sizes.get("max_bytes"),
-                now=self.now,
-            )
+        return order(self.hub, self.task, kind, commit, **sizes)
 
     def place(self, build_id: str, device: Actor | None = None) -> None:
-        """The row `store._place` writes for a placed build: the device, this bench's executor, one placement more."""
+        """The row the placement writes for a placed build (`store.place_pass`): the device, this bench's executor, one
+        placement more - for the tests of reports, publications and reads; the placement is tested with `Placing`."""
         with self.hub.pool.connection() as connection, connection.transaction():
             connection.execute(
                 "UPDATE hub.vm_image_build SET state = 'placed', reason = NULL, device_id = %s, executor_id = %s,"
@@ -82,12 +107,20 @@ class Bench:
                 ((device or self.device).id, self.executor.id, self.now, build_id),
             )
 
+    def built(self, build_id: str, sha256: str = SHA) -> dict[str, Any]:
+        body = {"event": "built", "sha256": sha256, "size_bytes": SIZE}
+        return dict(self.client.post(report_path(build_id), json=body).json())
+
+    def stored(self, build_id: str, sha256: str = SHA) -> dict[str, Any]:
+        body = {"event": "stored", "sha256": sha256, "size_bytes": SIZE}
+        return dict(self.executor_client.post(report_path(build_id), json=body).json())
+
     def publish(self, kind: str = "golden", commit: str = COMMIT, sha256: str = SHA) -> str:
         """Order, place, build and store one image through the routes; the build's ID."""
         build_id = str(self.order(kind, commit)["build"]["id"])
         self.place(build_id)
-        self.client.post(report_path(build_id), json={"event": "built", "sha256": sha256, "size_bytes": SIZE})
-        self.executor_client.post(report_path(build_id), json={"event": "stored", "sha256": sha256, "size_bytes": SIZE})
+        self.built(build_id, sha256)
+        self.stored(build_id, sha256)
         return build_id
 
     def state(self, build_id: object) -> tuple[Any, ...]:
@@ -97,3 +130,103 @@ class Bench:
 
     def rows(self, query: str, *params: object) -> list[tuple[Any, ...]]:
         return self.world.rows(query, *params)
+
+
+@dataclass
+class Placing:
+    """The scheduler's real scene of the module docstring: two eligible build devices of one workgroup, a task of it and
+    a certified central executor that serves images."""
+
+    hub: HubHarness
+    world: World
+    desk: TaskDesk
+    central: CentralDesk
+    executor: Actor
+    devices: tuple[Actor, Actor]
+    task: uuid.UUID
+
+    @classmethod
+    def build(cls, world: World) -> Placing:
+        hub, desk = world.hub, TaskDesk(org_device_scene(world))  # as test_run_placement_timing.py builds it
+        devices = (desk.scene.device, desk.scene.other_device)
+        for device in devices:
+            desk.online(device)
+        task = uuid.UUID(uuid7())
+        now = hub.clock()
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute(PLATFORM, (store.DEVICE_FEATURE, store.DEVICE_FEATURE, [d.id for d in devices]))
+            connection.execute(TASK, (task, desk.org, desk.wg, desk.org, now, now, now))
+        central = CentralDesk.build(world)
+        executor: Actor = central.fleet.platform_device()[0]
+        post(central, certificate(central, executor))
+        features(central, executor, store.EXECUTOR_FEATURE)
+        online(central, executor)
+        world.rows(
+            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s) RETURNING executor_id",
+            executor.id,
+            CHANNEL,
+            now,
+        )
+        return cls(hub, world, desk, central, executor, devices, task)
+
+    def renew(self) -> None:
+        """Fresh heartbeats of the build devices and the executor at the hub's clock."""
+        for device in self.devices:
+            self.desk.online(device)
+        online(self.central, self.executor)
+
+    def order(self, kind: str = "golden", commit: str = COMMIT, **sizes: Any) -> dict[str, Any]:
+        return order(self.hub, self.task, kind, commit, **sizes)
+
+    def client(self, actor: Actor) -> SignedClient:
+        return self.central.fleet.client(actor)
+
+    def place(self) -> int | None:
+        with self.hub.pool.connection() as connection, connection.transaction():
+            return store.place_pass(
+                connection,
+                root_key=self.hub.config.platform_root_key,
+                now=self.hub.clock(),
+                online_seconds=self.hub.config.device_online_seconds,
+            )
+
+    def run(self, *, launcher: bool = True) -> store.Pass | None:
+        with self.hub.pool.connection() as connection, connection.transaction():
+            return store.run_pass(
+                connection,
+                root_key=self.hub.config.platform_root_key,
+                now=self.hub.clock(),
+                online_seconds=self.hub.config.device_online_seconds,
+                launcher=launcher,
+            )
+
+    def job(self) -> store.Pass | None:
+        return jobs.loop(SimpleNamespace(config=self.hub.config, pool=self.hub.pool, clock=self.hub.clock))
+
+    def start_image(self, kind: str = "golden") -> dict[str, Any] | None:
+        with self.hub.pool.connection() as connection:
+            return store.start_image(
+                connection,
+                kind,
+                root_key=self.hub.config.platform_root_key,
+                now=self.hub.clock(),
+                online_seconds=self.hub.config.device_online_seconds,
+            )
+
+    def row(self, build_id: object) -> tuple[Any, ...]:
+        return self.world.rows(
+            "SELECT state, reason, device_id::text, executor_id::text, placements FROM hub.vm_image_build"
+            " WHERE id = %s",
+            str(build_id),
+        )[0]
+
+    def publish(self, commit: str = COMMIT, sha256: str = SHA) -> str:
+        """Order, place through the job's placement, build and store one image through the routes; the build's ID."""
+        build_id = str(self.order(commit=commit)["build"]["id"])
+        assert self.place() == 1
+        device = next(actor for actor in self.devices if actor.id == self.row(build_id)[2])
+        body = {"event": "built", "sha256": sha256, "size_bytes": SIZE}
+        assert self.client(device).post(report_path(build_id), json=body).json() == {"state": "built"}
+        body = {"event": "stored", "sha256": sha256, "size_bytes": SIZE}
+        assert self.client(self.executor).post(report_path(build_id), json=body).json() == {"state": "published"}
+        return build_id

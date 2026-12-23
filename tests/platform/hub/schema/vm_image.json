@@ -6,12 +6,13 @@
     ["build_id", "uuid"],
     ["source_commit", "text"],
     ["executor_id", "uuid"],
+    ["ordered_at", "timestamp with time zone"],
     ["published_at", "timestamp with time zone"],
     ["retired_at", "timestamp with time zone"]
   ],
   "unique": ["build_id"],
   "indexes": [
-    "(kind, published_at DESC, sha256 DESC) WHERE (retired_at IS NULL)",
+    "(kind, ordered_at DESC, build_id DESC) WHERE (retired_at IS NULL)",
     "(retired_at DESC, sha256 DESC) WHERE (retired_at IS NOT NULL)",
     "(published_at DESC, sha256 DESC)"
   ],

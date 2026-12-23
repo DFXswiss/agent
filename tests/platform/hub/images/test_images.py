@@ -2,13 +2,15 @@
 of the VMs is built once by the hub's order and fetched by every device by its address and SHA-256.
 
 - The operator's order: a new build waits, a repeated order of a kind and commit that lives answers that build and
-  changes nothing, a newer order supersedes a waiting build of its kind, and an order out of its bounds or for an
-  unknown task is refused.
+  changes nothing, a newer order supersedes a waiting build of its kind, two orders of a kind at once are serialized
+  without a wait, and an order out of its bounds or for an unknown task is refused.
 - The reports: the build's device reports started, built and failed, its executor stored and refused; a report that
-  does not fit the state changes nothing, a report of another device is `404`, and a device's `refused` sends the build
-  back to wait without that device, until its fourth placement ends it.
-- A stored image is published by its digest and becomes the current image of its kind; the job retires all but the two
-  newest of a kind, and a device reads the current and previous images and the retired ones it deletes.
+  does not fit the state changes nothing, a late report of an ended build answers its state, a report of another
+  device is `404`, and a device's `refused` sends the build back to wait without that device, until its fourth
+  placement ends it.
+- A stored image is published by its digest and ranked by the order of its build: the newest order's image is current
+  whatever finished first, a publication retires all but the two newest of a kind, and a device reads the current and
+  previous images and the retired ones it deletes.
 - The job sends a build whose device is gone back to wait, and places nothing without a serving executor.
 - An organization's own device is refused, and with the switch off no route exists and the job does nothing.
 """
@@ -132,7 +134,7 @@ def test_a_build_is_published_by_its_digest_and_becomes_the_current_image(bench:
     ) == [("golden", SIZE, build_id, None)]
     images = bench.client.get(IMAGES).json()["images"]
     assert [(image["kind"], image["sha256"], image["state"]) for image in images] == [("golden", SHA, "current")]
-    assert images[0]["address"] is None  # the executor reported no archive channel in this scene
+    assert images[0]["address"] is None  # the bench's executor serves no images (`test_images_placement.py`)
 
 
 def test_a_report_that_does_not_fit_changes_nothing(bench: Bench) -> None:
@@ -182,53 +184,6 @@ def test_an_image_another_build_published_ends_the_build_failed(bench: Bench) ->
     assert bench.rows("SELECT build_id::text FROM hub.vm_image WHERE sha256 = %s", SHA) == [(first,)]
 
 
-def test_a_start_order_names_the_current_image_only_with_an_address(bench: Bench) -> None:
-    with bench.hub.pool.connection() as connection:
-        assert store.start_image(connection, "golden") is None  # no image yet
-    bench.publish()
-    with bench.hub.pool.connection() as connection:
-        assert store.start_image(connection, "golden") is None  # the executor reported no archive channel
-        connection.execute(
-            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s)",
-            (bench.executor.id, "https://archive.example/", bench.now),
-        )
-        assert store.start_image(connection, "golden") == {
-            "sha256": SHA,
-            "size_bytes": SIZE,
-            "address": f"https://archive.example/archive/v1/images/{SHA}",
-        }
-        with pytest.raises(ValueError, match="unknown image kind"):
-            store.start_image(connection, "browser")
-
-
-def test_an_address_beyond_the_bound_counts_as_none(bench: Bench) -> None:
-    build_id = bench.publish()
-    other = bench.order("work")["build"]["id"]
-    bench.place(other)
-    fits = "https://archive.example/" + "a" * (store.ADDRESS_MAX - len("https://archive.example/") - 83)
-    long = "https://archive.example/" + "a" * (store.ADDRESS_MAX - len("https://archive.example/"))
-    with bench.hub.pool.connection() as connection:
-        connection.execute(
-            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s)",
-            (bench.executor.id, fits, bench.now),
-        )
-        found = store.start_image(connection, "golden")
-        assert found is not None
-        assert len(found["address"]) == store.ADDRESS_MAX
-        bench.hub.clock.advance(1)
-        connection.execute(
-            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s)",
-            (bench.executor.id, long, bench.now),
-        )
-        assert store.start_image(connection, "golden") is None
-    seen = bench.client.get(IMAGES).json()
-    assert [image["address"] for image in seen["images"]] == [None]
-    assert [build["channel"] for build in seen["builds"]] == [long]
-    assert bench.rows("SELECT build_id::text FROM hub.vm_image") == [(build_id,)]
-    assert store.bounded(long + "a") is None
-    assert store.bounded("http://archive.example/x") is None
-
-
 def test_a_start_order_carries_the_address_in_its_signed_parameters() -> None:
     from agent_hub.launcher import orders  # noqa: PLC0415 - only this test
 
@@ -247,6 +202,62 @@ def test_a_start_order_carries_the_address_in_its_signed_parameters() -> None:
         orders.checked_params("start", {**params, "image": {**image, "address": "http://archive.example/x"}})
 
 
+def test_the_newest_order_is_current_whatever_finished_first(bench: Bench) -> None:
+    """Module docstring of `agent_hub.images.store`, **Ranking**: the images rank by the order of their builds."""
+    commits = ["1" * 40, "2" * 40, "3" * 40]
+    shas = ["a" * 64, "b" * 64, "c" * 64]
+    builds = []
+    for commit in commits:  # ordered one after the other, each placed before the next order
+        builds.append(bench.order(commit=commit)["build"]["id"])
+        bench.place(builds[-1])
+        bench.hub.clock.advance(1)
+    for build_id, sha256 in zip(builds, shas, strict=True):
+        assert bench.built(build_id, sha256) == {"state": "built"}
+    assert bench.stored(builds[2], shas[2]) == {"state": "published"}  # the newest order finishes first
+    assert bench.stored(builds[1], shas[1]) == {"state": "published"}
+    assert bench.stored(builds[0], shas[0]) == {"state": "published"}  # the oldest last: straight to retired
+    images = bench.client.get(IMAGES).json()["images"]
+    assert [(image["sha256"], image["state"]) for image in images] == [
+        (shas[2], "current"),
+        (shas[1], "previous"),
+        (shas[0], "retired"),
+    ]
+
+
+def test_orders_of_a_kind_are_serialized_without_a_wait(bench: Bench) -> None:
+    """Two orders of a kind at once: the second, while the first holds the kind's lock, is refused `conflict` at once
+    (the operator orders again), and ordered again afterwards it supersedes the first's waiting build."""
+    with bench.hub.pool.connection() as first, first.transaction():
+        found = store.order(
+            first,
+            kind="golden",
+            source_commit=COMMIT,
+            task_id=bench.task,
+            cpus=None,
+            timeout_seconds=None,
+            max_bytes=None,
+            now=bench.now,
+        )
+        with pytest.raises(HubError) as raised:
+            bench.order(commit=OTHER_COMMIT)
+        assert raised.value.code == "conflict"
+        assert bench.order("work")["result"] == "ordered"  # another kind is not held
+    second = bench.order(commit=OTHER_COMMIT)
+    assert second["result"] == "ordered"
+    assert bench.state(found["build"]["id"])[:2] == ("superseded", store.NEWER_ORDER)
+
+
+def test_a_late_report_of_an_ended_build_answers_its_state(bench: Bench) -> None:
+    build_id = bench.order()["build"]["id"]
+    bench.place(build_id)
+    assert bench.client.post(report_path(build_id), json={"event": "failed", "reason": "exit"}).json() == {
+        "state": "failed"
+    }
+    assert bench.client.post(report_path(build_id), json={"event": "started"}).json() == {"state": "failed"}
+    assert bench.executor_client.post(report_path(build_id), json=_stored()).json() == {"state": "failed"}
+    assert bench.state(build_id)[:2] == ("failed", "exit")
+
+
 def test_a_refused_build_waits_without_the_refusing_device_until_its_fourth_placement(bench: Bench) -> None:
     build_id = bench.order()["build"]["id"]
     for placement in range(1, store.MAX_PLACEMENTS + 1):
@@ -261,12 +272,13 @@ def test_a_refused_build_waits_without_the_refusing_device_until_its_fourth_plac
 # --- the registry and the job --------------------------------------------------------------------------------------
 
 
-def test_the_job_retires_all_but_the_two_newest_of_a_kind(bench: Bench) -> None:
+def test_a_publication_retires_all_but_the_two_newest_of_a_kind(bench: Bench) -> None:
     shas = ["1" * 64, "2" * 64, "3" * 64]
     commits = [str(index) * 40 for index in (4, 5, 6)]
     for commit, sha256 in zip(commits, shas, strict=True):
         bench.publish(commit=commit, sha256=sha256)
         bench.hub.clock.advance(60)
+    assert bench.rows("SELECT sha256 FROM hub.vm_image WHERE retired_at IS NOT NULL") == [(shas[0],)]
     assert _job(bench.hub) is not None
     assert bench.rows("SELECT sha256 FROM hub.vm_image WHERE retired_at IS NOT NULL") == [(shas[0],)]
     images = bench.client.get(IMAGES).json()["images"]
@@ -325,16 +337,24 @@ def test_the_operator_command_orders_and_lists(bench: Bench) -> None:
 
     operator: Any = _Operator(bench.hub)
     out = io.StringIO()
+    cli.show_images(operator, out)
     args = argparse.Namespace(
         kind="golden", commit=COMMIT, task=str(bench.task), cpus=None, timeout_seconds=None, max_bytes=None
     )
     cli.order_image(operator, args, out)
     cli.order_image(operator, args, out)
     cli.show_images(operator, out)
+    bench.hub.clock.advance(1)
+    cli.order_image(operator, argparse.Namespace(**{**vars(args), "commit": OTHER_COMMIT, "cpus": 8}), out)
+    cli.show_images(operator, out)
     lines = out.getvalue().splitlines()
-    assert lines[0].startswith(f"image-build golden {COMMIT}: ordered ")
-    assert lines[1].startswith(f"image-build golden {COMMIT}: exists ")
-    assert lines[2].endswith(f"golden {COMMIT} waiting")
+    assert lines[0] == "no image and no build"
+    assert lines[1].startswith(f"image-build golden {COMMIT}: ordered ")
+    assert lines[2].startswith(f"image-build golden {COMMIT}: exists ")
+    assert lines[3].endswith(f"golden {COMMIT} waiting")
+    assert lines[4].startswith(f"image-build golden {OTHER_COMMIT}: ordered ")
+    assert lines[5].endswith(f"golden {OTHER_COMMIT} waiting")
+    assert lines[6].endswith(f"golden {COMMIT} superseded ({store.NEWER_ORDER})")
     with pytest.raises(argparse.ArgumentTypeError):
         cli.commit_text("develop")
 

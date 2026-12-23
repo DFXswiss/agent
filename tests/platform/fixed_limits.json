@@ -2681,10 +2681,11 @@
    "ADDRESS_MAX": "size",
    "DEFAULT_MAX_BYTES": "setting",
    "LIST_LIMIT": "page",
+   "LIVE_LIMIT": "page",
    "MAX_BYTES_BOUNDS": "setting",
    "MAX_PLACEMENTS": "retry",
-   "OPEN_LIMIT": "page",
    "PLACE_LIMIT": "page",
+   "RETIRE_LIMIT": "page",
    "max_bytes": "size"
   }
  },

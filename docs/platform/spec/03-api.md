@@ -4174,7 +4174,8 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored
 - Method and path: `POST /v1/platform/image-builds` **(ML-05)**
   - Auth, right: root; only while the feature `central_images` is on
-  - Answer: body `{kind, source_commit, task_id, cpus?, timeout_seconds?, max_bytes?}` → `{result, build}`: `ordered` (a waiting build of the same kind is superseded) or `exists` (the build of this kind and commit that lives or was published; nothing changes); an unknown task `404 not_found`, cores outside the catalogue `400 request_invalid` (ADR-2020 D-2020-8, `contracts/changes/ML-05.md`)
+  - Answer: body `{kind, source_commit, task_id, cpus?, timeout_seconds?, max_bytes?}` → `{result, build}`: `ordered` (a waiting build of the same kind is superseded) or `exists` (the build of this kind and commit that lives or was published; nothing changes); an unknown task `404 not_found`, cores outside the catalogue `400 request_invalid` (ADR-2020 D-2020-8, `contracts/changes/ML-05.md`).
+    While another order of the kind runs at the same moment the order is `409 conflict`: the orders of a kind are serialized without a wait, and the operator orders again.
 - Method and path: `GET /v1/platform/images` **(ML-05)**
   - Auth, right: root; only while `central_images` is on
   - Answer: `{builds, images}`: the 50 newest builds and images, newest first, each image with its state `current`, `previous` or `retired` (read resource `platform.images`)
@@ -5213,6 +5214,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
     `images` are the current and previous image of each kind with their `address` and SHA-256 and the 16 newest retired ones without address, which a device deletes; `builds` the builds placed on the calling device (at most 8), each with its commit, cores, limits, task and the executor's archive channel; `stores` the builds whose image the calling central executor keeps (at most 8).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
+    An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a channel reported), else null; the images of a kind rank by the order of their builds, not by when they were published.
     The route serves today's runner during the transition; the launcher of ADR-2020 does not read it.
   - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/image`), which the hub takes from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09) and which the order's signature covers.
     No start order is queued while the image has no address, and no route `/v1/device/launcher/images/{sha256}` exists: the hub never serves the bytes of an image.

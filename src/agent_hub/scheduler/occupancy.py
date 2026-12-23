@@ -24,6 +24,8 @@ transaction (`counts`):
 - every work VM the hub placed on the device whose VM it holds while its lease lives (`hub.work_placement` `accepted`
   or `running`, ML-18, `agent_hub.workplace.store`), as a placed test run: until the target accepts it its ticket's
   open grant counts it there, which the ticket gives back with `accepted` (`workplace.store.ACCEPTED`).
+- every build of an image of the VMs the hub placed on the device that has not ended (`hub.vm_image_build`, `placed`,
+  `started` or `built`, ADR-2020 D-2020-8, ML-05, `agent_hub.images.store`).
 
 Work VMs and the CI VMs a session starts itself on the session's device (ADR-059 decision 11) are part of their
 session's unit and count through it. The exceptions are the starts the hub places on another device with room: a CI
@@ -92,6 +94,9 @@ HANDED_STATES = ("booked", "running")
 """The states of a handed run that has not ended (`hub.ci_handover`)."""
 PLACED_STATES = ("placed", "running")
 """The states of a placed CI check that has not ended (`hub.ci_placement`, ML-20)."""
+IMAGE_BUILD_STATES = ("placed", "started", "built")
+"""The states of a build of an image of the VMs that runs on its device (`hub.vm_image_build`, ML-05,
+`agent_hub.images.store.LIVE`)."""
 
 
 def _literals(states: Sequence[str]) -> str:
@@ -120,13 +125,17 @@ COUNTS = (
     f" AND h.state IN ({_literals(HANDED_STATES)})"
     " UNION ALL SELECT p.target_id FROM hub.ci_placement p WHERE p.target_id = ANY(%(devices)s::uuid[])"
     f" AND p.state IN ({_literals(PLACED_STATES)})"
+    " UNION ALL SELECT i.device_id FROM hub.vm_image_build i WHERE i.device_id = ANY(%(devices)s::uuid[])"
+    f" AND i.state IN ({_literals(IMAGE_BUILD_STATES)})"
     ") u(device_id) GROUP BY u.device_id"
 )
 """The work units of the devices that have any (module docstring), in one read of each table for all devices: the
 sessions through `session_device_occupying`, the builds through `central_build_device` (both partial indexes of
 migration `20261216220500_central_build_device`, only the rows that count) with the primary key for a newer row of a
 build, the handed runs through `ci_handover_target`, the placed CI checks through `ci_placement_target`, the placed
-work VMs through `work_placement_target` (the live placements of a target). The volume
+work VMs through `work_placement_target` (the live placements of a target), the live image builds through
+`vm_image_build_device` (a partial index of exactly those rows whose key is the device, so its branch is an index-only
+read; migration `20261223114500_vm_images`). The volume
 test measured the earlier form of one subquery per device and table at 9.4 ms in a placement of 42 devices
 (`docs/platform/hub-call-inventory.md`, V7)."""
 

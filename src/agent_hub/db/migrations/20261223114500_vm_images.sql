@@ -13,14 +13,17 @@
 -- `started` and `built` (the SHA-256 and size the device reported) as the device reports, then `published` once the
 -- executor reported that it keeps exactly that image, else `failed` with a closed reason or `superseded` by a newer
 -- order of its kind before it was placed. A build that lost its device or its executor goes back to `waiting`, at most
--- four placements in all. One build of a kind and commit lives at a time (`vm_image_build_commit`); the open builds are
--- read by `vm_image_build_open`, a device's and an executor's by `vm_image_build_device` and
--- `vm_image_build_executor`, each one probe, and the operator's list by `vm_image_build_newest`.
+-- four placements in all. One build of a kind and commit lives at a time (`vm_image_build_commit`); the oldest waiting
+-- builds are read by `vm_image_build_waiting`, the live ones the job checked longest ago by `vm_image_build_live`
+-- (`checked_at`, the time of that check), a device's and an executor's by `vm_image_build_device` and
+-- `vm_image_build_executor`, each one probe, and the operator's list by `vm_image_build_newest`. The scheduler's
+-- occupancy counts the live builds of a device through `vm_image_build_device` (ADR-1452).
 --
 -- `hub.vm_image` holds one row per published image, by its SHA-256, never deleted: the image itself lies with the
--- executor, never in the hub's database (D-2020-8); the row holds its kind, size, build, commit and executor and, once
--- the job retired it, `retired_at` (all but the two newest images of a kind; a device deletes a retired image it holds).
--- The newest images of a kind that are not retired are read by `vm_image_current`, the retired ones by
+-- executor, never in the hub's database (D-2020-8); the row holds its kind, size, build, commit and executor, the time
+-- its build was ordered (`ordered_at`: the images of a kind rank by the order of their builds, not by when they were
+-- published) and, once retired, `retired_at` (all but the two newest of a kind; a device deletes a retired image it
+-- holds). The newest images of a kind that are not retired are read by `vm_image_current`, the retired ones by
 -- `vm_image_retired`, the operator's newest list by `vm_image_newest`, each in the order of its query.
 --
 -- Both tables are hub-wide like the central builds of ADR-538 section 4c: no foreign key to a task or a device (the hub
@@ -55,6 +58,7 @@ CREATE TABLE hub.vm_image_build (
   created_at timestamptz NOT NULL,
   placed_at timestamptz,
   ended_at timestamptz,
+  checked_at timestamptz,
   CHECK ((state IN ('published', 'failed', 'superseded')) = (ended_at IS NOT NULL)),
   CHECK (state NOT IN ('placed', 'started', 'built') OR (device_id IS NOT NULL AND executor_id IS NOT NULL
     AND placed_at IS NOT NULL)),
@@ -62,7 +66,9 @@ CREATE TABLE hub.vm_image_build (
   CHECK ((sha256 IS NULL) = (size_bytes IS NULL)),
   CHECK (size_bytes IS NULL OR size_bytes <= max_bytes)
 );
-CREATE INDEX vm_image_build_open ON hub.vm_image_build (created_at, id) WHERE ended_at IS NULL;
+CREATE INDEX vm_image_build_waiting ON hub.vm_image_build (created_at, id) WHERE state = 'waiting';
+CREATE INDEX vm_image_build_live ON hub.vm_image_build (checked_at NULLS FIRST, id)
+  WHERE state IN ('placed', 'started', 'built');
 CREATE INDEX vm_image_build_device ON hub.vm_image_build (device_id) WHERE state IN ('placed', 'started', 'built');
 CREATE INDEX vm_image_build_executor ON hub.vm_image_build (executor_id) WHERE state IN ('placed', 'started', 'built');
 CREATE UNIQUE INDEX vm_image_build_commit ON hub.vm_image_build (kind, source_commit)
@@ -84,11 +90,12 @@ CREATE TABLE hub.vm_image (
   build_id uuid NOT NULL UNIQUE REFERENCES hub.vm_image_build(id),
   source_commit text NOT NULL CHECK (source_commit ~ '^[0-9a-f]{40}$'),
   executor_id uuid NOT NULL,
+  ordered_at timestamptz NOT NULL,
   published_at timestamptz NOT NULL,
   retired_at timestamptz,
   CHECK (retired_at IS NULL OR retired_at >= published_at)
 );
-CREATE INDEX vm_image_current ON hub.vm_image (kind, published_at DESC, sha256 DESC) WHERE retired_at IS NULL;
+CREATE INDEX vm_image_current ON hub.vm_image (kind, ordered_at DESC, build_id DESC) WHERE retired_at IS NULL;
 CREATE INDEX vm_image_retired ON hub.vm_image (retired_at DESC, sha256 DESC) WHERE retired_at IS NOT NULL;
 CREATE INDEX vm_image_newest ON hub.vm_image (published_at DESC, sha256 DESC);
 REVOKE ALL ON hub.vm_image FROM PUBLIC;

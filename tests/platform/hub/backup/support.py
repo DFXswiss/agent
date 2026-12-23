@@ -1314,8 +1314,8 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id,"
-                " published_at) VALUES (%s, 'golden', 4294967296, %s, %s, %s, %s)",
-                ("c" * 64, VM_IMAGE_BUILD, "b" * 40, device.id, now),
+                " ordered_at, published_at) VALUES (%s, 'golden', 4294967296, %s, %s, %s, %s, %s)",
+                ("c" * 64, VM_IMAGE_BUILD, "b" * 40, device.id, now, now),
             ),
             # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
             (
