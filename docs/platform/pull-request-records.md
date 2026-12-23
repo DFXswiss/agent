@@ -116,6 +116,11 @@ A record has two halves.
 - What people write there by hand; the hub keeps reading it, and no rule depends on a comment.
 - Records posted before the change stay where they are; the hub has parsed them already and keeps their rows.
 
+### Who sees a record
+
+- Records are visible to members only (decided by the owner on 2026-12-23).
+- This holds for public repositories too: a visitor without an account sees on GitHub the code, the title and the text with the link, and the page behind the link asks for a sign-in.
+
 ### Who can merge on GitHub
 
 - The hub writes no commit status for its decision: GitHub does not learn whether a pull request may merge.
@@ -313,8 +318,3 @@ Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `findin
 - A to-do claimed as done and found not done is open again.
 - With the comments ended, a full pull request from creation to merge makes no comment request to GitHub, counted by the hub's own request counter.
 - The link line is the first line after creation and after every change of the text.
-
-## Decisions the owner still has
-
-- The repository is public, and reviews become visible to members only.
-  Recommended: accepted, as ordered.
