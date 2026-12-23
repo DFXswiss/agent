@@ -103,8 +103,8 @@ its head cannot be reused.
    changed after it, which is no Review 1 of the new head), in any task of the runner.
    `github.comment` runs the
    check for `a38_review` true and for every body with the review marker, so both count.
-4. **Where**: the pre-check of `test.run` (`op_prechecks.py`) and `WorkVms.call` for `workvm_exec`, after the public
-   repository rule of ADR-552, before any VM is used.
+4. **Where**: the pre-check of `test.run` (`op_prechecks.py`) and `WorkVms.call` for `workvm_exec`,
+   before any VM is used.
    Both refuse `params_invalid` with a message that names the
    repository, the short head and what to do; no contract changes, both already carry a message.
 

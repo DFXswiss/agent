@@ -550,6 +550,8 @@ Operation types and parameter examples:
   `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
   workspace would write into a clone below it.
   `agent a38 run` runs in `test.run`, never in the work VM: its command makes this clone in the test VM first.
+  The test VM is deleted after the run and `tail` holds the last 8192 characters, so send the output of `agent a38 run`
+  to a file, print the report last with `cat` and end with the run's exit code; post that printed report unchanged.
   The local CI report of a pull request in a private repository is
   always the output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base);
   never write or edit one yourself; a public repository needs none (section "The checks of a public repository's pull
