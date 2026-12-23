@@ -670,6 +670,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   After S1a alone, the cases of section 5.2 are covered so: "never comes" is FOUND and shown within the comparison's bound (an open gap, the reason `missing`, the alarm) but not yet repaired by a redelivery.
   GitHub sends a delivery once and does not deliver a failed one again by itself, so the gap closes `stored` only when a person redelivers it from GitHub's list, and `expired` after GitHub's three days.
   Amended on 2026-12-23 (third pass of Review 1 of #2090): what running S1a costs decides where it runs - the activation of the switch `github_delivery_ledger` beyond the development hub follows S1c, because without the redelivery every failed delivery keeps its hook unhealthy until a person redelivers it or three days pass.
+  Amended on 2026-12-23 (#2187): the activation of the switch `github_delivery_ledger` goes together with the switch `github_delivery_redelivery` of S1c.
   A listed answer `2XX` the hub does not hold, sent more than 60 seconds before the walk, is an open gap of its own reason `unstored` (the route answers `2XX` only after the delivery is stored, so the hub lost it or another receiver answered), with the hook's reason `unstored`; a younger one is held until a later walk compares it again.
   Amended on 2026-12-23 (delta review of #2090): an `unstored` gap is a missing delivery like a `failed` one - it counts toward the 2 000 of section 5.2 and an import closes it.
   "Is refused for its size" and for its owner are settled gaps; "the hook has a wrong secret" is an open `signature` gap and the reason `signature`; "the hub was down" is found by the walk back, every missed delivery an open gap; down for more than three days asks for an import; more than 2 000 missing in one walk asks for an import.
@@ -740,6 +741,30 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   The queries of the measurement: echoes missing per day `sum by (family) (increase(agent_hub_github_echo_writes_total{outcome="missing"}[1d]))`, and the time of an echo `histogram_quantile(0.99, sum by (family, le) (rate(agent_hub_github_echo_seconds_bucket[1d])))`.
   What it does not tell apart: a write that changes nothing (a label held already, a pull request ready already) expects an echo all the same and counts `missing`; a restart of the hub drops the open writes uncounted.
   No alarm comes with it: a later package that takes a state from the echo instead of a read raises its alarm from these figures.
+- Built on 2026-12-23 by #2187: S1c, the redelivery, behind a switch of its own, `github_delivery_redelivery`.
+  The job `deliveryledger.compare` asks GitHub to send each missing delivery again in a pass whose walk ended and with no import of the hook pending (`POST /app/hook/deliveries/{id}/attempts` with the App's JWT, through S0's exits E2 and E3), and the gap closes `stored` when the delivery arrives.
+  Amended on 2026-12-23 (#2187, Review 1 and Review 2): the write path below replaces the first round's bounds per hook.
+  The bounds are per identity GitHub counts the asks against, decided against its secondary limits for content writes (80 a minute, 500 an hour per identity, shared with the identity's other writes).
+  The App's JWT writes nothing else that counts: at most 4 a run of the job and 240 in the estimated rolling hour.
+  The hour is kept in `hub.gh_redelivery_budget`, this hour and the hour before; the estimated rolling hour is this hour and the share of the hour before still inside it, rounded up.
+  The estimate counts the hour before's asks as if they were spread evenly, so a real 60 minutes can hold more than 240 (`redelivery.py`'s module docstring).
+  At one run of the job every 30 seconds the worst case is 360 in 60 minutes (1.5 x 240): 240 from minute 30 to 60 of an hour, then 120 in the first half of the next.
+  However close the passes come, 60 minutes hold fewer than 480 (2 x 240); both figures stay below GitHub's 500 an hour.
+  So section 5.2's 90 seconds hold for the first 4 missing deliveries of an App's webhook in a pass: asked in the pass that lists them and closed by the next, 30 seconds after the listing, which the test asserts.
+  A burst of `n` takes `ceil(n / 4)` passes while the hour has room, 240 in the first half hour and 240 an hour after, so the 2 000 the walk still redelivers take about 8.3 hours, and a burst of 5 000 is an import (above `MAX_MISSING`), never 5 000 redeliveries.
+  Each ask is counted before its request in one lease-checked transaction (the gap's ask and the identity's hour) and its answer recorded after; an ask whose answer was never recorded is recorded `unrecorded` by the next pass.
+  A refusal is never asked again in the next pass: an answer of the gap (`202` without arrival, another `4XX`, no answer) waits 2 minutes, 15 minutes, 2 hours and 12 hours, at most 5 asks a gap over about 14.3 hours of GitHub's three days, and then the gap stays open, never due again, until it expires or a person redelivers it.
+  `404` and `422` (GitHub cannot send it again) close it `expired`; `401`, a `403` that is no rate limit, a rate limit and `5XX` are the hook's: they spend no ask of the gap and hold the hook's asks until GitHub's `Retry-After` or reset, else 5 minutes doubling up to an hour.
+  The hub asks only while GitHub names its public webhook address for the App's webhook (`GET /app/hook/config`, once an hour); otherwise the hook shows `foreign_address`.
+  A failed read of the address counts as that hour's read, and nothing is asked until a later read finds the hub's address.
+  A `signature` gap is asked only once a later delivery of its hook, stored by the hub, was listed as accepted (GitHub signs the redelivery with the hook's current secret), and asked again only after another one; a gap of S1a's version has no attempt ID and is never asked.
+  Every answer is recorded in `hub.gh_redelivery`; the step runs after the comparison and the closing and is guarded, so its failure never stops the comparison.
+  S1b's echo sees the request at the exits and takes it as no write of a repository: the redelivery's echo is the delivery itself, measured as `agent_hub_github_redelivery_seconds` (from the listing to the stored redelivery, the measurement of this section).
+  Beside it come `agent_hub_github_redeliveries_total{outcome}` and the alarms `agent-hub-github-redelivery-refused` (GitHub refused) and `agent-hub-github-redelivery-failing` (no answer of GitHub).
+  S1c builds nothing of O-3's path for the owners' webhooks: their list and redelivery need the organization permission "Webhooks" at write, the credential of an exception from E-62 and KM-36 that is not granted.
+  S1c is built against the double; no run of its tests that need the hub's PostgreSQL is recorded for the final state of this change, and the one earlier run of the timing file on another commit is no evidence for it (`hub-call-inventory/F-PR2187.md`).
+  Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and run in the heavy suite `platform-runner`, which runs only when a person starts it; only such a run would show that S1c works against the double.
+  On GitHub's real hook it can be seen only after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
 
 ### S2: hook kinds and every event
 
@@ -900,6 +925,7 @@ What the packages add before anything is removed:
 
 - S1 adds 120 to 240 requests an hour per hook; for the App's hook they are sent with the App's JWT and are expected to count against the App's own identity, not against the installation whose `core` window runs low today.
   Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 560 while a walk catches up (13 pages a pass with a refused cursor), never below the App's budget floor (section 8, S1); S1a sends no redelivery.
+  Amended on 2026-12-23 (#2187): S1c adds at most 4 redeliveries a pass and 240 in the estimated rolling hour per App, up to 360 in a real 60 minutes at a run every 30 seconds and always fewer than 480, only for deliveries found missing (section 8, S1).
   GitHub's pages do not state the cost of these endpoints (V9 of [webhook-facts.md](github-request-inventory/webhook-facts.md)), so S1 measures it on its first day.
 - The anchor adds nothing before S7: until then the comparisons use the answers of the reconciliation that runs today.
 - S3 adds the import, once per repository, paced in the background lane, which ADR-1051 holds back whenever the steps a person waits for need the budget.
@@ -917,6 +943,8 @@ What the packages add before anything is removed:
 - Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
   Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted).
   At 250 000 open gaps of one hook, 4 000 open `failed` and `unstored` gaps of the same hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 4.1 ms and its route at most 7.2 ms in three runs on one core, measured on the code of commit 6855157a of #2090 (`hub-call-inventory/M-PR2090.md`).
+  Amended on 2026-12-23 (#2187): with S1c's redelivery, its due gaps read through the partial index `gh_delivery_gap_due` and 500 000 recorded redeliveries.
+  The figures of these statements are not measured for this head; `hub-call-inventory/F-PR2187.md` states their standing.
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
   Amended on 2026-12-23 (S3a, #2110): no route and no figure counts rows that grow with the data.

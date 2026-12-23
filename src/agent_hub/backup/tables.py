@@ -771,6 +771,14 @@ EXCLUDED: Mapping[str, str] = {
         "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
         " github_delivery_raw, which no export carries either"
     ),
+    "gh_redelivery": (
+        "the redeliveries the hub asked GitHub for (ADR-2032 S1c): no org's data, like gh_delivery_gap; a restored"
+        " hub asks again what is due on its gaps"
+    ),
+    "gh_redelivery_budget": (
+        "the redeliveries of the current and the last hour per GitHub identity (ADR-2032 S1c): no org's data; a"
+        " restored hub counts from zero, within GitHub's own limits, which its bounds stay far below"
+    ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
@@ -892,7 +900,7 @@ EXCLUDED: Mapping[str, str] = {
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
-    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event"}
+    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event", "gh_redelivery"}
 )
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""

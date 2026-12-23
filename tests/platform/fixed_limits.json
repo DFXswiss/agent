@@ -2768,6 +2768,15 @@
   "src/agent_hub/subscriptions/shared.py": {
    "ADMIN_PRIVATE_LIMIT": "rate"
   },
+  "src/agent_hub/deliveryledger/askstore.py": {
+   "MAX_ASKS": "retry"
+  },
+  "src/agent_hub/deliveryledger/listing.py": {
+   "MAX_ATTEMPT_ID": "integer"
+  },
+  "src/agent_hub/deliveryledger/redelivery.py": {
+   "MAX_HOLD_SECONDS": "time"
+  },
   "src/agent_hub/images/routes.py": {
    "max_bytes": "size"
   },
@@ -4856,6 +4865,7 @@
   "contracts/api/platform-github-mirror.response.json": {
    "/$defs/differences/items/properties/count/maximum": "integer",
    "/$defs/differences/maxItems": "answer",
+   "/properties/budgets/maxItems": "answer",
    "/properties/gaps/items/properties/http_status/maximum": "integer",
    "/properties/gaps/maxItems": "page",
    "/properties/hooks/items/properties/reasons/maxItems": "answer",

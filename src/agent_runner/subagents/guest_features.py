@@ -98,6 +98,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -798,15 +799,23 @@ async def _guest(conn: AsyncConnection[Any], vm_id: str) -> tuple[str, list[str]
     return None if row is None else (str(row[0]), [str(name) for name in row[1]])
 
 
+KNOWN_CHANGES: Mapping[str, Change] = MappingProxyType({name: Change(name) for name in contract_version.changes()})
+"""The gate of every guest contract change of this tree, by name (`contract_version.changes`, the change files of
+the installed guest): read once when the module is imported, outside the event loop, like every other `Change` of
+this module, so `holds_change` asks the filesystem nothing while a start or resume runs (second review of #2229,
+L3). The tree is installed and does not change while the daemon runs."""
+
+
 async def holds_change(db_or_conn: Any, vm_id: str | None, name: str) -> bool:
     """Whether the guest of `vm_id` holds the guest contract change `name` that the hub named (not a gate of this
     tree: `decisions.model_guest_changes`, decisions/CLI-355.md decision 9, amendment of 2026-12-23). A name this tree
-    has no change file for is held by no golden of this device - a golden holds exactly the names of the tree it was
-    built from - so it is False, also for a new VM (`vm_id` None); every other name is `current_guest` of its `Change`.
-    `name` has the contract's form (`agent_runner.decisions`), so it names a file of the directory or none."""
-    if not (contract_version.DIRECTORY / f"{name}.json").is_file():
+    has no change file for (`KNOWN_CHANGES`, in memory) is held by no golden of this device - a golden holds exactly the
+    names of the tree it was built from - so it is False, also for a new VM (`vm_id` None): fail closed. Every other
+    name is `current_guest` of its `Change`, which reads only the VM's golden record."""
+    change = KNOWN_CHANGES.get(name)
+    if change is None:
         return False
-    return await current_guest(db_or_conn, vm_id, Change(name))
+    return await current_guest(db_or_conn, vm_id, change)
 
 
 async def current_guest(db_or_conn: Any, vm_id: str | None, version: Feature = CURRENT) -> bool:
