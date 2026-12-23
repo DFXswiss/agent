@@ -1935,6 +1935,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "review_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
@@ -2438,6 +2439,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "triggered_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
+            ],
+            "review_record": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "review_facts",
+                        "findings_limit",
+                        "harm_missing",
+                        "finding",
+                        "stale_head",
+                        "not_reviewer",
+                        "review_recorded",
+                        "open_todos_limit",
+                    ],
+                }
             ],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],

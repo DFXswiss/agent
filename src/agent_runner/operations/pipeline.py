@@ -233,7 +233,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     `milestone.*` (ADR-1049 section 8, the executor returns it), its merge request of a `github.merge` (ADR-1905, the
     executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
     tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
-    carries each out."""
+    carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
+    result names."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -249,6 +250,9 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
     if decision.pull_page is not None and op.type in pull_page.TYPES:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
+    if op.type == review_record.TYPE:
+        # H3f: whether the hub stored the review record; the verdict's result names it (`review_record.result`)
+        kept.update(review_record.kept(decision.review_record, decision.record_refused))
     return kept
 
 

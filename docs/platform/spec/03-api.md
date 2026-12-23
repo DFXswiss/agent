@@ -6286,14 +6286,22 @@ repository of the task's organization (else `not_core`), the closed lists and li
 (`review_facts`, `findings_limit` above 50, `harm_missing`, `finding`), a row of the pull request (else `not_kept`, held
 to the end), exactly its kept head (else `stale_head`), a link of the session's task to it in `hub.core_pull_task`
 (else `not_reviewer`) and no review record of the same run at the head (else `review_recorded`).
-A refusal is `rejected` with `params_invalid` and answers `review_record:{refused}` (also on a repetition, `replayed`
-when the facts would pass now; `open_todos_limit` belongs to the to-dos from findings, a part of its own); nothing is
-stored.
-An accepted one stores the record and its findings in the accepting transaction (the hub counts the classes), compares
-it with the review comment of the same head and run the reader keeps (`hub.core_pull.record_agreed`, `record_differed`;
-a comment read later is compared by the reader) and answers `review_record:{accepted:true}`; only while
-`records_decide` is on as well it writes the row of `hub.core_review` with the record as its source and the run's
+`not_core` and `not_kept` refuse nothing: the hub keeps no row of the pull request, so the review stays a comment; the
+verdict is decided as without the field and, accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing
+nothing.
+Every other reason is `rejected` with `params_invalid` and answers `review_record:{refused}` (`open_todos_limit` belongs
+to the to-dos from findings, a part of its own); nothing is stored.
+H3f refuses after the dedupe slot (H5/H6): the same verdict repeated under a new operation ID (the runner's tag of
+repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
+An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the
+classes), compares it with the review comment of the same head and run the reader keeps (`hub.core_pull.record_agreed`,
+`record_differed`; a comment read later is compared by the reader) and answers `review_record:{accepted:true}`; only
+while `records_decide` is on as well it writes the row of `hub.core_review` with the record as its source and the run's
 review columns of `hub.core_pull`.
+The audit row of the decision keeps what H3f decided (detail `review_record`: `accepted` or the reason; absent when it
+decided nothing, also when an earlier check refused with the same code), and a repetition answers exactly that, read
+with the audit row the repetition reads anyway.
+The verdict's result names it for the session (`review_record:{accepted:true}` or `{refused,message}`).
 The runner carries out only a dispatch whose answer names one of its tags and fails it `upstream_error` (`decision_missing`) otherwise.
 The page address of a pull request (pull request #2279, `agent_hub.operations.pullpage`): a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`, that passed names `pull_page:{repo}` in plaintext, sent only to a hub with `limits.api` 11 (the device state's `limits.api` is 11 since this change) whose device state publishes `limits.pull_page_link` true.
 With the switch off, absent or of any other value the registration is the one it was before the change.
@@ -6784,11 +6792,12 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a commit without checks yet is waited for), `timed_out` or `restart`): `failure` when a finished run (conclusion other than `success`, `neutral`, `skipped`) or a status (`failure`, `error`) failed, else `pending` while one is not finished, `none` without any; every page of the check runs is read (up to 1000;
     a commit with more is refused as an invalid GitHub answer instead of judged on a part, ADR-692)
 - Type: `review.verdict`
-  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}]}`
+  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}],record?:{run,passes,models,findings:[{class,harm?,reopens?}]}}`
   - Formal checks (runner): summary 1–4000, evidence ≤ 50 (ref 1–1000); with `separate_duties` a session that made, pushed or rebased `head_sha` is `rights_denied` (KOR-51, ADR-094 §§4, 6); no GitHub request; target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals `summary` and `evidence` under the session key and the party open decision D-538-3 names checks and writes them
+  - Formal checks of `record` (runner, `contracts/ops/objects.json#/$defs/review_record`, pull request records): `run` 1 or 2, `passes` 1–5, `models` 1–8 model IDs (one per lane, in lane order), `findings` at most 100, each with `class` of the closed list `merge_blocker`, `task_todo`, `hint`, `harm` of the closed list `build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule` and `reopens` a UUIDv7, no other key; the runner names the facts in clear in the registration (`review_record`, only to a hub with `limits.api` 12) and the hub decides the rest with the reasons of H3f (section 8.3: more than 50 findings `findings_limit`, a merge blocker without a harm `harm_missing`, a harm or `reopens` on another class `finding`, a model ID out of the hub's form `review_facts`, and `not_core`, `not_kept`, `stale_head`, `not_reviewer`, `review_recorded`)
   - Dedupe fields: repo, number, head_sha, session
   - Window: 30 days
-  - Result: `{verdict_id,repo,number,head_sha,outcome,profile}`: `profile` = the name of the session's effective rights profile at the verdict (null without)
+  - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without); `review_record` only for a verdict with `record` toward a hub that decided it: `{accepted:true}` (the record is stored) or `{refused,message}` (`not_core`, `not_kept`: no record, the review stays a comment)
 - Type: `security.report`
   - Params: `{repo,ref,tool,passed,findings:{critical,high,medium,low,info},run_id?,summary?}`
   - Formal checks (runner): `tool` `^[A-Za-z0-9._+-]{1,64}$`; `run_id` a `test.run` of this task (`not_found`) (KOR-51); target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals the report's text and findings under the session key and the party open decision D-538-3 names checks and writes them

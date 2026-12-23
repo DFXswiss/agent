@@ -87,8 +87,11 @@ def audit_step(
     duplicate_of: UUID | None = None,
     local_check: str | None = None,
     on_behalf_of: UUID | None = None,
+    review_record: str | None = None,
 ) -> None:
-    """The audit row `operation.<state>` (module docstring)."""
+    """The audit row `operation.<state>` (module docstring); `review_record` is what check H3f decided for a
+    registration of `review.verdict` (`agent_hub.operations.review_records.outcome`), in the detail only when it
+    decided something."""
     append_audit(
         connection,
         AuditRow(
@@ -110,6 +113,7 @@ def audit_step(
                 "duplicate_of": None if duplicate_of is None else str(duplicate_of),
                 "local_check": local_check,
                 **identity_detail(operation.github_identity, operation.triggered_by),
+                **({} if review_record is None else {"review_record": review_record}),
             },
             on_behalf_of=on_behalf_of,
         ),

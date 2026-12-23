@@ -13,10 +13,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
+from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records
 from agent_hub.operations.device_state import API
-from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import a38_reviews, handoff
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.a38_reviews import Review
 from agent_hub.pulls.graphql import Comment, Pull
@@ -44,6 +45,7 @@ FINDINGS = [
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-operations.response.json"
 ACCEPTED = ("accepted", None, {"accepted": True}, False)
 PLAIN = ("accepted", None, None, False)
+DUPLICATE = ("duplicate", None, None, False)
 
 
 def seed(ops: Ops, task: str | None, *, head: str = HEAD, listed: bool = True) -> UUID:
@@ -96,8 +98,9 @@ def facts(**change: Any) -> dict[str, Any]:
     return found
 
 
-def verdict(ops: Ops, session: str, **change: Any) -> dict[str, Any]:
-    body = ops.request(session, TYPE)
+def verdict(ops: Ops, session: str, *, dedupe: str | None = None, **change: Any) -> dict[str, Any]:
+    """A registration of `review.verdict` with the facts of `facts`, with the dedupe tag of `dedupe` (none for None)."""
+    body = ops.request(session, TYPE, dedupe=dedupe)
     body["review_record"] = facts(**change)
     return body
 
@@ -109,6 +112,22 @@ def told(answer: dict[str, Any]) -> tuple[Any, ...]:
 
 def refused(reason: str) -> tuple[Any, ...]:
     return "rejected", "params_invalid", {"refused": reason}, False
+
+
+def stored_none(reason: str) -> tuple[Any, ...]:
+    """An accepted verdict for which the hub stored no record (`review_records.ACCEPTING`)."""
+    return "accepted", None, {"refused": reason}, False
+
+
+def audited(ops: Ops) -> list[tuple[Any, ...]]:
+    """What H3f decided per registration of a verdict, as the decision's audit row keeps it, in their order."""
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows(
+            "SELECT action, detail->>'review_record' FROM hub.audit WHERE target_kind = 'operation'"
+            " AND detail->>'type' = 'review.verdict' ORDER BY seq"
+        ),
+    )
 
 
 def records(ops: Ops) -> list[tuple[Any, ...]]:
@@ -175,6 +194,26 @@ def test_a_review_record_is_stored_beside_the_comment(ops: Ops) -> None:
     assert pull_counts(ops) == (0, 0, 1)  # no comment of the head yet: nothing compared; the merge blocker counts
     assert told(ops.register(body).json()) == (*ACCEPTED[:3], True)
     assert len(records(ops)) == 1
+    # the decision keeps what H3f decided, which the repetition answered
+    assert audited(ops) == [("operation.accepted", "accepted")]
+
+
+@in_addition
+def test_the_same_verdict_under_a_new_operation_id_is_a_duplicate(ops: Ops) -> None:
+    """H3f decides after the dedupe slot: the same verdict of the same session (the runner's tag of repository,
+    number, head and session) under a new operation ID is the first one's `duplicate`, never `review_recorded`; with
+    another tag the second record of the run is refused as before."""
+    task, session = ops.session()
+    seed(ops, task)
+    assert told(ops.register(verdict(ops, session, dedupe="one")).json()) == ACCEPTED
+    assert told(ops.register(verdict(ops, session, dedupe="one")).json()) == DUPLICATE
+    assert told(ops.register(verdict(ops, session, dedupe="two")).json()) == refused("review_recorded")
+    assert len(records(ops)) == 1
+    assert audited(ops) == [
+        ("operation.accepted", "accepted"),
+        ("operation.duplicate", None),
+        ("operation.rejected", "review_recorded"),
+    ]
 
 
 @in_addition
@@ -224,8 +263,6 @@ def test_a_comment_read_after_the_record_is_compared_by_the_reader(ops: Ops) -> 
         ({"findings": [{"class": "nit"}]}, "finding"),
         ({"findings": [{"class": "hint", "harm": "data"}]}, "finding"),
         ({"head_sha": "b" * 40}, "stale_head"),
-        ({"repo": "invented-org/elsewhere"}, "not_core"),
-        ({"number": 8}, "not_kept"),
     ],
 )
 def test_a_record_out_of_the_rules_is_refused_with_its_reason(ops: Ops, change: dict[str, Any], reason: str) -> None:
@@ -235,8 +272,34 @@ def test_a_record_out_of_the_rules_is_refused_with_its_reason(ops: Ops, change: 
     assert told(ops.register(body).json()) == refused(reason)
     assert records(ops) == []
     assert findings(ops) == []
-    # a repetition keeps the refusal with the reason the facts give now
-    assert told(ops.register(body).json())[:3] == refused(reason)[:3]
+    # a repetition answers the reason the registration was refused with
+    assert told(ops.register(body).json()) == (*refused(reason)[:3], True)
+    assert audited(ops) == [("operation.rejected", reason)]
+
+
+@in_addition
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"repo": "invented-org/elsewhere"}, "not_core"),
+        # the facts break the rules too: the repository is checked first, and the hub keeps nothing of it
+        ({"repo": "invented-org/elsewhere", "findings": [{"class": "nit"}]}, "not_core"),
+        ({"number": 8}, "not_kept"),
+    ],
+)
+def test_where_the_hub_keeps_no_row_the_verdict_stands_without_a_record(
+    ops: Ops, change: dict[str, Any], reason: str
+) -> None:
+    """`not_core` and `not_kept` refuse nothing: the verdict is accepted as without the facts, no record is stored,
+    and the answer names the reason - also on a repetition - so the session knows its review stays a comment."""
+    task, session = ops.session()
+    seed(ops, task)
+    body = verdict(ops, session, **change)
+    assert told(ops.register(body).json()) == stored_none(reason)
+    assert told(ops.register(body).json()) == (*stored_none(reason)[:3], True)
+    assert records(ops) == []
+    assert findings(ops) == []
+    assert audited(ops) == [("operation.accepted", reason)]
 
 
 @in_addition
@@ -252,7 +315,8 @@ def test_a_session_whose_task_has_no_link_of_the_pull_request_is_refused(ops: Op
 def test_an_unlisted_repository_is_no_core_repository(ops: Ops) -> None:
     task, session = ops.session()
     seed(ops, task, listed=False)
-    assert told(ops.register(verdict(ops, session)).json()) == refused("not_core")
+    assert told(ops.register(verdict(ops, session)).json()) == stored_none("not_core")
+    assert records(ops) == []
 
 
 @in_addition
@@ -267,13 +331,15 @@ def test_a_second_record_of_a_run_and_head_is_refused_and_the_other_run_passes(o
 
 
 @in_addition
-def test_a_refusal_that_would_pass_now_is_replayed_never_accepted(ops: Ops) -> None:
+def test_a_repetition_answers_the_refusal_it_was_given_never_an_acceptance(ops: Ops) -> None:
+    """The facts would pass now: the repetition still answers the reason the registration was refused with (the
+    decision keeps it), stores nothing and decides nothing anew."""
     task, session = ops.session()
     repo = seed(ops, task, head="b" * 40)
     body = verdict(ops, session)
     assert told(ops.register(body).json()) == refused("stale_head")
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
-    assert told(ops.register(body).json())[:3] == refused("replayed")[:3]
+    assert told(ops.register(body).json()) == (*refused("stale_head")[:3], True)
     assert records(ops) == []
 
 
@@ -300,8 +366,12 @@ def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(ops: Ops, m
     task, session = ops.session()
     seed(ops, task, head="b" * 40)
     monkeypatch.setattr(register, "_person_refusal", lambda connection, request, task: ("rejected", "params_invalid"))
-    assert told(ops.register(verdict(ops, session)).json()) == ("rejected", "params_invalid", None, False)
+    body = verdict(ops, session)
+    assert told(ops.register(body).json()) == ("rejected", "params_invalid", None, False)
+    # nor does its repetition: the decision kept no reason of H3f
+    assert told(ops.register(body).json()) == ("rejected", "params_invalid", None, True)
     assert records(ops) == []
+    assert audited(ops) == [("operation.rejected", None)]
 
 
 @in_addition
@@ -380,6 +450,44 @@ def test_with_records_deciding_the_record_writes_the_review_row_and_columns(ops:
     assert columns == [(1, "defects", HEAD, 1, "no_defect", HEAD)]
 
 
+def test_a_repository_out_of_effect_by_the_columns_write_keeps_its_columns(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `records_decide` (the test hub's own state): a repository the hand-off no longer holds in effect when the
+    columns are written - an unlisting that committed after H3f read the repository, played here in the registration's
+    own transaction - keeps the record and its review row, and the review columns of `hub.core_pull` stay as they were
+    (`handoff.listed_repo` None)."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    listed_repo = handoff.listed_repo
+
+    def unlisted_first(connection: Any, repo_id: UUID) -> handoff.Repo | None:
+        connection.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", (repo_id,))
+        return listed_repo(connection, repo_id)
+
+    monkeypatch.setattr(handoff, "listed_repo", unlisted_first)
+    assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
+    assert len(records(ops)) == 1
+    assert record_reviews(ops) == [(1, HEAD, "defects", 2, None, None)]
+    columns = ops.desk.rows("SELECT review1_count, review1_result, review1_head_sha FROM hub.core_pull")
+    assert columns == [(0, None, None)]
+    assert ops.desk.rows("SELECT unlisted_at IS NOT NULL FROM hub.core_repo WHERE id = %s", repo) == [(True,)]
+
+
+@in_addition
+def test_the_pull_requests_records_of_an_unknown_pull_request_are_not_found(ops: Ops) -> None:
+    """`store.pull_extension`, which the pull request's route calls after its own read found the pull request in the
+    same transaction: one it does not find (an unlisting between the two reads) is `not_found`, as the route answers
+    it, never a part of an answer."""
+    task, _session = ops.session()
+    seed(ops, task)
+    with ops.hub.pool.connection() as connection:
+        assert set(store.pull_extension(connection, UUID(str(ops.desk.org)), REPO, 7)) == {"counts", "head_records"}
+        with pytest.raises(HubError) as missing:
+            store.pull_extension(connection, UUID(str(ops.desk.org)), REPO, 8)
+    assert missing.value.code == "not_found"
+
+
 @records_off
 def test_with_the_switch_off_the_field_is_ignored_and_nothing_is_stored(ops: Ops) -> None:
     """While `pull_records` is off the verdict is decided and answered as before, with or without the field."""
@@ -419,9 +527,10 @@ def _refused_enums(node: Any) -> list[list[str]]:
     if isinstance(node, dict):
         field = node.get("review_record")
         if isinstance(field, dict):
-            reasons = field.get("properties", {}).get("refused", {}).get("enum")
-            if reasons is not None:
-                found.append(reasons)
+            for shape in [field, *field.get("oneOf", [])]:
+                reasons = shape.get("properties", {}).get("refused", {}).get("enum")
+                if reasons is not None:
+                    found.append(reasons)
         for value in node.values():
             found.extend(_refused_enums(value))
     elif isinstance(node, list):
@@ -450,7 +559,11 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     body.update(sent)
     refusal = parse_decision(ops.register(body).json())
     assert (refusal.review_record, refusal.record_refused) == (False, "review_recorded")
-    assert runner_record.message(refusal.record_refused).startswith("review_record=review_recorded: ")
+    assert runner_record.message("review_recorded").startswith("review_record=review_recorded: ")
+    body = ops.request(session, TYPE)
+    body.update(runner_record.field(TYPE, {**params, "number": 8}, enabled=True))
+    unrecorded = parse_decision(ops.register(body).json())
+    assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
     assert runner_record.HUB_API == API
 
@@ -483,4 +596,33 @@ def test_the_runner_checks_the_form_of_the_record(change: dict[str, Any], valid:
 
 
 def test_the_reasons_are_those_of_the_contract() -> None:
-    assert [tuple(found) for found in _refused_enums(json.loads(CONTRACT.read_text()))] == [review_records.REASONS]
+    """The reasons of an accepted answer and of a rejection, in that order of the contract; the audit details list the
+    same with `accepted` for a stored record."""
+    found = [tuple(reasons) for reasons in _refused_enums(json.loads(CONTRACT.read_text()))]
+    assert found == [review_records.ACCEPTING, review_records.REFUSING]
+    assert set(review_records.ACCEPTING) | set(review_records.REFUSING) == set(review_records.REASONS)
+    audit = CONTRACT.parents[1] / "audit"
+    accepted = json.loads((audit / "operation.accepted.json").read_text())["properties"]["review_record"]["enum"]
+    rejected = json.loads((audit / "operation.rejected.json").read_text())["properties"]["review_record"]["enum"]
+    assert tuple(accepted) == (review_records.ACCEPTED, *review_records.ACCEPTING)
+    assert tuple(rejected) == review_records.REFUSING
+
+
+def test_the_outcome_and_its_field() -> None:
+    """What H3f decided for a decision (`review_records.outcome`) and the field of the answer and of a repetition
+    (`review_records.field`)."""
+    new = review_records.Decision(record=cast(Any, object()))
+    soft = review_records.Decision(reason="not_kept")
+    hard = review_records.Decision(reason="stale_head")
+    assert review_records.outcome(None, state="accepted", refused=False) is None
+    assert review_records.outcome(new, state="accepted", refused=False) == review_records.ACCEPTED
+    assert review_records.outcome(soft, state="accepted", refused=False) == "not_kept"
+    assert review_records.outcome(hard, state="rejected", refused=True) == "stale_head"
+    # another check decided: H3f decided nothing of the written decision
+    assert review_records.outcome(hard, state="rejected", refused=False) is None
+    assert review_records.outcome(new, state="duplicate", refused=False) is None
+    assert review_records.refusal(soft) is None
+    assert review_records.refusal(hard) == ("rejected", "params_invalid")
+    assert review_records.field(None) == {}
+    assert review_records.field(review_records.ACCEPTED) == {"review_record": {"accepted": True}}
+    assert review_records.field("not_core") == {"review_record": {"refused": "not_core"}}

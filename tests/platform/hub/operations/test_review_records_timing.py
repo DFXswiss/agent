@@ -6,8 +6,8 @@ The registration of a `review.verdict` with `review_record` adds the statements 
 of the session's task (`PULL_HELD`), the probe of a review record of the run at the head (`store.review_recorded`), and
 for an accepted one the record, its findings and the pull request's counts (`store.insert_record`), the comparison with
 the review comment of the head (`store.compare_with_comment`, `AGREEMENT`) and, with `records_decide`, the review row
-and columns from the record. A repetition reads whether its record exists (`store.review_kept`) or decides its refusal
-again (`replayed_reason`).
+and columns from the record. A repetition answers what its registration decided, read with the audit row the repetition
+reads anyway (no statement of its own); the same verdict under a new operation ID is the dedupe slot's `duplicate`.
 
 The volume: `REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links
 of tasks, `HEADS` heads of two review records (both runs, three findings each) and two review comments each; and the
@@ -15,9 +15,10 @@ measured pull request with `BUSY_HEADS` earlier heads of the same, `BUSY_LINKS` 
 session's task.
 
 Measured, `ROUNDS` times, each on a new head of the measured pull request whose Review 1 comment the reader already
-keeps: an accepted record, its repetition, a second record of the same run and head (`review_recorded`), the repetition
-of that refusal, and a record of an earlier head (`stale_head`) - every single request through the hub app from the
-client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and every statement of the route
+keeps: an accepted record, its repetition, the same verdict under a new operation ID (`duplicate`), a second record of
+the same run and head (`review_recorded`), the repetition of that refusal, a record of an earlier head (`stale_head`)
+and one of a pull request the hub keeps no row of (`not_kept`, accepted without a record) - every single request
+through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and every statement of the route
 must hold the bound, no percentile and no second round (ADR-1191 section 2). Both states of the switch `records_decide`
 (the record decides, or the comment does and the record is stored in addition). The test prints the figures of the hub
 call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
@@ -35,7 +36,16 @@ from agent_hub.features import Switches
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_review_records import ACCEPTED, REPO, refused, seed, told, verdict
+from tests.platform.hub.operations.test_review_records import (
+    ACCEPTED,
+    DUPLICATE,
+    REPO,
+    refused,
+    seed,
+    stored_none,
+    told,
+    verdict,
+)
 from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, LINKS, HEADS = 5, 1000, 3, 3
@@ -99,7 +109,15 @@ SEEDED = (
 ANALYZED = "ANALYZE " + ", ".join(SEEDED)
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """`pull_records` on, `records_decide` off: the comment decides and the record is stored in addition."""
-CASES = ("accepted", "accepted repeated", "review_recorded", "review_recorded repeated", "stale_head")
+CASES = (
+    "accepted",
+    "accepted repeated",
+    "duplicate",
+    "review_recorded",
+    "review_recorded repeated",
+    "stale_head",
+    "not_kept",
+)
 
 
 def _head(round_: int) -> str:
@@ -158,23 +176,29 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     for round_ in range(ROUNDS):
         _round(owner, ops, repo, round_)
         head = _head(round_)
-        first = verdict(ops, session, head_sha=head)
+        first = verdict(ops, session, head_sha=head, dedupe=f"round-{round_}")
         answer, ms = timed(first)
         assert answer == ACCEPTED
         took["accepted"].append(ms)
         answer, ms = timed(first)
         assert answer == (*ACCEPTED[:3], True)
         took["accepted repeated"].append(ms)
+        answer, ms = timed(verdict(ops, session, head_sha=head, dedupe=f"round-{round_}"))
+        assert answer == DUPLICATE
+        took["duplicate"].append(ms)
         second = verdict(ops, session, head_sha=head, findings=[])
         answer, ms = timed(second)
         assert answer == refused("review_recorded")
         took["review_recorded"].append(ms)
         answer, ms = timed(second)
-        assert answer[:3] == refused("review_recorded")[:3]
+        assert answer == (*refused("review_recorded")[:3], True)
         took["review_recorded repeated"].append(ms)
         answer, ms = timed(verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2))
         assert answer == refused("stale_head")
         took["stale_head"].append(ms)
+        answer, ms = timed(verdict(ops, session, number=8, head_sha=head))
+        assert answer == stored_none("not_kept")
+        took["not_kept"].append(ms)
     stored = owner.execute(
         "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = 7 AND head_sha LIKE 'c%%'", (repo,)
     ).fetchone()

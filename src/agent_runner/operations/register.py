@@ -78,7 +78,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `review_record` (pull request records): for a `review.verdict` that passed the local checks and names the parameter
   `record`, the review's clear facts (`review_record.field`), only towards a hub with `limits.api` 12 or more
   (`review_records`, `review_record.hub_takes`). The hub checks and stores the record itself (check H3f); it answers
-  `{accepted: true}` (`Decision.review_record`) or the reason of its refusal (`Decision.record_refused`).
+  `{accepted: true}` (`Decision.review_record`) or the reason it stored none (`Decision.record_refused`): with a
+  rejection the reason of its refusal, with an accepted verdict `not_core` or `not_kept`.
 - `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
   that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
   hub with `limits.api` 11 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
@@ -225,8 +226,9 @@ class Decision:
     review_record: bool = False
     """`review.verdict` with `record`: the hub stored the review record its registration named (check H3f)."""
     record_refused: str | None = None
-    """A refusal of the review record by check H3f: the hub's reason (`review_record: {refused}`), whose sentence the
-    session reads (`operations.review_record.message`)."""
+    """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
+    refusal, with an accepted verdict `not_core` or `not_kept` (the review stays a comment); the session reads its
+    sentence (`operations.review_record.message`)."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
@@ -741,6 +743,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             _mapping(data.get(name)) for name in ("milestone", TODO_ANSWER, merge_release.ANSWER)
         )
         booked = parse_booking(data.get(MAC_BOOKING))
+        recorded, unrecorded = review_record.parse(data.get(review_record.DATA))
         cpus = data.get("child_vm_cpus")
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
             raise ValueError("decision")  # a size of some class table, only with the child
@@ -761,7 +764,8 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),
-            review_record=review_record.parse(data.get(review_record.DATA)),
+            review_record=recorded,
+            record_refused=unrecorded,
             pull_page=pull_page.parse(data.get(pull_page.DATA)),
         )
     if state == "duplicate":

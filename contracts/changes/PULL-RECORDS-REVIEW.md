@@ -10,11 +10,17 @@ While the switch is off the hub stores no record, the two new routes answer as u
 - Contract: `ops/objects.json`
   - Added: the optional parameter `record` of `review.verdict` (`$defs/review_record`): `{run, passes, models, findings:[{class, harm?, reopens?}]}`.
   - The parameters stay sealed for the hub; the device names the same facts in clear in the registration.
+  - Added: the optional field `review_record` of the result of `review.verdict` (`$defs/result_review_verdict`): `{accepted: true}`, or `{refused, message}` when the verdict was accepted without a stored record.
 - Contract: `api/device-operations.request.json`
   - Added: `review_record` of a registration that passed the local checks: `{repo, number, head_sha, run, passes, models, findings}`, sent only towards a hub with `limits.api` 12 or more.
 - Contract: `api/device-operations.response.json`
-  - Added: `review_record` `{accepted: true}` of an accepted registration that stored the record, and `{refused: <reason>}` of a rejection by check H3f.
-  - The reasons: `not_core`, `review_facts`, `findings_limit`, `harm_missing`, `finding`, `not_kept`, `stale_head`, `not_reviewer`, `review_recorded`, `open_todos_limit`, `replayed`; the code is `params_invalid`.
+  - Added: `review_record` of an accepted registration: `{accepted: true}` when it stored the record, `{refused: not_core|not_kept}` when it stored none and the verdict stands.
+  - Added: `review_record` `{refused: <reason>}` of a rejection by check H3f, with the code `params_invalid`.
+  - The reasons of a rejection: `review_facts`, `findings_limit`, `harm_missing`, `finding`, `stale_head`, `not_reviewer`, `review_recorded`, `open_todos_limit`.
+  - A repetition answers exactly what the registration answered.
+- Contract: `audit/operation.accepted.json`, `audit/operation.rejected.json`
+  - Added: the optional detail `review_record`, what check H3f decided: `accepted`, `not_core` or `not_kept` on an accepted row, the reason of a rejection on a rejected row.
+  - It is absent on every other row.
 - Contract: `api/pull.response.json`, `api/objects.json`
   - Added: `counts` (`$defs/pull_record_counts`: `open_blockers`, `todos_left`, `contained_open_todos`, `agreement:{agreed, differed}`) and `head_records` (at most seven `$defs/pull_record`), only while the switch is on.
 - Contract: `api/pull-records.request.json`, `api/pull-records.response.json`
@@ -31,13 +37,18 @@ No field of an existing answer changes while the switch is off.
 ## Hub
 
 - Check H3f of the registration (`agent_hub.operations.review_records`) checks the facts and stores the record in the accepting transaction (`agent_hub.records.store.insert_record`).
+- H3f refuses after the dedupe slot: the same verdict repeated under a new operation ID is a `duplicate`.
+- A repository that is no listed core repository and a pull request without a kept row refuse nothing: the verdict is accepted and the review stays a comment.
 - Both routes are members only, also for a public repository; a record of another organization is `404 not_found`.
 - Migration `20261223190000_pull_record_agreement` adds the counts of the comparison of record and comment to `hub.core_pull`.
 
 ## Fixtures
 
 - `api/device-operations.request/valid/review-record.json`, `invalid/review-record-without-run.json`, `invalid/review-record-nine-lanes.json`.
-- `api/device-operations.response/valid/review-record-accepted.json`, `valid/review-record-refused.json`, `invalid/review-record-refused-unknown.json`.
+- `api/device-operations.response/valid/review-record-accepted.json`, `valid/review-record-refused.json`, `valid/review-record-not-core.json`, `invalid/review-record-refused-unknown.json`, `invalid/review-record-accepted-refusing-reason.json`, `invalid/review-record-rejected-not-core.json`.
+- `ops/review.verdict.params/valid/with-record.json`, `invalid/record-class-unknown.json`, `invalid/record-nine-lanes.json`.
+- `ops/review.verdict.result/valid/record-stored.json`, `valid/record-not-core.json`, `invalid/record-refused-without-message.json`.
+- `audit/operation.accepted/valid/review-record.json`, `invalid/review-record-refusing-reason.json`; `audit/operation.rejected/valid/review-record.json`, `invalid/review-record-accepted.json`.
 - `api/pull.response/valid/with-records.json`, `invalid/records-without-agreement.json`.
 - `api/pull-records.request/valid/first.json`, `valid/before.json`, `invalid/before-without-id.json`, `invalid/extra-field.json`.
 - `api/pull-records.response/valid/basic.json`, `valid/more.json`, `invalid/unknown-kind.json`, `invalid/missing-next.json`.

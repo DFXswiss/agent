@@ -13,7 +13,7 @@ on, `decide` checks the field of a registration that passed the local checks, in
 written (ADR-1191: one statement by key or one bounded index range each, no call to GitHub):
 
 - the repository is no listed, coordinated core repository of the task's organization (`REPO`,
-  `core_repo_listed_name`): `not_core` - the hub keeps no row of its pull requests, so the review stays a comment;
+  `core_repo_listed_name`): `not_core`;
 - the facts break the closed lists and limits (`agent_hub.records.store.check`): `review_facts` (run, passes, models),
   `findings_limit` (more than `MAX_FINDINGS`), `harm_missing` (a merge blocker without a harm of the closed list),
   `finding` (any other broken finding);
@@ -24,32 +24,41 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
 - a review record of the same run exists for the head (`store.review_recorded`, `pull_record_review`):
   `review_recorded`.
 
+`not_core` and `not_kept` (`ACCEPTING`) refuse nothing: the hub keeps no row of the pull request, so it has nowhere to
+store a record and the review stays a comment, as it was before this part. The verdict is decided as without the field
+and, accepted, answers the reason (`review_record: {refused}`) so the session knows that no record was stored. Every
+other reason (`REFUSING`) is about the facts the session named: the registration is `rejected` with `CODE`
+(`params_invalid`) and answers its reason, so the session corrects them; nothing is stored. H3f decides after the
+dedupe slot (`agent_hub.operations.register._decide`): a repetition of the same verdict under a new operation ID (the
+runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
+`open_todos_limit` is listed for the to-dos of `task_todos` (`REASONS`), which this part never opens.
+
 `PULL` holds the pull request's row (`FOR NO KEY UPDATE`) to the end of the registration, after the task's row
 (`agent_hub.tasks.store.lock_task`), the lock order of every writer of both: a second review record of the head waits
-and then finds the first. A refusal is `rejected` with `CODE` (`params_invalid`) and answers its reason
-(`review_record: {refused}`); nothing is stored. `open_todos_limit` is listed for the to-dos of `task_todos`
-(`REASONS`), which this part never opens.
+and then finds the first.
 
-An accepted registration writes, after the decision (`record`, in the registration's transaction): the record and its
-findings (`store.insert_record`, which computes the counts per class and the pull request's merge blockers), the
-comparison with the review comment of the same head and run when the reader keeps one (`store.compare_with_comment`;
-a comment read later is compared by the reader, `store.compare_with_record`), and answers
-`review_record: {accepted: true}`. Only while `records_decide` is also on - the record decides - it writes the row of
-`hub.core_review` with the record as its source and the review columns of `hub.core_pull` from the records of the run
-(`_review_columns`, the reader's rules of `agent_hub.pulls.rules` and `derive` with the hand-off's repository facts);
-while it is off the comment decides, and a row from the record beside the comment's would count the review twice.
+An accepted registration with a record writes, after the decision (`record`, in the registration's transaction): the
+record and its findings (`store.insert_record`, which computes the counts per class and the pull request's merge
+blockers), the comparison with the review comment of the same head and run when the reader keeps one
+(`store.compare_with_comment`; a comment read later is compared by the reader, `store.compare_with_record`), and
+answers `review_record: {accepted: true}`. Only while `records_decide` is also on - the record decides - it writes the
+row of `hub.core_review` with the record as its source and the review columns of `hub.core_pull` from the records of
+the run (`_review_columns`, the reader's rules of `agent_hub.pulls.rules` and `derive` with the hand-off's repository
+facts); while it is off the comment decides, and a row from the record beside the comment's would count the review
+twice.
 
-A repetition answers the same: accepted when its record exists (`kept`; one accepted while the switch was off stored
-none and answers without the field), or the reason the facts give now (`replayed_reason`; `replayed` when they would
-pass now - the refusal stands, the session asks again). Only a refusal of H3f itself names its reason; an earlier check
-that refuses with the same code names none (`agent_hub.operations.register._refused_fields`).
+The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
+`review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
+nothing). A repetition answers exactly that (`field`), read with the audit row the repetition reads anyway: an earlier
+check that refused with the same code named no reason of H3f and its repetition names none either, and a registration
+accepted while the switch was off stored no record and answers without the field.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 import psycopg
@@ -66,7 +75,8 @@ Connection = psycopg.Connection[Any]
 TYPE = "review.verdict"
 FIELD = "review_record"
 CODE = "params_invalid"
-REPLAYED = "replayed"
+ACCEPTED = "accepted"
+"""`outcome` of a registration that stored its record."""
 REASONS = (
     "not_core",
     "review_facts",
@@ -78,10 +88,13 @@ REASONS = (
     "not_reviewer",
     "review_recorded",
     "open_todos_limit",
-    "replayed",
 )
-"""Every reason of a refusal (module docstring), in the order they are checked; `open_todos_limit` only once the to-dos
-of `task_todos` are opened from findings, `replayed` only for a repetition."""
+"""Every reason H3f names (module docstring), in the order they are checked; `open_todos_limit` only once the to-dos of
+`task_todos` are opened from findings."""
+ACCEPTING = ("not_core", "not_kept")
+"""The reasons that store no record and refuse nothing: the verdict is accepted (module docstring)."""
+REFUSING = tuple(reason for reason in REASONS if reason not in ACCEPTING)
+"""The reasons that refuse the registration (`rejected` with `CODE`)."""
 MAX_GIVEN_FINDINGS = 100
 """The most findings a registration may name: more than `lists.MAX_FINDINGS`, so the hub refuses a longer list with
 its reason (`findings_limit`) instead of a malformed registration."""
@@ -210,7 +223,7 @@ def decide(
     `review_record` and while `pull_records` is off."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
-    return _decide(connection, facts, org=org, wg=wg, task=task, session=session, now=now, held=True)
+    return _decide(connection, facts, org=org, wg=wg, task=task, session=session, now=now)
 
 
 def _decide(  # noqa: PLR0911 - one check, its answers in their order
@@ -222,7 +235,6 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
     task: UUID,
     session: UUID,
     now: datetime,
-    held: bool,
 ) -> Decision:
     repo = connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone()
     if repo is None:
@@ -233,7 +245,7 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
     except HubError as error:
         return Decision(reason=str((error.detail or {}).get("reason", "finding")))
     params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
-    pull = connection.execute(PULL_HELD if held else PULL, params).fetchone()
+    pull = connection.execute(PULL_HELD, params).fetchone()
     if pull is None:
         return Decision(reason="not_kept")
     if pull[0] != facts.head_sha:
@@ -246,15 +258,39 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
 
 
 def refusal(decision: Decision | None) -> tuple[str, str] | None:
-    """The refusal of H3f as `(state, code)`, None when it passes."""
-    return None if decision is None or decision.reason is None else ("rejected", CODE)
+    """The refusal of H3f as `(state, code)`, None when it passes or its reason refuses nothing (`ACCEPTING`)."""
+    if decision is None or decision.reason is None or decision.reason in ACCEPTING:
+        return None
+    return "rejected", CODE
 
 
-def record(connection: Connection, decision: Decision | None, *, switches: Switches, now: datetime) -> bool:
-    """Store the record of an accepted decision (module docstring); whether it was stored (`answer` is sent only
-    then)."""
+def outcome(decision: Decision | None, *, state: str, refused: bool) -> str | None:
+    """What H3f decided for the registration's decision `state` (module docstring): its reason when H3f itself refused
+    (`refused`), `ACCEPTED` for an accepted registration that stores its record, the reason of an accepted one that
+    stores none (`ACCEPTING`); None when H3f decided nothing or another check decided."""
+    if decision is None:
+        return None
+    if refused:
+        return decision.reason
+    if state != "accepted":
+        return None
+    return ACCEPTED if decision.record is not None else decision.reason
+
+
+def field(found: str | None) -> dict[str, Any]:
+    """The answer's field of an `outcome`, of the registration and of its repetition alike: `{"review_record":
+    {"accepted": true}}`, `{"review_record": {"refused": <reason>}}`, empty for None."""
+    if found is None:
+        return {}
+    if found == ACCEPTED:
+        return {FIELD: {"accepted": True}}
+    return {FIELD: {"refused": found}}
+
+
+def record(connection: Connection, decision: Decision | None, *, switches: Switches, now: datetime) -> None:
+    """Store the record of an accepted decision (module docstring); nothing for a decision without one."""
     if decision is None or decision.record is None:
-        return False
+        return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
     # opens (`todo_task`) and the findings with their `reopens` here; until then the findings are stored as rows only
     stored = store.insert_record(connection, decision.record)
@@ -269,7 +305,6 @@ def record(connection: Connection, decision: Decision | None, *, switches: Switc
     store.compare_with_comment(connection, found.repo, found.number, found.head, run=run, record=facts)
     if switches.enabled(RECORDS_DECIDE):
         _review_columns(connection, found, facts, now)
-    return True
 
 
 def _review_columns(connection: Connection, found: store.Record, facts: store.ReviewFacts, now: datetime) -> None:
@@ -277,7 +312,9 @@ def _review_columns(connection: Connection, found: store.Record, facts: store.Re
     `no_defect` without a merge blocker or to-do, else `defects` with their count; the model of a Review 2 whose lanes
     all ran one model; for a Review 2 whether it blocks the merge (a merge blocker) - and the run's review columns and
     the derived columns of `hub.core_pull` from the run's rows with a record as their source, by the reader's rules
-    (`rules.reviews`, `handoff.derived`). Nothing for a repository the hand-off does not hold in effect."""
+    (`rules.reviews`, `handoff.derived`). The columns stay as they are for a repository the hand-off no longer holds in
+    effect (`handoff.listed_repo`: one a save of the overview setting or an unlisting committed after `REPO` read it);
+    the pull request's row is the one `PULL_HELD` holds since the decision, and the hub deletes none."""
     blockers, todos, models = facts
     run = int(found.run or 0)
     defects = blockers + todos
@@ -302,9 +339,7 @@ def _review_columns(connection: Connection, found: store.Record, facts: store.Re
     repo = handoff.listed_repo(connection, found.repo)
     if repo is None:
         return
-    old = handoff.pull_row(connection, repo, found.number)
-    if old is None:
-        return
+    old = cast(dict[str, Any], handoff.pull_row(connection, repo, found.number))
     rows = connection.execute(RUN_ROWS, (found.repo, found.number, run)).fetchall()
     comments = [rules.ReviewComment(0, run, row[2], row[1], row[3]) for row in rows]
     first, second = rules.reviews(comments)
@@ -339,50 +374,3 @@ def _review_columns(connection: Connection, found: store.Record, facts: store.Re
             "number": found.number,
         },
     )
-
-
-def answer(operation_type: str, facts: RecordFacts | None) -> dict[str, Any]:
-    """The field of an accepted answer of a registration with a stored record (`{"review_record": {"accepted":
-    true}}`), empty otherwise."""
-    if operation_type != TYPE or facts is None:
-        return {}
-    return {FIELD: {"accepted": True}}
-
-
-def kept(connection: Connection, facts: RecordFacts, *, org: UUID, session: str | UUID) -> bool:
-    """A repeated accepted registration stored its record (`store.review_kept`): only then does it answer `accepted`
-    again; one accepted while `pull_records` was off stored none."""
-    return store.review_kept(
-        connection, org, facts.repo, facts.number, facts.head_sha, run=facts.run, session=UUID(str(session))
-    )
-
-
-def refused_field(decision: Decision | None) -> dict[str, Any]:
-    """The field of a refusal with its reason (`{"review_record": {"refused": <reason>}}`), empty otherwise."""
-    if decision is None or decision.reason is None:
-        return {}
-    return {FIELD: {"refused": decision.reason}}
-
-
-def replayed_reason(
-    connection: Connection,
-    operation_type: str,
-    facts: RecordFacts | None,
-    stored: tuple[str, str | None],
-    *,
-    switches: Switches,
-    org: UUID,
-    wg: UUID,
-    task: UUID,
-    session: UUID,
-    now: datetime,
-) -> Decision | None:
-    """The reason of a repeated registration H3f refused (`rejected` with `CODE` for a registration with
-    `review_record`): the facts as they are now give it, read without holding the row; when they would pass now it is
-    `REPLAYED` - a refusal is never turned into an acceptance by a repetition. None for every other registration."""
-    if operation_type != TYPE or facts is None or not taken(switches) or stored != ("rejected", CODE):
-        return None
-    found = _decide(connection, facts, org=org, wg=wg, task=task, session=session, now=now, held=False)
-    if found.reason is not None:
-        return found
-    return Decision(reason=REPLAYED)
