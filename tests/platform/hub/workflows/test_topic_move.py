@@ -52,7 +52,7 @@ from tests.platform.hub.workflows.support import (
     stored,
     topic,
 )
-from tests.platform.hub.workitems.support import second_wg
+from tests.platform.hub.workitems.support import followed, second_wg, tree
 
 Json = dict[str, Any]
 
@@ -1077,6 +1077,39 @@ def test_a_step_rolled_back_by_a_crash_is_done_again(desk: Desk) -> None:
     # every task has one audit row of its move, never two
     rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
     assert sorted(row[2] for row in rows) == sorted(tasks)
+
+
+@pytest.mark.parametrize("first", ["follow", "move"])
+def test_a_sub_task_that_follows_its_parent_ends_where_a_move_in_one_go_takes_it(desk: Desk, first: str) -> None:
+    """Two topics of one workflow; a sub-task in the first holds the own status X, its parent moves to the second topic
+    (the follow job takes the sub-task along later) and an admin archives X with the successor Y (the moves job moves
+    the first topic's tasks later). Whichever job comes first, the sub-task ends in the second topic in Y - where a move
+    of both in one go takes it - and its audit rows tell that status: the follow settles a waiting status to its final
+    one before it changes the topic (before, a follow that came first left the sub-task in the default status)."""
+    flow, (x, y) = _flow(desk)
+    source, target = topic(desk), topic(desk)
+    for found in (source, target):
+        assert assign(desk, found, flow.id).status_code == 200
+    _epic, story, sub = tree(desk)
+    assert fields(desk, story, {"topic_id": source}).status_code == 200
+    followed(desk)
+    assert fields(desk, sub, {"status_id": x}).status_code == 200
+    assert desk.rows("SELECT topic_id::text, status_id::text FROM hub.task WHERE id = %s", sub) == [(source, x)]
+    assert fields(desk, story, {"topic_id": target}).status_code == 200
+    gone = next(item for item in flow.statuses if item["status_id"] == x)
+    gone["archived"], gone["move_to"] = True, y
+    assert flow.put().status_code == 200
+    before = len(audited(desk, "task.fields"))
+    if first == "follow":
+        followed(desk)
+        _drain(desk)
+    else:
+        _drain(desk)
+        followed(desk)
+    assert desk.rows("SELECT topic_id::text, status_id::text FROM hub.task WHERE id = %s", sub) == [(target, y)]
+    rows = [row for row in audited(desk, "task.fields")[before:] if row[2] == sub]
+    assert [row[3]["status_id"] for row in rows if "status_id" in row[3]] == [y]
+    assert _unannounced(desk) == []
 
 
 # ------------------------------------------------------------------------------------------------------- the rules
