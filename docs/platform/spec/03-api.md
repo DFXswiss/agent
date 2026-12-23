@@ -4490,7 +4490,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 - Method and path: `PUT /v1/orgs/{org}/github-owners/{owner}` **(new, ADR-2032 S3b; feature `github_owner_map`)**
   - Auth, right: browser, `org:admin`; body `{}`
   - Answer: `{owner, org_id, confirmed}`: an active admin of the organization asks for the mapping of the GitHub owner `{owner}` (its login, taken in lower case) to the organization (`hub.gh_owner_map`, `agent_hub.ghmirror.owners`), audited `github_owner.request`;
-    a second request of the same organization answers the open one; while a request or mapping of the owner by another organization is open, `409 conflict`. A malformed login is refused before the request reaches the hub's code.
+    a second request of the same organization answers the open one; while a request or mapping of the owner by another organization is open, `409 conflict`.
+    A malformed login is refused before the request reaches the hub's code.
     Only a mapping a platform operator confirmed will name the readers of the owner's facts in the mirror (plan section 4.5): nothing reads it yet.
 - Method and path: `POST /v1/platform/github-owners/{owner}/confirm` **(new, ADR-2032 S3b; feature `github_owner_map`)**
   - Auth, right: browser, `platform:operator`; body `{}`

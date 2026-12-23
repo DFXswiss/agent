@@ -1,7 +1,7 @@
 """The mapping of a GitHub owner to a platform organization (ADR-2032 S3b; github-request-inventory.md section 4.5).
 
-The readers of the mirror's facts are the members of the platform organization the GitHub owner is mapped to (O-2,
-decided yes by the owner on 2026-12-23). A row of `hub.gh_owner_map` holds that mapping for one owner's login, the key
+The readers of the mirror's facts are the members of the platform organization the GitHub owner is mapped to
+(decision O-2 is yes, plan section 10). A row of `hub.gh_owner_map` holds that mapping for one owner's login, the key
 every row of the mirror is bound by (`agent_hub.ghmirror.store`, "The binding"):
 
 1. an active admin of the organization asks for it (`request`, `PUT /v1/orgs/{org}/github-owners/{owner}`); a second

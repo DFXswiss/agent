@@ -167,7 +167,8 @@ def _failed(
     """The reason of a delivery that failed (`store.note_reason`): also in a replay for an object; for a delivery whose
     object cannot be read (kind `delivery`) in a replay only where it names a commit (S4, `subject.head_sha`) and no
     record of its `seq` names that commit yet (`RECORDED`), so a delivery stored with the switch off and replayed with
-    it on keeps its commit `unknown` (`agent_hub.ghmirror.ci.UNHELD`) and a second replay records nothing twice."""
+    it on keeps its commit `unknown` for its owner (`agent_hub.ghmirror.ci.UNHELD`) and a second replay records nothing
+    twice."""
     if record or subject.kind != "delivery":
         store.note_reason(connection, subject, cause, delivery.seq, now, detail=detail)
     elif subject.head_sha is not None and subject.repository_id is not None:

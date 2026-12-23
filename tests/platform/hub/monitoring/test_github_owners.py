@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.features import FEATURES, GITHUB_OWNER_MAP, Switches
+from agent_hub.ghmirror import owners
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.tasks.support import audit_rows
@@ -71,6 +72,20 @@ def test_one_open_request_or_mapping_per_owner(watch: Watch) -> None:
     gone = watch.other.founder.browser.delete(path(watch.other.id))
     assert (gone.status_code, gone.json()["error"]) == (404, "not_found")
     assert rows(watch) == [(OWNER, UUID(watch.mine.id), False, False)]
+
+
+def test_a_request_that_loses_the_race_for_the_owner_is_a_conflict(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`owners.request` read no open row of the owner, and another transaction committed one before its insert: the
+    insert writes nothing (`ON CONFLICT ... DO NOTHING`), so the request is `409 conflict`, with no row and no audit
+    row of its own. The read that finds nothing stands for the read before the other transaction's commit."""
+    assert watch.admin.browser.put(path(watch.mine.id), json={}).status_code == 200  # the other, committed transaction
+    monkeypatch.setattr(owners, "OPEN", owners.OPEN.replace("WHERE owner = %s", "WHERE false AND owner = %s"))
+    lost = watch.other.founder.browser.put(path(watch.other.id), json={})
+    assert (lost.status_code, lost.json()["error"]) == (409, "conflict")
+    assert rows(watch) == [(OWNER, UUID(watch.mine.id), False, False)]
+    assert [row[3] for row in audit_rows(watch.desk, "github_owner.request")] == [{"owner": OWNER, "confirmed": False}]
 
 
 def test_only_an_admin_asks_only_an_operator_confirms(watch: Watch) -> None:

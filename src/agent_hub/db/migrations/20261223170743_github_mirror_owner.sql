@@ -1,6 +1,7 @@
 -- 20261223170743_github_mirror_owner: the mirror's rows bound to the owner whose hook speaks for them, and the owner mapping (ADR-2032 S3b)
 -- requires: 20261222201947_github_mirror
 -- requires: 20261222181539_github_hook_kind
+-- requires: 20261223164829_github_mirror_checks
 --
 -- The limit of the mirror until S3b (github-request-inventory.md section 4.1, amendment of 2026-12-23): a delivery is
 -- authenticated by its hook's secret alone, so an owner who holds a hook's secret could send facts that name objects of
@@ -20,8 +21,13 @@
 -- and is read by no one, and the replay writes each event again under its owner (the unique index now holds the owner).
 -- Each open reason takes the owner of the delivery that opened it; one whose delivery names no owner is closed by its
 -- own delivery, with its running total.
--- S4's tables (`20261223164829_github_mirror_checks`) keep their rows and get no owner column here: their reasons are
--- bound to the delivery's owner like every other reason, their rows are not yet.
+-- S4's tables (`gh_check_run`, `gh_status`, `gh_workflow_run`, `20261223164829_github_mirror_checks`) are bound the
+-- same way: each row takes the owner of the delivery that wrote it (`hub.github_delivery_raw.owner` by its `seq`), a
+-- row whose delivery names no owner or that names no delivery is deleted, and the owner joins each primary key and each
+-- index of a commit's rows after the commit's columns (`agent_hub.ghmirror.ci`). A rebuild with the switch
+-- `github_mirror_checks_model` on clears and writes them again by the same code; until it ends a consumer reads
+-- `unknown` (`rebuilding`), and after a rebuild with that switch off the range counts as not projected, so a deleted
+-- row never lets a commit read green (E-93).
 --
 -- `gh_owner_map`: the mapping of a GitHub owner to a platform organization (plan section 4.5): an active admin of the
 -- organization asks for it, a platform operator confirms it, and either ends it; one open request or mapping per owner.
@@ -48,6 +54,38 @@ ALTER TABLE hub.gh_comment DROP CONSTRAINT gh_comment_pkey, ADD PRIMARY KEY (id,
 
 ALTER TABLE hub.gh_a38_review ADD COLUMN owner text NOT NULL CHECK (owner ~ '^[a-z0-9][a-z0-9-]{0,38}$');
 ALTER TABLE hub.gh_a38_review DROP CONSTRAINT gh_a38_review_pkey, ADD PRIMARY KEY (id, owner);
+
+-- S4's tables: the owner of each row's delivery; a row without one is deleted (header)
+ALTER TABLE hub.gh_check_run ADD COLUMN owner text CHECK (owner ~ '^[a-z0-9][a-z0-9-]{0,38}$');
+UPDATE hub.gh_check_run t SET owner = r.owner FROM hub.github_delivery_raw r WHERE r.seq = t.seq;
+DELETE FROM hub.gh_check_run WHERE owner IS NULL;
+ALTER TABLE hub.gh_check_run ALTER COLUMN owner SET NOT NULL;
+ALTER TABLE hub.gh_check_run DROP CONSTRAINT gh_check_run_pkey, ADD PRIMARY KEY (id, owner);
+DROP INDEX hub.gh_check_run_head;
+-- a commit's runs of one owner newest first (`agent_hub.ghmirror.ci.RUNS`)
+CREATE INDEX gh_check_run_head ON hub.gh_check_run (repository_id, head_sha, owner, id);
+
+ALTER TABLE hub.gh_status ADD COLUMN owner text CHECK (owner ~ '^[a-z0-9][a-z0-9-]{0,38}$');
+UPDATE hub.gh_status t SET owner = r.owner FROM hub.github_delivery_raw r WHERE r.seq = t.seq;
+DELETE FROM hub.gh_status WHERE owner IS NULL;
+ALTER TABLE hub.gh_status ALTER COLUMN owner SET NOT NULL;
+ALTER TABLE hub.gh_status DROP CONSTRAINT gh_status_pkey, ADD PRIMARY KEY (id, owner);
+DROP INDEX hub.gh_status_sha;
+-- a commit's statuses of one owner newest first (`agent_hub.ghmirror.ci.STATUSES`)
+CREATE INDEX gh_status_sha ON hub.gh_status (repository_id, sha, owner, id);
+
+ALTER TABLE hub.gh_workflow_run ADD COLUMN owner text CHECK (owner ~ '^[a-z0-9][a-z0-9-]{0,38}$');
+UPDATE hub.gh_workflow_run t SET owner = r.owner FROM hub.github_delivery_raw r WHERE r.seq = t.seq;
+DELETE FROM hub.gh_workflow_run WHERE owner IS NULL;
+ALTER TABLE hub.gh_workflow_run ALTER COLUMN owner SET NOT NULL;
+ALTER TABLE hub.gh_workflow_run DROP CONSTRAINT gh_workflow_run_pkey, ADD PRIMARY KEY (id, attempt, owner);
+DROP INDEX hub.gh_workflow_run_head;
+DROP INDEX hub.gh_workflow_run_suite;
+-- a commit's runs of one owner newest first, each run's attempts newest first (`agent_hub.ghmirror.ci.WORKFLOW_RUNS`)
+CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sha, owner, id, attempt);
+-- the workflow run of a check run's suite of the same owner, of whichever attempt it was, its newest row first
+-- (`agent_hub.ghmirror.ci.RUNS`; a suite belongs to one commit)
+CREATE INDEX gh_workflow_run_suite ON hub.gh_workflow_run (repository_id, check_suite_id, owner, id, attempt);
 
 -- null: an event written before this migration, which no reader reads
 ALTER TABLE hub.gh_pull_event ADD COLUMN owner text CHECK (owner ~ '^[a-z0-9][a-z0-9-]{0,38}$');

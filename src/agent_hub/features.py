@@ -372,9 +372,10 @@ it was on stay, and the projector goes on from its position when it is on again.
 GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
 """A head's check runs, statuses and workflow runs in the mirror (ADR-2032 package S4, `agent_hub.ghmirror.checks`):
 with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_run`, `status` and
-`workflow_run` into the mirror, which a consumer on the hub reads through `agent_hub.ghmirror.ci.head_checks`; no route
-is behind it. Off, these events are skipped as before, `head_checks` answers `unknown`, and the rows written while it
-was on stay; a rebuild of the mirror (`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
+`workflow_run` into the mirror, bound to the owner whose hook spoke for each (ADR-2032 S3b), which a consumer on the hub
+reads for one owner through `agent_hub.ghmirror.ci.head_checks`; no route is behind it. Off, these events are skipped
+as before, `head_checks` answers `unknown`, and the rows written while it was on stay; a rebuild of the mirror
+(`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
 GITHUB_OWNER_MAP = "github_owner_map"
 """The mapping of a GitHub owner to a platform organization (ADR-2032 S3b, `agent_hub.ghmirror.owners`): on, an admin of
 an organization asks for an owner (`PUT /v1/orgs/{org}/github-owners/{owner}`), a platform operator confirms it

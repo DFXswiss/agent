@@ -11,9 +11,9 @@ Their projector rebuilds them instead, in its normal bounded steps:
    row of `hub.gh_position` (`REQUEST`), audited `ghmirror.rebuild`;
 2. the projector's next step takes the marker (`START`): it remembers the position reached as `replay_until` and starts
    clearing;
-3. each further step deletes one batch of `BATCH` rows of the first table that still holds rows (`CLEAR`, by the
-   primary key forward from the last cleared ID, which the position row keeps in `clear_table` and `cleared_through`,
-   `CLEARED_THROUGH`), in a transaction of its own - S4's three tables only while the switch
+3. each further step deletes one batch, the rows of at most `BATCH` IDs, of the first table that still holds rows
+   (`CLEAR`, by the primary key forward from the last cleared ID, which the position row keeps in `clear_table` and
+   `cleared_through`, `CLEARED_THROUGH`), in a transaction of its own - S4's three tables only while the switch
    `github_mirror_checks_model` is on (`clear_step`); when all are empty (`CLEARED`) the position goes back to 0;
 4. the projector then takes the stored deliveries from the start, one per transaction as always, and up to
    `replay_until` it writes their rows and their events (`agent_hub.ghmirror.store.apply` without `record`). What a
@@ -61,7 +61,7 @@ TABLES = (
 CHECK_TABLES = frozenset({"gh_check_run", "gh_status", "gh_workflow_run"})
 """S4's tables, cleared only while the switch `github_mirror_checks_model` is on (`clear_step`)."""
 BATCH = 2_000
-"""Rows one step of the clearing deletes, each step a transaction of its own."""
+"""The IDs whose rows one step of the clearing deletes at most (`CLEAR`), each step a transaction of its own."""
 CLEAR = {
     "gh_a38_review": (
         "WITH d AS (DELETE FROM hub.gh_a38_review WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_a38_review WHERE id > %s"
@@ -92,16 +92,16 @@ CLEAR = {
         " ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
     ),
     "gh_workflow_run": (
-        "WITH d AS (DELETE FROM hub.gh_workflow_run WHERE ctid = ANY(ARRAY(SELECT ctid FROM hub.gh_workflow_run"
-        " WHERE id >= %s ORDER BY id, attempt LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
+        "WITH d AS (DELETE FROM hub.gh_workflow_run WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_workflow_run"
+        " WHERE id > %s ORDER BY id LIMIT %s)) RETURNING id) SELECT count(*), max(id) FROM d"
     ),
 }
 """One batch of each table forward from the last cleared ID, written out, so the scan of the hub's deletes
 (`tests/platform/hub/storage/test_history.py`) reads each table. Forward by key, the batch starts behind the rows
 deleted before and never passes over them, also while another transaction's snapshot keeps them in the index. A batch
-deletes at most `BATCH` rows: `gh_workflow_run` holds a row per run and attempt, so its batch takes `BATCH` rows by
-its primary key (`id`, `attempt`) from the last cleared run's ID on, that run included, since a batch may end amid its
-attempts (the rows a batch deleted are gone for the next one)."""
+deletes the rows of at most `BATCH` IDs of S3a's tables and of S4's, every owner's row of each ID (and of
+`gh_workflow_run` every attempt of each run's ID), so a batch that ends amid an ID leaves none of it behind; the
+primary key of each table starts with `id` (S3b binds every row to its owner, `20261223170743_github_mirror_owner`)."""
 REQUEST = (
     "UPDATE hub.gh_position SET rebuild_requested_at = %s WHERE name = 'projector'"
     " RETURNING seq, replay_until, clearing"

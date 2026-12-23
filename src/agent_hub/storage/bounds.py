@@ -840,11 +840,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per GitHub owner an organization asked to map, confirmed or ended once and kept (ADR-2032 S3b, E-66)",
         ),
-        "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
-        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
+        "gh_check_run": (
+            "latest",
+            "one row per GitHub check run and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
+        ),
+        "gh_status": ("latest", "one row per GitHub commit status and bound owner, written once (ADR-2032 S4, S3b)"),
         "gh_workflow_run": (
             "latest",
-            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+            "one row per GitHub Actions run, attempt and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
         ),
         "gh_pull_event": (
             "record",

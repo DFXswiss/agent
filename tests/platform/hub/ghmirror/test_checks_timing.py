@@ -12,11 +12,14 @@ consumer's reads take only `ci.MAX_ROWS + 1` each (the workflow runs at their ne
 indexes, and none of the closed reasons - it answers `too_many` before the rollup; one commit (`MATCH_SHA`) that a
 record of kind `delivery` names; and the costliest commit `ci.head_checks` rolls up (`ROLLUP`): exactly `ci.MAX_ROWS`
 settled GitHub Actions runs with their workflow run held and `ci.MAX_ROWS` statuses, in two shapes - every run of its
-own name, and every run of one name, the pull reader's worst case (`ci.counted_runs`) -, read current. Measured: every
+own name, and every run of one name, the pull reader's worst case (`ci.counted_runs`) -, read current. Every row is
+bound to its owner (ADR-2032 S3b): the consumer reads for `OWNER`, and another owner (`OTHER`) holds rows of the same
+IDs and commits around the middle commit and on the worst one, every third reason, and the only record of kind
+`delivery` naming `OTHER_SHA`, so each statement passes over another owner's entries of its index. Measured: every
 statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS` and `RECORDED`, the consumer's `ci.STATEMENTS`
 and `ci.head_checks` on an ordinary and on the worst commit and through the rollup on both shapes, `ci.UNHELD` on the
-worst and the matching commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the plan of each reads
-by its index or key and no table whole but `hub.gh_total`."""
+worst, the matching and the other owner's commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the
+plan of each reads by its index or key and no table whole but `hub.gh_total`."""
 
 from __future__ import annotations
 
@@ -44,89 +47,99 @@ S4_TABLES = ("hub.gh_check_run", "hub.gh_status", "hub.gh_workflow_run", "hub.gh
 
 def _seed_checks(owner: psycopg.Connection[Any]) -> None:
     repo = f"((h - 1) %% {REPOS} + 1)"
-    owner.execute(
-        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
-        " conclusion, fact_digest, seq, as_of, written_at, source)"
-        f" SELECT n, {repo}, {SHA}, 'check-' || (n %% %s), h, 15368, 'github-actions', 'completed',"
-        " CASE WHEN n %% 13 = 0 THEN 'failure' ELSE 'success' END, sha256(n::text::bytea), 1, %s, %s, 'delivery'"
-        " FROM generate_series(1, %s) h, LATERAL (SELECT h * 100 + k AS n FROM generate_series(1, %s) k) r",
-        (RUNS_PER_HEAD, NOW, NOW, HEADS, RUNS_PER_HEAD),
-    )
-    owner.execute(
-        "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
-        f" source) SELECT h * 10 + k, {repo}, {SHA}, 'context-' || k, 'success', 'hub[bot]', 1, %s, %s, 'delivery'"
-        " FROM generate_series(1, %s) h, generate_series(1, %s) k",
-        (NOW, NOW, HEADS, STATUSES_PER_HEAD),
-    )
-    owner.execute(
-        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        f" conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source) SELECT h, {repo}, {SHA}, 1,"
-        " '.github/workflows/ci.yml', h, 'completed', 'success', '{}', sha256(h::text::bytea), 1, %s, %s, 'delivery'"
-        " FROM generate_series(1, %s) h",
-        (NOW, NOW, HEADS),
-    )
+    # every head's rows of the owner, and the same IDs and commits of another owner around the middle head (S3b)
+    near = (OTHER_FIRST, OTHER_LAST)
+    for login, (low, high) in ((OWNER, (1, HEADS)), (OTHER, near)):
+        owner.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+            " conclusion, fact_digest, seq, as_of, written_at, source, owner)"
+            f" SELECT n, {repo}, {SHA}, 'check-' || (n %% %s), h, 15368, 'github-actions', 'completed',"
+            " CASE WHEN n %% 13 = 0 THEN 'failure' ELSE 'success' END, sha256(n::text::bytea), 1, %s, %s,"
+            " 'delivery', %s FROM generate_series(%s, %s) h,"
+            " LATERAL (SELECT h * 100 + k AS n FROM generate_series(1, %s) k) r",
+            (RUNS_PER_HEAD, NOW, NOW, login, low, high, RUNS_PER_HEAD),
+        )
+        owner.execute(
+            "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
+            f" source, owner) SELECT h * 10 + k, {repo}, {SHA}, 'context-' || k, 'success', 'hub[bot]', 1, %s, %s,"
+            " 'delivery', %s FROM generate_series(%s, %s) h, generate_series(1, %s) k",
+            (NOW, NOW, login, low, high, STATUSES_PER_HEAD),
+        )
+        owner.execute(
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner)"
+            f" SELECT h, {repo}, {SHA}, 1, '.github/workflows/ci.yml', h, 'completed', 'success', '{{}}',"
+            " sha256(h::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(%s, %s) h",
+            (NOW, NOW, login, low, high),
+        )
+    # every third reason another owner's, so the owner's reads pass over them in the same index entries
     owner.execute(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
-        " closed_seq, head_sha) SELECT gen_random_uuid(), CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'status' END,"
-        " n * 7, 1, 'tie', 1, %s, CASE WHEN n %% 10 = 0 THEN NULL ELSE %s END,"
-        " CASE WHEN n %% 10 = 0 THEN NULL ELSE 2 END, lpad(to_hex(n %% %s + 1), 40, '0')"
-        " FROM generate_series(1, %s) n",
-        (NOW, NOW, HEADS, REASONS),
+        " closed_seq, head_sha, owner) SELECT gen_random_uuid(), CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'status'"
+        " END, n * 7, 1, 'tie', 1, %s, CASE WHEN n %% 10 = 0 THEN NULL ELSE %s END,"
+        " CASE WHEN n %% 10 = 0 THEN NULL ELSE 2 END, lpad(to_hex(n %% %s + 1), 40, '0'),"
+        " CASE WHEN n %% 3 = 0 THEN %s ELSE %s END FROM generate_series(1, %s) n",
+        (NOW, NOW, HEADS, OTHER, OWNER, REASONS),
     )
     worst = f"{WORST:040x}"
-    owner.execute(
-        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
-        " conclusion, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, 'check-' || n, n,"
-        " 15368, 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
-        " FROM generate_series(1, %s) n",
-        (worst, NOW, NOW, WORST_ROWS),
-    )
-    owner.execute(
-        "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
-        " source) SELECT 10000000 + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s, 'delivery'"
-        " FROM generate_series(1, %s) n",
-        (worst, NOW, NOW, WORST_ROWS),
-    )
-    owner.execute(
-        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        " conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, a,"
-        " 'ci-' || n || '.yml', n * 10 + a, 'completed', 'success', '{}', sha256((n * 10 + a)::text::bytea), 1, %s,"
-        " %s, 'delivery' FROM generate_series(1, %s) n, generate_series(1, %s) a",
-        (worst, NOW, NOW, WORST_FLOWS, WORST_ATTEMPTS),
-    )
-    owner.execute(
-        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
-        " closed_seq, head_sha) SELECT gen_random_uuid(), 'check_run', 10000000 + n, 1, 'tie', 1, %s, %s, 2, %s"
-        " FROM generate_series(1, %s) n",
-        (NOW, NOW, worst, WORST_CLOSED),
-    )
+    for login in (OWNER, OTHER):  # the worst commit's rows of both owners, by the same IDs
+        owner.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+            " conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT 10000000 + n, 1, %s,"
+            " 'check-' || n, n, 15368, 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s,"
+            " 'delivery', %s FROM generate_series(1, %s) n",
+            (worst, NOW, NOW, login, WORST_ROWS),
+        )
+        owner.execute(
+            "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
+            " source, owner) SELECT 10000000 + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s,"
+            " 'delivery', %s FROM generate_series(1, %s) n",
+            (worst, NOW, NOW, login, WORST_ROWS),
+        )
+        owner.execute(
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT"
+            " 10000000 + n, 1, %s, a, 'ci-' || n || '.yml', n * 10 + a, 'completed', 'success', '{}',"
+            " sha256((n * 10 + a)::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n,"
+            " generate_series(1, %s) a",
+            (worst, NOW, NOW, login, WORST_FLOWS, WORST_ATTEMPTS),
+        )
     owner.execute(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
-        " closed_seq, head_sha) VALUES (gen_random_uuid(), 'delivery', NULL, 1, 'field_missing', 3, %s, %s, 3, %s)",
-        (NOW, NOW, MATCH_SHA),
+        " closed_seq, head_sha, owner) SELECT gen_random_uuid(), 'check_run', 10000000 + n, 1, 'tie', 1, %s, %s, 2,"
+        " %s, %s FROM generate_series(1, %s) n",
+        (NOW, NOW, worst, OWNER, WORST_CLOSED),
     )
+    # a record of a delivery that named no owner holds for every owner; one of another owner never for the owner
+    for sha, login in ((MATCH_SHA, None), (OTHER_SHA, OTHER)):
+        owner.execute(
+            "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
+            " closed_seq, head_sha, owner) VALUES (gen_random_uuid(), 'delivery', NULL, 1, 'field_missing', 3, %s, %s,"
+            " 3, %s, %s)",
+            (NOW, NOW, sha, login),
+        )
     for shape, sha in enumerate(ROLLUP.values()):
         first, suite = 20_000_000 + shape * 1_000_000, 90_000_001 + shape
         name = "'job'" if shape else "'job-' || n"
         owner.execute(
             "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
-            f" conclusion, fact_digest, seq, as_of, written_at, source) SELECT %s + n, 1, %s, {name}, %s, 15368,"
-            " 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
+            f" conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT %s + n, 1, %s, {name}, %s,"
+            " 15368, 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery', %s"
             " FROM generate_series(1, %s) n",
-            (first, sha, suite, NOW, NOW, ci.MAX_ROWS),
+            (first, sha, suite, NOW, NOW, OWNER, ci.MAX_ROWS),
         )
         owner.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
-            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source) VALUES (%s, 1, %s, 1,"
-            " '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256('rollup'::bytea), 1, %s, %s,"
-            " 'delivery')",
-            (30_000_001 + shape, sha, suite, NOW, NOW),
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 1,"
+            " %s, 1, '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256('rollup'::bytea), 1, %s, %s,"
+            " 'delivery', %s)",
+            (30_000_001 + shape, sha, suite, NOW, NOW, OWNER),
         )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
-            " source) SELECT %s + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s, 'delivery'"
+            " source, owner) SELECT %s + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s, 'delivery', %s"
             " FROM generate_series(1, %s) n",
-            (first, sha, NOW, NOW, ci.MAX_ROWS),
+            (first, sha, NOW, NOW, OWNER, ci.MAX_ROWS),
         )
     retotal(owner)  # the reasons seeded directly: their running totals as OPEN would have moved them
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
@@ -144,7 +157,16 @@ WORST_FLOWS = 5_000
 WORST_ATTEMPTS = 2
 WORST_CLOSED = 5_000
 MATCH_SHA = f"{HEADS + 2:040x}"
-"""A commit of repository 1 named by one record of kind `delivery`: the case in which `ci.UNHELD` finds its reason."""
+"""A commit of repository 1 named by one record of kind `delivery` without an owner: the case in which `ci.UNHELD` finds
+its reason, for every owner."""
+OWNER = "invented-org"
+"""The owner whose hooks wrote the rows the consumer reads (ADR-2032 S3b)."""
+OTHER = "forger"
+"""Another owner, whose rows hold the same IDs and commits as the owner's around `MIDDLE` and on `WORST`, and whose
+record of kind `delivery` names `OTHER_SHA`: the owner's reads pass over them in the same index entries."""
+OTHER_FIRST, OTHER_LAST = MIDDLE - 50, MIDDLE + 50
+OTHER_SHA = f"{HEADS + 5:040x}"
+"""A commit of repository 1 named only by a record of kind `delivery` of `OTHER`, which never holds for `OWNER`."""
 ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
 runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
@@ -178,29 +200,31 @@ def _fetch(writer: psycopg.Connection[Any], statement: str, params: Any, *, rows
 
 
 def _store(writer: psycopg.Connection[Any]) -> None:
-    """S4's reads and writes, each by GitHub's identifier, and the projector's position with the switch on."""
+    """S4's reads and writes, each by GitHub's identifier and the owner, where another owner holds the same IDs, and the
+    projector's position with the switch on."""
     run_id, digest, later = MIDDLE * 100 + 1, b"\x01" * 32, NOW + timedelta(days=1)
     finds: dict[str, tuple[Any, str]] = {
-        checkstore.FIND_RUN: ((run_id,), "gh_check_run_pkey"),
-        checkstore.FIND_WORKFLOW_RUN: ((MIDDLE, 1), "gh_workflow_run_pkey"),
-        checkstore.FIND_STATUS: ((MIDDLE * 10 + 1,), "gh_status_pkey"),
+        checkstore.FIND_RUN: ((run_id, OWNER), "gh_check_run_pkey"),
+        checkstore.FIND_WORKFLOW_RUN: ((MIDDLE, 1, OWNER), "gh_workflow_run_pkey"),
+        checkstore.FIND_STATUS: ((MIDDLE * 10 + 1, OWNER), "gh_status_pkey"),
     }
     for statement, (params, index) in finds.items():
         _uses(writer, statement, params, index)
+        assert len(writer.execute(statement, params).fetchall()) == 1  # the owner's row alone, not the other's
     writes: dict[str, tuple[Any, ...]] = {
         checkstore.WRITE_RUN: (
             run_id, MIDDLE_REPO, MIDDLE_SHA, "check-1", MIDDLE, 15368, "github-actions", "completed", "success",
-            digest, 2, later, later,
+            OWNER, digest, 2, later, later,
         ),
         checkstore.WRITE_WORKFLOW_RUN: (
             MIDDLE, MIDDLE_REPO, MIDDLE_SHA, 2, ".github/workflows/ci.yml", MIDDLE, "completed", "success", [12], NOW,
-            digest, 2, later, later,
+            OWNER, digest, 2, later, later,
         ),
         checkstore.ADD_STATUS: (
-            HEADS * 10 + 9, MIDDLE_REPO, MIDDLE_SHA, "context-1", "success", "hub[bot]", 2, later, later,
+            HEADS * 10 + 9, MIDDLE_REPO, MIDDLE_SHA, "context-1", "success", "hub[bot]", OWNER, 2, later, later,
         ),
         # a replay's close of an object's reasons up to its delivery, by the partial index of the open reasons
-        checkstore.REPLAY_CLOSE: (later, 2, "check_run", 70, "invented-org", 2),
+        checkstore.REPLAY_CLOSE: (later, 2, "check_run", 70, OWNER, 2),
     }  # fmt: skip
     for statement, params in writes.items():
         _uses(writer, statement, params)
@@ -226,13 +250,14 @@ def _store(writer: psycopg.Connection[Any]) -> None:
 def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, label: str) -> None:
     """The consumer's reads of one commit: the projector's state by the primary keys of `gh_position` and
     `github_delivery_raw`, the runs, statuses and workflow runs by the index of the commit, the repository's open
-    reasons of S4's kinds by the partial index of the open reasons, and `ci.head_checks` with its Python rule."""
-    head = (repository_id, sha, ci.MAX_ROWS + 1)
+    reasons of S4's kinds by the partial index of the open reasons, and `ci.head_checks` with its Python rule; each read
+    for `OWNER`, where `OTHER` holds rows of the same IDs and commit."""
+    head = (repository_id, sha, OWNER, ci.MAX_ROWS + 1)
     reads: dict[str, tuple[Any, tuple[str, ...]]] = {
         ci.POSITION: ((), ("gh_position_pkey", "github_delivery_raw_pkey")),
         ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
-        ci.UNHELD: ((repository_id, sha), ("gh_sync_reason_head",)),
+        ci.UNHELD: ((repository_id, sha, OWNER), ("gh_sync_reason_head",)),
         ci.WORKFLOW_RUNS: (head, ("gh_workflow_run_head",)),
         ci.AGAIN: ((), ("gh_position_pkey",)),
     }
@@ -240,20 +265,26 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
     for statement, (params, indexes) in reads.items():
         _uses(writer, statement, params, *indexes)
         _each_call(f"{_name(ci, statement)} {label}", functools.partial(_fetch, writer, statement, params))
-    checks = functools.partial(ci.head_checks, writer, repository_id, sha, NOW, enabled=True)
+    checks = functools.partial(ci.head_checks, writer, repository_id, OWNER, sha, NOW, enabled=True)
     _each_call(f"ci.head_checks {label}", checks)
 
 
 def _unheld(writer: psycopg.Connection[Any]) -> None:
     """`ci.UNHELD` on the worst commit, whose thousands of closed reasons of other kinds the partial index leaves out,
-    and on the commit its one record of kind `delivery` names; and the newest attempt of each workflow run."""
+    on the commit its one record of kind `delivery` without an owner names, and on the commit only another owner's
+    record names; and the newest attempt of each workflow run of the owner."""
     # labels of their own: `_consumer` measures `ci.UNHELD worst` already
-    cases = {"closed_reasons": ((1, f"{WORST:040x}"), False), "record": ((1, MATCH_SHA), True)}
+    cases = {
+        "closed_reasons": ((1, f"{WORST:040x}", OWNER), False),
+        "record": ((1, MATCH_SHA, OWNER), True),
+        "other_owner_record": ((1, OTHER_SHA, OWNER), False),
+    }
     for label, (params, held) in cases.items():
         _uses(writer, ci.UNHELD, params, "gh_sync_reason_head")
         assert writer.execute(ci.UNHELD, params).fetchone()[0] is held
         _each_call(f"ci.UNHELD {label}", functools.partial(_fetch, writer, ci.UNHELD, params))
-    newest = writer.execute(ci.WORKFLOW_RUNS, (1, f"{WORST:040x}", ci.MAX_ROWS + 1)).fetchall()
+    assert writer.execute(ci.UNHELD, (1, OTHER_SHA, OTHER)).fetchone()[0] is True
+    newest = writer.execute(ci.WORKFLOW_RUNS, (1, f"{WORST:040x}", OWNER, ci.MAX_ROWS + 1)).fetchall()
     assert len(newest) == ci.MAX_ROWS + 1
     assert {row[1] for row in newest} == {WORST_ATTEMPTS}
 
@@ -268,10 +299,10 @@ def _rollup(writer: psycopg.Connection[Any]) -> None:
         )
         expected = {"distinct": {"success": 2 * ci.MAX_ROWS}, "shared": {"success": 1 + ci.MAX_ROWS}}
         for shape, sha in ROLLUP.items():
-            found = ci.head_checks(writer, 1, sha, CURRENT, enabled=True)
+            found = ci.head_checks(writer, 1, OWNER, sha, CURRENT, enabled=True)
             assert (found.state, found.reasons, found.counts) == ("success", (), expected[shape]), shape
             assert len(found.runs) == len(found.statuses) == ci.MAX_ROWS
-            checks = functools.partial(ci.head_checks, writer, 1, sha, CURRENT, enabled=True)
+            checks = functools.partial(ci.head_checks, writer, 1, OWNER, sha, CURRENT, enabled=True)
             _each_call(f"ci.head_checks rollup {shape}", checks)
 
 
@@ -283,15 +314,17 @@ def _clear(writer: psycopg.Connection[Any]) -> None:
         _uses(writer, statement, (start, rebuild.BATCH), f"{table}_pkey")
         with writer.transaction(force_rollback=True):
             _each_call(f"rebuild.CLEAR[{table}]", functools.partial(_fetch, writer, statement, (start, rebuild.BATCH)))
-    # a batch of the workflow runs deletes exactly its limit of rows, also when it ends amid a run's attempts, and the
-    # next batch from that run's ID on takes the attempts left
-    flows, first = rebuild.CLEAR["gh_workflow_run"], 10_000_001
-    _uses(writer, flows, (first, rebuild.BATCH), "gh_workflow_run_pkey", "Tid Scan")
+    # a batch of the workflow runs deletes every row of the IDs it selects - each attempt of both owners - also when its
+    # limit ends amid an ID's rows, so the next batch behind that ID finds none of it left
+    flows, before = rebuild.CLEAR["gh_workflow_run"], 10_000_000  # the worst commit's runs start behind it
+    rows = WORST_ATTEMPTS * 2  # each run of the worst commit: two attempts of `OWNER` and of `OTHER`
+    _uses(writer, flows, (before, rebuild.BATCH), "gh_workflow_run_pkey")
     with writer.transaction(force_rollback=True):
-        runs = rebuild.BATCH // WORST_ATTEMPTS  # the runs of the worst commit hold two attempts each
-        assert writer.execute(flows, (first, rebuild.BATCH)).fetchone() == (rebuild.BATCH, first + runs - 1)
+        ids = rebuild.BATCH // rows
+        assert writer.execute(flows, (before, rebuild.BATCH)).fetchone() == (rebuild.BATCH, before + ids)
     with writer.transaction(force_rollback=True):
-        assert writer.execute(flows, (first, 3)).fetchone() == (3, first + 1)
-        assert writer.execute(flows, (first + 1, 3)).fetchone() == (3, first + 2)
-        left = "SELECT attempt FROM hub.gh_workflow_run WHERE id = %s ORDER BY attempt"
-        assert writer.execute(left, (first + 2,)).fetchall() == []
+        assert writer.execute(flows, (before, rows - 1)).fetchone() == (rows, before + 1)
+        assert writer.execute(flows, (before + 1, rows + 1)).fetchone() == (2 * rows, before + 3)
+        left = "SELECT count(*) FROM hub.gh_workflow_run WHERE id BETWEEN %s AND %s"
+        assert writer.execute(left, (before + 1, before + 3)).fetchone() == (0,)
+        assert writer.execute(left, (before + 4, before + 4)).fetchone() == (rows,)

@@ -4,8 +4,9 @@
 The payloads are written in GitHub's documented shape (webhook-facts.md tables E and F), with an invented repository.
 Every sequence is applied in every order of its deliveries and over both kinds of hook and must end in the same rows
 (plan section 5.2); the order rules of section 4.1, a re-run with a new attempt, a fork's check without a pull request,
-the different actions of the two hook kinds (cap 10), the rebuild and what a consumer reads of a head (`unknown` while
-missing or not current, never green) are each checked."""
+the different actions of the two hook kinds (cap 10), the rebuild, what a consumer reads of a head (`unknown` while
+missing or not current, never green) and the binding of every row and reason to its owner (ADR-2032 S3b: another
+owner's hook changes nothing of an owner's checks) are each checked."""
 
 from __future__ import annotations
 
@@ -199,8 +200,106 @@ def life() -> list[Sent]:
     ]
 
 
-def head(writer: Connection, sha: str = HEAD, now: datetime = NOW, *, enabled: bool = True) -> ci.HeadChecks:
-    return ci.head_checks(writer, REPO_ID, sha, now, enabled=enabled)
+OWNER = "invented-org"
+"""The owner whose hook speaks for `REPOSITORY` (`deliveries.owner_of`), the owner of every row of the tests above."""
+FORGER = "forger"
+FORGED = {
+    "repository": {
+        **REPOSITORY["repository"],
+        "full_name": "Forger/Mirror",
+        "owner": {"login": "Forger", "id": 71, "type": "Organization"},
+    },
+    "organization": {"login": "Forger", "id": 71},
+}
+"""The repository of `REPOSITORY` (the same ID) as a hook of another owner names it: the webhook route stores such a
+delivery under that hook's own owner, `forger` (ADR-2032 S3b, "The binding" of `agent_hub.ghmirror.store`)."""
+
+
+def forged(payload: dict[str, Any]) -> dict[str, Any]:
+    """`payload` as the hook of another owner sends it: the same objects, IDs and commits under `FORGED`."""
+    return {**payload, **FORGED}
+
+
+def head(
+    writer: Connection, sha: str = HEAD, now: datetime = NOW, *, enabled: bool = True, owner: str = OWNER
+) -> ci.HeadChecks:
+    return ci.head_checks(writer, REPO_ID, owner, sha, now, enabled=enabled)
+
+
+OWNED = {
+    table: f"SELECT t::text FROM hub.{table} t WHERE t.owner = %s ORDER BY {order}"
+    for table, order in (("gh_check_run", "id"), ("gh_status", "id"), ("gh_workflow_run", "id, attempt"))
+}
+"""Every column of an owner's rows of S4's tables, `seq` and `written_at` among them."""
+
+
+def owned(writer: Connection, owner: str = OWNER) -> dict[str, list[str]]:
+    return {table: [row[0] for row in writer.execute(query, (owner,)).fetchall()] for table, query in OWNED.items()}
+
+
+def test_another_owner_s_hook_changes_no_check_of_the_owner(writer: Connection) -> None:
+    """ADR-2032 S3b: the hook of another owner sends newer facts of the owner's check run, status and workflow run IDs,
+    a new run and a new status on the owner's commit, a tie and a failed delivery naming that commit: each lands in a
+    row or reason of its own owner, so the owner's rows and its commit's checks stay exactly as they were, and the
+    other owner reads its own rows with its own reasons."""
+    parked = forged(run(6, "completed", 3, conclusion="success"))
+    parked["check_run"] = {**parked["check_run"], "status": "parked"}  # a failed delivery that names the commit
+    with writer.transaction(force_rollback=True):
+        deliver(writer, life())
+        rows, found = owned(writer), head(writer)
+        assert (found.state, found.reasons) == ("success", ())
+        steps = deliver(
+            writer,
+            [
+                Sent("check_run", forged(run(1, "completed", 9, conclusion="failure"))),  # a newer fact of run 1
+                Sent("check_run", forged(run(4, "completed", 8, conclusion="failure", name="build"))),  # a new run
+                Sent("check_run", forged(run(5, "completed", 3, conclusion="success", name="tie"))),
+                Sent("check_run", forged(run(5, "completed", 3, conclusion="failure", name="tie"))),  # its tie
+                Sent("check_run", parked),
+                Sent("status", forged(status(71, "failure", 9))),  # the owner's status ID
+                Sent("status", forged(status(72, "failure", 9))),  # a new status
+                Sent("workflow_run", forged(workflow_run(1, "completed", 9, conclusion="failure"))),
+            ],
+        )
+        assert [step.outcome for step in steps] == ["projected"] * 4 + ["failed"] + ["projected"] * 3
+        assert owned(writer) == rows
+        assert head(writer) == found
+        assert [len(owned(writer, FORGER)[table]) for table in OWNED] == [3, 2, 1]
+        reasons = "SELECT DISTINCT owner FROM hub.gh_sync_reason WHERE closed_at IS NULL"
+        assert writer.execute(reasons).fetchall() == [(FORGER,)]
+        other = head(writer, owner=FORGER)
+        assert (other.state, other.reasons) == ("unknown", ("unsettled",))
+
+
+def test_another_owner_s_workflow_run_never_settles_the_owner_s_actions_run(writer: Connection) -> None:
+    """The workflow of a GitHub Actions run is read from a workflow run of the same owner: another owner's workflow run
+    of the same suite leaves the owner's run without a workflow, so its commit stays `unknown` until its own owner's
+    hook brings the workflow run."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(10, "completed", 2, conclusion="success", suite=777, app=ACTIONS))])
+        flow = workflow_run(1, "completed", 2, conclusion="success", suite=777)
+        deliver(writer, [Sent("workflow_run", forged(flow))])
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        deliver(writer, [Sent("workflow_run", flow)])
+        assert head(writer).state == "success"
+
+
+def test_a_delivery_that_names_no_owner_keeps_the_commit_unknown_for_every_owner(writer: Connection) -> None:
+    """A delivery of S4 that speaks for nobody (its repository's name and owner differ, `deliveries.owner_of`) writes
+    no row; its record (kind `delivery`, no owner) names the commit, which it keeps `unknown` for every owner."""
+    nobody = run(2, "completed", 3, conclusion="failure")
+    nobody["repository"] = {**nobody["repository"], "owner": {"login": "Someone-Else", "id": 72}}
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success"))])
+        assert head(writer).state == "success"
+        deliver(writer, [Sent("check_run", nobody)])
+        assert one(writer, "SELECT kind, owner, head_sha FROM hub.gh_sync_reason") == ("delivery", None, HEAD)
+        assert one(writer, "SELECT count(*) FROM hub.gh_check_run") == (1,)
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        other = head(writer, owner=FORGER)  # an owner without a row of the commit: not held, and unsettled as well
+        assert (other.state, other.reasons) == ("unknown", ("not_held", "unsettled"))
 
 
 def test_a_head_s_life_ends_in_its_rows(writer: Connection) -> None:
@@ -717,7 +816,7 @@ def test_a_rebuild_between_the_reads_of_a_head_is_unknown(writer: Connection) ->
         deliver(writer, [Sent("status", status(70, "success", 3))])
         assert head(writer).state == "failure"
         between = _Between(writer, {ci.RUNS: clear, ci.STATUSES: replay})
-        found = ci.head_checks(between, REPO_ID, HEAD, NOW, enabled=True)
+        found = ci.head_checks(between, REPO_ID, OWNER, HEAD, NOW, enabled=True)
         assert (found.state, found.reasons, found.runs) == ("unknown", ("rebuilding",), ())
         assert head(writer).state == "failure"  # the rebuild ended: the next read is whole again
 
@@ -726,18 +825,21 @@ def test_a_rebuild_between_the_reads_of_a_head_is_unknown(writer: Connection) ->
 def test_a_commit_with_more_rows_than_read_is_unknown(writer: Connection, table: str) -> None:
     rows = {
         "gh_check_run": "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion,"
-        " fact_digest, seq, as_of, written_at, source) SELECT 1000 + n, %s, %s, 'check-' || n, 'completed', 'success',"
-        " sha256(n::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+        " fact_digest, seq, as_of, written_at, source, owner) SELECT 1000 + n, %s, %s, 'check-' || n, 'completed',"
+        " 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n",
         "gh_status": "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, seq, as_of, written_at,"
-        " source) SELECT 1000 + n, %s, %s, 'context-' || n, 'success', 1, %s, %s, 'delivery'"
+        " source, owner) SELECT 1000 + n, %s, %s, 'context-' || n, 'success', 1, %s, %s, 'delivery', %s"
         " FROM generate_series(1, %s) n",
         "gh_workflow_run": "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, status, conclusion,"
-        " linked_numbers, fact_digest, seq, as_of, written_at, source) SELECT 1000 + n, %s, %s, 1, 'completed',"
-        " 'success', '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+        " linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT 1000 + n, %s, %s, 1, 'completed',"
+        " 'success', '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n",
     }
     with writer.transaction(force_rollback=True):
         deliver(writer, [Sent("status", status(70, "success", 5))])
-        writer.execute(rows[table], (REPO_ID, HEAD, NOW, NOW, ci.MAX_ROWS + 1))
+        # another owner's rows of the same commit count for that owner alone
+        writer.execute(rows[table], (REPO_ID, HEAD, NOW, NOW, FORGER, ci.MAX_ROWS + 1))
+        assert head(writer).state == "success"
+        writer.execute(rows[table], (REPO_ID, HEAD, NOW, NOW, OWNER, ci.MAX_ROWS + 1))
         found = head(writer)
         assert (found.state, found.reasons, found.workflow_runs) == ("unknown", ("too_many",), ())
 

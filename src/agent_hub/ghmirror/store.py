@@ -44,14 +44,16 @@ therefore bound to the GitHub owner whose hook spoke for the delivery that wrote
 webhook route stored with the delivery after it checked it against the hook, `hub.github_delivery_raw.owner`), and
 the owner is part of every key: each statement reads and writes only the rows of the delivery's owner, also the
 reasons (`gh_sync_reason.owner`) and the events. A fact one owner's hook sends about another owner's object so lands
-in a row of its own owner and never changes, ends or blocks the other's; the order rules above hold per owner.
+in a row of its own owner and never changes or ends the other's; it marks the other's older repository row only with
+the reason `moved` (below), and the order rules above hold per owner.
 A repository fact a delivery writes as new or newer for its owner while other owners hold rows of the same ID
 (`OTHERS`) marks each row older than it with the reason `moved` (`MOVED`), and its own row when another owner's is as
 new or newer: by GitHub's time only the newest row of a repository ID is current. Such a pair is a transfer, or a hook
 that names a foreign object - the hub cannot tell them apart without a read -, so a marked row is no longer current
 until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is
 unknown writes nothing (`agent_hub.ghmirror.projector`). The rows of S4's tables (`agent_hub.ghmirror.checkstore`) are
-not bound to an owner yet; their reasons are, like every other reason.
+bound the same way, keyed by GitHub's identifier and the owner, and a consumer reads a commit's checks for one owner
+(`agent_hub.ghmirror.ci.head_checks`).
 """
 
 from __future__ import annotations
@@ -249,8 +251,8 @@ RECORD = (
     " closed_at, closed_seq, head_sha) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 """The record of a delivery whose object cannot be read, closed as it is recorded; `head_sha` is the commit a
-delivery of S4's events names where its payload names one (`Subject.head_sha`), which it keeps `unknown` for good
-(`agent_hub.ghmirror.ci.UNHELD`), else NULL."""
+delivery of S4's events names where its payload names one (`Subject.head_sha`), which it keeps `unknown` for good for
+its owner, and for every owner where the delivery names none (`agent_hub.ghmirror.ci.UNHELD`), else NULL."""
 MOVED = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at)"
     " SELECT t.id, 'repository', %(object)s, %(object)s, t.owner, 'moved', %(seq)s, %(now)s"
@@ -290,7 +292,8 @@ STATEMENTS = (
 class Subject:
     """The object a reason names: its kind, GitHub's identifier (None for a delivery), its repository, the owner
     whose row it is (module docstring, "The binding"; None for a delivery that names no owner) and, for a check run, a
-    status or a workflow run whose payload names one, its commit (ADR-2032 S4, `ghmirror.ci.UNHELD`)."""
+    status or a workflow run whose payload names one, its commit, which the reason keeps `unknown` for its owner, or
+    for every owner without one (ADR-2032 S4, `ghmirror.ci.UNHELD`)."""
 
     kind: str
     object_id: int | None = None
