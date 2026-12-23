@@ -67,7 +67,7 @@ def test_a_write_names_the_version_it_replaces(desk: Desk) -> None:
     assert _put(desk, subject, [STORY, BUG, TASK]).json()["topic"]["version"] == 3
     # an entry added, one moved and one hidden in one write count once
     kept = own_type(desk)
-    entries = [TASK, {"issue_type": "custom", "type_id": kept}, {**STORY, "hidden": True}, BUG]
+    entries: list[dict[str, Any]] = [TASK, {"issue_type": "custom", "type_id": kept}, {**STORY, "hidden": True}, BUG]
     assert _put(desk, subject, entries, 3).json()["topic"]["version"] == 4
     assert desk.rows("SELECT version FROM hub.topic_type_list WHERE topic_id = %s", subject) == [(4,)]
     # another topic counts its own list

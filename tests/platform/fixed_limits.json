@@ -2246,7 +2246,8 @@
    "PEOPLE_MAX": "page"
   },
   "src/agent_hub/workitems/routes.py": {
-   "NUMBER_MAX": "integer"
+   "NUMBER_MAX": "integer",
+   "VERSION_MAX": "integer"
   },
   "src/agent_hub/workitems/store.py": {
    "KEY_NUMBER_MAX": "integer",
@@ -2653,6 +2654,9 @@
   "src/agent_hub/automation/engine.py": {
    "DEPTH_MAX": "structure",
    "EVENTS_MAX": "page"
+  },
+  "src/agent_hub/automation/routes.py": {
+   "VERSION_MAX": "integer"
   },
   "src/agent_hub/automation/store.py": {
    "LIST_MAX": "page",
@@ -3588,6 +3592,7 @@
    "/$defs/topic_types/properties/hidden/maximum": "open",
    "/$defs/topic_types/properties/offered/maximum": "open",
    "/$defs/topic_types/properties/types/maxItems": "open",
+   "/$defs/topic_types/properties/version/maximum": "integer",
    "/$defs/urgency_percent/maximum": "integer",
    "/$defs/vault_policy/properties/tasks/anyOf/0/maxItems": "answer",
    "/$defs/vault_policy/properties/tools/anyOf/0/maxItems": "answer",
@@ -4915,6 +4920,7 @@
    "/properties/keys/properties/adopted/maximum": "answer"
   },
   "contracts/api/org-topic-types-put.request.json": {
+   "/properties/expected_version/maximum": "integer",
    "/properties/types/maxItems": "open"
   },
   "contracts/audit/topic.keys_start.json": {
@@ -5333,6 +5339,9 @@
   },
   "contracts/audit/session.target_moved.json": {
    "/properties/rule/maximum": "integer"
+  },
+  "contracts/api/org-rule-put.request.json": {
+   "/properties/expected_version/maximum": "integer"
   },
   "contracts/api/org-rule-runs.response.json": {
    "/properties/runs/maxItems": "page"

@@ -5,6 +5,7 @@ form, arguments out of form, answers out of form and lists over several pages.""
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import shlex
 from collections.abc import Callable
@@ -253,18 +254,14 @@ def test_a_replace_without_a_version_reads_the_rules_version_first(monkeypatch: 
     ]
     assert hub.calls[-1][2]["expected_version"] == 7
     for version in (None, True, "7", -1, 2**31):
-        hub = Hub({"GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": version}}})
+        broken: Any = Hub({"GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": version}}})
         refused = _refused(
-            lambda hub=hub: automation.rule_save(
-                hub,  # type: ignore[arg-type]
-                ORG,
-                rule=RULE,
-                trigger="task_created",
-                actions=['{"kind": "offer"}'],
+            functools.partial(
+                automation.rule_save, broken, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}']
             )
         )
         assert refused[1] == "response_invalid"
-        assert [call[0] for call in hub.calls] == ["GET"]
+        assert [call[0] for call in broken.calls] == ["GET"]
 
 
 def test_a_version_conflict_of_the_hub_seals_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
