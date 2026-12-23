@@ -15,9 +15,10 @@ import (
 
 // The bounds of the report's figures the meter keeps to, one constant each (contracts/launcher/objects.json and the
 // hub's agent_hub.launcher.models; tests/platform/launcher/test_order_vectors.py ties each to both): a count of the
-// health (`$defs/count`), the load and the cores of the capacity. A larger reading is reported at its bound.
+// health (`$defs/count`, the one constant watchdog.MaxCount that bounds the counts of a snapshot as well), the load and
+// the cores of the capacity. A larger reading is reported at its bound.
 const (
-	maxCount     = 1_000_000
+	maxCount     = watchdog.MaxCount
 	maxLoadMilli = 10_000_000
 	maxCores     = 1024
 )

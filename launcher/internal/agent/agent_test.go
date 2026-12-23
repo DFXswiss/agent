@@ -37,7 +37,8 @@ const (
 
 // limactlDouble keeps instance directories like the pinned Lima (its VZ layout: one file `disk`, no `diffdisk` and
 // `basedisk`): create copies the template, start writes the pid of a living
-// stand-in of the host agent, stop ends it, delete removes the directory. Every call is appended to calls.
+// stand-in of the host agent, which leads a process group of its own like Lima's (the runner ends what a call leaves in
+// its own group), stop ends it, delete removes the directory. Every call is appended to calls.
 const limactlDouble = `#!/bin/sh
 echo "$*" >> "$LIMA_HOME/../calls"
 cmd="$2"
@@ -45,7 +46,7 @@ case "$cmd" in
 create) name="${3#--name=}"; [ "$name" = vm-0000fa11 ] && { echo "FATA[0000] the disk is full" >&2; exit 3; }
   mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/disk"
   if [ "$name" = vm-0000dead ]; then mkdir -p "$LIMA_HOME/$name/agent-order"; fi ;;
-start) sleep 60 >/dev/null 2>&1 & echo $! > "$LIMA_HOME/$3/ha.pid" ;;
+start) perl -e 'setpgrp(0, 0); exec @ARGV' sleep 60 >/dev/null 2>&1 & echo $! > "$LIMA_HOME/$3/ha.pid" ;;
 stop) kill "$(cat "$LIMA_HOME/$3/ha.pid")"; rm -f "$LIMA_HOME/$3/ha.pid" ;;
 delete) case "$4" in vm-000051*) sleep 1 ;; esac
   [ -f "$LIMA_HOME/$4/ha.pid" ] && kill "$(cat "$LIMA_HOME/$4/ha.pid")"; rm -rf "$LIMA_HOME/$4" ;;
@@ -197,9 +198,23 @@ func (w *world) order(t *testing.T, kind string, params map[string]any) string {
 	return id
 }
 
+// holdImage puts the world's image into the launcher's store, as a start of this revision finds it: no order names an
+// address to fetch it from (#2231 adds one).
+func (w *world) holdImage(t *testing.T) {
+	t.Helper()
+	path := w.agent.Images.Path(w.digest())
+	if _, err := os.Lstat(path); err == nil {
+		return
+	}
+	if err := os.WriteFile(path, w.image, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (w *world) start(t *testing.T, vm string) string {
+	w.holdImage(t)
 	return w.order(t, "start", map[string]any{
-		"vm_id": vm, "image": map[string]any{"sha256": w.digest(), "size_bytes": len(w.image), "address": imageAddress},
+		"vm_id": vm, "image": map[string]any{"sha256": w.digest(), "size_bytes": len(w.image)},
 		"cpus":       2,
 		"memory_mib": 4096, "disk_gib": 40, "network": "platform", "boot": "I2Nsb3VkLWNvbmZpZwo", "reserve_gib": 8,
 	})
@@ -346,31 +361,26 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 	if faultOf(w.result(t, first)) != "" || faultOf(w.result(t, second)) != "exists" {
 		t.Fatal("a second start of a VM must fail exists")
 	}
-	w.image = []byte("other bytes")
-	digest := w.order(t, "start", map[string]any{
+	// a held file whose bytes are not the image's is removed, and no order of this revision names an address to fetch
+	// the image from (#2231 adds one), so the start fails image_fetch, as one of an image the launcher does not hold
+	wrong := strings.Repeat("1", 64)
+	write(t, w.agent.Images.Path(wrong), "other bytes")
+	wrongHeld := w.order(t, "start", map[string]any{
 		"vm_id": "vm-0000abce", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA", "reserve_gib": 8,
-		"image": map[string]any{"sha256": strings.Repeat("1", 64), "size_bytes": 11, "address": imageAddress},
+		"image": map[string]any{"sha256": wrong, "size_bytes": 11},
 	})
-	// an image the launcher does not hold and whose order names no address cannot be fetched (#2231 fills it in)
-	noAddress := w.order(t, "start", map[string]any{
+	notHeld := w.order(t, "start", map[string]any{
 		"vm_id": "vm-0000abcf", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA", "reserve_gib": 8,
 		"image": map[string]any{"sha256": strings.Repeat("2", 64), "size_bytes": 11},
 	})
-	// the reserve is the order's: one larger than the volume's free room (1 TiB in this world) fails the start disk
-	// before any fetch, and the launcher has no reserve of its own that could admit it
-	noRoom := w.order(t, "start", map[string]any{
-		"vm_id": "vm-0000abd0", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA", "reserve_gib": 1025,
-		"image": map[string]any{"sha256": strings.Repeat("3", 64), "size_bytes": 11, "address": imageAddress},
-	})
 	w.settle(t)
-	if faultOf(w.result(t, digest)) != "image_digest" {
-		t.Fatalf("a wrong image gave %+v", w.result(t, digest))
+	for name, id := range map[string]string{"a wrong held image": wrongHeld, "an image not held": notHeld} {
+		if got := w.result(t, id); faultOf(got) != "image_fetch" || got.Tail != nil {
+			t.Fatalf("%s gave %+v", name, got)
+		}
 	}
-	if faultOf(w.result(t, noAddress)) != "image_fetch" {
-		t.Fatalf("a start without an address gave %+v", w.result(t, noAddress))
-	}
-	if faultOf(w.result(t, noRoom)) != "disk" {
-		t.Fatalf("a start whose reserve does not fit gave %+v", w.result(t, noRoom))
+	if _, err := os.Lstat(w.agent.Images.Path(wrong)); err == nil {
+		t.Fatal("a held file that is not the image stayed")
 	}
 	unsigned, _ := json.Marshal(map[string]any{"schema": orders.SchemaOrder, "id": "0193002d-0000-7000-8000-000000000999"})
 	w.hub.orders = append(w.hub.orders, unsigned)

@@ -166,8 +166,12 @@ func TestAStartWithinTheHoldWaitsAndAStartBeyondABoundIsRefusedAtOnce(t *testing
 	}
 	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer cancel()
-	if _, err := NewHeld(nil, hold).Wait(short); !errors.Is(err, ErrBudget) {
+	held := NewHeld(nil, hold)
+	if _, err := held.Wait(short); !errors.Is(err, ErrEnded) {
 		t.Fatalf("a start whose deadline ended within the hold was admitted: %v", err)
+	}
+	if running, minute, refusals := held.Counts(); running != 0 || minute != 0 || refusals != 0 {
+		t.Fatalf("an ended deadline counted %d %d %d", running, minute, refusals)
 	}
 	one := NewBounded(nil, 1, PerMinute)
 	running, err := one.Wait(ctx)
@@ -179,6 +183,22 @@ func TestAStartWithinTheHoldWaitsAndAStartBeyondABoundIsRefusedAtOnce(t *testing
 		t.Fatalf("a start beyond the bound: %v after %v", err, time.Since(began))
 	}
 	running()
+}
+
+// A start whose context ended before the call is never admitted, also when the hold is over and a place is free: it
+// is ErrEnded, not a refusal of the budget, and nothing is counted.
+func TestAStartWhoseDeadlineEndedIsNeverAdmitted(t *testing.T) {
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, budget := range []*Budget{NewBounded(nil, MaxConcurrent, PerMinute), NewHeld(nil, time.Millisecond)} {
+		time.Sleep(2 * time.Millisecond)
+		if release, err := budget.Wait(ended); !errors.Is(err, ErrEnded) || release != nil {
+			t.Fatalf("a start after its deadline: %v", err)
+		}
+		if running, minute, refusals := budget.Counts(); running != 0 || minute != 0 || refusals != 0 {
+			t.Fatalf("counts %d %d %d", running, minute, refusals)
+		}
+	}
 }
 
 // 32 starts race for the four places: exactly MaxConcurrent run at once. The budget has no hold of a new process

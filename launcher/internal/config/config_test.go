@@ -29,10 +29,20 @@ func TestTheConfigurationIsClosed(t *testing.T) {
 		// without the pinned roots the TLS check would ask a system service
 		strings.Replace(good, `,"ca_file":"/Library/Application Support/DFXAgentLauncher/hub-roots.pem"`, ``, 1),
 		strings.Replace(good, `"ca_file":"/Library`, `"ca_file":"Library`, 1),
+		// one value only: a further value, a stray closing delimiter or anything invalid after it is refused
+		good + `]`,
+		good + `}`,
+		good + "\n ]",
+		good + `{}`,
+		good + ` 1`,
+		good + ` x`,
 	} {
 		if _, err := Parse([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+	if _, err := Parse([]byte(good + " \n\t")); err != nil {
+		t.Fatalf("white space after the value was refused: %v", err)
 	}
 	if UID <= 0 || UID >= 500 || GID <= 0 || GID >= 500 {
 		t.Fatal("the launcher account is a hidden account below 500 with fixed numeric IDs")

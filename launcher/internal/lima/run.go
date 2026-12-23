@@ -42,13 +42,19 @@ var (
 	// ErrRecord is a call whose record could not be kept: it was ended at once, since a launcher that ended meanwhile
 	// would leave it running without a deadline (the fault disk).
 	ErrRecord = errors.New("lima: record")
+
+	// errEnded is a call whose deadline ended before it started: nothing was started or killed.
+	errEnded = fmt.Errorf("%w: it ended before the call started", ErrDeadline)
+	// errUnended is a call killed at its deadline whose leader did not end within endLimit.
+	errUnended = fmt.Errorf("%w: the call's group did not end after its kill", ErrDeadline)
 )
 
-// startTime and signal are host.StartTime and syscall.Kill; the tests replace them to reach a failed inspection and a
-// failed kill.
+// startTime and signal are host.StartTime and syscall.Kill, endLimit bounds the wait for the leader of a killed call;
+// the tests replace them to reach a failed inspection and a failed kill.
 var (
 	startTime = host.StartTime
 	signal    = syscall.Kill
+	endLimit  = 5 * time.Second
 )
 
 // Failed is a call that ended with an exit code other than 0.
@@ -121,13 +127,26 @@ func (t *tail) String() string {
 
 // Run runs limactl with args within timeout. It returns the tail of the output, and ErrBudget, ErrDeadline or a
 // *Failed for a call that did not succeed. A call the spacing of a new process holds back waits for it within ctx
-// (spawn.Budget.Wait); a call beyond a bound of the budget is refused at once (ErrBudget) and nothing is started.
+// (spawn.Budget.Wait); a call beyond a bound of the budget is refused at once (ErrBudget), and a call whose ctx ended
+// already fails ErrDeadline (errEnded); neither starts anything. The deadline covers the call's whole way once it was
+// admitted: the start, the record, the run and the end of its group, each bounded (stop).
 func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
+	if timeout <= 0 {
+		return "", errEnded
+	}
 	release, err := r.Budget.Wait(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, spawn.ErrEnded):
+		return "", errEnded
+	case err != nil:
 		return "", ErrBudget
 	}
-	defer release()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if ctx.Err() != nil {
+		release()
+		return "", errEnded
+	}
 	output := &tail{}
 	command := exec.Command(r.Limactl, args...)
 	command.Env = r.Env
@@ -138,38 +157,75 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.WaitDelay = WaitDelay
 	if err := command.Start(); err != nil {
+		release()
 		return "", &Failed{Exit: -1, Tail: err.Error()}
 	}
 	group := command.Process.Pid
-	// the record outlives the launcher, the call's timer does not: the next launcher ends the group (Reap); a call
-	// whose record cannot be kept is ended now, before the wait could reap its leader
-	record, err := r.record(group)
-	if err != nil {
-		_ = syscall.Kill(-group, syscall.SIGKILL)
-		_ = command.Wait()
-		return output.String(), fmt.Errorf("%w: %w", ErrRecord, err)
-	}
-	if record != "" {
-		defer os.Remove(record)
-	}
+	// the record outlives the launcher, the call's timer does not: the next launcher ends the group (Reap); it is
+	// written before the wait could reap the leader, whose start time it holds
+	record, recordErr := r.record(group)
 	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	go func() {
+		err := command.Wait()
+		// the place of the budget is the process's: it is given back once the leader ended, also after Run returned
+		release()
+		done <- err
+	}()
+	if recordErr != nil {
+		// a call whose record cannot be kept would outlive a launcher that ends meanwhile: it is ended now
+		stop(group, "", done)
+		return output.String(), fmt.Errorf("%w: %w", ErrRecord, recordErr)
+	}
 	select {
 	case err := <-done:
+		// the leader ended: whatever it left in its group is no part of a finished call (Lima's host agent leads a
+		// group of its own)
+		settle(group, record)
 		return r.ended(err, output)
-	case <-timer.C:
 	case <-ctx.Done():
 	}
 	// the deadline: the whole group of the call, limactl and every child it started in its group
-	_ = syscall.Kill(-group, syscall.SIGKILL)
-	<-done
+	ended := stop(group, record, done)
 	r.deadlines.Add(1)
 	if r.OnDeadline != nil {
 		r.OnDeadline()
 	}
+	if !ended {
+		return output.String(), errUnended
+	}
 	return output.String(), ErrDeadline
+}
+
+// endGroup kills what is left of the group of a call: nil when the group is gone, also when it was gone before.
+func endGroup(group int) error {
+	if err := signal(-group, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}
+
+// settle ends what is left of the group of a call whose leader ended and removes the call's record ("" for none) once
+// the group is gone; the record of a group that could not be ended stays for the next launcher (Reap).
+func settle(group int, record string) {
+	if endGroup(group) == nil && record != "" {
+		_ = os.Remove(record)
+	}
+}
+
+// stop ends the group of a call whose leader runs and waits for the leader at most endLimit: false when the leader did
+// not end in that time (a kill that failed). Then the record stays for the next launcher (Reap) and the call's place of
+// the budget stays taken until the leader ends.
+func stop(group int, record string, done <-chan error) bool {
+	_ = endGroup(group)
+	timer := time.NewTimer(endLimit)
+	defer timer.Stop()
+	select {
+	case <-done:
+		settle(group, record)
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 // recordPrefix and recordSuffix name the record of a running call: call-<group>.group, holding the group's ID and

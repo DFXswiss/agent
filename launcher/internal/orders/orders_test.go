@@ -88,8 +88,7 @@ func TestTheHubsSignedOrdersAreAccepted(t *testing.T) {
 	}
 	if start.Kind != "start" || start.Start.VMID != "vm-0000abcd" || start.Start.CPUs != 2 || start.Start.MemoryMiB != 4096 ||
 		start.Start.DiskGiB != 40 || start.Start.Image.Size != 1048576 || start.Start.Image.SHA256 != strings.Repeat("ab", 32) ||
-		!strings.HasPrefix(decode(t, start.Start.BootB64u), "#cloud-config\n") || start.ID != ID(f.raw["start"]) ||
-		start.Start.Image.Address != "" {
+		!strings.HasPrefix(decode(t, start.Start.BootB64u), "#cloud-config\n") || start.ID != ID(f.raw["start"]) {
 		t.Fatalf("start read as %+v", start.Start)
 	}
 	// the reserve is the one the hub signed, applied as it is
@@ -125,33 +124,13 @@ func decode(t *testing.T, text string) string {
 	return string(raw)
 }
 
-// The start of #2231's contract names the image's address (covered by the signature); the vector is signed by the
-// hub's own code (tests/platform/launcher/test_order_vectors.py).
-func TestAStartWithTheImagesAddressIsAccepted(t *testing.T) {
+// A start whose image names an address, signed by the hub's own code (tests/platform/launcher/test_order_vectors.py),
+// is outside this revision's contract, which closes a start order's image to its digest and size: it is refused
+// `schema`. #2231 (ML-05 part 2) adds the address to the contract and the launcher together.
+func TestAStartWithAnImageAddressIsRefusedSchema(t *testing.T) {
 	f := load(t)
-	start, fault := Parse(f.raw["start_with_address"], f.file.DeviceID, f.key, f.now)
-	if fault != "" || start.Start.Image.Address != "https://executor.example/archive/v1/images/"+strings.Repeat("ab", 32) {
-		t.Fatalf("%v %s", start, fault)
-	}
-}
-
-// The address follows AddressPattern of the contract: https, 1 to 2,040 printable characters without a space.
-func TestTheAddressFollowsTheContractsPattern(t *testing.T) {
-	longest := "https://x/" + strings.Repeat("a", 2038)
-	accepted := []string{"https://executor.example/archive/v1/images/x", longest}
-	refused := []string{longest + "a", "https://", "https://x/a b", "https://x/\x7f", "http://x/a", "https://x/é", " https://x/a"}
-	for _, text := range accepted {
-		if !matchesAddressPattern(text) {
-			t.Errorf("%q was refused", text)
-		}
-	}
-	for _, text := range refused {
-		if matchesAddressPattern(text) {
-			t.Errorf("%q was accepted", text)
-		}
-	}
-	if len(longest) != 2048 || AddressPattern != "^https://[!-~]{1,2040}$" {
-		t.Fatal("the bound is 2,048 characters in all")
+	if start, fault := Parse(f.raw["start_with_address"], f.file.DeviceID, f.key, f.now); fault != Schema || start != nil {
+		t.Fatalf("%v %q", start, fault)
 	}
 }
 
@@ -227,9 +206,7 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 		"boot not b64u":  {"start", params(func(p map[string]any) { p["boot"] = "a b" })},
 		"boot too long":  {"start", params(func(p map[string]any) { p["boot"] = strings.Repeat("A", 21848) })},
 		"image extra":    {"start", params(func(p map[string]any) { p["image"].(map[string]any)["url"] = "https://x" })},
-		"address http":   {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "http://x/i" })},
-		"address user":   {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "https://u@x/i" })},
-		"address number": {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = json.Number("1") })},
+		"image address":  {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "https://x/i" })},
 		"both targets":   {"delete_vm", params(func(p map[string]any) { p["image_sha256"] = strings.Repeat("ab", 32) })},
 		"other device":   {"stop", func(o map[string]any) { o["device_id"] = "0193002d-0000-7000-8000-000000000999" }},
 		"bad time":       {"stop", func(o map[string]any) { o["created_at"] = "2026-12-23T12:00:00Z" }},

@@ -214,3 +214,65 @@ func TestASnapshotStaysPendingUntilAnAcceptedReportCarriedIt(t *testing.T) {
 		t.Fatal("a snapshot an accepted report carried is pending again after a restart")
 	}
 }
+
+// Kernel readings above the contract's count (a kern.maxfiles of 1,048,576) are given at its bound, so the snapshot is
+// one of the contract, a report carries it and its acceptance ends it.
+func TestOversizedKernelReadingsAreGivenAtTheContractsBoundAndDelivered(t *testing.T) {
+	w := newWorld(t)
+	w.withLog(t)
+	taker := watchdog.NewTaker(w.agent.Log)
+	taker.Table = func() ([]host.Proc, error) { return nil, nil }
+	taker.Kernel = func() (host.Kernel, error) {
+		return host.Kernel{FilesOpen: 2_000_000, FilesCeiling: 1_048_576, ProcsCeiling: 1 << 40,
+			ProcsCeilingPerUID: watchdog.MaxCount + 1}, nil
+	}
+	w.agent.Evidence = taker
+	if !taker.Take("deadline") {
+		t.Fatal("no snapshot")
+	}
+	w.agent.Round(context.Background())
+	w.hub.mu.Lock()
+	sent := w.hub.reports[len(w.hub.reports)-1].Evidence
+	w.hub.mu.Unlock()
+	if sent == nil || taker.Pending() != nil {
+		t.Fatalf("the snapshot was not delivered: %+v", sent)
+	}
+	for _, value := range []uint64{sent.FilesOpen, sent.FilesCeiling, sent.ProcsCeiling, sent.ProcsCeilingPerUID} {
+		if value != watchdog.MaxCount {
+			t.Fatalf("a kernel reading went out as %d: %+v", value, sent)
+		}
+	}
+}
+
+// A signed answer outside the report's contract - no open_orders, or one beyond OpenOrdersMax - shows no acceptance:
+// the snapshot stays pending, also across a restart, until an answer of the contract comes.
+func TestASnapshotStaysPendingAfterAnAnswerOutsideTheContract(t *testing.T) {
+	for _, answer := range []string{`{}`, `{"open_orders":33}`, `{"open_orders":-1}`, `{"open_orders":null}`} {
+		w := newWorld(t)
+		w.withLog(t)
+		taker := watchdog.NewTaker(w.agent.Log)
+		taker.Table = func() ([]host.Proc, error) { return nil, nil }
+		taker.Kernel = func() (host.Kernel, error) { return host.Kernel{}, nil }
+		w.agent.Evidence = taker
+		if !taker.Take("watchdog") {
+			t.Fatal("no snapshot")
+		}
+		listed := `{"orders":[],"report_s":15}`
+		w.agent.Hub = answering{report: answer, orders: listed}
+		w.agent.Round(context.Background())
+		if taker.Pending() == nil {
+			t.Errorf("%s ended the snapshot", answer)
+			continue
+		}
+		next := w.again(t)
+		if next.Evidence.Pending() == nil {
+			t.Errorf("%s: the snapshot was lost with the restart", answer)
+			continue
+		}
+		next.Hub = answering{report: `{"open_orders":0}`, orders: listed}
+		next.Round(context.Background())
+		if next.Evidence.Pending() != nil {
+			t.Errorf("%s: an answer of the contract did not end the snapshot", answer)
+		}
+	}
+}

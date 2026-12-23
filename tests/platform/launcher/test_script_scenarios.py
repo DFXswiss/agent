@@ -25,11 +25,13 @@ import pytest
 from tests.platform.launcher.source import IMAGES
 
 ORDER = "0193002d-0000-7000-8000-000000000a01"
+SCRATCH_VM = "vm-00005c0a"
 OLD = "2020-01-01T00:00:00.000Z"
 LAUNCHER_HOME = "var/db/dfx-agent-launcher"
 SETTINGS = "Library/Application Support/DFXAgentLauncher"
 DAEMONS = "Library/LaunchDaemons"
 PLIST = f"{DAEMONS}/swiss.dfx.agent-launcher.plist"
+PROGRAM_DIR = "opt/dfx-agent-launcher"
 # the directories of macOS the scripts write into and never create; the scene builds them as macOS has them
 SYSTEM_DIRS = (DAEMONS, "Library/Application Support", "var/db")
 # the account's record in the directory service (the path dscl takes, no home directory), joined from its parts
@@ -109,7 +111,12 @@ print)
   pid=$(cat "$state/launcher" 2> /dev/null)
   # KeepAlive: launchd starts the launcher again once it ended
   if [ -n "$pid" ] && ! alive "$pid"; then restart; pid=$(cat "$state/launcher"); fi
-  printf 'system/swiss.dfx.agent-launcher = {\n\tpid = %s\n\tlast exit code = 0\n}\n' "$pid" ;;
+  # last-unreadable: launchd's answer names no last exit code
+  if [ -f "$state/last-unreadable" ]; then
+    printf 'system/swiss.dfx.agent-launcher = {\n\tpid = %s\n}\n' "$pid"
+  else
+    printf 'system/swiss.dfx.agent-launcher = {\n\tpid = %s\n\tlast exit code = 0\n}\n' "$pid"
+  fi ;;
 kickstart)
   [ -f "$state/interrupt" ] && kill -TERM "$PPID"
   kill "$(cat "$state/launcher")"
@@ -122,13 +129,25 @@ state=$STANDIN_STATE
 now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
 case "$1" in
 -STOP)
-  # the scratch order the operator queued ends by its deadline during the freeze
+  # the scratch order the operator queued begins as a delete of the scratch VM (scratch-target names another; no-begun
+  # leaves the record out) and ends by its deadline during the freeze, or with scratch-done `done` with the VM gone
   if [ -f "$state/scratch" ]; then
-    format='{"at":"%s","event":"order_ended","fault":"deadline","order_id":"%s","outcome":"failed"}\n'
-    printf "$format" "$now" "$(cat "$state/scratch")" >> "$STANDIN_LOG"
-    if [ ! -f "$state/no-evidence" ]; then
-      format='{"event":"evidence","evidence":{"taken_at":"%s","trigger":"deadline"}}\n'
-      printf "$format" "$now" >> "$STANDIN_LOG"
+    id=$(cat "$state/scratch")
+    target=$(cat "$state/scratch-target" 2> /dev/null || echo vm-00005c0a)
+    if [ ! -f "$state/no-begun" ]; then
+      format='{"at":"%s","event":"order_begun","kind":"delete","order_id":"%s","target":"%s"}\n'
+      printf "$format" "$now" "$id" "$target" >> "$STANDIN_LOG"
+    fi
+    if [ -f "$state/scratch-done" ]; then
+      rm -rf "$LAUNCHER_TEST_ROOT/var/db/dfx-agent-launcher/lima/$target"
+      printf '{"at":"%s","event":"order_ended","order_id":"%s","outcome":"done"}\n' "$now" "$id" >> "$STANDIN_LOG"
+    else
+      format='{"at":"%s","event":"order_ended","fault":"deadline","order_id":"%s","outcome":"failed"}\n'
+      printf "$format" "$now" "$id" >> "$STANDIN_LOG"
+      if [ ! -f "$state/no-evidence" ]; then
+        format='{"event":"evidence","evidence":{"taken_at":"%s","trigger":"deadline"}}\n'
+        printf "$format" "$now" >> "$STANDIN_LOG"
+      fi
     fi
   fi
   # stop-hangs: the signal went out, but pkill does not return within its bound
@@ -141,12 +160,13 @@ exit 0
 """,
     "pgrep": r"""
 case "$1" in
--x) echo 4242 ;;
+-x) [ -f "$STANDIN_STATE/pgrep-fails" ] && exit 3; echo 4242 ;;
 -U) exit "$(cat "$STANDIN_STATE/pgrep-status" 2> /dev/null || echo 1)" ;;
 esac
 exit 0
 """,
     "ps": r"""
+[ -f "$STANDIN_STATE/ps-fails" ] && exit 1
 if [ -f "$STANDIN_STATE/still-stopped" ]; then echo T; else echo Ss; fi
 """,
     "find": r"""
@@ -159,25 +179,33 @@ exit 0
 """,
     "sleep": r"""
 case "$1" in
-1)
-  echo $(( $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) + 1 )) > "$STANDIN_STATE/clock"
+1 | 30)
+  echo $(( $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) + $1 )) > "$STANDIN_STATE/clock"
   exec "$STANDIN_SLEEP" 0.1 ;;
 0 | 2) exit 0 ;;
 esac
 exec "$STANDIN_SLEEP" 5
 """,
     "date": r"""
-# the clock of the rehearsal's deadlines: the real epoch second plus the seconds the stand-ins let pass
+# the clock of the rehearsal: the real epoch second plus the seconds the stand-ins let pass, for `+%s` and for every
+# time written in UTC (the log's records and the rehearsal's own times)
+now=$(( $(command -p date +%s) + $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) ))
 if [ "$*" = +%s ]; then
-  echo $(( $(command -p date +%s) + $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) ))
+  echo "$now"
   exit 0
+fi
+if [ "$1" = -u ]; then
+  shift
+  command -p date -u -d "@$now" "$@"
+  exit $?
 fi
 command -p date "$@"
 """,
 }
-"""The stand-ins by name. `sleep 1` sleeps a tenth and lets one second of the clock pass, `sleep 2` (the way back)
-sleeps none, any longer one (the watcher of `bounded`, `sleep 20` and the time left of a deadline) 5 s; `date +%s` is
-the real epoch second plus the seconds of that clock, every other `date` the real one. `date` records no call."""
+"""The stand-ins by name. `sleep 1` and `sleep 30` sleep a tenth and let one or 30 seconds of the clock pass, `sleep 2`
+(the way back) sleeps none, any other one (the watcher of `bounded`, `sleep 20` and the time left of a deadline) 5 s;
+`date +%s` and every `date -u` tell the real time plus the seconds of that clock, every other `date` the real one.
+`date` records no call."""
 
 
 @dataclass
@@ -262,12 +290,20 @@ def directory(device: Device, users: str, primary: str, groups: str) -> None:
     device.flag("groups", groups)
 
 
-def install(device: Device, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+def install(
+    device: Device, tmp_path: Path, *, args: tuple[str, ...] = ARGS, missing: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """install.sh with a release directory (without the file `missing`) and the pinned limactl of ARGS on the disk."""
     release = tmp_path / "release"
     release.mkdir()
     for name in ("agent-launcher", "swiss.dfx.agent-launcher.plist", "hub-roots.pem"):
-        (release / name).write_text(name, encoding="utf-8")
-    return device.run("install.sh", str(release), *ARGS)
+        if name != missing:
+            (release / name).write_text(name, encoding="utf-8")
+    limactl = device.root / ARGS[1].lstrip("/")
+    limactl.parent.mkdir(parents=True, exist_ok=True)
+    limactl.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    limactl.chmod(0o755)
+    return device.run("install.sh", str(release), *args)
 
 
 def created(device: Device) -> list[str]:
@@ -325,7 +361,7 @@ def test_a_collision_refuses_before_anything_changes(
     assert reason in result.stderr
     assert "nothing was changed" in result.stderr
     assert created(device) == []
-    assert not (device.root / "opt").exists()
+    assert not (device.root / PROGRAM_DIR).exists()
     assert not (device.root / SETTINGS).exists()
     assert not (device.root / PLIST).exists()
 
@@ -339,21 +375,77 @@ def test_a_root_without_the_launch_daemons_of_macos_refuses_the_installation(dev
     assert "nothing was changed" in result.stderr
     assert device.calls() == ["id -u"]
     assert not (device.root / DAEMONS).exists()
-    assert not (device.root / "opt").exists()
+    assert not (device.root / PROGRAM_DIR).exists()
 
 
-@pytest.mark.parametrize("answer", ["fails", "empty"])
+@pytest.mark.parametrize("answer", ["fails", "empty", "no-root"])
 def test_a_directory_that_cannot_be_read_refuses_the_installation(device: Device, tmp_path: Path, answer: str) -> None:
+    listings = {"fails": (SYSTEM_USERS, SYSTEM_PRIMARY, SYSTEM_GROUPS), "empty": ("", "", "")}
+    # a listing that names no ID 0 is no usable answer of the directory
+    directory(device, *listings.get(answer, (SYSTEM_USERS, SYSTEM_PRIMARY, "staff 20\n")))
     if answer == "fails":
-        directory(device, SYSTEM_USERS, SYSTEM_PRIMARY, SYSTEM_GROUPS)
         device.flag("dscl-list-fails")
-    else:
-        directory(device, "", "", "")
     result = install(device, tmp_path)
     assert result.returncode == 3, result
     assert "nothing was changed" in result.stderr
     assert created(device) == []
-    assert not (device.root / "opt").exists()
+    assert not (device.root / PROGRAM_DIR).exists()
+
+
+@pytest.mark.parametrize(
+    ("index", "value", "reason"),
+    [
+        (0, "http://hub.example", "the hub origin is no https://host[:port] without a path"),
+        (0, "https://hub.example/v1", "the hub origin is no https://host[:port] without a path"),
+        (0, 'https://hub.example","x":"y', "the hub origin holds a character outside"),
+        (1, "opt/lima/bin/limactl", "the limactl path is not absolute"),
+        (1, "/opt/lima/bin/../bin/limactl", "the limactl path is no clean path"),
+        (1, "/opt/lima/bin/missing", "the limactl path names no executable file"),
+        (2, "0", "max VMs is a whole number from 1 to 64"),
+        (2, "65", "max VMs is a whole number from 1 to 64"),
+        (2, "007", "max VMs is a whole number from 1 to 64"),
+        (2, "4x", "max VMs is a whole number from 1 to 64"),
+        (3, "bridged", "network is user or vznat"),
+    ],
+    ids=[
+        "http",
+        "path",
+        "json",
+        "relative",
+        "unclean",
+        "missing",
+        "zero",
+        "above",
+        "leading-zero",
+        "no-number",
+        "network",
+    ],
+)
+def test_an_argument_the_launcher_would_refuse_changes_nothing(
+    device: Device, tmp_path: Path, *, index: int, value: str, reason: str
+) -> None:
+    """Every argument is checked against the launcher's configuration rules before the first change: a configuration
+    the launcher refuses would leave a KeepAlive job that ends with exit 70 at every start."""
+    directory(device, SYSTEM_USERS, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    args = list(ARGS)
+    args[index] = value
+    result = install(device, tmp_path, args=tuple(args))
+    assert result.returncode == 2, result
+    assert reason in result.stderr
+    assert "nothing was changed" in result.stderr
+    assert device.calls() == ["id -u"]
+    assert not (device.root / PROGRAM_DIR).exists()
+    assert not (device.root / SETTINGS).exists()
+    assert not (device.root / PLIST).exists()
+
+
+def test_a_release_without_one_of_its_files_changes_nothing(device: Device, tmp_path: Path) -> None:
+    directory(device, SYSTEM_USERS, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    result = install(device, tmp_path, missing="hub-roots.pem")
+    assert result.returncode == 2, result
+    assert "the release directory holds no hub-roots.pem" in result.stderr
+    assert device.calls() == ["id -u"]
+    assert created(device) == []
 
 
 INSTALLED = (
@@ -416,8 +508,23 @@ def test_the_way_back_with_vms_removes_the_account_after_its_processes_and_files
         ({"primary": SYSTEM_PRIMARY + ACCOUNT + "_other 470\n"}, "GID 470 is also the primary group of _agentlauncher"),
         ({"groups": SYSTEM_GROUPS + ACCOUNT + "staff 470\n"}, "GID 470 is held by the group _agentlauncher staff"),
         ({"groups": SYSTEM_GROUPS + "_agentlauncher 471\n"}, "the group _agentlauncher has GID 471, not 470"),
+        # a successful answer that is empty or names no ID 0 proves nothing about GID 470
+        ({"groups": ""}, "the directory answered no usable list of accounts and groups"),
+        ({"users": ACCOUNT}, "the directory answered no usable list of accounts and groups"),
+        ({"primary": "garbage\n"}, "the directory answered no usable list of accounts and groups"),
     ],
-    ids=["other-account", "no-account", "unreadable", "other-primary", "gid-primary", "gid-group", "group-gid"],
+    ids=[
+        "other-account",
+        "no-account",
+        "unreadable",
+        "other-primary",
+        "gid-primary",
+        "gid-group",
+        "group-gid",
+        "empty-groups",
+        "no-root",
+        "broken-primary",
+    ],
 )
 def test_the_way_back_changes_nothing_before_the_account_and_group_are_the_installations(
     device: Device, setup: dict[str, str], reason: str
@@ -495,6 +602,8 @@ def rehearsal(device: Device, *, limactl_answers: bool = True, limactl_script: s
     vm = device.root / LAUNCHER_HOME / "lima" / "vm-0000abcd"
     vm.mkdir(parents=True)
     (vm / "ha.pid").write_text(f"{device.spawn()}\n", encoding="utf-8")
+    # the stopped scratch VM the operator's scratch order deletes
+    (device.root / LAUNCHER_HOME / "lima" / SCRATCH_VM).mkdir()
     device.flag("launcher", f"{device.spawn()}\n")
     # records of earlier runs: never evidence of this one
     device.log.write_text(
@@ -519,19 +628,33 @@ def test_the_rehearsal_passes_on_fresh_evidence_of_every_step(device: Device) ->
     assert named == []
 
 
+DONE = {"scratch": ORDER, "scratch-done": ""}
+"""The scratch order deletes the scratch VM and ends `done` (limactl answers)."""
+BEGAN = "no stop or delete of a scratch VM that existed at the freeze began"
+
+
 @pytest.mark.parametrize(
     ("setup", "answers", "failure"),
     [
         ({}, True, "no result of the scratch order"),
         ({"scratch": ORDER, "no-evidence": ""}, False, "no evidence snapshot since the freeze"),
-        ({"scratch": ORDER, "silent": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
+        ({**DONE, "silent": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
         # a report without the start record of the new process: the process before it may have written it
-        ({"scratch": ORDER, "no-start": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
+        ({**DONE, "no-start": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
         # the report comes, but only after the restart's 30 s of the clock passed in slow calls of launchctl
-        ({"scratch": ORDER, "slow-print": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
-        ({"scratch": ORDER, "cont-fails": ""}, True, "opendirectoryd was not resumed"),
-        ({"scratch": ORDER, "still-stopped": ""}, True, "opendirectoryd was not resumed"),
-        ({"scratch": ORDER, "lookups-fail": ""}, True, "lookups do not answer"),
+        ({**DONE, "slow-print": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
+        ({**DONE, "cont-fails": ""}, True, "opendirectoryd was not resumed"),
+        ({**DONE, "still-stopped": ""}, True, "opendirectoryd was not resumed"),
+        ({**DONE, "lookups-fail": ""}, True, "lookups do not answer"),
+        # an inspection of the resumed daemon that fails proves nothing
+        ({**DONE, "pgrep-fails": ""}, True, "opendirectoryd was not resumed"),
+        ({**DONE, "ps-fails": ""}, True, "opendirectoryd was not resumed"),
+        # no proof that the scratch order made a limactl call: no begun record, a VM that was not there, a failure
+        ({**DONE, "no-begun": ""}, True, BEGAN),
+        ({**DONE, "scratch-target": "vm-0000beef"}, True, BEGAN),
+        ({"scratch": ORDER}, True, f"the scratch order {ORDER} did not end done"),
+        # launchd's state of the launcher at the end names no exit code
+        ({**DONE, "last-unreadable": ""}, True, "launchd's state of the launcher could not be read"),
     ],
     ids=[
         "stale-scratch-result",
@@ -542,6 +665,12 @@ def test_the_rehearsal_passes_on_fresh_evidence_of_every_step(device: Device) ->
         "resume-fails",
         "still-stopped",
         "lookups",
+        "pgrep-fails",
+        "ps-fails",
+        "scratch-not-begun",
+        "scratch-vm-absent",
+        "scratch-not-done",
+        "launchd-unread",
     ],
 )
 def test_the_rehearsal_fails_on_missing_or_stale_evidence(
@@ -553,6 +682,28 @@ def test_the_rehearsal_fails_on_missing_or_stale_evidence(
     result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
     assert result.returncode == 1, result.stdout + result.stderr
     assert failure in result.stdout
+    assert "PASS" not in result.stdout
+
+
+def test_the_rehearsal_passes_when_limactl_answers_and_the_scratch_vm_is_gone(device: Device) -> None:
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "measured: limactl --version answered" in result.stdout
+    assert "PASS" in result.stdout
+    assert not (device.root / LAUNCHER_HOME / "lima" / SCRATCH_VM).exists()
+
+
+def test_a_freeze_with_more_than_30_s_without_a_report_fails(device: Device) -> None:
+    """The reports are checked over the whole freeze: one minute after the restarts without a report fails."""
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "1")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "the longest time without a report during the freeze was" in result.stdout
     assert "PASS" not in result.stdout
 
 

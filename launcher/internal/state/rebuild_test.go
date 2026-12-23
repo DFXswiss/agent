@@ -124,6 +124,15 @@ func TestTheEdgesOfTheInstanceDirectories(t *testing.T) {
 	if held, _ := Images(empty); len(held) != 0 {
 		t.Fatal("an empty image file was taken")
 	}
+	// a file beyond the contract's image (sparse, it takes no room) is no image of an order
+	large := filepath.Join(t.TempDir(), "large")
+	write(t, filepath.Join(large, strings.Repeat("1", 64)), "x")
+	if err := os.Truncate(filepath.Join(large, strings.Repeat("1", 64)), MaxImageBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := Images(large); len(held) != 0 {
+		t.Fatalf("a file beyond the contract's image was taken: %+v", held)
+	}
 	file := filepath.Join(t.TempDir(), "a-file")
 	write(t, file, "x")
 	if _, err := Instances(file); err == nil {

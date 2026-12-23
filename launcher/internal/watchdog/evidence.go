@@ -33,6 +33,11 @@ const (
 	// MaxPending bounds the snapshots waiting for an accepted report: at one a minute (Every), eight minutes of a hub
 	// that accepts no report.
 	MaxPending = 8
+	// MaxCount is `$defs/count` of the contract, the bound of every count of a snapshot and of the report's health
+	// (the agent's meter keeps to this one constant as well): a larger reading, also a kernel limit such as a
+	// kern.maxfiles of 1,048,576, is given at its bound, so no snapshot is outside the contract and none blocks the
+	// reports that carry the outstanding ones.
+	MaxCount = 1_000_000
 	// Event marks a snapshot record in the log.
 	Event = "evidence"
 	// SentEvent marks the record of a snapshot a report brought to the hub.
@@ -162,7 +167,7 @@ func Restore(log *logs.Ring) (time.Time, []*Evidence) {
 func groups(counts map[uint64]int) []Group {
 	list := make([]Group, 0, len(counts))
 	for id, count := range counts {
-		list = append(list, Group{ID: id, Count: count})
+		list = append(list, Group{ID: id, Count: min(count, MaxCount)})
 	}
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].Count != list[j].Count {
@@ -208,15 +213,15 @@ func Build(table []host.Proc, kernel host.Kernel, trigger string, now time.Time)
 	return &Evidence{
 		TakenAt:            now.UTC().Format(timeLayout),
 		Trigger:            trigger,
-		ProcessCount:       len(table),
-		Omitted:            len(table) - len(kept),
+		ProcessCount:       min(len(table), MaxCount),
+		Omitted:            min(len(table)-len(kept), MaxCount),
 		Processes:          processes,
 		PerUser:            groups(perUser),
 		PerParent:          groups(perParent),
-		FilesOpen:          kernel.FilesOpen,
-		FilesCeiling:       kernel.FilesCeiling,
-		ProcsCeiling:       kernel.ProcsCeiling,
-		ProcsCeilingPerUID: kernel.ProcsCeilingPerUID,
+		FilesOpen:          min(kernel.FilesOpen, MaxCount),
+		FilesCeiling:       min(kernel.FilesCeiling, MaxCount),
+		ProcsCeiling:       min(kernel.ProcsCeiling, MaxCount),
+		ProcsCeilingPerUID: min(kernel.ProcsCeilingPerUID, MaxCount),
 	}
 }
 

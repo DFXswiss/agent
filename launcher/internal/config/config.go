@@ -121,13 +121,15 @@ func read(path string, limit int64, denied os.FileMode, owners []int) ([]byte, e
 	return data, nil
 }
 
+// strict decodes exactly one JSON value of known fields: after it only white space may follow, so a further value and a
+// stray `]` or `}` are refused alike (a further token, also an invalid one, is no io.EOF).
 func strict(data []byte, into any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {
 		return err
 	}
-	if decoder.More() {
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("trailing data")
 	}
 	return nil
@@ -247,7 +249,9 @@ func b64u(text string, size int) ([]byte, error) {
 // LoadIdentity reads device.json and keys/device.key of dir (the runner's format, agent_runner.identity) and checks
 // that the device is a platform device of hubURL. Both files belong to the reading account with mode 0600 or narrower,
 // and keys is a directory, no symbolic link; anything else is refused before the key is read.
-func LoadIdentity(dir, hubURL string) (Identity, error) { return loadIdentity(dir, hubURL, os.Geteuid()) }
+func LoadIdentity(dir, hubURL string) (Identity, error) {
+	return loadIdentity(dir, hubURL, os.Geteuid())
+}
 
 // loadIdentity is LoadIdentity for the account owner (tests name another to reach a file of a wrong owner).
 func loadIdentity(dir, hubURL string, owner int) (Identity, error) {

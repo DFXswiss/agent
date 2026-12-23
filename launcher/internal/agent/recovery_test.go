@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,43 @@ func TestARestartSendsTheResultsThatWereNotSent(t *testing.T) {
 	}
 	if (&Agent{}).Restore() != 0 {
 		t.Fatal("a launcher without a log restores nothing")
+	}
+}
+
+// A restart before the hub holds a result restores exactly the result the order ended with - its outcome, fault and
+// tail -, so the hub gets the same result for the same order; a record whose tail is outside the contract is skipped.
+func TestARestartKeepsTheWholeResult(t *testing.T) {
+	w := newWorld(t)
+	w.withLog(t)
+	text, long := "FATA[0000] the disk is full", strings.Repeat("é", lima.TailMax)
+	ended := map[string]Result{
+		"0193002d-0000-7000-8000-000000000711": done(),
+		"0193002d-0000-7000-8000-000000000712": failed(orders.Deadline, nil),
+		"0193002d-0000-7000-8000-000000000713": failed(orders.Limactl, &text),
+		"0193002d-0000-7000-8000-000000000714": failed(orders.Deadline, &long),
+	}
+	for id, result := range ended {
+		w.agent.record(id, result)
+	}
+	skipped := map[string]map[string]any{
+		"0193002d-0000-7000-8000-000000000715": {"outcome": "done", "tail": text},
+		"0193002d-0000-7000-8000-000000000716": {"outcome": "failed", "fault": "limactl", "tail": ""},
+		"0193002d-0000-7000-8000-000000000717": {"outcome": "failed", "fault": "limactl", "tail": long + "x"},
+	}
+	for id, fields := range skipped {
+		fields["order_id"] = id
+		w.agent.Note("order_ended", fields)
+	}
+	next := w.again(t)
+	next.mu.Lock()
+	defer next.mu.Unlock()
+	if len(next.outbox) != len(ended) {
+		t.Fatalf("%d results wait after the restart", len(next.outbox))
+	}
+	for id, result := range ended {
+		if !reflect.DeepEqual(next.outbox[id].result, result) || !reflect.DeepEqual(next.recorded[id], result) {
+			t.Errorf("%s: %+v became %+v", id, result, next.outbox[id].result)
+		}
 	}
 }
 

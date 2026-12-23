@@ -86,6 +86,51 @@ func TestASnapshotThatHangsDoesNotHoldTheExit(t *testing.T) {
 	}
 }
 
+// The beat is measured on the watchdog's own clock alone: while the injected monotonic clock stands still, no time
+// passes for the watchdog whatever the wall clock does (a step back or forward of the system time changes neither), and
+// once it passed the limit the stalled loop ends.
+func TestOnlyTheMonotonicClockMeasuresTheBeat(t *testing.T) {
+	var elapsed atomic.Int64
+	ended := make(chan int, 1)
+	w := New(nil)
+	w.Clock = func() time.Duration { return time.Duration(elapsed.Load()) }
+	w.Limit, w.Tick = 100*time.Millisecond, 10*time.Millisecond
+	w.Exit = func(code int) { ended <- code }
+	w.Beat()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go w.Run(ctx)
+	select {
+	case <-ended:
+		t.Fatal("the loop was ended while its clock stood still")
+	case <-time.After(10 * w.Limit):
+	}
+	elapsed.Store(int64(w.Limit - time.Millisecond))
+	if w.Stalled() != w.Limit-time.Millisecond {
+		t.Fatalf("stalled %v", w.Stalled())
+	}
+	elapsed.Store(int64(w.Limit))
+	select {
+	case code := <-ended:
+		if code != ExitCode {
+			t.Fatalf("exit %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled loop was not ended")
+	}
+}
+
+// The default clock is the time since New on Go's monotonic clock: it starts near zero and never goes back.
+func TestTheDefaultClockIsMonotonic(t *testing.T) {
+	w := New(nil)
+	first := w.Clock()
+	time.Sleep(10 * time.Millisecond)
+	second := w.Clock()
+	if first < 0 || first > time.Second || second < first+10*time.Millisecond {
+		t.Fatalf("clock %v then %v", first, second)
+	}
+}
+
 const stallChild = "LAUNCHER_STALL_CHILD"
 
 // The real exit: a process whose main loop stops beating ends itself with ExitCode while its main goroutine is still

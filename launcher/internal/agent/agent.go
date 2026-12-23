@@ -14,10 +14,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DFXswiss/agent/launcher/internal/config"
 	"github.com/DFXswiss/agent/launcher/internal/hub"
@@ -56,7 +58,7 @@ const (
 	Remembered = 256
 	// ResultSchema is the version of a result.
 	ResultSchema = "launcher-result/v1"
-	// The routes of ML-03; the hub serves no image (the image's address is in the signed start order, #2231).
+	// The routes of ML-03; the hub serves no image.
 	ReportTarget = "/v1/device/launcher/report"
 	OrdersTarget = "/v1/device/launcher/orders"
 	// ExitLimits is the exit above a bound of L3.
@@ -81,11 +83,22 @@ const (
 	// RoundFloor is the least time between the starts of two rounds, whatever asks for one: a round follows the
 	// previous one at once only after an order ended (Kick), else at the report period, and never sooner than this.
 	RoundFloor = time.Second
+	// noAddress is the image address of every start: this revision's contract names none (#2231 adds it).
+	noAddress = ""
 )
 
 // ResultStates are the states the hub answers to a result (contracts/api device-launcher-result.response.json): only
 // such an answer shows that the hub holds the result.
 var ResultStates = []string{"done", "failed", "expired"}
+
+// ResultFinal are the codes of a signed refusal of a result, with the status ResultFinalStatus, that show the hub will
+// never hold it: agent_hub.launcher.orders.record_result refuses only an order it does not know for the device
+// (`not_found`, 404). Every other refusal - a nonce the hub saw, a key it does not know yet, a refusal of a later hub -
+// shows nothing about the result, so the result waits for a later round. test_order_vectors ties both to the hub.
+var ResultFinal = []string{"not_found"}
+
+// ResultFinalStatus is the status of the codes of ResultFinal (agent_hub.errors.ERROR_STATUSES).
+const ResultFinalStatus = 404
 
 // writeFile is os.WriteFile; the tests replace it to reach a write that created its file and then failed.
 var writeFile = os.WriteFile
@@ -213,10 +226,11 @@ func (a *Agent) Restore() int {
 	var sequence []string
 	for _, line := range records {
 		var record struct {
-			Event   string `json:"event"`
-			OrderID string `json:"order_id"`
-			Outcome string `json:"outcome"`
-			Fault   string `json:"fault"`
+			Event   string  `json:"event"`
+			OrderID string  `json:"order_id"`
+			Outcome string  `json:"outcome"`
+			Fault   string  `json:"fault"`
+			Tail    *string `json:"tail"`
 		}
 		if json.Unmarshal(line, &record) != nil || !orders.ValidID(record.OrderID) {
 			continue
@@ -225,7 +239,7 @@ func (a *Agent) Restore() int {
 		case "result_sent":
 			delete(unsent, record.OrderID)
 		case "order_ended":
-			result, ok := restoredResult(record.Outcome, record.Fault)
+			result, ok := restoredResult(record.Outcome, record.Fault, record.Tail)
 			if !ok {
 				continue
 			}
@@ -253,16 +267,27 @@ func (a *Agent) Restore() int {
 	return restored
 }
 
-// restoredResult is the result of an `order_ended` record; false for one of no closed outcome or fault.
-func restoredResult(outcome, fault string) (Result, bool) {
+// restoredResult is the result of an `order_ended` record, the same the order ended with (end): its outcome, fault and
+// tail; false for one of no closed outcome or fault, or with a tail outside the contract's (1 to lima.TailMax
+// characters of valid UTF-8, or null; a `done` has none).
+func restoredResult(outcome, fault string, tail *string) (Result, bool) {
 	switch outcome {
 	case "done":
-		return done(), true
+		return done(), tail == nil
 	case "failed":
-		result := failed(orders.Fault(fault), nil)
-		return result, knownFault(result.Fault)
+		result := failed(orders.Fault(fault), tail)
+		return result, knownFault(result.Fault) && validTail(tail)
 	}
 	return Result{}, false
+}
+
+// validTail is whether tail is one the contract allows: null, or 1 to lima.TailMax characters of valid UTF-8.
+func validTail(tail *string) bool {
+	if tail == nil {
+		return true
+	}
+	count := utf8.RuneCountInString(*tail)
+	return utf8.ValidString(*tail) && count >= 1 && count <= lima.TailMax
 }
 
 func knownFault(fault *orders.Fault) bool {
@@ -443,7 +468,8 @@ func (a *Agent) startRound(ctx context.Context) bool {
 // and begins them; a call that fails for the connection ends the round (the next one tries again), so a stalling hub
 // costs one call's deadline per round and never more than RoundLimit. A refusal with a Retry-After pauses the rounds
 // (pace). An answer without open_orders, or with one outside its contract (0 to OpenOrdersMax), is noted
-// (answer_invalid), decides nothing, and the orders are fetched, so the orders route decides.
+// (answer_invalid), decides nothing - the pending snapshot stays pending - and the orders are fetched, so the orders
+// route decides.
 func (a *Agent) Round(ctx context.Context) {
 	var answer struct {
 		OpenOrders *int64 `json:"open_orders"`
@@ -455,10 +481,11 @@ func (a *Agent) Round(ctx context.Context) {
 		a.pace(err, ReportTarget)
 		return
 	}
-	if a.Evidence != nil {
+	valid := answer.OpenOrders != nil && *answer.OpenOrders >= 0 && *answer.OpenOrders <= OpenOrdersMax
+	if valid && a.Evidence != nil {
+		// only an answer of its contract shows that the hub accepted the report: the snapshot stays pending otherwise
 		a.Evidence.Acknowledge(rep.Evidence)
 	}
-	valid := answer.OpenOrders != nil && *answer.OpenOrders >= 0 && *answer.OpenOrders <= OpenOrdersMax
 	switch {
 	case answer.OpenOrders == nil:
 		a.answerInvalid(ReportTarget, "open_orders", nil)
@@ -516,51 +543,60 @@ func (a *Agent) postResults(ctx context.Context) bool {
 		}
 		target := OrdersTarget + "/" + id + "/result"
 		err := a.Hub.Call(ctx, "POST", target, waiting[id], &answer)
-		if err != nil && !isRefusal(err) {
-			// also a 429 or 503: the hub took nothing, so the result waits and is sent after the pause
+		var refusal *hub.Refusal
+		switch {
+		case err == nil && !resultState(answer.State):
+			// an answer outside its contract does not show that the hub holds the result: it stays waiting
+			var state any
+			if answer.State != nil {
+				state = *answer.State
+			}
+			a.answerInvalid(target, "state", state)
+		case err == nil:
+			a.sent(id, map[string]any{"order_id": id, "state": *answer.State})
+		case errors.As(err, &refusal) && finalRefusal(refusal):
+			a.sent(id, map[string]any{"order_id": id, "state": nil, "refused": err.Error()})
+		case errors.As(err, &refusal) && refusal.Refused():
+			// a refusal of this request that shows nothing about the result: it waits behind the others
+			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
+			a.requeue(id)
+		default:
+			// the connection, a 429 or a 5xx: the hub took nothing, so the result waits and is sent after the pause
 			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
 			a.pace(err, target)
 			return false
 		}
-		fields := map[string]any{"order_id": id, "state": nil}
-		if answer.State != nil {
-			fields["state"] = *answer.State
-		}
-		if err == nil && !resultState(answer.State) {
-			// an answer outside its contract does not show that the hub holds the result: it stays waiting
-			a.answerInvalid(target, "state", fields["state"])
-			continue
-		}
-		a.mu.Lock()
-		delete(a.outbox, id)
-		a.mu.Unlock()
-		if err != nil {
-			fields["refused"] = err.Error()
-		}
-		a.Note("result_sent", fields)
 	}
 	return true
 }
 
-// resultState is whether state is one of ResultStates.
-func resultState(state *string) bool {
-	if state == nil {
-		return false
-	}
-	for _, known := range ResultStates {
-		if *state == known {
-			return true
-		}
-	}
-	return false
+// finalRefusal is whether a signed refusal of a result shows that the hub will never hold it (ResultFinal).
+func finalRefusal(refusal *hub.Refusal) bool {
+	return refusal.Status == ResultFinalStatus && slices.Contains(ResultFinal, refusal.Code)
 }
 
-// refused is implemented by hub.Refusal: a signed refusal of the hub, which a repeat would not change.
-type refused interface{ Refused() bool }
+// sent ends the wait of the result of id once the hub holds it or never will, and notes it.
+func (a *Agent) sent(id string, fields map[string]any) {
+	a.mu.Lock()
+	delete(a.outbox, id)
+	a.mu.Unlock()
+	a.Note("result_sent", fields)
+}
 
-func isRefusal(err error) bool {
-	var r refused
-	return errors.As(err, &r) && r.Refused()
+// requeue puts the waiting result of id behind the other waiting results.
+func (a *Agent) requeue(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if waiting, ok := a.outbox[id]; ok {
+		a.queuedAt++
+		waiting.place = a.queuedAt
+		a.outbox[id] = waiting
+	}
+}
+
+// resultState is whether state is one of ResultStates.
+func resultState(state *string) bool {
+	return state != nil && slices.Contains(ResultStates, *state)
 }
 
 func (a *Agent) fetch(ctx context.Context) {
@@ -622,6 +658,10 @@ func (a *Agent) end(id, target string, result Result) {
 	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
 	if result.Fault != nil {
 		fields["fault"] = string(*result.Fault)
+	}
+	if result.Tail != nil {
+		// the whole bounded result, so a restart before the hub holds it sends the same (Restore)
+		fields["tail"] = *result.Tail
 	}
 	if err := a.Note("order_ended", fields); err == nil && target != "" {
 		a.unmarkDelete(id, target)
@@ -806,8 +846,10 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		return a.first(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID)
 	}
 	image := spec.Image
-	// the room that stays free after a fetch is the order's (reserve_gib), never the launcher's
-	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, spec.ReserveBytes(), image.Address,
+	// the room that stays free after a fetch is the order's (reserve_gib), never the launcher's; no order of this
+	// revision's contract names an image's address (#2231, ML-05 part 2, adds it), so an image the launcher does not
+	// hold fails `image_fetch`
+	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, spec.ReserveBytes(), noAddress,
 		step(ctx, FetchDeadline))
 	if fault := imageFault(err, errors.Is(ctx.Err(), context.DeadlineExceeded)); fault != "" {
 		return failed(fault, nil)

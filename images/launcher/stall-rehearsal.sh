@@ -21,10 +21,12 @@
 # It passes only on evidence written during the rehearsal: a host agent with a positive process ID that lives to the
 # end; after each of the two restarts (launchd's kickstart, then kill -9 and KeepAlive) a launcher with a new process ID
 # whose own `start` record (with that process ID) and a report after it are observed within 30 s of the restart, the
-# whole observation bounded by that deadline; a report within every 30 s of the freeze; the result of the scratch
-# order; and, when the pinned limactl looks up its user, that order's `deadline` fault and an evidence snapshot. A
-# missing record fails. A `pkill -STOP` that fails in any other way than finding no opendirectoryd keeps the resume
-# armed, since the signal may have been sent.
+# whole observation bounded by that deadline; no 30 s without a report over the whole freeze, the measurement and the
+# restarts included; the scratch order begun as a stop or delete of a scratch VM that existed at the freeze (a stop: one
+# that ran) and, when the pinned limactl answers, ended `done` with that VM stopped or gone, or, when it looks up its
+# user, ended by its `deadline` with an evidence snapshot; and launchd's state of the launcher read at the end with an
+# exit code other than 78. A missing record or a failed inspection fails. A `pkill -STOP` that fails in any other way
+# than finding no opendirectoryd keeps the resume armed, since the signal may have been sent.
 #
 # LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py) puts the launcher's files below a
 # scratch directory.
@@ -98,9 +100,85 @@ reports_of() {
 		if (began != "" && index(line, "\"event\":\"reported\"") && stamp >= began) count++
 	} END { print count + 0 }'
 }
-# the host agent's process ID of ha.pid, only a positive number: `kill -0 0` would test the script's own group
-agent_pid() { sed -n '1{/^[1-9][0-9]*$/p;}' "$home/lima/$vm/ha.pid" 2>/dev/null; }
+# report_gap SINCE UNTIL: the longest time in whole seconds (rounded up) without a report between SINCE and UNTIL,
+# counted from SINCE to the first report, between two reports and from the last report to UNTIL
+report_gap() {
+	grep -a -- '"event":"reported"' "$log" 2>/dev/null | sed -n 's/.*"at":"\([^"]*\)".*/\1/p' |
+		awk -v since="$1" -v until="$2" '$0 >= since && $0 <= until' | sort | awk -v since="$1" -v until="$2" '
+		# milliseconds since a fixed day of a time of the log (YYYY-MM-DDTHH:MM:SS, .mmmZ optional)
+		function ms(t,   y, m, back, days) {
+			y = substr(t, 1, 4) + 0
+			m = substr(t, 6, 2) + 0
+			back = (m <= 2)
+			y -= back
+			m += 12 * back - 3
+			days = 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * m + 2) / 5) + substr(t, 9, 2)
+			return ((days * 24 + substr(t, 12, 2)) * 60 + substr(t, 15, 2)) * 60000 + substr(t, 18, 2) * 1000 + substr(t, 21, 3)
+		}
+		BEGIN { last = ms(since); gap = 0 }
+		{
+			at = ms($0)
+			if (at - last > gap) gap = at - last
+			last = at
+		}
+		END {
+			if (ms(until) - last > gap) gap = ms(until) - last
+			print int((gap + 999) / 1000)
+		}'
+}
+# the host agent's process ID of ha.pid of a VM (this rehearsal's by default), only a positive number: `kill -0 0`
+# would test the script's own group
+agent_pid() { sed -n '1{/^[1-9][0-9]*$/p;}' "$home/lima/${1:-$vm}/ha.pid" 2>/dev/null; }
 host_agent_alive() { [ "$(agent_pid)" = "$agent" ] && kill -0 "$agent" 2>/dev/null; }
+# scratch_begun: `<kind> <target>` of the scratch order's `order_begun` record written since the freeze, empty without
+scratch_begun() {
+	grep -a -- "\"event\":\"order_begun\".*\"order_id\":\"$order\"" "$log" 2>/dev/null | awk -v since="$start" '{
+		if (match($0, /"at":"[^"]*"/) == 0 || substr($0, RSTART + 6, RLENGTH - 7) < since) next
+		kind = $0
+		sub(/.*"kind":"/, "", kind)
+		sub(/".*/, "", kind)
+		target = $0
+		sub(/.*"target":"/, "", target)
+		sub(/".*/, "", target)
+		found = kind " " target
+	} END { print found }'
+}
+# scratch_ran: the positive evidence that the scratch order made a limactl call: the launcher began a stop or delete of
+# a scratch VM that existed at the freeze; without a lookup the order ended `done` and the VM is gone or stopped (a stop
+# only of a VM that ran then), with a lookup it ended by its deadline and an evidence snapshot was taken
+scratch_ran() {
+	begun=$(scratch_begun)
+	kind=${begun%% *}
+	target=${begun#* }
+	case " $scratch_vms " in *" $target "*) ;; *) target= ;; esac
+	if [ -z "$begun" ] || [ -z "$target" ]; then
+		fail "no stop or delete of a scratch VM that existed at the freeze began for the order $order"
+		return
+	fi
+	if [ "$looks_up" = 1 ]; then
+		deadline="\"event\":\"order_ended\",\"fault\":\"deadline\",\"order_id\":\"$order\""
+		[ "$(fresh "$start" "$deadline")" -gt 0 ] || fail "the scratch order $order did not end by its deadline"
+		[ "$(fresh "$start" '"event":"evidence",')" -gt 0 ] || fail "no evidence snapshot since the freeze"
+		return
+	fi
+	ended_done="\"event\":\"order_ended\",\"order_id\":\"$order\",\"outcome\":\"done\""
+	if [ "$(fresh "$start" "$ended_done")" -eq 0 ]; then
+		fail "the scratch order $order did not end done"
+		return
+	fi
+	case $kind in
+	delete) [ ! -e "$home/lima/$target" ] || fail "the scratch VM $target was not deleted" ;;
+	stop)
+		case " $running_vms " in
+		*" $target "*) ;;
+		*) fail "the scratch VM $target did not run at the freeze: its stop proves no limactl call" ;;
+		esac
+		left_pid=$(agent_pid "$target")
+		[ -z "$left_pid" ] || ! kill -0 "$left_pid" 2>/dev/null || fail "the scratch VM $target still runs"
+		;;
+	*) fail "the scratch order $order is no stop or delete" ;;
+	esac
+}
 
 # restarted OLD SINCE NAME BEGAN: a new launcher after the restart NAME that began at the epoch second BEGAN - another
 # process ID than OLD, its own `start` record since SINCE and a report after it - observed within 30 s of BEGAN; the
@@ -132,8 +210,13 @@ resume() {
 	frozen=0
 	ok=1
 	bounded 20 pkill -CONT -x opendirectoryd || ok=0
-	for daemon in $(bounded 20 pgrep -x opendirectoryd); do
-		case $(bounded 20 ps -o stat= -p "$daemon") in T*) ok=0 ;; esac
+	# every inspection must succeed: a pgrep or ps that fails or answers nothing proves nothing about a stopped daemon
+	# (pgrep's 1 is none running, which launchd then starts again; the lookup below shows it answers)
+	daemons=$(bounded 20 pgrep -x opendirectoryd)
+	case $? in 0 | 1) ;; *) ok=0 ;; esac
+	for daemon in $daemons; do
+		daemon_state=$(bounded 20 ps -o stat= -p "$daemon") || ok=0
+		case $daemon_state in "" | T*) ok=0 ;; esac
 	done
 	[ "$(bounded 20 id -u root)" = 0 ] || ok=0
 	if [ "$ok" = 1 ]; then
@@ -156,6 +239,18 @@ agent=$(agent_pid)
 [ -n "$agent" ] && kill -0 "$agent" 2>/dev/null || { echo "stall-rehearsal: $vm runs no host agent" >&2; exit 2; }
 first=$(launcher_pid)
 [ -n "$first" ] || { echo "stall-rehearsal: the launcher does not run" >&2; exit 2; }
+# the scratch VMs before the freeze (every instance but the rehearsal's) and those of them whose host agent lives: the
+# scratch order must stop or delete one of them, so its result shows that a limactl call ran
+scratch_vms=
+running_vms=
+for dir in "$home"/lima/vm-*; do
+	[ -d "$dir" ] || continue
+	name=${dir##*/}
+	[ "$name" != "$vm" ] || continue
+	scratch_vms="$scratch_vms $name"
+	scratch_agent=$(agent_pid "$name")
+	[ -z "$scratch_agent" ] || ! kill -0 "$scratch_agent" 2>/dev/null || running_vms="$running_vms $name"
+done
 
 say "freezing opendirectoryd for $minutes minutes; queue the scratch order $order on the hub now"
 start=$(now)
@@ -212,23 +307,30 @@ host_agent_alive || fail "the host agent of $vm ended with the kill"
 
 end=$(( $(date +%s) + minutes * 60 ))
 while [ "$(date +%s)" -lt "$end" ]; do
-	since=$(now)
 	sleep 30
-	[ "$(fresh "$since" '"event":"reported"')" -gt 0 ] || fail "no report within 30 s"
 	host_agent_alive || fail "the host agent of $vm ended"
 done
+# a report within every 30 s of the whole freeze, the measurement and both restarts included
+finish=$(now)
+gap=$(report_gap "$start" "$finish")
+[ "$gap" -le 30 ] || fail "the longest time without a report during the freeze was $gap s, more than 30 s"
 
-# the scratch order ended during the freeze; by its deadline when limactl looks up its user
+# the scratch order ended during the freeze, and its limactl call ran: by its deadline when limactl looks up its user
 ended="\"event\":\"order_ended\".*\"order_id\":\"$order\""
 if [ "$(fresh "$start" "$ended")" -eq 0 ]; then
 	fail "no result of the scratch order $order in the log since the freeze"
-elif [ "$looks_up" = 1 ]; then
-	deadline="\"event\":\"order_ended\",\"fault\":\"deadline\",\"order_id\":\"$order\""
-	[ "$(fresh "$start" "$deadline")" -gt 0 ] || fail "the scratch order $order did not end by its deadline"
-	[ "$(fresh "$start" '"event":"evidence",')" -gt 0 ] || fail "no evidence snapshot since the freeze"
+else
+	scratch_ran
 fi
-last=$(bounded 20 launchctl print "$label" | sed -n 's/.*last exit code = \([0-9]*\).*/\1/p' | head -n 1)
-[ "$last" = 78 ] && fail "xpcproxy ended the launcher with exit 78"
+# launchd's state of the launcher must be read: an inspection that fails or names no exit code proves nothing
+printed=$(bounded 20 launchctl print "$label")
+inspected=$?
+last=$(printf '%s\n' "$printed" | sed -n 's/.*last exit code = \([0-9][0-9]*\).*/\1/p' | head -n 1)
+if [ "$inspected" != 0 ] || [ -z "$last" ]; then
+	fail "launchd's state of the launcher could not be read (launchctl print ended with $inspected)"
+elif [ "$last" = 78 ]; then
+	fail "xpcproxy ended the launcher with exit 78"
+fi
 host_agent_alive || fail "the host agent of $vm does not live to the end"
 
 resume || failures=$((failures + 1))

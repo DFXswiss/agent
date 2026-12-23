@@ -32,6 +32,9 @@ const (
 // ErrBudget is the refusal of a start beyond a bound.
 var ErrBudget = errors.New("spawn: budget")
 
+// ErrEnded is a start whose caller's deadline ended before it was admitted (Wait): nothing was started.
+var ErrEnded = errors.New("spawn: the caller's deadline ended")
+
 // Budget is the bound of process starts; the zero value is not usable, use New.
 type Budget struct {
 	mu        sync.Mutex
@@ -98,7 +101,8 @@ func (b *Budget) Acquire() (release func(), err error) {
 
 // Wait admits one start like Acquire, except that a start the hold of a new process alone keeps back waits for the
 // hold's end (on the real clock) instead of being refused; a start beyond MaxConcurrent or PerMinute is refused at once
-// and counted, and so is one whose ctx ends while it waits.
+// and counted (ErrBudget). A start whose ctx ended - before the call, or while it waits - is never admitted: it gets
+// ErrEnded, which no bound caused, so it is no refusal of the budget.
 func (b *Budget) Wait(ctx context.Context) (release func(), err error) {
 	for {
 		b.mu.Lock()
@@ -106,6 +110,9 @@ func (b *Budget) Wait(ctx context.Context) (release func(), err error) {
 		b.prune(now)
 		wait := b.held(now)
 		switch {
+		case ctx.Err() != nil:
+			b.mu.Unlock()
+			return nil, ErrEnded
 		case b.full():
 			b.refusals++
 			b.mu.Unlock()
@@ -120,10 +127,7 @@ func (b *Budget) Wait(ctx context.Context) (release func(), err error) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			b.mu.Lock()
-			b.refusals++
-			b.mu.Unlock()
-			return nil, ErrBudget
+			return nil, ErrEnded
 		case <-timer.C:
 		}
 	}

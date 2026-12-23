@@ -68,16 +68,55 @@ def test_the_built_binary_imports_no_directory_function() -> None:
         assert name in symbols, name
 
 
+SERVICE_PROGRAMS = ("launchctl", "pkill", "pgrep", "ps")
+"""The programs of the rehearsal that ask a system service and run only under `bounded`."""
+BOUND = re.compile(r'\bbounded (?:(\d+)|"\$\{1:-(\d+)\}") $')
+"""`bounded` with a bound of whole seconds, or the bound of a function's first argument with its default, right before
+a program."""
+MESSAGE = re.compile(r'\b(?:echo|say|fail) +"[^"]*"')
+"""The text of a message the rehearsal prints: no call, also where it names a program."""
+
+
+def unbounded_calls(code: str) -> list[str]:
+    """The lines of shell code that call a service program other than as `bounded <bound up to 20> <program>`."""
+    found: list[str] = []
+    for line in code.splitlines():
+        stripped = MESSAGE.sub("", line)
+        for program in SERVICE_PROGRAMS:
+            for call in re.finditer(rf"(?:^|(?<=[\s;(|])){program}\s", stripped):
+                bound = BOUND.search(stripped[: call.start()])
+                if not bound or int(bound.group(1) or bound.group(2)) > 20:
+                    found.append(line)
+    return found
+
+
+def test_the_bound_guard_finds_an_unbounded_call_and_no_message() -> None:
+    for line in (
+        'launchctl print "$label"',
+        "x=$(pgrep -x opendirectoryd)",
+        "bounded 30 pkill -CONT -x opendirectoryd",
+        'bounded "${1:-60}" launchctl print "$label"',
+        'say "x" ; ps -o stat= -p 1',
+    ):
+        assert unbounded_calls(line) == [line], line
+    for line in (
+        'bounded "${1:-20}" launchctl print "$label" | sed -n p',
+        'echo "stall-rehearsal: pkill -STOP ended with $stopped" >&2',
+        "case $(bounded 20 ps -o stat= -p 1) in T*) ok=0 ;; esac",
+    ):
+        assert unbounded_calls(line) == [], line
+
+
 def test_the_stall_rehearsal_names_no_account_and_bounds_every_service_call() -> None:
     """L10: while opendirectoryd is frozen the rehearsal itself must not hang on a lookup."""
     text = (IMAGES / "stall-rehearsal.sh").read_text(encoding="utf-8")
     code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
     for word in ("pgrep -U", "pgrep -u", "pkill -U", "pkill -u", "ps -u", "ps -U", "sudo ", "id -un", "whoami", "dscl"):
         assert word not in code, word
-    for program in ("launchctl", "pkill", "pgrep"):
-        for line in code.splitlines():
-            if re.search(rf"(^|[\s;(|]){program}\s", line):
-                assert "bounded 20 " + program in line, line
+    assert unbounded_calls(code) == []
+    # the bound of launcher_pid is its argument: none (20) or the time left of a restart, at most 20
+    assert sorted(re.findall(r"launcher_pid(?: (\S+))?\)", code)) == ["", "", '"$left"']
+    assert '[ "$left" -le 20 ] || left=20' in code
     assert re.search(r'"\$limactl" --version', code)
     assert "bounded 20 env -i" in code
     # no false PASS (tests/platform/launcher/test_script_scenarios.py runs it): a host agent only by a positive process

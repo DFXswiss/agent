@@ -5,9 +5,9 @@
 launcher accepts each and refuses each change of it. This test rebuilds the vectors with the hub's code and compares
 them with the committed file, and checks that the hub's contract admits each order of a known kind, so a change of the
 hub's signing or of the contract that the launcher does not follow fails here. The vector `start_with_address` names the
-image's address, which pull request #2231 (ML-05) adds to a start order's image only (`$defs/start_image` of the
-contract, the hub's model `StartImage`; a report's image stays `$defs/image`): its admission holds once #2231 is merged,
-the merge order of this change. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
+image's address, which this revision's contract does not have: the hub's contract refuses it and the launcher refuses it
+`schema` (`orders_test.go`); pull request #2231 (ML-05 part 2) adds the address to the contract and the launcher
+together. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
 
 The launcher's other copies of what the hub defines are tied to the hub's definitions here as well: the signed texts of
 a request and an answer with their labels, time window, nonce size and largest body (`agent_core.signing`); the report
@@ -36,6 +36,7 @@ from pydantic import BaseModel, ValidationError
 from agent_core import signing
 from agent_core.signing import HubSigner
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_encode, format_time
+from agent_hub.errors import ERROR_STATUSES
 from agent_hub.launcher import models, orders
 from agent_hub.launcher.models import PARAMS
 from agent_runner import identity as runner_identity
@@ -130,9 +131,18 @@ def hub_knows_the_address() -> bool:
     return start_image is not None and "address" in start_image.model_fields
 
 
+def _contract_knows_the_address() -> bool:
+    """Whether contracts/launcher/objects.json gives a start order's image an address (#2231 adds it)."""
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
+    reference = definitions["start_params"]["properties"]["image"]["$ref"]
+    # the report's image keeps no address in either state
+    assert "address" not in definitions["image"]["properties"]
+    return "address" in definitions[reference.removeprefix("#/$defs/")]["properties"]
+
+
 def test_the_hub_and_the_contract_are_in_the_same_state() -> None:
     """The hub's model and contracts/launcher/objects.json both have the address, or neither has it yet."""
-    assert hub_knows_the_address() == (_contract_address_pattern() is not None)
+    assert hub_knows_the_address() == _contract_knows_the_address()
     # the report's image has no address in either state
     assert "address" not in models.Image.model_fields
 
@@ -171,50 +181,6 @@ def test_the_hub_names_the_reserve_of_every_start_and_no_producer_does() -> None
             given[orders.RESERVED] = reserve
         with pytest.raises(ValidationError):
             models.StartParams.model_validate(given)
-
-
-ADDRESS_PATTERN = "^https://[!-~]{1,2040}$"
-"""The image address of the contract (`$defs/start_image` `address`, #2231): https and at most 2,048 characters."""
-_GO_PATTERN = re.compile(r'^const AddressPattern = "([^"]+)"$', re.M)
-
-
-def _contract_address_pattern() -> str | None:
-    """The pattern of `$defs/start_image.address` of contracts/launcher/objects.json, None while #2231 has not added the
-    definition."""
-    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
-    # the report's image keeps no address in either state
-    assert "address" not in definitions["image"]["properties"]
-    start_image = definitions.get("start_image")
-    if start_image is None:
-        return None
-    address = start_image["properties"]["address"]
-    found: list[str] = []
-
-    def walk(node: object) -> None:
-        if isinstance(node, dict):
-            if isinstance(node.get("pattern"), str):
-                found.append(node["pattern"])
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-
-    walk(address)
-    assert len(found) == 1, address
-    return found[0]
-
-
-def test_the_launchers_address_pattern_is_the_contracts() -> None:
-    match = _GO_PATTERN.search((ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8"))
-    assert match, "orders.go names no AddressPattern"
-    launcher = match.group(1)
-    contract = _contract_address_pattern()
-    if contract is None:
-        # before #2231 is merged: the pattern #2231 adds
-        assert launcher == ADDRESS_PATTERN
-    else:
-        assert launcher == contract
 
 
 def _snake(name: str) -> str:
@@ -323,11 +289,10 @@ def _image_size_bounds(node: object, definitions: dict[str, Any]) -> list[tuple[
 
 
 def test_the_launchers_bounds_are_the_contracts() -> None:
-    """The bounds the launcher checks itself are the contract's and the hub's: the sizes of a start (`vm_cpus` of
-    `contracts/common.json`, the memory, the disk and the reserve of `start_params`), the size of its image, the boot
-    data (the hub's `BOOT_MAX` and the contract's length of its text), the tail of a result, the lists of a report (the
-    hub's `INSTANCES_MAX` and `IMAGES_MAX`) and the bounds of an evidence snapshot and of its command names. The
-    launcher has no size of its own: each VM gets the size its order names."""
+    """The bounds the launcher checks on an order are the contract's and the hub's: the sizes of a start (`vm_cpus` of
+    `contracts/common.json`, the memory, the disk and the reserve of `start_params`), the size of its image and the
+    boot data (the hub's `BOOT_MAX` and the contract's length of its text). The launcher has no size of its own: each
+    VM gets the size its order names."""
     source = (ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8")
     common = json.loads((ROOT / "contracts/common.json").read_text(encoding="utf-8"))["$defs"]
     definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
@@ -347,6 +312,12 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     found_sizes = _image_size_bounds(start["image"], definitions)
     assert found_sizes
     assert set(found_sizes) == {launcher_size}
+    # the images the report names keep the same bound (state.go, the files of the image directory)
+    state = (ROOT / "launcher/internal/state/state.go").read_text(encoding="utf-8")
+    held = re.search(r"^const MaxImageBytes = (.+)$", state, re.M)
+    assert held, "state.go bounds no held image"
+    assert _go_int(held.group(1).strip()) == launcher_size[1]
+    assert "info.Size() > 0 && info.Size() <= MaxImageBytes" in state
     assert _go_value(source, "BootMax") == str(models.BOOT_MAX)
     boot_short = re.search(r"len\(bootText\) < (\d+)", source)
     boot_text = re.search(r"len\(bootText\) > (\d+)", source)
@@ -354,6 +325,13 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     assert boot_text, "orders.go bounds no boot text"
     assert int(boot_short.group(1)) == definitions["boot"]["minLength"]
     assert int(boot_text.group(1)) == definitions["boot"]["maxLength"]
+
+
+def test_the_launchers_lists_and_evidence_keep_the_contracts_bounds() -> None:
+    """The other bounds the launcher keeps are the contract's and the hub's as well: the lists of a report (the hub's
+    `INSTANCES_MAX` and `IMAGES_MAX`) and the VMs of an installation, the tail of a result, and the bounds of an
+    evidence snapshot and of its command names."""
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
     state = (ROOT / "launcher/internal/state/state.go").read_text(encoding="utf-8")
     report = definitions["report"]["properties"]
     assert int(_go_value(state, "MaxInstances")) == models.INSTANCES_MAX == report["instances"]["maxItems"]
@@ -362,12 +340,6 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     assert definitions["capacity"]["properties"]["vm_disks"]["maxItems"] >= models.INSTANCES_MAX
     config = (ROOT / "launcher/internal/config/config.go").read_text(encoding="utf-8")
     assert int(_go_value(config, "MaxVMs")) == models.INSTANCES_MAX
-    # validAddress checks AddressPattern by hand with its bound
-    address = _GO_PATTERN.search(source)
-    assert address, "orders.go names no AddressPattern"
-    address_rest = re.fullmatch(r"\^https://\[!-~\]\{1,(\d+)\}\$", address.group(1))
-    assert address_rest, "AddressPattern changed its form"
-    assert _go_value(source, "addressRestMax") == address_rest.group(1)
     host = (ROOT / "launcher/internal/host/host.go").read_text(encoding="utf-8")
     command = re.search(r"len\(out\) < (\d+)", host)
     command_pattern = definitions["evidence_process"]["properties"]["command"]["pattern"]
@@ -406,7 +378,8 @@ def test_the_reports_figures_and_the_hubs_answers_keep_their_contracts() -> None
     report = (ROOT / "launcher/internal/report/report.go").read_text(encoding="utf-8")
     definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
     count = definitions["count"]["maximum"]
-    assert int(_go_value(meter, "maxCount")) == count
+    # the health's bound is the snapshot's one constant (test_every_count_of_a_snapshot_keeps_the_contracts_bound)
+    assert _go_value(meter, "maxCount") == "watchdog.MaxCount"
     health = definitions["health"]["properties"]
     counted = [name for name, field in health.items() if field == {"$ref": "#/$defs/count"}]
     assert counted, "the health names no count"
@@ -423,7 +396,7 @@ def test_the_reports_figures_and_the_hubs_answers_keep_their_contracts() -> None
     assert "min(bytes/mib, MaxMiB)" in report
     # every bound in the code of meter.go is one of its constants, written once
     code = "\n".join(line for line in meter.splitlines() if not line.lstrip().startswith("//"))
-    assert sorted(re.findall(r"\b\d[\d_]{3,}\b", code)) == sorted(["1_000_000", "10_000_000", "1024"])
+    assert sorted(re.findall(r"\b\d[\d_]{3,}\b", code)) == sorted(["10_000_000", "1024"])
     agent = (ROOT / "launcher/internal/agent/agent.go").read_text(encoding="utf-8")
     api = ROOT / "contracts/api"
     open_orders = json.loads((api / "device-launcher-report.response.json").read_text(encoding="utf-8"))
@@ -438,6 +411,41 @@ def test_the_reports_figures_and_the_hubs_answers_keep_their_contracts() -> None
     states = result["properties"]["state"]["enum"]
     assert _go_strings(agent, "ResultStates") == states == [orders.DONE, orders.FAILED, orders.EXPIRED]
     assert "seconds != int64(Period/time.Second)" in agent
+
+
+def test_a_refusal_ends_a_result_only_where_the_hub_never_holds_it() -> None:
+    """A signed refusal ends the wait of a result only when the hub will never hold it: `ResultFinal` of agent.go are
+    exactly the codes `record_result` raises (`agent_hub.launcher.orders`), `ResultFinalStatus` their one status
+    (`agent_hub.errors.ERROR_STATUSES`), and agent.go ends a result on a refusal only through both; every other refusal
+    keeps the result waiting."""
+    agent = (ROOT / "launcher/internal/agent/agent.go").read_text(encoding="utf-8")
+    raised = sorted(set(re.findall(r'HubError\("(\w+)"\)', inspect.getsource(orders.record_result))))
+    assert _go_strings(agent, "ResultFinal") == raised == ["not_found"]
+    status = re.search(r"^const ResultFinalStatus = (\d+)$", agent, re.M)
+    assert status, "agent.go names no ResultFinalStatus"
+    assert {ERROR_STATUSES[code] for code in raised} == {(int(status.group(1)),)}
+    assert "refusal.Status == ResultFinalStatus && slices.Contains(ResultFinal, refusal.Code)" in agent
+    assert agent.count("finalRefusal(") == 2
+    assert "case errors.As(err, &refusal) && finalRefusal(refusal):" in agent
+
+
+def test_every_count_of_a_snapshot_keeps_the_contracts_bound() -> None:
+    """Every count of an evidence snapshot (`$defs/count`, also a group's) is given at most at `MaxCount` of evidence.go,
+    the contract's bound and the one constant the report's health keeps to: an oversized kernel reading never makes a
+    snapshot - and with it every report that carries the outstanding ones - invalid."""
+    evidence = (ROOT / "launcher/internal/watchdog/evidence.go").read_text(encoding="utf-8")
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
+    assert int(_go_value(evidence, "MaxCount")) == definitions["count"]["maximum"]
+    fields = re.search(r"^type Evidence struct \{(.*?)\n\}", evidence, re.M | re.S)
+    assert fields, "evidence.go has no Evidence"
+    names = {tag: name for name, tag in re.findall(r'^\t(\w+)\s+\S+\s+`json:"(\w+)"`', fields.group(1), re.M)}
+    properties = definitions["evidence"]["properties"]
+    counted = [name for name, field in properties.items() if field == {"$ref": "#/$defs/count"}]
+    assert counted, "the evidence names no count"
+    for name in counted:
+        assert re.search(rf"^\t\t{names[name]}:\s+min\(.+, MaxCount\),$", evidence, re.M), name
+    assert definitions["evidence_group"]["properties"]["count"] == {"$ref": "#/$defs/count"}
+    assert "Count: min(count, MaxCount)" in evidence
 
 
 def _go_pattern(text: str, name: str) -> str:
@@ -520,22 +528,44 @@ def test_the_launchers_names_and_patterns_are_their_sources() -> None:
         assert _go_pattern(source[path], name) == definition["pattern"], (path, name)
 
 
+def _go_path(expression: str, targets: dict[str, str], variables: dict[str, str]) -> str:
+    """The path a Go expression of constants, literals and local variables joins with `+`; a variable the function does
+    not assign (a loop variable, a parameter) as `{<variable>}`."""
+    path = ""
+    for raw in expression.split("+"):
+        part = raw.strip()
+        if part in targets:
+            path += targets[part]
+        elif part.startswith('"'):
+            path += part.strip('"')
+        elif part in variables:
+            rest = {name: value for name, value in variables.items() if name != part}
+            path += _go_path(variables[part], targets, rest)
+        else:
+            path += "{" + part + "}"
+    return path
+
+
 def _go_routes(agent: str) -> set[tuple[str, str]]:
-    """The method and the path of every call of the hub in agent.go, a Go variable in a path as `{<variable>}`."""
+    """The method and the path of every call of the hub in agent.go: each function's own `name := expression` are
+    followed, so a path built in a local variable is the path it holds."""
     targets = {name: _go_value(agent, name).strip('"') for name in ("ReportTarget", "OrdersTarget")}
     found: set[tuple[str, str]] = set()
-    for method, expression in re.findall(r'\.Hub\.Call\(ctx, "([A-Z]+)", ([^,]+),', agent):
-        path = ""
-        for raw in expression.split("+"):
-            part = raw.strip()
-            if part in targets:
-                path += targets[part]
-            elif part.startswith('"'):
-                path += part.strip('"')
-            else:
-                path += "{" + part + "}"
-        found.add((method, path))
+    for function in re.split(r"^func ", agent, flags=re.M):
+        variables = dict(re.findall(r"^\t+(\w+) := (.+)$", function, re.M))
+        for method, expression in re.findall(r'\.Hub\.Call\(ctx, "([A-Z]+)", ([^,]+),', function):
+            found.add((method, _go_path(expression, targets, variables)))
     return found
+
+
+def test_the_route_guard_reads_the_path_a_variable_holds() -> None:
+    """The guard of the routes follows a local variable: a changed path in it changes the routes it finds."""
+    agent = (ROOT / "launcher/internal/agent/agent.go").read_text(encoding="utf-8")
+    assert ("POST", "/v1/device/launcher/orders/{id}/result") in _go_routes(agent)
+    changed = agent.replace('id + "/result"', 'id + "/results"')
+    assert changed != agent
+    assert ("POST", "/v1/device/launcher/orders/{id}/results") in _go_routes(changed)
+    assert ("POST", "/v1/device/launcher/orders/{id}/result") not in _go_routes(changed)
 
 
 def test_the_launchers_calls_of_the_hub_are_the_hubs() -> None:
@@ -597,10 +627,9 @@ def test_the_launchers_calls_of_the_hub_are_the_hubs() -> None:
     assert re.fullmatch(report["version"]["pattern"], version.group(1))
 
 
-def test_the_launchers_files_are_the_runners_and_the_installations() -> None:
-    """The files the launcher shares: the identity files in the runner's format (`agent_runner.identity`: the file
-    names, the platform kind, the key ID of a device), and what `images/launcher/install.sh` writes and creates (the
-    configuration's path, schema and fields, the directories of the home) and `stall-rehearsal.sh` reads (the log)."""
+def test_the_launchers_identity_files_are_the_runners() -> None:
+    """The identity files the launcher shares with the runner are in the runner's format (`agent_runner.identity`: the
+    file names, the platform kind, the key ID of a device, the fields of both files and the key file's version)."""
     config = (ROOT / "launcher/internal/config/config.go").read_text(encoding="utf-8")
     assert f'filepath.Join(dir, "{runner_identity.DEVICE_FILE}")' in config
     assert f'filepath.Join(dir, "{runner_identity.KEYS_DIR}", "{runner_identity.KEY_FILE}")' in config
@@ -628,6 +657,12 @@ def test_the_launchers_files_are_the_runners_and_the_installations() -> None:
     assert set(re.findall(r'json:"(\w+)"', device_fields.group(1))) == device_names
     assert set(re.findall(r'json:"(\w+)"', key_fields.group(1))) == key_names
     assert int(key_version.group(1)) == runner_identity.KEY_VERSION
+
+
+def test_the_launchers_files_are_the_installations() -> None:
+    """The files the launcher shares with its installation: what `images/launcher/install.sh` writes and creates (the
+    configuration's path, schema and fields, the directories of the home) and `stall-rehearsal.sh` reads (the log)."""
+    config = (ROOT / "launcher/internal/config/config.go").read_text(encoding="utf-8")
     install = (ROOT / "images/launcher/install.sh").read_text(encoding="utf-8")
     settings = re.search(r'^settings="([^"]+)"$', install, re.M)
     written = re.search(r'^(\{"schema":"([^"]+)",.*\})$', install, re.M)
@@ -638,6 +673,10 @@ def test_the_launchers_files_are_the_runners_and_the_installations() -> None:
     assert _go_value(config, "Path") == f'"{settings.group(1)}/config.json"'
     assert _go_value(config, "Schema") == f'"{written.group(2)}"'
     assert re.findall(r'"(\w+)":', written.group(1)) == re.findall(r'json:"(\w+)"', fields.group(1))
+    # the installation refuses a count of VMs the configuration would refuse: its bound is the launcher's
+    vms_max = re.search(r"^vms_max=(\d+)$", install, re.M)
+    assert vms_max, "install.sh names no vms_max"
+    assert vms_max.group(1) == _go_value(config, "MaxVMs")
     made = set(re.findall(r'"\$root\$home/([\w/]+)"', install))
     joined = set(re.findall(r'filepath\.Join\(c\.Home, "([\w.]+)"\)', config))
     assert made == (joined - {"launcher.log"}) | {f"identity/{runner_identity.KEYS_DIR}"}

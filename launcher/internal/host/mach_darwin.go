@@ -8,6 +8,7 @@ package host
 
 import (
 	"errors"
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -47,15 +48,21 @@ const (
 	rusageInfoV0    = 0  // RUSAGE_INFO_V0 of <sys/resource.h>
 )
 
-// sysctlMIB is sysctl(2) by a numeric name: the size with a nil buffer, else the bytes it wrote into buffer.
+// sysctlMIB is sysctl(2) by a numeric name: the size with a nil buffer, else the bytes it wrote into buffer. Every
+// address stays an unsafe.Pointer until its conversion to uintptr in the call expression itself (rule 4 of
+// unsafe.Pointer: the trampoline's declaration has no body, so the compiler keeps the memory alive and in place for the
+// call), and the storage is kept alive past the call.
 func sysctlMIB(mib []int32, buffer []byte) (int, error) {
 	size := uintptr(len(buffer))
-	var data uintptr
+	var data unsafe.Pointer
 	if len(buffer) > 0 {
-		data = uintptr(unsafe.Pointer(&buffer[0]))
+		data = unsafe.Pointer(&buffer[0])
 	}
 	r, _, errno := syscall_syscall6(libc_sysctl_trampoline_addr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
-		data, uintptr(unsafe.Pointer(&size)), 0, 0)
+		uintptr(data), uintptr(unsafe.Pointer(&size)), 0, 0)
+	runtime.KeepAlive(mib)
+	runtime.KeepAlive(buffer)
+	runtime.KeepAlive(&size)
 	if int32(r) != 0 {
 		return 0, errno
 	}
@@ -81,6 +88,8 @@ func cpuLoadInfo() ([cpuStateMax]uint32, error) {
 	count := uint32(cpuStateMax)
 	kr, _, _ := syscall_syscall6(libc_host_statistics_trampoline_addr, host(), hostCPULoadInfo,
 		uintptr(unsafe.Pointer(&ticks[0])), uintptr(unsafe.Pointer(&count)), 0, 0)
+	runtime.KeepAlive(&ticks)
+	runtime.KeepAlive(&count)
 	if int32(kr) != 0 || count != cpuStateMax {
 		return ticks, errors.New("host: host_statistics(HOST_CPU_LOAD_INFO) refused")
 	}
@@ -92,6 +101,8 @@ func vmInfo64() (vmStatistics64, error) {
 	count := uint32(vmInfo64Count)
 	kr, _, _ := syscall_syscall6(libc_host_statistics64_trampoline_addr, host(), hostVMInfo64,
 		uintptr(unsafe.Pointer(&stats)), uintptr(unsafe.Pointer(&count)), 0, 0)
+	runtime.KeepAlive(&stats)
+	runtime.KeepAlive(&count)
 	if int32(kr) != 0 {
 		return stats, errors.New("host: host_statistics64(HOST_VM_INFO64) refused")
 	}
@@ -102,6 +113,7 @@ func rusageInfo() ([rusageInfoV0Size]byte, error) {
 	var info [rusageInfoV0Size]byte
 	r, _, _ := syscall_syscall6(libc_proc_pid_rusage_trampoline_addr, uintptr(syscall.Getpid()), rusageInfoV0,
 		uintptr(unsafe.Pointer(&info[0])), 0, 0, 0)
+	runtime.KeepAlive(&info)
 	if int32(r) != 0 {
 		return info, errors.New("host: proc_pid_rusage refused")
 	}

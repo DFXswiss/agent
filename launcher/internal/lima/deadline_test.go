@@ -29,7 +29,8 @@ func double(t *testing.T) (string, string) {
 		"case \"$2\" in\n" +
 		"hang) sleep 300 & echo \"$$ $!\" > " + pids + "; echo started; wait ;;\n" +
 		"fail) echo 'FATA[0000] instance \"vm-00000001\" already exists' >&2; exit 3 ;;\n" +
-		"linger) sleep 6 & echo lingering; exit 0 ;;\n" +
+		"linger) sleep 6 & echo \"$$ $!\" > " + pids + "; echo lingering; exit 0 ;;\n" +
+		"leave) sleep 300 > /dev/null 2>&1 & echo \"$$ $!\" > " + pids + "; echo left; exit 0 ;;\n" +
 		"env) env ;;\n" +
 		"*) echo \"ok $*\" ;;\n" +
 		"esac\n"
@@ -121,9 +122,10 @@ func TestACallThatCannotStartFails(t *testing.T) {
 	}
 }
 
-// limactl ended with 0 and left a child that holds its output: the call ends after WaitDelay as a success.
+// limactl ended with 0 and left a child that holds its output: the call ends after WaitDelay as a success, and the
+// child, which is left in the call's group, is ended with it.
 func TestAChildThatHoldsTheOutputDoesNotHoldTheCall(t *testing.T) {
-	path, _ := double(t)
+	path, pids := double(t)
 	r, _ := runner(path)
 	start := time.Now()
 	text, err := r.Run(context.Background(), time.Minute, "--tty=false", "linger")
@@ -132,6 +134,103 @@ func TestAChildThatHoldsTheOutputDoesNotHoldTheCall(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > WaitDelay+3*time.Second {
 		t.Fatalf("the call took %v", elapsed)
+	}
+	if child := member(t, pids); !gone(child) {
+		t.Fatalf("the child %d of the call's group lives on", child)
+	}
+}
+
+// member is the child the double left in the call's group (the second ID of its file).
+func member(t *testing.T, pids string) int {
+	t.Helper()
+	raw, _ := os.ReadFile(pids)
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		t.Fatalf("the double wrote %q", raw)
+	}
+	child, _ := strconv.Atoi(fields[1])
+	return child
+}
+
+// A leader that ends while a child of its group lives on (its output let go): the call succeeds, the child is ended,
+// and the record goes only once the group is gone; when the child cannot be ended, the record stays for the next
+// launcher (Reap).
+func TestALeaderThatEndsLeavesNoMemberOfItsGroup(t *testing.T) {
+	path, pids := double(t)
+	r, _ := runner(path)
+	r.Records = t.TempDir()
+	if text, err := r.Run(context.Background(), time.Minute, "--tty=false", "leave"); err != nil || text != "left" {
+		t.Fatalf("%q %v", text, err)
+	}
+	if child := member(t, pids); !gone(child) {
+		t.Fatalf("the child %d of the call's group lives on", child)
+	}
+	if left := records(t, r.Records); len(left) != 0 {
+		t.Fatalf("records left: %v", left)
+	}
+	replace(t, &signal, func(int, syscall.Signal) error { return syscall.EPERM })
+	if text, err := r.Run(context.Background(), time.Minute, "--tty=false", "leave"); err != nil || text != "left" {
+		t.Fatalf("%q %v", text, err)
+	}
+	child := member(t, pids)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if syscall.Kill(child, 0) != nil {
+		t.Fatal("a failed kill ended the child")
+	}
+	if left := records(t, r.Records); len(left) != 1 {
+		t.Fatalf("the record of a group that lives on went: %v", left)
+	}
+}
+
+// A kill at the deadline that fails leaves the leader running: the call still ends within its deadline and endLimit,
+// the record stays for the next launcher and the call's place of the budget stays taken until the leader ended.
+func TestACallWhoseKillFailsEndsWithinItsBound(t *testing.T) {
+	path, pids := double(t)
+	r, deadlines := runner(path)
+	r.Records = t.TempDir()
+	replace(t, &endLimit, 300*time.Millisecond)
+	replace(t, &signal, func(int, syscall.Signal) error { return syscall.EPERM })
+	start := time.Now()
+	_, err := r.Run(context.Background(), 300*time.Millisecond, "--tty=false", "hang")
+	if !errors.Is(err, ErrDeadline) || !errors.Is(err, errUnended) || deadlines.Load() != 1 {
+		t.Fatalf("a call whose kill failed gave %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("a call whose kill failed took %v", elapsed)
+	}
+	if left := records(t, r.Records); len(left) != 1 {
+		t.Fatalf("records: %v", left)
+	}
+	if running, _, _ := r.Budget.Counts(); running != 1 {
+		t.Fatalf("%d places taken while the leader runs", running)
+	}
+	raw, _ := os.ReadFile(pids)
+	leader, _ := strconv.Atoi(strings.Fields(string(raw))[0])
+	_ = syscall.Kill(-leader, syscall.SIGKILL)
+	waitFor(t, "the place of the ended leader", func() bool {
+		running, _, _ := r.Budget.Counts()
+		return running == 0
+	})
+}
+
+// A call whose context ended before it starts nothing: no process, no kill, no place of the budget, no refusal.
+func TestACallAfterItsDeadlineStartsNoProcess(t *testing.T) {
+	path, pids := double(t)
+	r, deadlines := runner(path)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.Run(ctx, time.Minute, "--tty=false", "hang"); !errors.Is(err, ErrDeadline) || errors.Is(err, ErrBudget) {
+		t.Fatalf("a call after its deadline gave %v", err)
+	}
+	if _, err := r.Run(context.Background(), 0, "--tty=false", "hang"); !errors.Is(err, ErrDeadline) {
+		t.Fatalf("a call without time gave %v", err)
+	}
+	if _, err := os.Stat(pids); err == nil {
+		t.Fatal("a call after its deadline started limactl")
+	}
+	running, minute, refusals := r.Budget.Counts()
+	if running != 0 || refusals != 0 || minute != 0 || r.Deadlines() != 0 || deadlines.Load() != 0 {
+		t.Fatalf("counts %d %d %d, deadlines %d", running, minute, refusals, r.Deadlines())
 	}
 }
 

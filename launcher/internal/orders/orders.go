@@ -10,9 +10,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"net/url"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -62,40 +60,15 @@ var (
 	orderKeys     = []string{"schema", "id", "device_id", "kind", "created_at", "expires_at", "params", "key_id", "sig"}
 	startKeys     = []string{"vm_id", "image", "cpus", "memory_mib", "disk_gib", "network", "boot", "reserve_gib"}
 	imageKeys     = []string{"sha256", "size_bytes"}
-	addressKeys   = []string{"sha256", "size_bytes", "address"}
 	maxImageBytes = int64(1) << 40
 )
 
-// AddressPattern is the image address of the contract (#2231, ML-05: `$defs/start_image` address, only a start
-// order's image has one): https and 1 to 2,040 printable ASCII characters without a space, at most 2,048 characters in
-// all. RE2 bounds a repetition at 1,000, so validAddress checks it by hand
-// (tests/platform/launcher/test_order_vectors.py compares this text with the contract).
-const AddressPattern = "^https://[!-~]{1,2040}$"
-
-const (
-	addressPrefix  = "https://"
-	addressRestMax = 2040
-)
-
-// matchesAddressPattern is AddressPattern.
-func matchesAddressPattern(text string) bool {
-	rest, ok := strings.CutPrefix(text, addressPrefix)
-	if !ok || len(rest) < 1 || len(rest) > addressRestMax {
-		return false
-	}
-	for i := 0; i < len(rest); i++ {
-		if rest[i] < '!' || rest[i] > '~' {
-			return false
-		}
-	}
-	return true
-}
-
-// Image is an image by its digest and size and, where the hub names one, the address it is fetched from.
+// Image is an image by its digest and size. A start order's image has exactly these fields (imageKeys, `$defs/image`
+// of this revision's contract): one with any other field, also the address #2231 (ML-05 part 2) adds to the contract
+// and the launcher together, is refused `schema`.
 type Image struct {
-	SHA256  string `json:"sha256"`
-	Size    int64  `json:"size_bytes"`
-	Address string `json:"address,omitempty"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size_bytes"`
 }
 
 // Start are the parameters of a start.
@@ -116,16 +89,6 @@ type Start struct {
 
 // ReserveBytes is the reserve of the start in bytes.
 func (s *Start) ReserveBytes() uint64 { return uint64(s.ReserveGiB) << 30 }
-
-// validAddress is an https address with a host and no user information or fragment.
-func validAddress(text string) bool {
-	if !matchesAddressPattern(text) {
-		return false
-	}
-	parsed, err := url.Parse(text)
-	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil &&
-		parsed.Fragment == "" && !strings.Contains(text, "#")
-}
 
 // Order is a checked order of one of the three kinds.
 type Order struct {
@@ -295,14 +258,8 @@ func parseStart(order *Order, params map[string]any) bool {
 		return false
 	}
 	image, ok := params["image"].(map[string]any)
-	if !ok || !(exactKeys(image, imageKeys) || exactKeys(image, addressKeys)) {
+	if !ok || !exactKeys(image, imageKeys) {
 		return false
-	}
-	if _, named := image["address"]; named {
-		address, isText := image["address"].(string)
-		if !isText || !validAddress(address) {
-			return false
-		}
 	}
 	start := &Start{Network: "platform"}
 	var okVM, okSHA, okSize, okCPUs, okMemory, okDisk, okBoot, okReserve bool
@@ -323,7 +280,6 @@ func parseStart(order *Order, params map[string]any) bool {
 	if params["network"] != "platform" || len(bootText) < 2 || len(bootText) > 21846 {
 		return false
 	}
-	start.Image.Address, _ = image["address"].(string)
 	start.CPUs, start.MemoryMiB, start.DiskGiB, start.BootB64u = int(cpus), int(memory), int(disk), bootText
 	start.ReserveGiB = int(reserve)
 	order.Start = start

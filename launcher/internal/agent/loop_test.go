@@ -1,8 +1,8 @@
 package agent
 
 // The bounds of the loop: at most MaxRunning orders at once and one per VM, an order that comes again while it runs
-// is not begun twice, a fetch that fails waits for the next round, a refusal of the hub ends a result, and the memory
-// of results keeps the newest Remembered.
+// is not begun twice, a fetch that fails waits for the next round, only a refusal of ResultFinal ends a result, and the
+// memory of results keeps the newest Remembered.
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DFXswiss/agent/launcher/internal/hub"
+	"github.com/DFXswiss/agent/launcher/internal/orders"
 )
 
 func TestAtMostFourOrdersRunAndOnePerVM(t *testing.T) {
@@ -113,6 +114,77 @@ func TestAResultTheHubRefusesForGoodIsNotSentAgain(t *testing.T) {
 	records, _ := w.agent.Log.Records()
 	if !strings.Contains(string(records[len(records)-1]), `"refused":"hub refused: 404 not_found"`) {
 		t.Fatalf("%s", records[len(records)-1])
+	}
+}
+
+// refusingWith answers the report without open orders and every result with its refusal.
+type refusingWith struct{ refusal *hub.Refusal }
+
+func (r refusingWith) Call(_ context.Context, _, target string, _ any, into any) error {
+	if strings.HasSuffix(target, "/result") {
+		return r.refusal
+	}
+	return json.Unmarshal([]byte(`{"open_orders":0}`), into)
+}
+
+// Only a refusal of ResultFinal shows that the hub will never hold a result: a nonce the hub saw, a key, a right or a
+// body it refuses, or a code of another status, shows nothing about it, so the result waits - also across a restart -
+// and the hub gets the same result once it takes it; a refusal of ResultFinal ends it, also across a restart.
+func TestAResultARefusalShowsNothingAboutWaitsAcrossARestart(t *testing.T) {
+	text := "FATA[0000] the disk is full"
+	for _, c := range []struct {
+		refusal *hub.Refusal
+		waits   bool
+	}{
+		{&hub.Refusal{Status: 401, Code: "nonce_replayed"}, true},
+		{&hub.Refusal{Status: 401, Code: "unknown_key"}, true},
+		{&hub.Refusal{Status: 403, Code: "forbidden"}, true},
+		{&hub.Refusal{Status: 400, Code: "invalid_request"}, true},
+		{&hub.Refusal{Status: 404, Code: "unknown"}, true},
+		{&hub.Refusal{Status: 409, Code: "not_found"}, true},
+		{&hub.Refusal{Status: ResultFinalStatus, Code: ResultFinal[0]}, false},
+	} {
+		w := newWorld(t)
+		w.withLog(t)
+		id := "0193002d-0000-7000-8000-000000000803"
+		w.agent.Hub = refusingWith{c.refusal}
+		w.agent.record(id, failed(orders.Limactl, &text))
+		w.agent.Round(context.Background())
+		next := w.again(t)
+		next.mu.Lock()
+		_, waits := next.outbox[id]
+		next.mu.Unlock()
+		if waits != c.waits {
+			t.Errorf("%v: the result waits %v after a restart", c.refusal, waits)
+			continue
+		}
+		next.Hub = w.hub
+		next.Round(context.Background())
+		w.hub.mu.Lock()
+		got := w.hub.results[id]
+		w.hub.mu.Unlock()
+		switch {
+		case !c.waits && len(got) != 0:
+			t.Errorf("%v: a result the hub refused for good was sent again", c.refusal)
+		case c.waits && (len(got) != 1 || faultOf(got[0]) != "limactl" || got[0].Tail == nil || *got[0].Tail != text):
+			t.Errorf("%v: the hub got %+v", c.refusal, got)
+		}
+	}
+}
+
+// A refusal that shows nothing about a result puts it behind the other waiting results, so it never holds them back.
+func TestAResultARefusalShowsNothingAboutGoesBehindTheOthers(t *testing.T) {
+	w := newWorld(t)
+	first, second := "0193002d-0000-7000-8000-000000000804", "0193002d-0000-7000-8000-000000000805"
+	w.agent.record(first, done())
+	w.agent.record(second, done())
+	w.agent.Hub = refusingWith{&hub.Refusal{Status: 401, Code: "nonce_replayed"}}
+	w.agent.Round(context.Background())
+	w.agent.mu.Lock()
+	behind := w.agent.outbox[first].place > w.agent.outbox[second].place
+	w.agent.mu.Unlock()
+	if !behind {
+		t.Fatal("the first refused result kept its place before the second")
 	}
 }
 

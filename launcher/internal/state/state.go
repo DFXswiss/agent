@@ -39,6 +39,10 @@ const (
 	mib          = 1 << 20
 )
 
+// MaxImageBytes is the largest image of the contract (`size_bytes` of its image, 1 TiB): a larger file of the image
+// directory is no image of an order, and the report names none outside its contract.
+const MaxImageBytes = int64(1) << 40
+
 var (
 	vmPattern  = regexp.MustCompile(`^vm-[0-9a-f]{8}$`)
 	shaPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -153,7 +157,7 @@ func Images(dir string) ([]Image, error) {
 			continue
 		}
 		info, err := entry.Info()
-		if err == nil && info.Size() > 0 {
+		if err == nil && info.Size() > 0 && info.Size() <= MaxImageBytes {
 			found = append(found, Image{SHA256: entry.Name(), Size: info.Size()})
 		}
 	}

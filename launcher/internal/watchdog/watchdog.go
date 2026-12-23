@@ -25,10 +25,13 @@ const (
 
 // Watchdog watches the beat.
 type Watchdog struct {
+	// last is Clock at the last beat
 	last  atomic.Int64
 	Limit time.Duration
 	Tick  time.Duration
-	Now   func() time.Time
+	// Clock is the time since the watchdog was made on Go's monotonic clock (time.Since of a time.Now): a step of the
+	// wall clock neither stretches the limit of a stalled loop nor ends a beating one.
+	Clock func() time.Duration
 	// Snapshot takes the evidence (Taker.Take); Exit ends the process (os.Exit).
 	Snapshot func(trigger string) bool
 	Exit     func(code int)
@@ -36,16 +39,18 @@ type Watchdog struct {
 
 // New is a watchdog of the limits of L7.
 func New(snapshot func(string) bool) *Watchdog {
-	w := &Watchdog{Limit: Limit, Tick: Tick, Now: time.Now, Snapshot: snapshot, Exit: os.Exit}
+	made := time.Now()
+	w := &Watchdog{Limit: Limit, Tick: Tick, Snapshot: snapshot, Exit: os.Exit}
+	w.Clock = func() time.Duration { return time.Since(made) }
 	w.Beat()
 	return w
 }
 
 // Beat records that the main loop is alive.
-func (w *Watchdog) Beat() { w.last.Store(w.Now().UnixNano()) }
+func (w *Watchdog) Beat() { w.last.Store(int64(w.Clock())) }
 
-// Stalled is how long the beat stopped.
-func (w *Watchdog) Stalled() time.Duration { return w.Now().Sub(time.Unix(0, w.last.Load())) }
+// Stalled is how long the beat stopped, on the monotonic clock.
+func (w *Watchdog) Stalled() time.Duration { return w.Clock() - time.Duration(w.last.Load()) }
 
 // Run watches until ctx ends; it ends the process when the beat stopped for Limit.
 func (w *Watchdog) Run(ctx context.Context) {

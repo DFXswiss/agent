@@ -11,7 +11,7 @@
 #                         UID 470 is the account `_agentlauncher` alone, that this account's primary group is GID 470,
 #                         that GID 470 is held by no other group and is no other account's primary group, and that a
 #                         group `_agentlauncher`, where there is one, has GID 470; otherwise, or when the directory
-#                         cannot be read, it
+#                         cannot be read or a listing names no ID 0 (an empty or broken answer proves nothing), it
 #                         refuses and ends and removes nothing. It refuses as well, and the account stays, when the
 #                         processes cannot be ended or listed or one is still alive afterwards, and when the search for
 #                         files of the UID fails or finds one. A failed deletion of the account or its group ends the
@@ -38,6 +38,8 @@ refuse() {
 # the names that hold an ID, and the IDs that a name holds (one line each)
 holders() { printf '%s\n' "$1" | awk -v id="$2" '$NF == id { print $1 }'; }
 ids_of() { printf '%s\n' "$1" | awk -v n="$2" '$1 == n { print $NF }'; }
+# a listing of the directory that names the ID 0 (root's account and primary group, the group wheel)
+usable() { [ -n "$(holders "$1" 0)" ]; }
 
 group_gid=
 if [ "$vms" = 1 ]; then
@@ -47,6 +49,10 @@ if [ "$vms" = 1 ]; then
 	primary=$(dscl . -list /Users PrimaryGroupID) ||
 		refuse "the primary groups of the accounts cannot be read; nothing was ended"
 	groups=$(dscl . -list /Groups PrimaryGroupID) || refuse "the groups of the directory cannot be read; nothing was ended"
+	# an answer that names no ID 0 (root's account and primary group, the group wheel) is no usable listing: an empty
+	# or broken one would let every check below pass without proof
+	usable "$accounts" && usable "$primary" && usable "$groups" ||
+		refuse "the directory answered no usable list of accounts and groups (none holds ID 0); nothing was ended"
 	holder=$(holders "$accounts" "$uid")
 	[ "$holder" = "$name" ] ||
 		refuse "UID $uid is not the account $name (it is held by: $(echo ${holder:-nobody})); nothing was ended"

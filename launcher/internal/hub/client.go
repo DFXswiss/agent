@@ -67,8 +67,9 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return fmt.Sprintf("hub refused: %d %s", r.Status, r.Code) }
 
-// Refused is true for a refusal a repeat would not change: a status below 500 other than 429, whose request the hub
-// did not take (rate_limited) and which is sent again after its Retry-After.
+// Refused is true for a refusal of the request itself: a status below 500 other than 429 (rate_limited, sent again
+// after its Retry-After). It shows nothing about what the hub holds: only the caller knows which codes of a route are
+// final (agent.ResultFinal).
 func (r *Refusal) Refused() bool { return r.Status < 500 && r.Status != http.StatusTooManyRequests }
 
 // retryAfter is the pause of a Retry-After of whole seconds, at least one second and at most RetryAfterMax, as the

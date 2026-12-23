@@ -10,11 +10,15 @@
 # (UID and GID), and nothing else: no sudo rule, no wrapper, no slot account. The directory service is asked here, at
 # the installation, never at run time. The way back is uninstall.sh.
 #
-# It fails closed before it changes anything: a missing /Library/LaunchDaemons, a directory that cannot be read, a UID
-# or GID held by another account or group (also as an account's primary group without a group record), or an account
-# or group `_agentlauncher` with other IDs refuse the installation (exit 3). Every holder of an ID is examined, not only
-# the first. LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py)
-# puts every written path below a scratch directory; the configuration still names the device's paths.
+# It fails closed before it changes anything: an argument the launcher's configuration would refuse (a hub origin other
+# than https://host[:port], a limactl path that is no clean absolute path of an executable file, a count of VMs outside
+# 1 to 64, another network, a character the configuration's JSON would have to escape) or a release without one of its
+# files ends it with exit 2; a missing /Library/LaunchDaemons, a directory that cannot be read or answers no usable
+# listing (none holding ID 0), a UID or GID held by another account or group (also as an account's primary group
+# without a group record), or an account or group `_agentlauncher` with other IDs refuse the installation (exit 3).
+# Every holder of an ID is examined, not only the first. LAUNCHER_TEST_ROOT (tests only,
+# tests/platform/launcher/test_script_scenarios.py) puts every written path below a scratch directory; the
+# configuration still names the device's paths.
 set -eu
 
 release=$1 hub=$2 limactl=$3 max_vms=$4 network=$5
@@ -27,25 +31,54 @@ prefix=/opt/dfx-agent-launcher
 settings="/Library/Application Support/DFXAgentLauncher"
 plist=/Library/LaunchDaemons/swiss.dfx.agent-launcher.plist
 
+# vms_max is MaxVMs of launcher/internal/config/config.go (tests/platform/launcher/test_order_vectors.py ties them)
+vms_max=64
+
 refuse() {
 	echo "install.sh: $*; nothing was changed" >&2
 	exit 3
 }
+# invalid: an argument the launcher's configuration would refuse (exit 70 at every start of the KeepAlive job)
+invalid() {
+	echo "install.sh: $*; nothing was changed" >&2
+	exit 2
+}
 
 [ "$(id -u)" = 0 ] || { echo "install.sh: run as root" >&2; exit 2; }
-case "$network" in user | vznat) ;; *) echo "install.sh: network is user or vznat" >&2; exit 2 ;; esac
+# the whole input against the rules launcher/internal/config/config.go enforces, before the first change; the strings
+# go into the configuration's JSON unescaped, so only characters that need no escape pass
+case "$network" in user | vznat) ;; *) invalid "network is user or vznat" ;; esac
+case "$hub" in *[!A-Za-z0-9.:/-]*) invalid "the hub origin holds a character outside https://host[:port]" ;; esac
+printf '%s\n' "$hub" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$' ||
+	invalid "the hub origin is no https://host[:port] without a path"
+case "$limactl" in
+/*) ;;
+*) invalid "the limactl path is not absolute" ;;
+esac
+case "$limactl" in
+*[!A-Za-z0-9._/+-]* | *//* | */./* | */../* | */. | */.. | */) invalid "the limactl path is no clean path of plain characters" ;;
+esac
+[ -f "$root$limactl" ] && [ -x "$root$limactl" ] || invalid "the limactl path names no executable file"
+case "$max_vms" in "" | 0* | *[!0-9]*) invalid "max VMs is a whole number from 1 to $vms_max" ;; esac
+[ "${#max_vms}" -le 2 ] && [ "$max_vms" -le "$vms_max" ] || invalid "max VMs is a whole number from 1 to $vms_max"
+for file in agent-launcher swiss.dfx.agent-launcher.plist hub-roots.pem; do
+	[ -f "$release/$file" ] || invalid "the release directory holds no $file"
+done
 # the LaunchDaemons directory belongs to macOS: it is never created here, so its owner and mode stay the system's
 [ -d "$root${plist%/*}" ] || refuse "the system directory ${plist%/*} is missing"
-
-# every account and group of the local directory with its numeric IDs; a directory that cannot be read refuses
-users=$(dscl . -list /Users UniqueID) || refuse "the accounts of the directory cannot be read"
-primary=$(dscl . -list /Users PrimaryGroupID) || refuse "the primary groups of the accounts cannot be read"
-groups=$(dscl . -list /Groups PrimaryGroupID) || refuse "the groups of the directory cannot be read"
-[ -n "$users" ] && [ -n "$primary" ] && [ -n "$groups" ] || refuse "the directory answered no accounts or no groups"
 
 # the names that hold an ID, and the IDs that a name holds (one line each)
 holders() { printf '%s\n' "$1" | awk -v id="$2" '$NF == id { print $1 }'; }
 ids_of() { printf '%s\n' "$1" | awk -v n="$2" '$1 == n { print $NF }'; }
+
+# every account and group of the local directory with its numeric IDs; a directory that cannot be read refuses, and so
+# does an answer that names no ID 0 (root's account and primary group, the group wheel): an empty or broken listing
+# would let every check below pass without proof
+users=$(dscl . -list /Users UniqueID) || refuse "the accounts of the directory cannot be read"
+primary=$(dscl . -list /Users PrimaryGroupID) || refuse "the primary groups of the accounts cannot be read"
+groups=$(dscl . -list /Groups PrimaryGroupID) || refuse "the groups of the directory cannot be read"
+[ -n "$(holders "$users" 0)" ] && [ -n "$(holders "$primary" 0)" ] && [ -n "$(holders "$groups" 0)" ] ||
+	refuse "the directory answered no usable list of accounts and groups (none holds ID 0)"
 
 uid_holders=$(holders "$users" "$uid")
 gid_holders=$(holders "$groups" "$gid")
