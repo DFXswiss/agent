@@ -5205,7 +5205,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Stored as the newest report of the device in `hub.launcher_report` (no audit row of its own: the generic `request.write`); an evidence snapshot stays until the next one.
 - Endpoint: `POST /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `guest_hub_link` is on, else no route (`404`)
-  - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-9, `contracts/changes/ML-06.md`).
+  - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).
     The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it; more than 128 links made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
     Stored in `hub.guest_link` (no audit row of its own: the generic `request.write`).
     A runner calls this route and the next one only while its device state names `guest_links` (section `guest_links` of `GET /v1/device/state`: true to a platform device while `guest_hub_link` is on, else absent).

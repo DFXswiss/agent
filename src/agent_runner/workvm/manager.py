@@ -4052,10 +4052,14 @@ class WorkVms:
         async def probe(vm: WorkVm) -> None:
             found = states.get(vm.id)
             asked = self.asked.get(vm.id)
-            if found is not None and found.state == "live" and asked is not None:
-                if (self.deps.now() - asked).total_seconds() < LIVE_ASK_SECONDS:
-                    self.heard(vm)
-                    return
+            if (
+                found is not None
+                and found.state == "live"
+                and asked is not None
+                and (self.deps.now() - asked).total_seconds() < LIVE_ASK_SECONDS
+            ):
+                self.heard(vm)
+                return
             argv, stdin = jobs.list_argv(), None
             if linking and vm.id not in self.linked:
                 self.linked.add(vm.id)

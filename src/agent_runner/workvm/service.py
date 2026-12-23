@@ -205,6 +205,9 @@ GUEST_LINKS_FIELD = "guest_links"
 GUEST_LINKS = "/v1/device/guest-links"
 """The hub's route of the guests' own links (ML-06, first part): `POST` asks for one, `GET` reads their state."""
 IMPOSSIBLE = "impossible"
+"""The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
+IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
+"""The message of `IMPOSSIBLE` when the hub's answer names none."""
 
 
 def guest_links_named(desired: Mapping[str, Any] | None) -> bool:
@@ -213,9 +216,6 @@ def guest_links_named(desired: Mapping[str, Any] | None) -> bool:
     organization's own device, an older hub) and any other value are no, and the device asks every work VM itself as
     before. The hub decides (rule E-76)."""
     return desired is not None and desired.get(GUEST_LINKS_FIELD) is True
-"""The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
-IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
-"""The message of `IMPOSSIBLE` when the hub's answer names none."""
 
 
 class HubLink:

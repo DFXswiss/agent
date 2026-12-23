@@ -319,7 +319,7 @@ class FakeHelper:
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
 
-    async def __call__(  # noqa: PLR0911, PLR0912 - one branch per helper command
+    async def __call__(  # noqa: PLR0911, PLR0912, PLR0915 - one branch per helper command
         self,
         vm: WorkVm,
         argv: Sequence[str],

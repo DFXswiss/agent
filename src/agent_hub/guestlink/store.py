@@ -79,8 +79,7 @@ _INSERT = (
     " VALUES (%(id)s, %(device)s, %(kind)s, %(vm)s, %(hash)s, %(expires)s, %(now)s, %(now)s)"
 )
 _RECENT_COUNT = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND created_at > %s LIMIT %s)"
-    " AS recent"
+    "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND created_at > %s LIMIT %s) AS recent"
 )
 _ENROLL = (
     "UPDATE hub.guest_link SET public_key = %(key)s, enrolled_at = %(now)s, seen_at = %(now)s"
