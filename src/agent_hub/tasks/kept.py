@@ -142,7 +142,7 @@ def on_slot(today: datetime) -> bool:
 # --- the read ---
 
 
-_READ_SQL = (
+_READ_TEMPLATE = (
     "WITH p AS (" + MARKED_SQL.format(w="%(w)s") + ")"
     " SELECT 0 AS part, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::timestamptz,"
     " count(*) FILTER (WHERE g.state = 'ready'), NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text,"
@@ -150,9 +150,9 @@ _READ_SQL = (
     " UNION ALL SELECT 1, c.state, c.status, c.urgency, c.category, c.reason, NULL, sum(c.tasks), NULL, NULL, NULL,"
     " NULL, NULL, NULL, NULL FROM hub.task_count c WHERE c.wg_id = ANY(%(wgs)s) AND c.tasks > 0"
     " GROUP BY c.state, c.status, c.urgency, c.category, c.reason"
-    " UNION ALL SELECT 2, c.state, c.status, c.urgency, NULL, NULL, c.slot, sum(c.tasks), NULL, NULL, NULL, NULL, NULL,"
+    " UNION ALL SELECT 2, c.state, c.status, c.urgency, NULL, NULL, {slot}, sum(c.tasks), NULL, NULL, NULL, NULL, NULL,"
     " NULL, NULL FROM hub.task_count_closed c WHERE c.wg_id = ANY(%(wgs)s) AND c.slot >= %(since)s AND c.tasks > 0"
-    " GROUP BY c.state, c.status, c.urgency, c.slot"
+    " GROUP BY c.state, c.status, c.urgency{slots}"
     " UNION ALL (SELECT 3, " + KEY_SQL + ", 1, k.generation IS NOT DISTINCT FROM g.generation,"
     " k.state, k.status, k.urgency, k.category, k.reason, k.slot"
     " FROM p JOIN hub.task t ON t.id = p.id AND t.wg_id = ANY(%(wgs)s)"
@@ -163,8 +163,15 @@ _READ_SQL = (
 that are `ready`, part 1 the kept counts per key, part 2 the closed tasks per quarter hour at or after `since`, part 3
 the tasks marked at or above the watermark `w` with their key now, whether the key last counted belongs to their
 workgroup's generation, and that key. The watermark is a value of the statement, read just before it (`read_kept`):
-as a sub-select its value is unknown to the planner, which then took a third of all tasks as marked and read every
-task of the table (35 to 48 ms at 100,000 tasks against about 2 ms at 5,000; inventory M-PR2196)."""
+as a sub-select its value is unknown to the planner when it plans the ranges of the marks, which it then estimates
+with the default share of a range instead of the column's statistics."""
+
+_READ_SQL = _READ_TEMPLATE.format(slot="%(since)s::timestamptz", slots="")
+"""The read of a request: the closed tasks at or after `since` summed per state, status and urgency - the request
+needs no quarter hour, and a sum per quarter hour gave one row per quarter hour with a close (thousands in the
+seeded scene of inventory M-PR2196, 33 ms of a 40 ms statement at 100,000 tasks)."""
+_READ_SLOTS_SQL = _READ_TEMPLATE.format(slot="c.slot", slots=", c.slot")
+"""The read of the drift check: the closed tasks per quarter hour, as `full_counts` counts them."""
 
 _WATERMARK_SQL = "SELECT watermark FROM hub.task_count_job WHERE id = 1"
 
@@ -177,19 +184,21 @@ class Kept:
     closed: Counter[ClosedKey]
 
 
-def read_kept(connection: Connection, wgs: Sequence[UUID], since: datetime) -> Kept | None:
+def read_kept(connection: Connection, wgs: Sequence[UUID], since: datetime, *, slots: bool = False) -> Kept | None:
     """The counts of the tasks of `wgs` at the statement's snapshot (`_READ_SQL`), with the closed ones per quarter
     hour at or after `since`; None when a workgroup is not `ready` or more than `READ_PENDING_MAX` tasks are marked.
 
     The watermark is read first, in its own snapshot: the job only raises it, so the statement after it reads the tasks
     marked since this watermark or a lower one - every task whose key changed since the job last counted it, and
-    perhaps some it counted already, whose difference is zero. Without the job's row no workgroup is `ready`."""
+    perhaps some it counted already, whose difference is zero. Without the job's row no workgroup is `ready`.
+    `slots`: the closed tasks per quarter hour (the drift check); without, summed (`_READ_SQL`), and the closed counts
+    are meaningful only summed over their quarter hours, as `counted_rows` sums them."""
     wanted = sorted(set(wgs))
     held = connection.execute(_WATERMARK_SQL).fetchone()
     if held is None:
         return None if wanted else Kept(Counter(), Counter())
     params = {"w": int(held[0]), "wgs": wanted, "since": since, "pending": READ_PENDING_MAX + 1}
-    found = connection.execute(_READ_SQL, params).fetchall()
+    found = connection.execute(_READ_SLOTS_SQL if slots else _READ_SQL, params).fetchall()
     counts = Counts(Counter(), Counter())
     pending = 0
     for row in found:
@@ -608,7 +617,7 @@ def differences(kept: Kept, full: Kept) -> int:
 def check_one(connection: Connection, wg: UUID) -> int | None:
     """Compare the kept counts of `wg` with a full count in the caller's `REPEATABLE READ` transaction (one snapshot):
     how many keys differ, None when the workgroup is not `ready` or too many tasks are marked to compare now."""
-    kept = read_kept(connection, [wg], SLOT_ORIGIN)
+    kept = read_kept(connection, [wg], SLOT_ORIGIN, slots=True)
     if kept is None:
         return None
     return differences(kept, full_counts(connection, wg))
