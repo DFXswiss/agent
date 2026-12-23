@@ -87,21 +87,23 @@ Its kind comes from a closed list.
 | `review` | Review 1 and Review 2 comments, with or without findings | the reviewing session or subagent |
 | `local_ci` | the local CI report | the session that ran the tests |
 | `visual_review` | the visual review of screenshot baselines | the reviewing session |
-| `release` | the release record of a release pull request | the session that prepared the release |
+| `release` | the release review and Cloudflare security review records of a release pull request | the session that prepared the release |
 | `closing` | the coordinator's closing comment | the hub |
-| `notice` | waits, blocks, cancelled or hand-started runs, lifecycle | the hub |
+| `notice` | waits, blocks, cancelled or hand-started runs, lifecycle | the hub; a session for the reason of a wait or a close |
 
 A list of findings a session posts today as a comment of its own is no kind: findings exist only inside a review record.
 
 A record has two halves.
 
 - The clear half is a row of the hub: organization, workgroup, repository, number, kind, head, the session and task that gave it, the time, and the facts of its kind.
-  For a review these are the run (1 or 2), the count of complete passes, the model of each lane, and the counts of findings per class.
+  For a review these are the run (1 or 2), the count of complete passes, the model of each lane, the counts of findings per class, and the auto-merge class it confirms.
 - The sealed half is an event of the workgroup with the text: the summary, each finding with its file and line, the prompt, the evidence.
   The row's ID is the reference of that event, as a milestone's checklist item is kept today ([milestones](adr/1049-milestones.md)).
 - Only a record a session gives has a sealed half, because the session authors the event.
   The hub cannot author a sealed event: the author of an event is a user, a device or an agent (`hub.event.author_kind`, migration `0026_agent_own_identity.sql`), and the hub never holds the workgroup key (`agent_hub.mergepolicy.constraints`).
   A record the hub gives (`closing`, `notice`) therefore has only its clear half; its facts are codes, and the page words them from the catalog.
+- A `notice` a session gives, the reason why a pull request waits for a named person or why it was closed, has both halves.
+  The label `waits-for:<login>` stays on GitHub as the hold it is.
 - The sealed half never holds file contents, a patch or a diff ([E-67](KONZEPT.md#e-67)).
   A finding names file and line and says in words what is wrong.
   A prompt is kept without the diff it carried, as the start text of a reduced review does ([`docs/a38.md`](../a38.md), "Reduced review of a later head"), and the record names the commits it was built from.
@@ -139,6 +141,11 @@ A record has two halves.
 - The stored decision of the pull request is recomputed by the job that recomputes it today, queued in the same transaction.
 - The sessions of the pull request are told through the events they already read.
 - The claim that reserves the one review comment of a head becomes the uniqueness of the record row.
+- Auto-merge takes the class a review confirms from the clear half of its record; today it reads the line `Auto-merge class confirmed: <class>` from the comment's text, which the hub cannot read in a sealed half.
+- The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) and a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) name an earlier review by its record, not by its comment ID, and read its clear facts, not the comment's text.
+- The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
+  They read the Review 1 record of the head from the hub instead.
+- A person starts heavy checks of a head on the page of the pull request, and the CI controller takes the start from the hub; the comment command `/agent-ci run` ends with the comments of its repository.
 
 ### What stays on GitHub
 
@@ -275,6 +282,8 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
   The rules of the platform do not bind an admin in it; the page of a release pull request shows the count of open to-dos of the tasks it contains, as information.
 - That count is a kept column of the release pull request's row.
   A job changes it, queued in the transaction that changes the count of open to-dos of a contained task or the contents of the release.
+- The release gate workflow reads the release records from comments today, and the ruleset of `main` requires its status.
+  A workflow cannot read a record that only members see, so from the start of the kind `release` the gate judges the runs of the head alone, and the records are shown on the page of the release pull request.
 
 ### After the merge
 
@@ -358,7 +367,7 @@ The tables (the to-dos in `hub.task_todo_item`), the closed lists and their stor
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 
-- The registration of a review record carries in clear beside the sealed parameters of `review.verdict`: repository (`owner/name`), number, head, run, the complete passes, the model number of each lane in lane order, and per finding in order its class, the harm of a merge blocker, and the to-do it finds not done when it reopens one.
+- The registration of a review record carries in clear beside the sealed parameters of `review.verdict`: repository (`owner/name`), number, head, run, the complete passes, the model number of each lane in lane order, the auto-merge class it confirms (null for none), and per finding in order its class, the harm of a merge blocker, and the to-do it finds not done when it reopens one.
   Its counts per class follow from the findings; the hub computes them.
   The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
 - A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models` and `counts` by class.
@@ -377,6 +386,7 @@ Each step is complete in itself and behind its own switch.
 - The to-do list: table, operations, the list in the task and on the page, and the second condition of a finished task.
 - The classes: prompts, `REVIEW.md`, the harms, the hub's writing of to-dos from a record, and the changed merge condition.
 - The record decides: the hub takes reviews from records only, and the light checks start on the record.
+  In the same step every device that waits for Review 1 reads the record from the hub, because the comments end only after it.
 - The comments end, repository by repository, and the link line is written.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
@@ -388,6 +398,204 @@ Each step is complete in itself and behind its own switch.
   A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
+
+## What ends when the comments end
+
+This section lists every place that writes a comment on a pull request automatically or reads one, and what takes its place.
+The lines are those of commit `43311b039c2fda2b1fdef6eaa9afc46050fa6e1a` of DFXswiss/agent.
+Each entry names what the place writes or reads, what depends on it, what replaces it and what must hold before it switches.
+What replaces a place is a kind of record of the closed list, a job of the hub, or nothing, because the place ends.
+A precondition names a step of the section "Order of the work" or a switch of it.
+Within a repository the entries stand in the order in which the places can be switched.
+A place that reads only what people write by hand stays, and its entry says so.
+
+### DFXswiss/agent
+
+#### With the records in addition
+
+- `src/agent_hub/coordinator/texts.py:32`, with `src/agent_hub/coordinator/texts.py:46` and `src/agent_hub/coordinator/texts.py:50`: the prompt of a review run tells the reviewer to post its A38 review comment, or to answer with it under the profile `review`, and to give `review.verdict`.
+  The session that posts the answer, and every reader of the comment below, depend on it.
+  Replaced by: the same prompt asks for the extended `review.verdict` with its clear half beside the comment, and for the verdict alone once the comments end.
+  Precondition: the switch `pull_records`.
+- `src/agent_hub/ghmirror/compare.py:151`: the mirror compares each review row the reader parsed with the review the mirror projected from the same comment.
+  The mirror's open reasons depend on it.
+  Replaced by: the count of differences between a parsed comment and the record of the same head, which this step adds; the comparison of the mirror stays while review comments are mirrored.
+  Precondition: the switch `pull_records`.
+
+#### With the classes
+
+- `src/agent_hub/pulls/a38_reviews.py:531` and `src/agent_hub/pulls/store.py:701`: the reader takes `defects` and, for Review 2, `blocks_merge` from the machine block of a comment and stores whether the row blocks the merge.
+  The merge gate, Ready and the guard of open pull requests depend on it.
+  Replaced by: the count of open merge blockers of the review record.
+  Precondition: the switch `finding_classes`, after the records in addition.
+- `src/agent_hub/automerge/rules/review.py:182` and `src/agent_runner/github/review_rule.py:267`: the merge refuses a head whose Review 2 reports defects (`review2_defects`).
+  Replaced by: the merge condition of the section "The rules that change", no open merge blocker at the head.
+  Precondition: the switch `finding_classes`.
+- `src/agent_hub/operations/readying.py:265`: Ready refuses a head whose Review 1 is not clean or whose Review 2 has defects.
+  Replaced by: the Ready condition of the section "The rules that change".
+  Precondition: the switch `finding_classes`.
+- `src/agent_hub/pulls/every.py:83` and `src/agent_hub/openpulls/store.py:281`: the Pull Requests page names `review1_defects` and `review2_defects` as blockers, and the guard of open pull requests reads whether a counted Review 2 blocks.
+  Replaced by: the count of open merge blockers.
+  Precondition: the switch `finding_classes`.
+
+#### With the record deciding
+
+- `src/agent_hub/pulls/a38_reviews.py:1133` and `src/agent_hub/pulls/store.py:406`: the reader parses every comment of a pull request and writes the rows of `hub.core_review` and the review columns of `hub.core_pull`.
+  The merge assessment, the plan of the pull request flow, the coordinator, the supervision and the Pull Requests page read those rows.
+  Replaced by: the record, which writes the same rows in the transaction that stores it; the reader no longer writes review rows from new comments.
+  Precondition: the switch `records_decide`.
+- `src/agent_hub/coordinator/machine.py:219`, `src/agent_hub/coordinator/store.py:243`, `src/agent_hub/supervision/facts.py:86`, `src/agent_hub/pulls/read.py:128`, `src/agent_hub/openpulls/store.py:252` and `src/agent_hub/automerge/hubfacts.py:875`: these read the rows of `hub.core_review` and the review columns of `hub.core_pull`, and the coordinator names a review by its comment ID.
+  Replaced by: the same rows with the record as their source; where a reader names the source, it names the record.
+  Precondition: the switch `records_decide`.
+- `src/agent_hub/automerge/rules/guard.py:201`, `src/agent_hub/automerge/rules/guard_reviews.py:295`, `src/agent_hub/automerge/hubfacts.py:616` and `src/agent_hub/automerge/declared.py:205`: auto-merge reads the comments of the pull request from GitHub, selects the counted Review 1 and Review 2 as the guard does, and reads the line `Auto-merge class confirmed: <class>` from their text.
+  The automatic merge of a pull request in a class depends on it.
+  Replaced by: the review records of the head and the auto-merge class each confirms in its clear half.
+  Precondition: the switch `records_decide`.
+- `src/agent_hub/coordinator/carry.py:131` and `src/agent_hub/coordinator/carry.py:252`: the carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) takes its candidates by comment ID and reads the text of the older Review 2 comment from GitHub.
+  Replaced by: the review record of the older head and its clear facts.
+  Precondition: the switch `records_decide`.
+- `src/agent_hub/coordinator/scope.py:71` and `src/agent_hub/coordinator/texts.py:76`: a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names the earlier review comments with defects by their IDs in its prompt.
+  Replaced by: the earlier review records and their findings, named by record.
+  Precondition: the switch `records_decide`.
+- `src/agent_hub/prflow/plan.py:34`: the hub's flow dispatches the light checks of a head after a clean Review 1, read from `hub.core_pull`.
+  It is already the replacement of the CI gate workflow; its input becomes the record.
+  Precondition: the switch `records_decide`.
+- `src/agent_runner/workvm/full_suite.py:86`: a device holds the full suite until a succeeded `github.comment` of the head counted as a defect-free Review 1.
+  Replaced by: the Review 1 record of the head, read from the hub.
+  Precondition: the switch `records_decide`.
+- `src/agent_runner/github/a38_report.py:84`: a local CI report is posted only when its run started after the defect-free Review 1 comment of the head.
+  Replaced by: the time of the Review 1 record of the head.
+  Precondition: the switch `records_decide`.
+- `src/agent_runner/github/label_ci.py:153`, with the hub's check `src/agent_hub/operations/labels.py:24`: a device reads the comments for a defect-free Review 1 of the current head before an operation may add the label `ci`.
+  Replaced by: the Review 1 record of the head, until the label starts nothing in the repository (below).
+  Precondition: the switch `records_decide`.
+- `src/agent_runner/github/review_rule.py:214`: the merge pre-check of a device reads the review comments at the head ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
+  Replaced by: the review records of the head, which the hub's merge reads ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
+  Precondition: the switch `records_decide`.
+- `src/agent_runner/github/approval_gate.py:310`, `src/agent_runner/github/approval_gate.py:361` and `src/agent_runner/github/approval_gate.py:458`: the approval gate reads the review and report comments for its review rule and its inline assessment of the guard.
+  The check run `agent/approval` depends on it.
+  Replaced by: the records of the head, read from the hub.
+  Precondition: the switch `records_decide`.
+- `src/agent_runner/ci/github.py:899`, `src/agent_runner/ci/github.py:1021` and `src/agent_runner/ci/controller.py:1451`: the CI controller reads the Review 1 comment of a head to release the checks of `.agent/ci.json` and to dispatch the CI gate when the label `ci` came after the comment.
+  Replaced by: the Review 1 record of the head, read from the hub; the dispatch is the hub's job `ci_dispatch`.
+  Precondition: the switch `records_decide`.
+
+#### When the comments of the repository end
+
+- `src/agent_runner/github/comments.py:91`, with `src/agent_runner/github/a38.py:147` and `src/agent_runner/github/comments.py:86`: the executor of `github.comment` posts a review comment once the guard's parser (`src/agent_cli/a38_review.py:2521`) would count it, and lets the model names of the record pass the rule against vendor names.
+  Every reader of review comments depends on it.
+  Replaced by: the record of `review.verdict`; the operation stays for comments that are no record.
+  Precondition: the switch that ends the comments of the repository, after the record decides.
+- `src/agent_runner/github/text_gate.py:270`, `src/agent_runner/github/text_rules.py:395` and `src/agent_runner/github/text_rules.py:897`: the comment gate tells a review or a report from other comments and checks its shape.
+  Replaced by: the refusals of the record's registration (section "Shapes"); the gate keeps judging other comments and the pull request text.
+  Precondition: the end of the comments of the repository.
+- A device reads the review comments of the head for the registration, and the hub claims one review comment of a kind per head and refuses a second with `review_duplicate` ([ADR-1145](adr/1145-one-review-comment-per-head.md)).
+  At `src/agent_runner/github/review_once.py:239`, `src/agent_runner/operations/register.py:40`, `src/agent_hub/operations/register.py:1145`, `src/agent_hub/operations/reviews.py:188` and `src/agent_runner/subagents/guest_features.py:446`.
+  Replaced by: the uniqueness of the record row and its refusal `review_recorded`; `hub.review_claim` keeps its rows.
+  Precondition: the end of the comments of the repository.
+- `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
+  Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
+  Precondition: the light checks start on the record in the repository, then the end of its comments.
+- `src/agent_runner/github/comments.py:40`, `src/agent_hub/coordinator/machine.py:200`, `src/agent_hub/coordinator/texts.py:285` and `src/agent_hub/prflow/triggers.py:72`: the label `ci` is set on a draft right before its Review 1 comment, by the device or by the hub, so the CI gate starts.
+  Replaced by: nothing; the light checks start on the record, and the label starts nothing.
+  Precondition: the end of the comments of the repository.
+- `src/agent_hub/coordinator/writes.py:271`, `src/agent_hub/coordinator/texts.py:576` and `src/agent_hub/coordinator/machine.py:200`: the hub posts the review comment of a clean review run it started, built from facts.
+  Replaced by: the `review` record the reviewing subagent gives; the hub's write of it ends, because the hub cannot author the sealed half.
+  Precondition: the end of the comments of the repository.
+- `src/agent_hub/github_echo.py:443`: the hub recognises a comment the platform wrote when its `issue_comment` delivery comes back.
+  Replaced by: nothing for records, of which no write is left; it stays for the writes that remain.
+  Precondition: the end of the comments of the repository.
+- `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:224`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate and the release gate.
+  Replaced by: entries that name the record as the evidence, once the workflows that listen for comments are gone.
+  Precondition: the end of the comments of the repository.
+- The rules a session gets tell it to post review comments with `github.comment` and `"a38_review": true`, to start the full suite after the Review 1 comment, and when to set the label `ci`.
+  At `images/harness/RULES.md:342`, `images/harness/RULES.md:803`, `images/harness/RULES.md:814`, `images/harness/RULES.md:827`, `images/harness/RULES.md:851`, `images/harness/RULES.md:865`, `images/harness/RULES.md:892`, `images/harness/RULES.md:923`, `images/harness/RULES.md:1187` and `images/harness/RULES.md:1420`.
+  Replaced by: rules that name `review.verdict` and the Review 1 record.
+  Precondition: the end of the comments in every repository the text covers; until then the text names both.
+- `src/agent_hub/notices/pull.py:95`, `src/agent_cli/a38_head_class.py:383` and `src/agent_platform/guide.md:1204`: a notice, the start text of a reduced review and the guide name the review comments of a head.
+  Replaced by: texts that name the review records of the head.
+  Precondition: the end of the comments of the repository.
+- `docs/a38.md:289`, `docs/a38.md:577`, `docs/a38.md:690`, `docs/a38.md:842`, `docs/a38.md:886`, `REVIEW.md:72`, `CONTRIBUTING.md:199`, `CONTRIBUTING.md:208` and `src/agent_cli/skills/pr-review/SKILL.md:322`: the binding documents describe the review comment, its machine block, its order before the full suite and the CI gate.
+  Replaced by: the same rules stated for the record.
+  Precondition: the end of the comments of the repository; a document that states the comment after that is a `false_rule`.
+
+#### When each other kind of record starts
+
+- The coordinator's closing comment ([coordinator mode](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)) is posted by the session or by the hub.
+  At `src/agent_hub/coordinator/texts.py:272`, `src/agent_hub/coordinator/texts.py:515`, `src/agent_hub/coordinator/texts.py:279`, `src/agent_hub/coordinator/texts.py:547`, `src/agent_hub/coordinator/machine.py:1139` and `src/agent_hub/coordinator/writes.py:180`.
+  Replaced by: the `closing` record of the hub.
+  Precondition: the start of the kind `closing`.
+- `src/agent_hub/dfx_app/provider.py:141` and `src/agent_hub/modes/catalog.py:113`: the hub's write path `pull.comment` and the description of the coordinator mode.
+  Replaced by: nothing; the path ends once the review comment, the label `ci` and the closing comment of the hub have ended.
+  Precondition: the start of the kind `closing`, after the end of the comments of the repository.
+- `src/agent_cli/a38.py:2436`, `src/agent_cli/local_ci.py:422`, `src/agent_runner/github/a38_report.py:110` and `src/agent_cli/a38_guard.py:684`: `agent a38 run` writes the local CI report, `github.comment` posts it after the guard's report gate, and the guard chooses the author's report among the comments.
+  DFXswiss/agent needs none, because its guard configuration sets `public_ci_on_github` (`.github/pr-guard.json:3`).
+  Replaced by: the `local_ci` record.
+  Precondition: the start of the kind `local_ci`.
+- `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.
+  Replaced by: the `visual_review` record.
+  Precondition: the start of the kind `visual_review`.
+- `src/agent_hub/notices/pull.py:89` and `src/agent_hub/notices/pull.py:116`, with `src/agent_hub/openpulls/store.py:225`: a notice asks the session to close a pull request with a comment that says why, or to comment what it waits for beside the label `waits-for:<login>`.
+  The guard of open pull requests leaves such a pull request alone; the label is a hold and stays.
+  Replaced by: a `notice` the session gives, with the reason in its sealed half.
+  Precondition: the start of the kind `notice`.
+- The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the ruleset of `main` requires.
+  At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
+  The sessions that prepare a release post the records with `github.comment`.
+  Replaced by: the `release` record on the page of the release pull request; the gate judges the runs alone (section "Releases").
+  Precondition: the start of the kind `release`.
+
+#### Where a repository installs the guard
+
+These places run only in a repository that installs the guard workflow; DFXswiss/agent installs none, and its approval gate makes the guard's assessment inline.
+Their precondition is the one of the section "Repositories that run a guard workflow": the hub decides Ready, CI and merge for that repository.
+
+- `examples/a38-guard.yml:26` and `.github/actions/a38-guard/action.yml:108`: the guard workflow runs on every comment with a review or report marker.
+  Replaced by: nothing; the workflow ends in that repository.
+- `src/agent_cli/a38_guard.py:3012`, `src/agent_cli/a38_review.py:1711` and `src/agent_cli/a38_review.py:2323`: the guard reads all comments and selects the review and report comments that count for Ready and the merge.
+  Replaced by: the stored decision of the hub, made from records.
+- `src/agent_cli/a38_guard.py:3806` with `src/agent_cli/a38_guard.py:4037`, and `src/agent_cli/a38_guard.py:3713` with `src/agent_cli/a38_guard.py:3783`: the guard posts and updates its assessment comment and its request for a maintainer's approval.
+  Replaced by: the stored decision and its blockers on the page.
+- `src/agent_cli/pr_lifecycle.py:184`, with `src/agent_cli/pr_lifecycle.py:634`, `src/agent_cli/pr_lifecycle.py:695`, `src/agent_cli/pr_lifecycle.py:728`, `src/agent_cli/pr_lifecycle.py:811` and `src/agent_cli/pr_lifecycle.py:976`: the guard records its Ready and draft transitions, its authorization of held runs, cancelled runs, the CI result and a heavy suite started by hand.
+  Replaced by: a `notice` of the hub for cancelled and hand-started runs; the hub approves held runs from its own facts, and the other records end.
+- `src/agent_cli/workflow_approval.py:494`: the guard reads the review comments again before it approves the first runs of a fork.
+  Replaced by: the hub's approval of held runs from its own facts.
+
+#### Comment commands and the older command-line paths
+
+- `src/agent_runner/ci/github.py:1204` and `src/agent_hub/prflow/triggers.py:57`: the CI controller reads the comment command `/agent-ci run` of a person with write access and starts heavy checks of a head.
+  Replaced by: a start a person gives on the page of the pull request, which the controller takes from the hub (section "What follows a record instead of a comment").
+  Precondition: that start exists; the command ends with the comments of the repository.
+- `src/agent_cli/conflict_mandate_github.py:199` and `src/agent_cli/conflict_mandate_github.py:343`: the conflict worker takes its mandate from a comment and posts its result as a comment.
+  Replaced by: the coordinator's job to resolve a conflict; the worker's comments end.
+  Precondition: the end of the comments of the repository.
+- `src/agent_cli/ingest.py:546`, `src/agent_cli/runner_worker.py:837` and `src/agent_cli/runner_worker.py:896`: a mention in a comment becomes a job of the command-line runner, which posts a review or a comment.
+  Replaced by: nothing; a comment grants nothing in a repository the hub coordinates.
+  Precondition: the end of the comments of the repository.
+- The script-owned coordinator of the command line queues review and comment activities (`review.post`, `comment.post`), posts them and reads them back for its checks and its report.
+  At `src/agent_cli/coordinator_github.py:151`, `src/agent_cli/coordinator_a38.py:861`, `src/agent_cli/coordinator_lanes.py:3110`, `src/agent_cli/github_act.py:873`, `src/agent_cli/github_act.py:986`, `src/agent_cli/order_report.py:217`, `src/agent_cli/coordinator_checks.py:462` and `src/agent_cli/coordinator_checks.py:542`.
+  Replaced by: the hub's coordinator mode and its records.
+  Precondition: the end of the comments of the repository.
+- `src/agent_core/app.py:1159`: the legacy hub image posts a person's reply to an assigned issue; it is built only in the former repository of that image (`.github/workflows/agent-core-prd.yaml:20`).
+  It writes what a person writes and stays.
+- `scripts/measure_pr_process.py:323`: a person's measurement of the pull request process reads the review comments from public GitHub data.
+  Replaced by: the records, read through the Agent API by a member.
+  Precondition: the end of the comments of the repository.
+
+#### Readers that stay
+
+- `src/agent_hub/webhooks/deliveries.py:286`, `src/agent_hub/pulls/handoff.py:607`, `src/agent_hub/pulls/queue.py:45`, `src/agent_hub/pulls/reader.py:395` and `src/agent_hub/prflow/events.py:58`: an `issue_comment` delivery queues a read of its pull request, and the reader reads all its comments.
+  They stay for what people write; no rule depends on a comment any more.
+- `src/agent_hub/ghmirror/facts.py:260` and `src/agent_hub/ghmirror/store.py:158`: the mirror keeps every comment and the review its text holds.
+  They stay; the review rows keep the comments posted before.
+- `src/agent_runner/github/pulls.py:236` and `src/agent_runner/github/issues.py:255`: `github.get_pull_request` and `github.get_issue` give a session the comments.
+  They stay; a session reads records through the platform.
+- `src/agent_runner/github/events.py:44`: an `issue_comment` event reaches the devices and keeps nothing fresh.
+  It stays.
+
+### Other coordinated repositories
+
+Filled in from the inventory of the other repositories.
 
 ## What must be shown when it is built
 
