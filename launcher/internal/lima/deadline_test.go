@@ -1,0 +1,168 @@
+package lima
+
+// L4 (ADR-2020 section 6): a limactl double that never returns is killed with its children at the deadline, and the
+// next order runs.
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/DFXswiss/agent/launcher/internal/spawn"
+)
+
+// double writes a limactl double: with the argument `hang` it starts a child that sleeps, writes both process IDs
+// and waits forever; with `fail` it ends with 3; otherwise it prints its arguments.
+func double(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	pids := filepath.Join(dir, "pids")
+	script := "#!/bin/sh\n" +
+		"case \"$2\" in\n" +
+		"hang) sleep 300 & echo \"$$ $!\" > " + pids + "; echo started; wait ;;\n" +
+		"fail) echo 'FATA[0000] instance \"vm-00000001\" already exists' >&2; exit 3 ;;\n" +
+		"env) env ;;\n" +
+		"*) echo \"ok $*\" ;;\n" +
+		"esac\n"
+	path := filepath.Join(dir, "limactl")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path, pids
+}
+
+func runner(path string) (*Runner, *atomic.Int32) {
+	var deadlines atomic.Int32
+	return &Runner{
+		Limactl:    path,
+		Env:        Environment("/nonexistent/lima", "/nonexistent"),
+		Dir:        "/",
+		Budget:     spawn.New(nil),
+		OnDeadline: func() { deadlines.Add(1) },
+	}, &deadlines
+}
+
+func gone(pid int) bool {
+	for i := 0; i < 100; i++ {
+		if syscall.Kill(pid, 0) != nil {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+func TestACallThatNeverReturnsIsKilledWithItsChildrenAndTheNextCallRuns(t *testing.T) {
+	path, pids := double(t)
+	r, deadlines := runner(path)
+	start := time.Now()
+	text, err := r.Run(context.Background(), 500*time.Millisecond, "--tty=false", "hang")
+	if !errors.Is(err, ErrDeadline) {
+		t.Fatalf("a hanging call ended with %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond+WaitDelay+time.Second {
+		t.Fatalf("the deadline took %v", elapsed)
+	}
+	if text != "started" || r.Deadlines() != 1 || deadlines.Load() != 1 {
+		t.Fatalf("tail %q, deadlines %d %d", text, r.Deadlines(), deadlines.Load())
+	}
+	raw, _ := os.ReadFile(pids)
+	for _, field := range strings.Fields(string(raw)) {
+		pid, _ := strconv.Atoi(field)
+		if !gone(pid) {
+			t.Fatalf("process %d of the call's group lives on", pid)
+		}
+	}
+	text, err = r.Run(context.Background(), 5*time.Second, "--tty=false", "list")
+	if err != nil || text != "ok --tty=false list" {
+		t.Fatalf("the next call: %q %v", text, err)
+	}
+	if running, _, _ := r.Budget.Counts(); running != 0 {
+		t.Fatalf("%d places of the budget stay taken", running)
+	}
+}
+
+func TestAFailedCallGivesItsExitAndTail(t *testing.T) {
+	path, _ := double(t)
+	r, _ := runner(path)
+	text, err := r.Run(context.Background(), 5*time.Second, "--tty=false", "fail")
+	var failed *Failed
+	if !errors.As(err, &failed) || failed.Exit != 3 || !strings.Contains(failed.Tail, "already exists") {
+		t.Fatalf("%v %q", err, text)
+	}
+	if tail := TailOf(err, text); tail == nil || *tail != failed.Tail {
+		t.Fatal("the tail of the result")
+	}
+}
+
+func TestTheCallGetsOnlyTheFixedEnvironment(t *testing.T) {
+	path, _ := double(t)
+	r, _ := runner(path)
+	t.Setenv("LAUNCHER_SECRET_OF_THE_TEST", "x")
+	text, err := r.Run(context.Background(), 5*time.Second, "--tty=false", "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"LIMA_HOME=/nonexistent/lima", "HOME=/nonexistent", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %s in %q", want, text)
+		}
+	}
+	if strings.Contains(text, "LAUNCHER_SECRET_OF_THE_TEST") {
+		t.Fatal("the launcher's environment reached limactl")
+	}
+}
+
+func TestTheBudgetRefusesACallBeyondItsBound(t *testing.T) {
+	path, _ := double(t)
+	r, _ := runner(path)
+	r.Budget = spawn.NewBounded(nil, 1, 60)
+	release, _ := r.Budget.Acquire()
+	defer release()
+	if _, err := r.Run(context.Background(), time.Second, "list"); !errors.Is(err, ErrBudget) {
+		t.Fatalf("a call beyond the budget ran: %v", err)
+	}
+}
+
+func TestTheTailIsBounded(t *testing.T) {
+	var output tail
+	for i := 0; i < 10000; i++ {
+		output.Write([]byte("0123456789"))
+	}
+	if got := output.String(); len(got) != TailMax {
+		t.Fatalf("tail of %d characters", len(got))
+	}
+	if TailOf(nil, "") != nil {
+		t.Fatal("an empty tail must be null")
+	}
+}
+
+func TestTheTemplateCarriesExactlyTheOrder(t *testing.T) {
+	yaml, err := Template(Spec{VMID: "vm-0000abcd", ImagePath: "/x/images/" + strings.Repeat("a", 64),
+		ImageSHA256: strings.Repeat("a", 64), CPUs: 2, MemoryMiB: 4096, DiskGiB: 40, Network: "vznat",
+		Boot: []byte("#cloud-config\ncode: \"x\"\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(yaml)
+	for _, want := range []string{"plain: true\n", "cpus: 2\n", "memory: \"4096MiB\"\n", "disk: \"40GiB\"\n",
+		"mounts: []\n", "- vzNAT: true\n", "digest: \"sha256:" + strings.Repeat("a", 64) + "\"",
+		`content: "#cloud-config\ncode: \"x\"\n"`, "path: \"" + BootPath + "\"", "loadDotSSHPubKeys: false"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in\n%s", want, text)
+		}
+	}
+	if size, ok := DiskGiB(yaml); !ok || size != 40 {
+		t.Fatalf("disk read back %d", size)
+	}
+	if _, err := Template(Spec{Network: "bridged"}); err == nil {
+		t.Fatal("an unknown network was written")
+	}
+}

@@ -5,6 +5,8 @@ package orders
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -98,6 +100,26 @@ func integer(number json.Number) (int64, bool) {
 		return 0, false
 	}
 	return value, true
+}
+
+// Sign is the order of raw (JSON without key_id and sig) signed as the hub signs it; for the tests of other packages
+// and for the rehearsal's own hub double, never for an order of the hub.
+func Sign(raw []byte, key ed25519.PrivateKey, keyID string) ([]byte, error) {
+	value, err := decodeStrict(raw)
+	if err != nil {
+		return nil, err
+	}
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil, errors.New("an order is an object")
+	}
+	body, err := canonical(object)
+	if err != nil {
+		return nil, err
+	}
+	object["key_id"] = keyID
+	object["sig"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, append([]byte(SignedPrefix), body...)))
+	return json.Marshal(object)
 }
 
 // canonical writes a value of decodeStrict as canonical JSON.

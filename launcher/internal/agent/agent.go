@@ -210,6 +210,7 @@ func (a *Agent) Round(ctx context.Context) {
 		a.Note("report_failed", map[string]any{"error": err.Error()})
 		return
 	}
+	a.Note("reported", map[string]any{"open_orders": answer.OpenOrders})
 	if answer.OpenOrders > 0 {
 		a.fetch(ctx)
 	}

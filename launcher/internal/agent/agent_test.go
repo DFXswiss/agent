@@ -1,0 +1,366 @@
+package agent
+
+// The launcher's closed list of functions (ADR-2020 section 3) against a hub double and a limactl double that keeps
+// Lima's instance directories: start, stop and delete of a VM, delete of an image, the faults of the contract, the
+// recorded result of a repeated order and the report.
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DFXswiss/agent/launcher/internal/config"
+	"github.com/DFXswiss/agent/launcher/internal/images"
+	"github.com/DFXswiss/agent/launcher/internal/lima"
+	"github.com/DFXswiss/agent/launcher/internal/orders"
+	"github.com/DFXswiss/agent/launcher/internal/report"
+	"github.com/DFXswiss/agent/launcher/internal/spawn"
+	"github.com/DFXswiss/agent/launcher/internal/state"
+)
+
+const device = "0193002d-0000-7000-8000-000000000001"
+
+// limactlDouble keeps instance directories like Lima: create copies the template, start writes the pid of a living
+// stand-in of the host agent, stop ends it, delete removes the directory. Every call is appended to calls.
+const limactlDouble = `#!/bin/sh
+echo "$*" >> "$LIMA_HOME/../calls"
+cmd="$2"
+case "$cmd" in
+create) name="${3#--name=}"; mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/diffdisk" ;;
+start) sleep 60 >/dev/null 2>&1 & echo $! > "$LIMA_HOME/$3/ha.pid" ;;
+stop) kill "$(cat "$LIMA_HOME/$3/ha.pid")"; rm -f "$LIMA_HOME/$3/ha.pid" ;;
+delete) [ -f "$LIMA_HOME/$4/ha.pid" ] && kill "$(cat "$LIMA_HOME/$4/ha.pid")"; rm -rf "$LIMA_HOME/$4" ;;
+esac
+`
+
+type fakeHub struct {
+	mu      sync.Mutex
+	orders  []json.RawMessage
+	results map[string][]Result
+	reports []report.Report
+	down    bool
+}
+
+func (h *fakeHub) Call(_ context.Context, method, target string, body any, into any) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.down {
+		return errors.New("hub: dial tcp: i/o timeout")
+	}
+	raw, _ := json.Marshal(body)
+	var answer any
+	switch {
+	case method == "POST" && target == ReportTarget:
+		var got report.Report
+		_ = json.Unmarshal(raw, &got)
+		h.reports = append(h.reports, got)
+		answer = map[string]int{"open_orders": len(h.orders)}
+	case method == "GET" && target == OrdersTarget:
+		answer = map[string]any{"orders": h.orders, "report_s": 15}
+	case method == "POST" && strings.HasSuffix(target, "/result"):
+		id := strings.TrimSuffix(strings.TrimPrefix(target, OrdersTarget+"/"), "/result")
+		var result Result
+		_ = json.Unmarshal(raw, &result)
+		h.results[id] = append(h.results[id], result)
+		answer = map[string]string{"state": result.Outcome}
+	default:
+		return fmt.Errorf("no route %s %s", method, target)
+	}
+	encoded, _ := json.Marshal(answer)
+	return json.Unmarshal(encoded, into)
+}
+
+type world struct {
+	agent  *Agent
+	hub    *fakeHub
+	key    ed25519.PrivateKey
+	home   string
+	image  []byte
+	serial int
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	home := t.TempDir()
+	limactl := filepath.Join(home, "limactl")
+	if err := os.WriteFile(limactl, []byte(limactlDouble), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Schema: config.Schema, HubURL: "https://hub.example", Home: home, Limactl: limactl,
+		MaxVMs: 4, Network: "user"}
+	for _, dir := range []string{cfg.LimaHome(), cfg.Images(), cfg.Run()} {
+		os.MkdirAll(dir, 0o700)
+	}
+	public, private, _ := ed25519.GenerateKey(nil)
+	w := &world{hub: &fakeHub{results: map[string][]Result{}}, key: private, home: home,
+		image: bytes.Repeat([]byte("image"), 1000)}
+	store := &images.Store{
+		Dir:  cfg.Images(),
+		Free: func(string) (uint64, error) { return 1 << 40, nil },
+		Download: func(_ context.Context, sha string, out io.Writer, limit int64, _ time.Duration) (int64, error) {
+			n, err := out.Write(w.image)
+			return int64(n), err
+		},
+	}
+	w.agent = &Agent{
+		Config: cfg, DeviceID: device, HubKey: public, Hub: w.hub, Images: store, Version: "2026.1223.1200",
+		Lima: &lima.Runner{Limactl: limactl, Env: lima.Environment(cfg.LimaHome(), home), Dir: home,
+			Budget: spawn.New(nil)},
+		Measure: func() (report.Capacity, report.Health) {
+			return report.Capacity{CPUCores: 8, MemoryMiB: 16384}, report.Health{}
+		},
+	}
+	w.agent.Init()
+	t.Cleanup(func() {
+		instances, _ := state.Instances(cfg.LimaHome())
+		for _, instance := range instances {
+			w.agent.Lima.Run(context.Background(), 5*time.Second, "--tty=false", "delete", "--force", instance.VMID)
+		}
+	})
+	return w
+}
+
+func (w *world) digest() string {
+	sum := sha256.Sum256(w.image)
+	return hex.EncodeToString(sum[:])
+}
+
+// order is one signed order of the hub double; it returns its ID.
+func (w *world) order(t *testing.T, kind string, params map[string]any) string {
+	t.Helper()
+	w.serial++
+	id := fmt.Sprintf("0193002d-0000-7000-8000-%012d", w.serial)
+	now := time.Now().UTC()
+	raw, _ := json.Marshal(map[string]any{
+		"schema": orders.SchemaOrder, "id": id, "device_id": device, "kind": kind,
+		"created_at": now.Format(orders.TimeLayout), "expires_at": now.Add(5 * time.Minute).Format(orders.TimeLayout),
+		"params": params,
+	})
+	signed, err := orders.Sign(raw, w.key, "hub-test-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.hub.mu.Lock()
+	w.hub.orders = append(w.hub.orders, signed)
+	w.hub.mu.Unlock()
+	return id
+}
+
+func (w *world) start(t *testing.T, vm string) string {
+	return w.order(t, "start", map[string]any{
+		"vm_id": vm, "image": map[string]any{"sha256": w.digest(), "size_bytes": len(w.image)}, "cpus": 2,
+		"memory_mib": 4096, "disk_gib": 40, "network": "platform", "boot": "I2Nsb3VkLWNvbmZpZwo",
+	})
+}
+
+// settle runs rounds until every order of the hub double has a result, then clears the hub double's queue.
+func (w *world) settle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		w.agent.Round(context.Background())
+		w.hub.mu.Lock()
+		open := 0
+		for _, raw := range w.hub.orders {
+			if len(w.hub.results[orders.ID(raw)]) == 0 {
+				open++
+			}
+		}
+		if open == 0 && w.agent.Running() == 0 {
+			w.hub.orders = nil
+			w.hub.mu.Unlock()
+			return
+		}
+		w.hub.mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("the orders did not end")
+}
+
+func (w *world) result(t *testing.T, id string) Result {
+	t.Helper()
+	w.hub.mu.Lock()
+	defer w.hub.mu.Unlock()
+	found := w.hub.results[id]
+	if len(found) == 0 {
+		t.Fatalf("no result of %s", id)
+	}
+	return found[len(found)-1]
+}
+
+func faultOf(r Result) string {
+	if r.Fault == nil {
+		return ""
+	}
+	return string(*r.Fault)
+}
+
+func TestStartStopAndDeleteAVMAndTheReportShowsIt(t *testing.T) {
+	w := newWorld(t)
+	id := w.start(t, "vm-0000abcd")
+	w.settle(t)
+	if got := w.result(t, id); got.Outcome != "done" || got.Schema != ResultSchema || got.Fault != nil {
+		t.Fatalf("start: %+v", got)
+	}
+	got := w.agent.Report()
+	if len(got.Instances) != 1 || got.Instances[0] != (report.Instance{VMID: "vm-0000abcd", State: state.Running}) {
+		t.Fatalf("report instances %+v", got.Instances)
+	}
+	if len(got.Images) != 1 || got.Images[0].SHA256 != w.digest() || got.Capacity.DiskGrowthMiB == 0 {
+		t.Fatalf("report images %+v capacity %+v", got.Images, got.Capacity)
+	}
+	if entries, _ := os.ReadDir(w.agent.Config.Run()); len(entries) != 0 {
+		t.Fatal("the template with the boot data stayed in the launcher's files")
+	}
+	yaml, _ := os.ReadFile(filepath.Join(w.agent.Config.LimaHome(), "vm-0000abcd", "lima.yaml"))
+	if !strings.Contains(string(yaml), `content: "#cloud-config\n"`) || !strings.Contains(string(yaml), "cpus: 2") {
+		t.Fatalf("the instance was not created from the order:\n%s", yaml)
+	}
+	stop := w.order(t, "stop", map[string]any{"vm_id": "vm-0000abcd"})
+	w.settle(t)
+	if got := w.result(t, stop); got.Outcome != "done" {
+		t.Fatalf("stop %+v", got)
+	}
+	if instances, _ := state.Instances(w.agent.Config.LimaHome()); instances[0].State != state.Stopped {
+		t.Fatalf("after the stop %+v", instances)
+	}
+	del := w.order(t, "delete", map[string]any{"vm_id": "vm-0000abcd"})
+	w.settle(t)
+	if got := w.result(t, del); got.Outcome != "done" {
+		t.Fatalf("delete %+v", got)
+	}
+	image := w.order(t, "delete", map[string]any{"image_sha256": w.digest()})
+	w.settle(t)
+	if got := w.result(t, image); got.Outcome != "done" {
+		t.Fatalf("delete image %+v", got)
+	}
+	got = w.agent.Report()
+	if len(got.Instances) != 0 || len(got.Images) != 0 || len(got.Running) != 0 {
+		t.Fatalf("after the deletes %+v", got)
+	}
+}
+
+func TestARepeatedOrderReturnsTheRecordedResultAndRunsNothing(t *testing.T) {
+	w := newWorld(t)
+	id := w.start(t, "vm-0000abcd")
+	w.settle(t)
+	calls, _ := os.ReadFile(filepath.Join(w.home, "calls"))
+	w.hub.mu.Lock()
+	w.hub.orders = append(w.hub.orders, w.agent.recordedRaw(t, id, w))
+	w.hub.mu.Unlock()
+	w.agent.Round(context.Background())
+	w.agent.Round(context.Background())
+	again, _ := os.ReadFile(filepath.Join(w.home, "calls"))
+	if string(again) != string(calls) {
+		t.Fatalf("a repeated order called limactl again:\n%s", again)
+	}
+	if results := w.hub.results[id]; len(results) < 2 || results[len(results)-1].Outcome != "done" {
+		t.Fatalf("results %+v", results)
+	}
+}
+
+// recordedRaw re-signs the start order of id unchanged, as the hub would hand it out again.
+func (a *Agent) recordedRaw(t *testing.T, id string, w *world) json.RawMessage {
+	t.Helper()
+	now := time.Now().UTC()
+	raw, _ := json.Marshal(map[string]any{
+		"schema": orders.SchemaOrder, "id": id, "device_id": device, "kind": "stop",
+		"created_at": now.Format(orders.TimeLayout), "expires_at": now.Add(time.Minute).Format(orders.TimeLayout),
+		"params": map[string]any{"vm_id": "vm-0000abcd"},
+	})
+	signed, _ := orders.Sign(raw, w.key, "hub-test-1")
+	return signed
+}
+
+func TestTheFaultsOfTheContract(t *testing.T) {
+	w := newWorld(t)
+	missing := w.order(t, "stop", map[string]any{"vm_id": "vm-000000ff"})
+	unknown := w.order(t, "reboot", map[string]any{"vm_id": "vm-000000ff"})
+	noImage := w.order(t, "delete", map[string]any{"image_sha256": strings.Repeat("0", 64)})
+	w.settle(t)
+	for id, want := range map[string]string{missing: "not_found", unknown: "order_unknown", noImage: "not_found"} {
+		if got := w.result(t, id); got.Outcome != "failed" || faultOf(got) != want {
+			t.Fatalf("%s: %+v, want %s", id, got, want)
+		}
+	}
+	first := w.start(t, "vm-0000abcd")
+	w.settle(t)
+	second := w.start(t, "vm-0000abcd")
+	w.settle(t)
+	if faultOf(w.result(t, first)) != "" || faultOf(w.result(t, second)) != "exists" {
+		t.Fatal("a second start of a VM must fail exists")
+	}
+	w.image = []byte("other bytes")
+	digest := w.order(t, "start", map[string]any{
+		"vm_id": "vm-0000abce", "image": map[string]any{"sha256": strings.Repeat("1", 64), "size_bytes": 11}, "cpus": 1,
+		"memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA",
+	})
+	w.settle(t)
+	if faultOf(w.result(t, digest)) != "image_digest" {
+		t.Fatalf("a wrong image gave %+v", w.result(t, digest))
+	}
+	unsigned, _ := json.Marshal(map[string]any{"schema": orders.SchemaOrder, "id": "0193002d-0000-7000-8000-000000000999"})
+	w.hub.orders = append(w.hub.orders, unsigned)
+	w.settle(t)
+	if faultOf(w.result(t, "0193002d-0000-7000-8000-000000000999")) != "signature" {
+		t.Fatal("an unsigned order must fail signature")
+	}
+}
+
+func TestAnUnreachableHubLeavesTheVMsAsTheyAreAndTheLoopGoesOn(t *testing.T) {
+	w := newWorld(t)
+	w.start(t, "vm-0000abcd")
+	w.settle(t)
+	w.hub.mu.Lock()
+	w.hub.down = true
+	w.hub.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	if err := w.agent.Run(ctx); err != nil {
+		t.Fatalf("the loop ended: %v", err)
+	}
+	instances, _ := state.Instances(w.agent.Config.LimaHome())
+	if len(instances) != 1 || instances[0].State != state.Running {
+		t.Fatalf("the VM changed while the hub was unreachable: %+v", instances)
+	}
+	records, _ := os.ReadFile(filepath.Join(w.home, "calls"))
+	if strings.Contains(string(records), "stop") || strings.Contains(string(records), "delete") {
+		t.Fatal("the launcher stopped or deleted a VM by its own rule")
+	}
+}
+
+func TestTheLoopReportsAtOnceAndAfterEveryOrder(t *testing.T) {
+	w := newWorld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- w.agent.Run(ctx) }()
+	time.Sleep(300 * time.Millisecond)
+	id := w.order(t, "stop", map[string]any{"vm_id": "vm-000000ff"})
+	w.agent.Kick()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		w.hub.mu.Lock()
+		reports, results := len(w.hub.reports), len(w.hub.results[id])
+		w.hub.mu.Unlock()
+		if reports >= 3 && results == 1 {
+			cancel()
+			<-ended
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	t.Fatalf("reports %d", len(w.hub.reports))
+}

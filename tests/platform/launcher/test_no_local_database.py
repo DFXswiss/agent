@@ -1,0 +1,34 @@
+"""L5 of ADR-2020: the launcher keeps no database and no journal.
+
+Its only files are its key, its fixed configuration and one log of bounded size; Lima's instance directories are the
+state of the VMs (launcher/internal/state/rebuild_test.go rebuilds the report from them alone). Checked here: no
+database dependency, no database file, and the files the source writes are exactly the log ring, the image store, the
+template of one create (removed after it) and the order ID in an instance directory.
+"""
+
+from __future__ import annotations
+
+import re
+
+from tests.platform.launcher.source import LAUNCHER, go_files
+
+DATABASES = ("database/sql", "sqlite", "bolt", "badger", "leveldb", "pebble", "postgres", "encoding/gob", "journal")
+WRITERS = re.compile(r"os\.WriteFile\(|os\.OpenFile\(|os\.Create\(|O_CREAT")
+
+
+def test_no_database_dependency_or_file() -> None:
+    for path, text in go_files().items():
+        lowered = text.lower()
+        for name in DATABASES:
+            assert name not in lowered, (path, name)
+    suffixes = (".db", ".sqlite", ".sqlite3", ".journal", ".wal")
+    assert [path for path in LAUNCHER.rglob("*") if path.suffix in suffixes] == []
+
+
+def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
+    writers = {path for path, text in go_files().items() if WRITERS.search(text)}
+    assert writers == {"internal/agent/agent.go", "internal/images/images.go", "internal/logs/ring.go"}
+    agent = go_files()["internal/agent/agent.go"]
+    written = re.findall(r"os\.WriteFile\(([^,]+),", agent)
+    assert sorted(written) == ["filepath.Join(dir, state.OrderFile)", "template"]
+    assert "_ = os.Remove(template)" in agent
