@@ -39,7 +39,7 @@ driver and a live main session of its task on this device, one step each when it
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -59,7 +59,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import speaker
 from agent_runner.prompts.deliver import deliverer_for
-from agent_runner.prompts.wake import instruction_waits, wake_vm
+from agent_runner.prompts.wake import instruction_waits, running_vm, wake_vm
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -228,23 +228,34 @@ async def deliver(
     line: str,
     actor: str | None = None,
     cause: str = CAUSE,
+    still: Callable[[], Awaitable[bool]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
-    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`)."""
+    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`).
+
+    With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
+    end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
+    it is stored and handed only while `still()` answers True under the session's lock, and a session that is not
+    running is never resumed for it."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
     env = deliverer.env
-    if not await _instruction_first(deliverer, session_id):
+    if still is not None:
+        if await instruction_waits(deliverer, session_id):
+            return False
+    elif not await _instruction_first(deliverer, session_id):
         return False
     async with deliverer.lock(session_id):
+        if still is not None and not await still():
+            return False  # a newer turn, a waiting instruction or a pause came after the turn end it answers
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
             await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause)
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
-        row = await wake_vm(deliverer, session_id)
+        row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
         if row is None:
             return False
         try:

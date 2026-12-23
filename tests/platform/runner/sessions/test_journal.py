@@ -856,8 +856,9 @@ def test_a_turn_end_the_guest_matched_against_the_hubs_rule_reaches_the_hub_as_i
 
 def test_an_early_stop_the_guest_found_reaches_the_hub_as_its_rule_and_kind(rig: Rig) -> None:
     """#2194: the guest names only the version of the hub's early-stop rule and the kind of the early stop; the runner
-    carries it as the outbox audit `session.stopped_early {rule, cause, at}` and decides nothing. A failed turn, a
-    repeated idle (an ID update) and a value out of the guest's contract carry nothing."""
+    carries it as the outbox audit `session.stopped_early {rule, cause, at}` and decides nothing, `at` the time of the
+    turn end's own `idle` transition. A failed turn, a repeated idle (an ID update) and a value out of the guest's
+    contract carry nothing."""
 
     async def body(env: Any) -> None:
         found, reader = await started(env)
@@ -880,7 +881,9 @@ def test_an_early_stop_the_guest_found_reaches_the_hub_as_its_rule_and_kind(rig:
             (1, "question"),
             (2, "announced"),
         ]
-        assert audits[0]["detail"]["at"] in {record.ts for record in found.guest.records}
+        # the report names the device time of its own turn end's `idle` transition: the hub binds the case to it
+        idle = [item for item in await found.of_kind("session_transition") if item["state"] == "idle"]
+        assert audits[0]["detail"]["at"] == idle[0]["at"]
         assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
 
     run(rig, body)

@@ -45,6 +45,9 @@ VERSION = 1
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). It stays 1 with the
 sentence counts added: no hub, runner or guest released any version of this rule yet (the moved-target rule raised its
 version only for a change of a rule already sent, `agent_hub.movedtarget.rule.VERSION`)."""
+VERSIONS = frozenset(range(1, VERSION + 1))
+"""Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
+matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
 
 HANDED_LINE = "Open for a person: <what> | <why only a person can do it> | <link or command>"
 """The one form of a line that names a point only a person can do (images/harness/RULES.md): `handed` takes such a line
@@ -78,44 +81,57 @@ _QUESTION = re.compile(
 """A question to the reader: a sentence that ends with a question mark, one that opens with "shall I", "should we" and
 the like, or a request to decide, confirm or answer (also in German)."""
 _ANNOUNCED = re.compile(
-    r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will)|let\s+me)\s+(?:\w+\s+){0,2}?"
-    r"(?:continue|proceed|resume|start|begin|follow\s+up|check\s+(?:back|again)|come\s+back|wait|look\s+into"
-    r"|pick\s+(?:it|this|that)\s+up|finish|then|next)\b"
+    r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
+    r"\s+(?!(?:be|not|gladly|happily|know)\b)[a-z]"
     r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
     r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will|\s+can)|we(?:'ll|\s+will))\b"
     r"|\bin\s+(?:the|my)\s+next\s+turn\b"
-    r"|\bals\s+nächstes\b|\bich\s+werde\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
+    r"|\bals\s+nächstes\b|\bich\s+werde\b|\bwir\s+werden\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
     r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich|kann\s+ich)\b"
 )
-"""An announced next step of the session itself: "I'll continue once ...", "next I will ...", "next step: ...", "let
-me start ...", "once the run finished I will ...", "in the next turn" (also in German)."""
+"""An announced next step of the session itself: an action it says it will take ("I will implement the migration",
+"I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
+run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
+"let me know ...": no action of its own."""
 _OPEN = re.compile(
     r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
     r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
     r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
-    r"|(?:is|are)\s+(?:still\s+)?(?:open|outstanding|unfinished)"
+    r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
     r"|todo|to-do"
     r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
     r"|steht\s+noch\s+aus|offene\s+punkte)\b"
 )
-"""Work the text names as still open ("still open", "remaining steps", "not yet done", "TODO", "noch offen")."""
+"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen"). A state
+is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
+"still" ("the timing test is still open")."""
 _PLATFORM = re.compile(r"^agent\.dfx\.swiss instruction from: the platform \(not a person\): ")
 """The start of the sender line of every prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`)."""
 _ONLY = re.compile(
     r"\?$"
-    r"|^(?:stop|halt|stopp|cancel|abbrechen|hör\s+auf)\b"
+    r"|^(?:(?:please|bitte)\s+)?(?:stop|halt|stopp|cancel|abbrechen|hör\s+(?:bitte\s+)?auf)\b"
     r"|\b(?:only|just)\s+(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\b"
     r"|\b(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
-    r"|\b(?:do\s+not|don't)\s+(?:change|implement|commit|push|start|edit|modify|write\s+code|continue)\b"
-    r"|\bno\s+(?:code\s+)?changes\b|\bmake\s+a\s+plan\b"
+    r"|\b(?:do\s+not|don't)\s+(?:(?:change|modify|edit|touch)\s+(?:anything|any\s+(?:code|files?)|the\s+code(?:base)?)"
+    r"|implement\s+(?:anything|it|this|that|yet)|start\s+(?:anything|yet|the\s+work|coding)|write\s+(?:any\s+)?code"
+    r"|make\s+(?:any\s+)?changes|continue)\b"
+    r"|\bno\s+(?:code\s+)?changes\b(?!\s+(?:to|in|of|on|for)\b)"
+    r"|\b(?:make|write|create|draft)\s+(?:me\s+)?(?:a|the)\s+plan\b"
+    r"(?![^.;!?]*\b(?:and|then)\s+(?:then\s+)?(?:implement|build|do|fix|write|execute|carry\s+out|apply|make)\b)"
+    r"|\b(?:erstell|mach|schreib|entwirf)\w*\s+(?:mir\s+)?(?:bitte\s+)?(?:einen|den)\s+plan\b"
+    r"(?![^.;!?]*\b(?:und|dann|danach)\b[^.;!?]*\b(?:umsetz\w*|setz\w*\s+(?:\w+\s+){0,3}?um|implementier\w*|bau\w*)\b)"
     r"|\bnur\s+(?:antworten|erklären|beschreiben|planen|auflisten|lesen|prüfen|analysieren|zusammenfassen|einen\s+plan)\b"
-    r"|\bändere\s+nichts\b|\bkeine\s+änderungen?\b|\bnichts\s+(?:ändern|umsetzen|committen)\b"
-    r"|\bnicht\s+(?:umsetzen|implementieren|ändern|committen|weitermachen)\b"
+    r"|\bändere\s+nichts\b|\bkeine\s+änderungen?\b(?!\s+(?:an|am|in|im|der|des)\b)"
+    r"|\bnichts\s+(?:ändern|umsetzen|committen)\b|\bnoch\s+nicht\s+(?:umsetzen|implementieren)\b"
+    r"|\bnicht\s+weitermachen\b"
 )
-"""An instruction that asks only for an answer, a plan or a stop: it ends with a question mark, opens with a stop, or
-asks to answer, explain, plan, review or read only, or not to change, implement or commit (also in German). An
-instruction phrased as a question ("can you fix it?") counts as one too: the session is then not continued, as before
-the rule."""
+"""An instruction that asks only for an answer, a plan or a stop - a restriction of the whole task, never of a part of
+it: it ends with a question mark; opens with a stop ("stop", "please stop now", "bitte hör auf"); asks to answer,
+explain, plan, review or read only; asks for a plan and nothing after it ("make a plan", "bitte erstelle einen Plan",
+not "make a plan and then implement it"); or forbids all change or all work ("do not change anything", "don't
+implement it yet", "no code changes", "ändere nichts", also in German). A restriction of a part ("fix the bug, but do
+not change the public API", "no changes to the API") leaves the instruction one of work. An instruction phrased as a
+question ("can you fix it?") counts as one too: the session is then not continued, as before the rule."""
 
 CLOSING_SENTENCES = 4
 """The closing sentences of a final text the guest reads, from the last one backwards: where a turn says how it ends

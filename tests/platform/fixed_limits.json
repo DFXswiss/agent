@@ -46,7 +46,8 @@
   },
   "src/agent_hub/earlystop/store.py": {
    "MAX_CONTINUATIONS": "retry",
-   "SCAN_PAGE_LIMIT": "page"
+   "SCAN_PAGE_LIMIT": "page",
+   "TURN_SCAN_LIMIT": "page"
   },
   "src/agent_guest/early_stop.py": {
    "PROMPT_MAX": "size",

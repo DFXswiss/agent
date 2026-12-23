@@ -5,9 +5,13 @@ A case is the report of a main session's guest that the final text of a turn mat
 plain text, an announced next step or work it names as still open, while the last instruction of a person asked for
 more than an answer, a plan or a stop (`agent_guest.early_stop`). The hub decides it from its own state only - the text
 never reaches it - in one transaction per case (`decide`, the job `earlystop.decide`); a case is decided once
-(`hub.early_stop_event`, the unique index `early_stop_event_decided`). The case is bound to the session's newest `idle`
-or `suspended` transition the hub holds when the report comes, as a case of the moved-target check is
-(`agent_hub.movedtarget.store`), and every comparison of turns is by that transition's `seq`.
+(`hub.early_stop_event`, the unique index `early_stop_event_decided`). The case is bound to the `idle` transition of
+exactly the turn end it reports: the report names that transition's device time (`at`, the runner enqueues the
+transition first in the same transaction), and a report whose turn end the hub does not hold among the session's
+newest transitions is stored as no case. A turn end has one case at most (the unique index `early_stop_event_turn`),
+so a report sent again stores nothing; the rule's version must be one the hub wrote (`agent_hub.earlystop.rule`,
+`agent_hub.earlystop.outbox`). Every comparison of turns is by that transition's `seq` (Review 2 at 60f3a92: a delayed
+or repeated report bound to the newest turn end attached to a later, correctly finished turn).
 
 1. **Still the session's turn end, of a session that works a task through**: the task is open, the session is its newest
    main session, rests at the end of its turn (`idle`) and has no `working` transition after the reported turn's end;
@@ -33,9 +37,12 @@ or `suspended` transition the hub holds when the report comes, as a case of the 
    answers come on that task's whiteboard, so only its close ends the wait); else `final` `legitimate`.
 4. **The bound** (`MAX_CONTINUATIONS` per instruction of a person, as the hub's supervision wakes a task at most
    `agent_hub.supervision.rules.MAX_WAKES` times under one input of a person): the continuations the hub ordered for the
-   session since the last prompt of a person (its newest `working` transition without a reason before the turn's end,
-   `agent_hub.sessions.prompts`); only a new instruction of a person starts the count anew. A session without such a
-   prompt is `final` `no_person`. At the bound `final` `limit` with the count. After a continuation, a turn that started
+   session since the last instruction of a person (its newest `working` transition before the turn's end without a
+   reason - a delivered prompt of a person, `agent_hub.sessions.prompts` - or with the reason `typed_prompt`, text a
+   person typed into the session's pane, `TYPED_TURN`, Review 2 at 60f3a92); only a new instruction of a person starts
+   the count anew. The same instruction bounds the legitimate waits of step 3. The queue's count of delivered prompts is
+   not changed by it. A session without such an instruction is `final` `no_person`. At the bound `final` `limit` with
+   the count. After a continuation, a turn that started
    no operation of the session since the continuation was ordered changed nothing the hub can see, and the next
    early stop is `final` `no_progress` (as the supervision's `no_progress`): the session rests and a person sees it.
 5. **The continuation**: else `ordered` with the count (`answers`), listed to the session's device by the notices of
@@ -47,7 +54,9 @@ see each case's outcome and the effect can be counted per reason.
 
 Every statement reads by an index - the case's session and task, the session's transitions from its newest backwards,
 the session's operations from its newest backwards - and takes no row lock; the decision is one insert that the unique
-index keeps single, with its audit row (ADR-1191). The job decides each case in a transaction of its own.
+index keeps single, with its audit row (ADR-1191). The job decides each case in a transaction of its own, under the
+session's transaction lock (`SESSION_LOCK`), so two deciders of cases of one session count its continuations one after
+the other and the bound holds for decisions at the same time.
 """
 
 from __future__ import annotations
@@ -65,7 +74,7 @@ from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.movedtarget import store as moved
-from agent_hub.sessions import failover
+from agent_hub.sessions import failover, prompts
 from agent_hub.supervision.rules import MAX_WAKES
 
 Connection = psycopg.Connection[Any]
@@ -132,9 +141,10 @@ class Decided:
 
 @dataclass(frozen=True)
 class Report:
-    """A guest's report of an early stop: the session's place, the rule's version, the cause and the device whose
-    runner pushed it (the session runs there, `agent_hub.outbox.base.session_on_device`). The time the guest gave is not
-    kept: the case is bound to the session's transition (`record`)."""
+    """A guest's report of an early stop: the session's place, the rule's version, the cause, the device whose runner
+    pushed it (the session runs there, `agent_hub.outbox.base.session_on_device`) and `turn_at`, the device time of the
+    `idle` transition of the turn end it reports, which the runner enqueued before it (`record` binds the case to
+    exactly that transition)."""
 
     org_id: UUID
     wg_id: UUID
@@ -143,6 +153,7 @@ class Report:
     rule: int
     cause: str
     device_id: UUID
+    turn_at: datetime
 
 
 _CASE_COLUMNS = (
@@ -167,11 +178,24 @@ _INSERT = (
     " %(event)s, %(rule)s, %(cause)s, %(turn_at)s, %(turn_seq)s, %(reason)s, %(answers)s, %(device)s, %(at)s)"
 )
 _DECISION = _INSERT + " ON CONFLICT (case_id) WHERE event IN ('final', 'ordered') DO NOTHING RETURNING id"
+_FOUND = _INSERT + " ON CONFLICT (session_id, turn_seq) WHERE event = 'found' DO NOTHING RETURNING id"
+"""A case once per turn end of a session (the unique index `early_stop_event_turn`): a report sent again - a replay
+under a new outbox sequence, a duplicate - stores nothing."""
+TURN_SCAN_LIMIT = 64
+"""The newest transitions of a session `_TURN_END` reads for the reported turn end: a report is enqueued right after
+its own transition, so a turn end further back is a report so late that newer turns ended since - nothing to continue,
+and it is stored as no case."""
 _TURN_END = (
-    "SELECT seq, at FROM hub.session_transition WHERE session_id = %s AND state IN ('idle', 'suspended')"
-    " ORDER BY seq DESC LIMIT 1"
+    "SELECT t.seq, t.at FROM (SELECT seq, state, at FROM hub.session_transition WHERE session_id = %s"
+    " ORDER BY seq DESC LIMIT %s) t WHERE t.state = 'idle'"
+    " AND date_trunc('milliseconds', t.at) = date_trunc('milliseconds', %s::timestamptz) ORDER BY t.seq DESC LIMIT 1"
 )
-"""The session's newest end of a turn the hub holds: read backwards by the primary key."""
+"""The reported turn end: the session's `idle` transition of exactly the report's `turn_at` (the contract's
+millisecond time), among its newest `TURN_SCAN_LIMIT` transitions, read backwards by the primary key."""
+SESSION_LOCK = 742182194
+"""The class of the transaction lock of one session's decisions (`pg_advisory_xact_lock(SESSION_LOCK,
+hashtext(session_id))`, `decide`): two deciders of cases of the same session never count its continuations at once, so
+the bound holds also for decisions that run at the same time."""
 _SESSION = (
     "SELECT s.state, s.device_id, s.depth, t.state, (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id"
     " AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1), EXISTS (SELECT 1 FROM hub.task_mode m"
@@ -197,11 +221,15 @@ _TURN_START = (
 )
 """The hub's time the reported turn began (step 3)."""
 _PERSON_AT = (
-    "SELECT received_at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND reason IS NULL"
-    " AND seq < %s ORDER BY seq DESC LIMIT 1"
+    "SELECT received_at FROM hub.session_transition WHERE session_id = %s AND state = 'working'"
+    " AND (reason IS NULL OR reason = %s) AND seq < %s ORDER BY seq DESC LIMIT 1"
 )
-"""The last delivered prompt of a person before the turn's end (`agent_hub.sessions.prompts`), with the hub's time it
-was received: the start of the count of step 4."""
+"""The last instruction of a person before the turn's end, with the hub's time it was received: a delivered prompt of
+a person (no reason, `agent_hub.sessions.prompts`) or text a person typed into the pane (`TYPED_TURN`). The start of
+the count of step 4 and of the legitimate waits of step 3; read backwards by the primary key."""
+TYPED_TURN = prompts.TYPED_TURN
+"""The reason of a `working` transition that a person's typed text started (`agent_hub.sessions.prompts.TYPED_TURN`):
+an instruction of a person for this check, which the queue's count of delivered prompts leaves out."""
 _RUNNING = (
     "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at >= %s AND state = ANY(%s)"
     " ORDER BY created_at DESC, id DESC LIMIT 1"
@@ -229,15 +257,15 @@ history (`tests/platform/hub/earlystop/test_earlystop_timing.py`)."""
 
 
 def record(connection: Connection, report: Report, now: datetime) -> str | None:
-    """Store the report of a session's guest as a `found` case bound to the session's newest `idle` or `suspended`
-    transition (module docstring); its ID, None when the hub holds no turn end of the session (nothing to bind it to,
-    nothing is stored)."""
-    end = connection.execute(_TURN_END, (report.session_id,)).fetchone()
+    """Store the report of a session's guest as a `found` case bound to the `idle` transition of exactly its turn end
+    (`_TURN_END`, module docstring); its ID, None when the hub holds no such turn end among the session's newest
+    transitions, or when that turn end has its case already (a replay or a duplicate): nothing is stored."""
+    end = connection.execute(_TURN_END, (report.session_id, TURN_SCAN_LIMIT, report.turn_at)).fetchone()
     if end is None:
         return None
     case_id = uuid7()
-    connection.execute(
-        _INSERT,
+    written = connection.execute(
+        _FOUND,
         {
             "id": case_id,
             "case": case_id,
@@ -255,8 +283,8 @@ def record(connection: Connection, report: Report, now: datetime) -> str | None:
             "device": report.device_id,
             "at": now,
         },
-    )
-    return case_id
+    ).fetchone()
+    return None if written is None else case_id
 
 
 def undecided(
@@ -384,10 +412,19 @@ def _session_reason(connection: Connection, case: Case) -> _Session:  # noqa: PL
     return _Session(None, device)
 
 
-def legitimate(connection: Connection, case: Case, now: datetime) -> bool:
-    """Step 3: the turn ended for a legitimate reason (module docstring)."""
+def person_at(connection: Connection, case: Case) -> datetime | None:
+    """When the hub received the person's last instruction before the case's turn end (`_PERSON_AT`); None without
+    one."""
+    found = connection.execute(_PERSON_AT, (case.session_id, TYPED_TURN, case.turn_seq)).fetchone()
+    return None if found is None else found[0]
+
+
+def legitimate(connection: Connection, case: Case, now: datetime, person: datetime | None = None) -> bool:
+    """Step 3: the turn ended for a legitimate reason (module docstring), the waits bounded by `person`, the person's
+    last instruction (`person_at`)."""
     start = connection.execute(_TURN_START, (case.session_id, case.turn_seq)).fetchone()
-    if moved.legitimate(connection, case.as_moved_target(), None if start is None else start[0], now):
+    turn_start = None if start is None else start[0]
+    if moved.legitimate(connection, case.as_moved_target(), turn_start, now, person=person):
         return True
     running = (case.session_id, now - OPEN_WINDOW, list(OPEN_STATES))
     if connection.execute(_RUNNING, running).fetchone() is not None:
@@ -395,14 +432,15 @@ def legitimate(connection: Connection, case: Case, now: datetime) -> bool:
     return connection.execute(_REQUESTED, (case.task_id,)).fetchone() is not None
 
 
-def continuations(connection: Connection, case: Case) -> tuple[int, datetime | None, bool] | None:
-    """Step 4: `(count, newest, progress)` - the continuations ordered for the session since the last prompt of a
-    person, when the newest was ordered and whether the session started an operation after it; None without a prompt
-    of a person."""
-    person = connection.execute(_PERSON_AT, (case.session_id, case.turn_seq)).fetchone()
+def continuations(
+    connection: Connection, case: Case, person: datetime | None
+) -> tuple[int, datetime | None, bool] | None:
+    """Step 4: `(count, newest, progress)` - the continuations ordered for the session since `person`, the person's
+    last instruction (`person_at`), when the newest was ordered and whether the session started an operation after it;
+    None without an instruction of a person."""
     if person is None:
         return None
-    count, newest = connection.execute(_ORDERED, (case.session_id, person[0])).fetchone() or (0, None)
+    count, newest = connection.execute(_ORDERED, (case.session_id, person)).fetchone() or (0, None)
     if not count or newest is None:
         return 0, None, True
     progress = connection.execute(_PROGRESS, (case.session_id, newest, list(REFUSED))).fetchone() is not None
@@ -410,13 +448,17 @@ def continuations(connection: Connection, case: Case) -> tuple[int, datetime | N
 
 
 def decide(connection: Connection, case: Case, now: datetime) -> Decided:
-    """Decide one case (module docstring); what was written."""
+    """Decide one case (module docstring); what was written. The session's lock (`SESSION_LOCK`) is taken first and
+    held to the end of the transaction, so a second decider of a case of the same session counts after this one's
+    continuation (step 4)."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (SESSION_LOCK, str(case.session_id)))
     session = _session_reason(connection, case)
     if session.reason is not None:
         return _final(connection, case, now, session.reason)
-    if legitimate(connection, case, now):
+    person = person_at(connection, case)
+    if legitimate(connection, case, now, person):
         return _final(connection, case, now, "legitimate")
-    counted = continuations(connection, case)
+    counted = continuations(connection, case, person)
     if counted is None:
         return _final(connection, case, now, "no_person")
     count, _newest, progress = counted

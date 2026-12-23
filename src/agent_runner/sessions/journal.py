@@ -214,10 +214,13 @@ async def target_moved(journal: Any, conn: AsyncConnection[Any], session: LocalS
     await _audit(journal, conn, session, action=TARGET_MOVED, result="ok", detail=detail)
 
 
-async def stopped_early(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
+async def stopped_early(
+    journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
+) -> None:
     """The outbox audit `session.stopped_early {rule, cause, at}` of a main session whose guest found that the final
     text of the turn ended early (module docstring; #2194): the rule's version and the kind the guest named
-    (`early_stop`), `at` the time of its record - never the text. Nothing for a subagent, a failed turn or a record
+    (`early_stop`), `at` the device time of the `idle` transition of that very turn end, enqueued before it in the same
+    transaction, which the hub binds the case to - never the text. Nothing for a subagent, a failed turn or a record
     without a usable `early_stop`; the hub decides whether the session is continued (`agent_hub.earlystop`)."""
     early = record.body.get("early_stop")
     if session.depth != 0 or record.body.get("stop_error") is not None or not isinstance(early, Mapping):
@@ -225,7 +228,7 @@ async def stopped_early(journal: Any, conn: AsyncConnection[Any], session: Local
     version, cause = early.get("rule"), early.get("cause")
     if type(version) is not int or version < 1 or cause not in EARLY_CAUSES:
         return  # the guest's contract names a positive version and a known kind; the hub checks the rest
-    detail: dict[str, object] = {"rule": version, "cause": cause, "at": _ts(record, journal)}
+    detail: dict[str, object] = {"rule": version, "cause": cause, "at": at}
     await _audit(journal, conn, session, action=STOPPED_EARLY, result="ok", detail=detail)
 
 
@@ -288,12 +291,15 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
     kept = deferred.mark(conn)
     try:
         async with conn.transaction():
-            await _apply_state(journal, conn, session, record)
+            # transitions carry the device time (05-runner.md section 6.1), never the guest's clock; the early stop of
+            # the turn names the same time, so the hub binds it to exactly this turn's end (#2194)
+            at = str(journal.env.at())
+            await _apply_state(journal, conn, session, record, at)
             if record.body.get("state") == "idle" and session.state != "idle":  # a turn's end, not an ID update
                 ended = TURN_FINISHED if record.body.get("stop_error") is None else TURN_FAILED
                 await context_fact(journal, conn, session, ended, record)
                 await target_moved(journal, conn, session, record)
-                await stopped_early(journal, conn, session, record)
+                await stopped_early(journal, conn, session, record, at)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(
@@ -384,10 +390,10 @@ UNREADABLE = "guest_unreachable"
 form the runner understands (`15-prerequisites.md`)."""
 
 
-async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
+async def _apply_state(
+    journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
+) -> None:
     state, reason, claude_id = _state_fields(record)
-    # transitions carry the device time (05-runner.md section 6.1), never the guest's clock
-    at = str(journal.env.at())
     fields: dict[str, object] = {}
     if claude_id is not None and claude_id != session.claude_session_id:
         fields["claude_session_id"] = claude_id

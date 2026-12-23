@@ -176,12 +176,12 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             # the cursor at the start of the window, as `store.undecided` moves it there
             {"after_at": now - store.SCAN_WINDOW, "after_id": str(UUID(int=0)), "page": store.SCAN_PAGE_LIMIT},
         ),
-        "store._TURN_END": (store._TURN_END, (session,)),
+        "store._TURN_END": (store._TURN_END, (session, store.TURN_SCAN_LIMIT, now - timedelta(minutes=2))),
         "store._SESSION": (store._SESSION, (list(store.UNANSWERED_MODES), turns.MODE, store.MONITOR, session)),
         "store._NEWEST_TURN": (store._NEWEST_TURN, (session,)),
         "store._TURN_REASON": (store._TURN_REASON, (session, 1)),
         "store._TURN_START": (store._TURN_START, (session, 2**30)),
-        "store._PERSON_AT": (store._PERSON_AT, (session, 2**30)),
+        "store._PERSON_AT": (store._PERSON_AT, (session, store.TYPED_TURN, 2**30)),
         "store._RUNNING": (store._RUNNING, (session, now - store.OPEN_WINDOW, list(store.OPEN_STATES))),
         "store._REQUESTED": (store._REQUESTED, (task,)),
         "store._REQUESTED asking": (store._REQUESTED, (ids["asking"],)),
@@ -200,7 +200,7 @@ INDEXES = {
     "store._ORDERED": ("early_stop_event_session",),
 }
 """The indexes the generic plan of a statement on `hub.early_stop_event` and `hub.session` must name."""
-INSERTS = {"notices._DELIVER": early_stop._DELIVER, "store._DECISION": store._DECISION}
+INSERTS = {"notices._DELIVER": early_stop._DELIVER, "store._DECISION": store._DECISION, "store._FOUND": store._FOUND}
 
 
 def _one_page(connection: psycopg.Connection[Any], statement: str, params: dict[str, Any], *, generic: bool) -> None:

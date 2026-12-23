@@ -36,6 +36,7 @@
   "indexes": [
     "(case_id) WHERE (event = ANY (ARRAY['final'::text, 'ordered'::text]))",
     "(case_id) WHERE (event = 'delivered'::text)",
+    "(session_id, turn_seq) WHERE (event = 'found'::text)",
     "(at, id) WHERE (event = 'found'::text)",
     "(session_id, at DESC) WHERE (event = 'ordered'::text)"
   ],
@@ -53,7 +54,8 @@
       "a found row, its own case (case_id = id), with the device that reported it, of the early-stop check (#2194)"
     ],
     "indexes": [
-      "one decision and one delivery per case, the cases the job decides oldest first, and the session's continuations",
+      "one decision and one delivery per case, one case per turn end of a session, the cases the job decides oldest",
+      "first, and the session's continuations",
       "(migration 20261223084500_early_stop_event)"
     ],
     "closed": [

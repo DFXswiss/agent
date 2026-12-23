@@ -95,6 +95,17 @@ def cause(text: str) -> str | None:
         ("The migration is not yet done.", "open"),
         ("TODO: the spec of the route.", "open"),
         ("Die Route steht. Die Doku ist noch offen.", "open"),
+        # Review 2 at 60f3a92: an ordinary future action of the session is an announced step
+        ("The tests are written. I will implement the migration.", "announced"),
+        ("We are going to add the index next.", "announced"),
+        ("Die Tests stehen. Ich werde die Migration umsetzen.", "announced"),
+        ("Die Tests stehen. Wir werden den Index ergänzen.", "announced"),
+        # ... also after a line that hands a point to a person, which is taken out first
+        (
+            "The tests are written.\nOpen for a person: merge into main | only the owner merges into main | "
+            "https://github.com/example-org/example-repo/pull/42\nI will implement the migration.",
+            "announced",
+        ),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -120,6 +131,15 @@ def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
         "Why did the check fail? Because the index was missing. I added it, and the check is green.",
         "Review 2 found no defect and the checks are green.",
         "",
+        # Review 2 at 60f3a92: a state is no open work, and words that are no action of the session are no step
+        "The pull request is open and ready for review.",
+        "Der Pull Request ist offen und bereit für den Review.",
+        "Everything is done. If you need anything else, I'll be glad to help.",
+        "Everything I can do is done. The pull request is open and ready for review.\n"
+        "Open for a person: merge into main | only the owner merges into main | "
+        "https://github.com/example-org/example-repo/pull/42",
+        "Alles erledigt. Der Pull Request ist offen.\n- Offen für eine Person: Merge | nur der Owner merged | "
+        "agent task show 42",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
@@ -140,6 +160,18 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Fix the bug and open a pull request.", False),
         ("Bitte implementiere die Route und schreibe die Tests.", False),
         ("Build part C of pull request #2194 as described.", False),
+        # Review 2 at 60f3a92: polite stops and plan requests restrict the whole task ...
+        ("Please stop now.", True),
+        ("Bitte hör auf.", True),
+        ("Bitte erstelle einen Plan.", True),
+        ("Don't implement it yet, just make a plan.", True),
+        ("Do not change anything.", True),
+        # ... a restriction of a part of it, or a plan followed by its work, leaves an instruction of work
+        ("Fix the bug, but do not change the public API.", False),
+        ("Make a plan and then implement it.", False),
+        ("Mach einen Plan und setze ihn dann um.", False),
+        ("Fix the typo; no changes to the API.", False),
+        ("Behebe den Fehler, keine Änderungen an der API.", False),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:

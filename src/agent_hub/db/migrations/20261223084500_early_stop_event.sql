@@ -7,8 +7,9 @@
 -- moved-target check (20261221212136_moved_target_event). `early_stop_event` is append-only, one row per step of a case:
 --
 -- - `found`: the report (`case_id` = `id`): the session, its task, the rule's version, the kind of the early stop
---   (`cause`), the turn's end - the session's `idle` or `suspended` transition the hub held when the report came
---   (`turn_seq`, its `seq`, and `turn_at`, its `at`): the hub orders turns by `seq` only - and the device whose runner
+--   (`cause`), the turn's end - the session's `idle` transition of exactly the turn end the report names by its device
+--   time (`turn_seq`, its `seq`, and `turn_at`, its `at`): the hub orders turns by `seq` only, and a turn end has one
+--   case at most (`early_stop_event_turn`) - and the device whose runner
 --   pushed the report (`device_id`): only that runner is known to carry this change, so the continuation is listed to
 --   that device alone and needs no runner version;
 -- - `final`: the case is not continued, with the reason (`reason`: legitimate, paused, stopped, a newer turn, the
@@ -47,6 +48,8 @@ CREATE TABLE hub.early_stop_event (
 -- one decision and one delivery per case, also against two deciders at once
 CREATE UNIQUE INDEX early_stop_event_decided ON hub.early_stop_event (case_id) WHERE event IN ('final', 'ordered');
 CREATE UNIQUE INDEX early_stop_event_delivered ON hub.early_stop_event (case_id) WHERE event = 'delivered';
+-- one case per turn end of a session: a report sent again (a replay under a new outbox sequence) stores nothing
+CREATE UNIQUE INDEX early_stop_event_turn ON hub.early_stop_event (session_id, turn_seq) WHERE event = 'found';
 -- the cases the job decides, oldest first, and the session's continuations (the bound and the listing)
 CREATE INDEX early_stop_event_found ON hub.early_stop_event (at, id) WHERE event = 'found';
 CREATE INDEX early_stop_event_session ON hub.early_stop_event (session_id, at DESC) WHERE event = 'ordered';

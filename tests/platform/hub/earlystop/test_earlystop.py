@@ -11,6 +11,7 @@ change. Red on the old state: nothing continued a session that stopped early
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -458,6 +459,33 @@ def test_a_continuation_is_not_listed_once_a_new_turn_began(ops: Ops) -> None:
     assert _notices(ops) == []
 
 
+@pytest.mark.parametrize("after", ["stop", "interrupt", "hold", "suspended"])
+def test_a_continuation_is_not_listed_after_a_stop_an_interrupt_a_hold_or_a_pause(ops: Ops, after: str) -> None:
+    """Review 2 at 60f3a92: what the decision read for `paused` and `stopped` can change between the decision and the
+    listing; the listing reads it again, so a session a person stopped or whose turn a person interrupted, one an
+    urgency hold holds and one the platform suspended is listed nothing."""
+    task, session, _ended = _case(ops)
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert len(_notices(ops)) == 1
+    now = _now(ops)
+    if after in ("stop", "interrupt"):
+        _control(ops, session, after)
+    elif after == "hold":
+        ops.desk.execute(
+            "INSERT INTO hub.urgency_hold (id, session_id, task_id, org_id, urgency, threshold, variant, free_percent,"
+            " measured_at, held_at) VALUES (%s, %s, %s, %s, 'low', 20, 'general', 10, %s, %s)",
+            str(uuid7()),
+            session,
+            task,
+            ops.desk.org,
+            now,
+            now,
+        )
+    else:
+        _session(ops, session, "suspended", now)
+    assert _notices(ops) == []
+
+
 def test_a_session_without_a_persons_prompt_is_not_continued(ops: Ops) -> None:
     now = _now(ops)
     _task, session = ops.session()
@@ -478,7 +506,7 @@ def test_two_continuations_per_instruction_of_a_person_and_a_new_instruction_sta
     assert _decide(ops, now + timedelta(minutes=1)) == {"ordered": 1}
     assert _events(ops, session)[-1] == ("ordered", None, 2)
     _continued(ops, session, now + timedelta(minutes=2))
-    _report(ops, session, now + timedelta(minutes=3))
+    _report(ops, session, now + timedelta(minutes=2, seconds=30))  # the end of that turn (`_continued`)
     assert _decide(ops, now + timedelta(minutes=4)) == {store.BOUND_REACHED: 1}
     assert _events(ops, session)[-1] == ("final", store.BOUND_REACHED, 2)
     assert _notices(ops) == []
@@ -488,6 +516,80 @@ def test_two_continuations_per_instruction_of_a_person_and_a_new_instruction_sta
     _report(ops, session, now + timedelta(minutes=6))
     assert _decide(ops, now + timedelta(minutes=7)) == {"ordered": 1}
     assert _events(ops, session)[-1] == ("ordered", None, 1)
+
+
+def test_a_typed_instruction_of_a_person_starts_the_count_and_the_waits(ops: Ops) -> None:
+    """Review 2 at 60f3a92: text a person typed into the pane (`typed_prompt`) is that person's instruction for this
+    check, as the guest reads it: a first instruction typed is no `no_person`, and one typed after the bound was reached
+    starts the count anew. The queue's count of delivered prompts does not change for it."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2), "typed_prompt")
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"ordered": 1}
+    _continued(ops, session, now + timedelta(seconds=10))
+    _report(ops, session, now + timedelta(seconds=40))
+    assert _decide(ops, now + timedelta(minutes=1)) == {"ordered": 1}
+    _continued(ops, session, now + timedelta(minutes=2))
+    _report(ops, session, now + timedelta(minutes=2, seconds=30))
+    assert _decide(ops, now + timedelta(minutes=3)) == {store.BOUND_REACHED: 1}
+    _turn(ops, session, now + timedelta(minutes=5), "typed_prompt")  # the person types the next order
+    _report(ops, session, now + timedelta(minutes=6))
+    assert _decide(ops, now + timedelta(minutes=7)) == {"ordered": 1}
+    assert _events(ops, session)[-1] == ("ordered", None, 1)
+
+
+def test_a_report_is_bound_to_its_own_turn_end_once(ops: Ops) -> None:
+    """Review 2 at 60f3a92: a report names the device time of its own turn end's `idle` transition, and the case is
+    bound to exactly that turn end - a late report never attaches to a later turn the session finished correctly, a
+    report sent again under a new outbox sequence stores no second case, and a report of a turn end the hub does not
+    hold stores nothing."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=10))  # its end at now - 9 minutes
+    _turn(ops, session, now - timedelta(minutes=3))  # a later turn of the person, finished correctly
+    assert _report(ops, session, now - timedelta(minutes=9)) == [(SEQ[0], "ok", None)]  # the first turn's, late
+    assert _decide(ops, now) == {"newer_turn": 1}
+    assert _report(ops, session, now - timedelta(minutes=9)) == [(SEQ[0], "ok", None)]  # replayed
+    assert _report(ops, session, now - timedelta(minutes=5)) == [(SEQ[0], "ok", None)]  # no such turn end
+    assert _events(ops, session) == [("found", None, None), ("final", "newer_turn", None)]
+    assert _decide(ops, now) == {}
+
+
+@pytest.mark.parametrize("version", [rule.VERSION + 1, 2**31 - 1])
+def test_a_report_of_a_rule_version_the_hub_never_wrote_is_refused(ops: Ops, version: int) -> None:
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    seq = ops.outbox.position() + 1
+    detail = {"rule": version, "cause": "question", "at": format_time(now - timedelta(minutes=1))}
+    item = ops.outbox.audit(seq, "session.stopped_early", detail, session_id=session)
+    assert ops.outbox.statuses(item) == [(seq, "rejected", "request_invalid")]
+    assert _events(ops, session) == []
+
+
+def test_two_decisions_of_one_session_run_one_after_the_other(ops: Ops) -> None:
+    """Review 2 at 60f3a92: the bound is counted under the session's transaction lock, so a second decider of a case
+    of the same session waits for the first one's commit and counts its continuation (`store.SESSION_LOCK`)."""
+    _task, session, _ended = _case(ops)
+    now = _now(ops)
+    with transaction(ops.hub.pool) as connection:
+        [case] = [found for found in store.undecided(connection, now, 100)[0] if str(found.session_id) == session]
+    decided: list[str | None] = []
+
+    def decide() -> None:
+        with transaction(ops.hub.pool) as connection:
+            decided.append(store.decide(connection, case, now).event)
+
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.SESSION_LOCK, session))
+        waiting = threading.Thread(target=decide)
+        waiting.start()
+        waiting.join(0.5)
+        assert waiting.is_alive()  # the decision waits for the session's lock
+        assert decided == []
+    waiting.join(10)
+    assert decided == [store.ORDERED]
 
 
 def test_a_continuation_that_changed_nothing_ends_the_row(ops: Ops) -> None:
@@ -591,8 +693,9 @@ def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops:
     )
     assert _decide(ops, now) == {"superseded": 1}
     # a report of a session the hub holds no turn end of is bound to nothing and stored as no case (`store.record`)
+    device = UUID(str(ops.device.id))
     gone = store.Report(
-        UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), UUID(str(uuid7())), 1, "question", UUID(str(ops.device.id))
+        UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), UUID(str(uuid7())), 1, "question", device, now
     )
     with transaction(ops.hub.pool) as connection:
         assert store.record(connection, gone, now) is None

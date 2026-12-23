@@ -46,18 +46,21 @@ from tests.platform.hub.operations.support import Ops
 ON = SimpleNamespace(features=features.Switches("dev", frozenset({features.WORK_THROUGH})))
 LISTED = 30
 TURN_SEQ = 2**30
-"""The turn end of a case appended by `_order`: after every transition of its session."""
+"""The first turn end of a case appended by `_order`: after every transition of its session; each case its own (one
+case per turn end, `early_stop_event_turn`)."""
+TURNS = iter(range(TURN_SEQ, TURN_SEQ + 1_000_000))
 OTHER_ROWS = 60_000
 VOLUME = """
 INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,
   turn_seq, reason, answers, device_id, at)
 SELECT c.id, c.case_id, %(org)s, %(wg)s, c.task, c.session, c.event,
   CASE WHEN c.event = 'found' THEN 1 END, CASE WHEN c.event = 'found' THEN 'question' END,
-  CASE WHEN c.event = 'found' THEN c.at END, CASE WHEN c.event = 'found' THEN 1 END,
+  CASE WHEN c.event = 'found' THEN c.at END, CASE WHEN c.event = 'found' THEN c.turn END,
   NULL, CASE WHEN c.event = 'ordered' THEN 1 END,
   CASE WHEN c.event IN ('found', 'delivered') THEN %(device)s::uuid END, c.at
 FROM (SELECT CASE WHEN g %% 3 = 0 THEN k.case_id ELSE gen_random_uuid() END AS id, k.case_id, k.task, k.session,
-  (ARRAY['found', 'ordered', 'delivered'])[1 + g %% 3] AS event, %(now)s - make_interval(mins => g / 3) AS at
+  (ARRAY['found', 'ordered', 'delivered'])[1 + g %% 3] AS event, %(now)s - make_interval(mins => g / 3) AS at,
+  g / 3 AS turn
   FROM generate_series(0, %(rows)s - 1) g,
   LATERAL (SELECT md5((g / 3)::text)::uuid AS case_id, md5('t' || (g / 3 %% 500)::text)::uuid AS task,
     md5('s' || (g / 3 %% 500)::text)::uuid AS session) k) c
@@ -69,7 +72,7 @@ def _order(ops: Ops, session: str, task: str, now: Any) -> str:
     """A new case of `session` the hub ordered a continuation for, reported by the scene's device, appended outside any
     timer; its ID."""
     case = str(uuid7())
-    found = (1, "question", now - timedelta(seconds=30), TURN_SEQ, None, str(ops.device.id))
+    found = (1, "question", now - timedelta(seconds=30), next(TURNS), None, str(ops.device.id))
     for event, extra in (("found", found), ("ordered", (None, None, None, None, 1, None))):
         ops.desk.execute(
             "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
@@ -146,9 +149,13 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
 
     seq = [ops.outbox.position()]
 
-    def report() -> Any:
+    def report(ended: Any = None) -> Any:
+        """The report of the turn that ended at `ended` (`_turn`: a minute after it began; by default the measured
+        session's turn before the measurement), bound to that turn end; the measured calls repeat the first one, which
+        stores its case, so the later ones store nothing (a replay)."""
         seq[0] += 1
-        detail = {"rule": 1, "cause": "open", "at": format_time(now)}
+        at = now - timedelta(minutes=4) if ended is None else ended
+        detail = {"rule": 1, "cause": "open", "at": format_time(at)}
         item = ops.outbox.audit(seq[0], "session.stopped_early", detail, session_id=session)
         return ok(ops.outbox.push(item))
 
@@ -174,7 +181,7 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
         # a new instruction of a person before each early stop (untimed), so every decision reaches the continuation
         began = now + timedelta(minutes=5 * (index + 1))
         _turn(ops, session, began)
-        report()
+        report(began + timedelta(minutes=1))
         decided_at = began + timedelta(minutes=2)
         started = time.perf_counter()
         with transaction(ops.hub.pool) as connection:

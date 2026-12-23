@@ -4,12 +4,14 @@
   `LIST_WINDOW` that was not delivered, whose session is its open task's newest main session, runs on the requesting
   device, rests at the end of its turn (`idle`) and has started no turn after the case's turn ended (its `turn_seq`, in
   the hub's order of the session's transitions) - a prompt of a person or a wake that came first started that turn, and
-  the continuation is then left. Only while the switch `work_through` is on and only to the device that reported the
-  case (`device_id` of the `found` row, `agent_hub.earlystop.outbox`): only a runner that carries this change reports
-  an early stop, so the gate needs no runner version, and an older runner, which knows no kind `early_stop`, is never
-  listed one; a session that moved to another device since is listed nothing (the job ends such a case `superseded`,
-  `agent_hub.earlystop.store.decide`). The text is the hub's
-  (`agent_hub.earlystop.texts`), `prompt_id` derived from the case and the session
+  the continuation is then left. The listing reads again what the decision read for `paused` and `stopped`: a session
+  that an urgency hold holds, that a person stopped, or whose last turn a person interrupted since the decision is
+  listed nothing (Review 2 at 60f3a92). Only while the switch `work_through` is on and only to the device that
+  reported the case (`device_id` of the `found` row, `agent_hub.earlystop.outbox`): only a runner that carries this
+  change reports an early stop, so the gate needs no runner version, and an older runner, which knows no kind
+  `early_stop`, is never listed one; a session that moved to another device since is listed nothing (the job ends such
+  a case `superseded`, `agent_hub.earlystop.store.decide`). The text is the hub's (`agent_hub.earlystop.texts`),
+  `prompt_id` derived from the case and the session
   (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` appends the case's `delivered` row once (the unique index `early_stop_event_delivered`) with
   its audit row `session.early_stop` (step `delivered`, the device as actor); a repeated report is answered from a
@@ -55,6 +57,11 @@ _LISTED = (
     " AND (SELECT t.state FROM hub.task t WHERE t.id = s.task_id) <> 'closed'"
     " AND s.id = (SELECT x.id FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
     " ORDER BY x.created_at DESC, x.id DESC LIMIT 1)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.urgency_hold u WHERE u.session_id = s.id AND u.released_at IS NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'session.control'"
+    " AND (a.detail->>'action' = 'stop' OR (a.detail->>'action' = 'interrupt' AND a.at >= COALESCE("
+    "(SELECT max(w.received_at) FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'),"
+    " '-infinity'::timestamptz))))"
     " ORDER BY o.at, o.case_id LIMIT %(limit)s"
 )
 """The continuations of the module docstring, read from the device's live main sessions first, as
@@ -62,7 +69,10 @@ _LISTED = (
 (`session_device_live`, or `session_device_occupying` where the planner prefers it) finds the sessions, and for each
 one a lateral subquery, kept from being pulled up by `OFFSET 0`, reads its ordered continuations of `LIST_WINDOW` by
 `early_stop_event_session` (`session_id`, `at`); the case's `found` row (its reporting device), the task, the delivery
-and the newest turn are lookups per row (`tests/platform/hub/earlystop/test_earlystop_plan_timing.py`)."""
+and the newest turn are lookups per row (`tests/platform/hub/earlystop/test_earlystop_plan_timing.py`). The hold, the
+stop and the interrupt are the reads of `agent_hub.sessions.failover.HELD_SQL` and of the decision's urgency hold, per
+listed session: `urgency_hold_open`, the session's control rows by `audit_session_action` and its newest `working`
+transition by `session_transition_working`."""
 _ONE = (
     "SELECT f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq"
     " FROM hub.early_stop_event o"
