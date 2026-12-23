@@ -190,7 +190,8 @@ orchestrator session delegates to a subagent.
   `session_model` (model IDs) and `default_handling` (`todo`, `session`, `orchestrator`), `set_by`, `set_at`.
   Without
   a row the hub answers and applies the defaults of DFX (`agent_hub.handling.settings.DEFAULTS`): `claude-fable-5-2`,
-  `claude-opus-5-5`, `claude-opus-5-5`, `session`.
+  `claude-opus-5-5`, `claude-opus-5-5`, `session` (since the amendment of 2026-12-23 below: `claude-fable-5-2`,
+  `claude-opus-5-6`, `claude-opus-5-6`, `session`).
 - `GET /v1/orgs/{org}/task-handling` (`org:member`, read resource `org.task_handling`): `{settings, defaults,
   stored, set_at}` - the setting in effect, DFX's defaults, whether a row exists, and when it was set (null without).
   `PUT /v1/orgs/{org}/task-handling` (`org:admin`) with all four values: a model must be one the catalog allows for
@@ -243,6 +244,17 @@ orchestrator session delegates to a subagent.
   settings applies (`fallback_own_to_dfx`, `fallback_operator_to_platform`) and an access that cannot run it serves
   the session on its own default.
   A person's choice clears the mark and is required and placed as ADR-641 says.
+- **Amendment of 2026-12-23** (the owner's decision of that day, [KONZEPT E-98](../KONZEPT.md#e-98),
+  [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9 and its amendment, pull request #2229): DFX's
+  `executor_model` and `session_model` are `claude-opus-5-6`; `orchestrator_model` stays `claude-fable-5-2` and
+  `default_handling` `session`.
+  The values above ("`claude-opus-5-5`, `claude-opus-5-5`") were DFX's defaults until then.
+  An organization's row keeps the models it names, also the 5.5 model (its own choice), and a task or subagent keeps
+  the role or executor model it was stored with; the change applies to what the hub stores from then on.
+  A role model is passed to the runner by ID, so the runner passes such a model only to a guest whose golden's
+  program knows it, by the hub's rule `decisions.model_guest_changes`: a preference (`model_by_role`,
+  `requested_by_role`) that the VM's golden does not know is left out and the session runs on the program's own
+  default; a required model fails the start visibly.
 
 ### 5. Clients
 

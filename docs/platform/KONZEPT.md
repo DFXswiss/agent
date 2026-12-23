@@ -3782,6 +3782,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Workspace (= die Einstellung von DFX): Orchestrator `claude-fable-5-2`, Ausführender `claude-opus-5-5`,
      einzelne Session `claude-opus-5-5`.
      Ein Team kann sie ändern.
+     Geändert durch [E-98](#e-98) (Entscheid des Auftraggebers vom 2026-12-23): Ausführender und einzelne Session
+     sind in der Einstellung von DFX seither `claude-opus-5-6`; der Orchestrator bleibt `claude-fable-5-2`, und die
+     eigene Einstellung eines Teams bleibt, wie sie ist.
 - **Wortlaut:** „When a task is created, the person decides between: 1.
   To-do only: just a task, nothing happens. 2.
   Give it to a session: one session works on it directly. 3.
@@ -4377,6 +4380,25 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Ändert [E-84](#e-84) Punkt 3 und seine Ergänzung vom 2026-12-19: Die Test-VM eines `test.run` behält ihre Grösse nicht mehr, solange der Schalter an ist.
   Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
 - **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
+
+<a id="e-98"></a>
+
+### E-98 – Das Standardmodell einer Session ohne gewähltes Modell ist das 5.6-Opus-Modell, nie auf einem Gerät, dessen Programm es nicht kennt
+
+- **Datum:** 2026-12-23
+- **Regel:**
+  1. **Das neue Standardmodell.**
+     Wo `claude-opus-5-5` bis heute das Standardmodell der Plattform für eine Session ohne gewähltes Modell ist, ist es nun `claude-opus-5-6`: das Opus-Modell, das das erste Agentenprogramm für seine eigene Wahl nimmt (`first_program_defaults.opus` des Katalogs), und in der Einstellung von DFX das Modell des Ausführenden und der einzelnen Session ([E-82](#e-82) Punkt 3).
+     Der Wert bleibt der des Hubs ([E-76](#e-76)).
+  2. **Ausdrückliche Wahl bleibt.**
+     Ein Modell, das eine Person, eine Aufgabe oder eine Organisation ausdrücklich gewählt hat, bleibt unverändert; ebenso jedes Modell, das eine Aufgabe oder Session schon gespeichert hat.
+     Die Standards von Sonnet, Haiku und Fable bleiben, wie sie sind.
+  3. **Nie auf einem Gerät, dessen Programm es nicht kennt.**
+     Der Katalog nennt je Modell die Änderung des Gasts, die das Golden einer VM haben muss, damit sein Programm das Modell kennt; der Hub sendet diese Regel jedem Gerät, und der Runner gibt ein solches Modell keinem Gast ohne diese Änderung: ein bloss bevorzugtes Modell lässt er weg, ein verlangtes lässt den Start sichtbar scheitern.
+- **Wortlaut:** Der Auftraggeber entschied am 2026-12-23, in der englischen Fassung des Auftrags dieser Aufgabe: „claude-opus-5-6 becomes the default wherever claude-opus-5-5 is the platform's default today for a session without a chosen model. The value stays the hub's. A model a person, a task or an organization chose explicitly stays unchanged. The Sonnet, Haiku and Fable defaults stay as they are.“ – mit der Bedingung „5.6 must never be the default on a device whose CLI does not know it.“
+- **Bezug:** Ändert [E-82](#e-82) Punkt 3 (Voreinstellung von DFX für Ausführenden und einzelne Session) und Entscheid 9 von [decisions/CLI-355.md](decisions/CLI-355.md) („die Standardmodelle bleiben die Generation 5.5“; Nachtrag vom 2026-12-23).
+  Hält [E-76](#e-76) (der Hub entscheidet, der Runner wendet die Regel des Hubs auf die VM an, die nur er kennt) und [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+- **Umsetzung:** gebaut – Pull Request #2229 (Nachtrag zu Entscheid 9 in decisions/CLI-355.md, Nachtrag zu [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); die Reihenfolge der Releases und der Weg zurück stehen im Nachtrag zu Entscheid 9.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

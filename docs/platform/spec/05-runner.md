@@ -3606,8 +3606,8 @@ gateway or the provider refuses ends the request instead of Claude Code stepping
 `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
 The guest fixes no model ID.
 For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
-`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
-`claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-6` and
+`claude-sonnet-5-5`; decisions/CLI-355.md decision 9 and its amendment, owner decisions of 2026-12-23), for every session of Claude Code:
 a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
 by ID is not touched by them.
 The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
@@ -3616,6 +3616,14 @@ The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a
 requires them first, so also on a VM of an older golden; with them, a guest of an older golden gets none
 (`default_models_unsupported`).
 The guest takes both or none on these accesses and sets nothing when none came.
+On these accesses the runner also applies the hub's `decisions.model_guest_changes` `{model_id: change}` (the catalog's
+`requires_guest_change`; the two 5.6 models need `CLI-355-default-models`; decisions/CLI-355.md decision 9, amendment of
+2026-12-23) to the VM it starts or resumes on (`agent_runner.sessions.start.known_model`, by every start, start set up
+again and resume): a model whose change the VM's golden does not hold is never passed by ID - a preference (a role or
+executor model, `model_required` false) is left out and the session starts without `--model`
+(`model_guest_unsupported`), a required model or a binding fails the start (`agent_start_failed`, details
+`model_guest_change`) -, and the default variables go only to a guest that holds the change of both default models.
+Without the field it refuses such a start (`decision_missing model_guest_changes`).
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
