@@ -113,10 +113,11 @@ RELEASE_REPORT_STEP: dict[str, Any] = {
         "fi\n"
     ),
 }
-"""The one step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
+"""The first step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
 starts a run, no other event of the run would), but only when main's gate file names the release suites: an older gate
 of main would dispatch each suite's own workflow, which cancels the called suite in its group and runs it again (Review
-2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check. The release pull
+2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check; only the job's
+second step (`dispatch_status.cleanup_step`, ADR-2111 amendment of 2026-12-23) can fail the job. The release pull
 request's `pull_request` run uses the gate file of its merge ref, not main's
 (`.github/workflows/platform-release-gate.yml`, its header)."""
 

@@ -70,6 +70,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 - The release pull requests `develop` -> `staging` and `staging` -> `main` keep showing the light checks of their head's push run.
 - Until now the heavy suites of the release suites showed on the release pull request only through the status `release gate`; now each suite also shows its own status.
 - Until now only the release gate held `statuses: write`; now the gate `ci-after-review-1.yml` and every job that posts a status of this decision hold it too, each job with exactly `contents: read` and `statuses: write`, and `tests/platform/test_release_gate.py` allows no other.
+  Changed by the amendment of 2026-12-23 (below): the jobs `report <suite>` of the release suites also post statuses, with `actions: write`, `contents: read` and `statuses: write` (`dispatch_status.REPORT_PERMISSIONS`).
 - A job that runs the head's code now runs with a token that may write any status of the repository, `release gate` included.
 - That adds no actor: every account that can push a branch can already add a workflow with `statuses: write` that runs before any review, the residual the owner accepted with the choice "c" of ADR-1065 section 8.
 - The residual also covers the light checks a task in the working mode `coordinator` dispatches on push before Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md)): there the token runs next to an agent's code that no review has seen yet, which the owner decides knowingly with this ADR.
