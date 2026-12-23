@@ -212,10 +212,11 @@ def test_a_model_the_golden_knows_is_passed_as_it_is(golden: set[str], access: s
 
 
 def test_a_preferred_model_the_golden_does_not_know_is_left_out_and_logged(golden: set[str]) -> None:
-    """A VM of an older golden (CLI 2.1.330, no `CLI-355-default-models`) and a role or executor model the hub chose
-    (`model_required` false, ADR-1012 section 4): the start goes on without `--model`, so the older program runs its own
-    default - never the 5.6 model by ID, which it does not know - and the record names no model; logged
-    `model_guest_unsupported`."""
+    """A VM of an older golden (CLI 2.1.330, no `CLI-355-default-models`) and a model that arrives as an unbound
+    preference (`model_required` false, no binding) - the guard branch: a hub of this change binds a role or executor
+    model with the session's first order, so it sends none such. The start goes on without `--model`, so the older
+    program runs its own default - never the 5.6 model by ID, which it does not know - and the record names no model;
+    logged `model_guest_unsupported`."""
     decided.install({"model_guest_changes": NEEDS})
     golden.clear()
     env = Env()
@@ -412,10 +413,10 @@ def test_a_resume_through_the_resumer_sends_the_hub_s_default_models_or_fails_vi
 
 
 def test_a_start_through_the_starter_applies_the_hub_s_rule_to_the_vm_it_starts_on(rig: Rig, own_key: None) -> None:
-    """`Starter.start` on a VM of an older golden (no `CLI-355-default-models`): the 5.6 model as a preference (a role
-    model) is left out - the guest request and the session record name no model -, the same model required fails the
-    start before any guest session exists; on a VM of the new golden the required model is passed by ID with the hub's
-    default models."""
+    """`Starter.start` on a VM of an older golden (no `CLI-355-default-models`): the 5.6 model as an unbound preference
+    (the guard) is left out - the guest request and the session record name no model -, the same model required fails
+    the start before any guest session exists; on a VM of the new golden the required model is passed by ID with the
+    hub's default models."""
 
     async def main() -> None:
         async with rig.env(standard_world()) as env:

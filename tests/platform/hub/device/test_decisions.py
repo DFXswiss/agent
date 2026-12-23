@@ -343,9 +343,10 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
     finally:
         for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
             decisions.configure(point)
-    # as discovered: the fields of WP-00 and the first program's default models (decisions/CLI-355.md decision 9), no
-    # session or operation field yet
-    assert sorted(decisions.providers(DECISION_FIELDS)) == sorted([*decisions.FIELDS, model_decisions.FIELD])
+    # as discovered: the fields of WP-00, the first program's default models (decisions/CLI-355.md decision 9) and the
+    # guest changes of the models (its amendment of 2026-12-23), no session or operation field yet
+    found = sorted(decisions.providers(DECISION_FIELDS))
+    assert found == sorted([*decisions.FIELDS, model_decisions.FIELD, model_decisions.GUEST_CHANGES])
     assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == {}
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 
