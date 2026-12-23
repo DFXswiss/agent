@@ -149,6 +149,26 @@ describe('the approval page', () => {
     await ready();
   });
 
+  it('reads the approval keys side by side with the request, not after it', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const route = `GET /v1/deploy-targets/${made.target.id}`;
+    const row = made.t.client.routes.get(route)!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    made.t.client.on(route, async (body, target) => {
+      await held;
+      return row(body, target);
+    });
+    made.page(id);
+    await waitFor(() => expect(made.t.client.of('GET /v1/me/approval-passkeys')).toHaveLength(1));
+    expect(screen.getByTestId('deploy.screen')).toHaveAttribute('data-status', 'loading');
+    release();
+    await ready();
+  });
+
   it('shows the request, the compare link, the device status, and takes two signatures with two keys', async () => {
     const made = await setup();
     const id = await made.propose();

@@ -135,10 +135,13 @@ function Approval({
   useEffect(() => {
     let live = true;
     const read = async (): Promise<Load> => {
-      const found = await loadApproval(app.tasks, targetId, requestId, origin);
       const request = (method: string, path: string, options?: { body: unknown }) =>
         app.tasks.client.request(method, path, options);
-      const keys = await loadApprovalKeys(request);
+      // side by side: the key read needs nothing of the request's (06-web.md section 12.2a)
+      const [found, keys] = await Promise.all([
+        loadApproval(app.tasks, targetId, requestId, origin),
+        loadApprovalKeys(request),
+      ]);
       return { kind: 'ready', place: found.place, view: found.view, keys: keys.keys, rpId: keys.rpId };
     };
     read().then(
