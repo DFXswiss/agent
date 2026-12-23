@@ -5698,9 +5698,11 @@ a condition `web/src/core/work/rule-text.ts`.
   names no "New rule".
   A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
   rule's page, with what it applies to and its state.
-  "Show all rules, the archived ones too" leads to the full list, which also lists the archived rules, page by page
-  ("Load more"), with a search over the names; a list of ten or fewer links "All rules, the archived ones too"; neither
-  names a number, since the hub names no total of the list.
+  The way to the full list, which also lists the archived rules, page by page ("Load more"), with a search over the
+  names, is the shared overview's "Show all {n}" (§12.3c) with the hub's number of the scope's live rules
+  (`figures.live`) when it is more than ten; with ten or fewer it is "All rules, the archived ones too".
+  A hub of before that number gets "Show all rules, the archived ones too" without a number when the list holds more
+  than ten; the page counts no total of its own and never adds the hub's figures up.
 - **What the rule's page shows.**
   The rule's name and description; what it applies to (the whole organization or a topic by its name), its state, its
   trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,

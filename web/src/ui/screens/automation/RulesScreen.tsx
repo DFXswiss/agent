@@ -157,6 +157,9 @@ function Landing({
   const value = page.read.value;
   // the figures are the hub's of the list's scope (ADR-906 invariant 7), shown as given; a hub that names none shows none
   const figures = value?.figures ?? null;
+  // the total of the list is the hub's number of the scope's live rules (`figures.live`), never a count of the rows
+  const total = figures?.live ?? null;
+  const numbered = total !== null && total > OVERVIEW_LIMIT;
   return (
     <Page
       head={<PageHead title={title} tools={newButton} testId={`${testId}.head`} />}
@@ -205,14 +208,21 @@ function Landing({
                       },
                     ]
               }
-              // one link to the full list, which holds the archived rules too; it names no number - the hub names no
-              // total of the list, and the page counts none of its own (neither its rows nor the hub's figures added)
-              remainder={{
-                label: t(
-                  items.length > OVERVIEW_LIMIT ? 'automation.rules.show-all' : 'automation.rules.archived-link',
-                ),
-                to: allTo,
-              }}
+              // one link to the full list, which holds the archived rules too (calm pages C3): "Show all {n}" with the
+              // hub's number of the scope's live rules when it has more than ten, else "All rules, the archived ones
+              // too"; a hub of before that number gets the link without a number - the page counts none of its own
+              // (neither its rows nor the hub's figures added)
+              {...(total !== null && { total, allTo })}
+              {...(!numbered && {
+                remainder: {
+                  label: t(
+                    total === null && items.length > OVERVIEW_LIMIT
+                      ? 'automation.rules.show-all'
+                      : 'automation.rules.archived-link',
+                  ),
+                  to: allTo,
+                },
+              })}
               testId={`${testId}.overview`}
             >
               {items.length === 0 ? (

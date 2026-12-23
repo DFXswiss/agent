@@ -148,11 +148,14 @@ export interface Paged<T> {
   readonly next: string | null;
 }
 
-/** The hub's figures of a list of rules: its scope's rules by state (`GET …/rules`, `figures`). */
+/** The hub's figures of a list of rules: its scope's rules by state (`GET …/rules`, `figures`), and the number of its
+ *  rules that are not archived (`live`, the total of the landing page's list: "Show all {n}"; null from a hub of before
+ *  it - the page adds no figures in its place). */
 export interface RuleFigures {
   readonly enabled: number;
   readonly disabled: number;
   readonly archived: number;
+  readonly live: number | null;
 }
 
 /** The bound of the organization that refuses a new rule (`full_reason`): its rules that are not archived (`live`;
@@ -307,9 +310,15 @@ export function parseRules(body: unknown): RulesPage | null {
   if (!isRecord(figures) || !isCount(figures.enabled) || !isCount(figures.disabled) || !isCount(figures.archived)) {
     return null;
   }
+  if (figures.live !== undefined && !isCount(figures.live)) return null;
   return {
     ...page,
-    figures: { enabled: figures.enabled, disabled: figures.disabled, archived: figures.archived },
+    figures: {
+      enabled: figures.enabled,
+      disabled: figures.disabled,
+      archived: figures.archived,
+      live: figures.live ?? null,
+    },
     ...told,
   };
 }

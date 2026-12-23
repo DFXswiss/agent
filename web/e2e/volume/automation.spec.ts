@@ -21,8 +21,10 @@ test('route:/o/:org/settings/automation', async ({ volume }, info) => {
     id: 'route:/o/:org/settings/automation',
     path: orgPath(volume.data, '/settings/automation'),
     ready: (page) => page.getByTestId('automation.org.list.item').first(),
-    // the way to the full list names no number (the hub names no total): the overview's remainder link
-    primary: (page) => page.getByTestId('automation.org.overview.remainder'),
+    // the way to the full list: "Show all {n}" with the hub's number of live rules (`figures.live`, #2323; the data's
+    // 200), the link without a number from a hub of before that number
+    primary: (page) =>
+      page.getByTestId('automation.org.overview.show-all').or(page.getByTestId('automation.org.overview.remainder')),
   });
 });
 
@@ -60,7 +62,10 @@ test('route:/o/:org/topics/:topic/automation', async ({ volume }, info) => {
     id: 'route:/o/:org/topics/:topic/automation',
     path: orgPath(volume.data, `/topics/${volume.data.topic}/automation`),
     ready: (page) => page.getByTestId('automation.topic.list.item').first(),
-    primary: (page) => page.getByTestId('automation.topic.overview.remainder'),
+    primary: (page) =>
+      page
+        .getByTestId('automation.topic.overview.show-all')
+        .or(page.getByTestId('automation.topic.overview.remainder')),
   });
 });
 
