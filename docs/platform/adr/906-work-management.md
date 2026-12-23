@@ -360,9 +360,9 @@ the contract changes `contracts/changes/WM-02.md`).
      From its append to its commit a step holds the global audit lock, as every audited write of the hub holds it from
      its append to its commit (`agent_hub.audit.chain`): meanwhile every audited write of any organization, the refusal
      of a change included, waits for it, also while the commit waits for the disk's flush of the write-ahead log.
-     That exposure is the audit chain's, shared by every audited write; this job cannot remove it alone. Removing it
-     needs a decision at the level of the chain (where the audit lock is released: not at the commit of the writing
-     transaction) and the owner's pending decision on commits and the disk flush (ADR-063 section 3).
+     That exposure is the audit chain's, shared by every audited write; this job cannot remove it alone.
+     Removing it needs a decision at the level of the chain (where the audit lock is released: not at the commit of the
+     writing transaction) and the owner's pending decision on commits and the disk flush (ADR-063 section 3).
      The global scan of the job before (every task of every topic) is gone: the job reads only the recorded moves.
      The handover from the previous trigger (invariant 6): a transaction that wrote a task under the trigger before
      migration `20261223082311_topic_move`, which took no lock of the workflow's row, and committed after its backfill
