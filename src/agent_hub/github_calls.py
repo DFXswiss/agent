@@ -8,26 +8,35 @@ it leaves, answered or not, whatever function of the client sent it. Nothing els
 its transport, the mounts of the environment's proxy settings (`HTTPS_PROXY`, `NO_PROXY`, `trust_env`), the limits,
 timeouts and HTTP versions exactly as before, so the measurement never changes the route a request takes
 (`tests/platform/hub/test_github_calls.py`). Every client of the hub sends with `follow_redirects=False`, so one `send`
-is one request.
+is one request. Each answered request is also handed to the echo of package S1b (`agent_hub.github_echo`), which
+keeps only writes and never touches the request; while its switch is off it takes no time and keeps nothing.
 
 | `exit` | Exit of the plan | Client |
 |---|---|---|
 | `reader` | E1 | `pulls.github_app.GitHubApp._send`: the reader App's GraphQL, conditional REST and token exchange |
 | `dfx_app` | E2 | `dfx_app.provider.DfxAppProvider._exchange`: every request of the App "DFX Agent" |
 | `installation` | E3 | `github_access._AppHttp`: the token mint and the installed repositories of the reader App |
+|  |  | and, since ADR-2032 S1a, the list of the reader App's webhook's deliveries (`AppHookDeliveries`) |
 | `merge_writer` | E4 | `merging.github_writer.AppWriter`: the merge executor's reads and writes |
 | `release_facts` | E5 | `release.facts.Reader.read_one`: the release facts' GraphQL read |
 
 E6 (`prflow.live.GitHubWriter._call`) has no client of its own: its injected call can only be built on one of these
-clients, and no code binds one yet (`hub.md`, second finding), so its requests count under the exit of the client it
-is built on, with the caller `job prflow.live`. E7 to E9 (the legacy hub's person token, the platform CLI and `pr who`)
-run in other processes, spend no budget of the platform (plan section 6.1) and are not counted here.
-`tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of `src/agent_hub` that is not built
-inside `counted` and is not one of the named clients of other services, and on any other way to send with httpx.
+clients, and no code binds one yet (`hub.md`, second finding), so its requests count under the exit of the client it is
+built on, with the caller `job prflow.live`. The ledger of ADR-2032 S1 (`agent_hub.deliveryledger`) has no client of its
+own either: it lists through E2 and E3, with the caller `job deliveryledger.compare`. E7 to E9 (the
+legacy hub's person token, the platform CLI and `pr who`) run in other processes, spend no budget of the platform (plan
+section 6.1) and are not counted here. `tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of
+`src/agent_hub` that is not built inside `counted` and is not one of the named clients of other services, and on any
+other way to send with httpx.
 
 The labels:
 
 - `exit`: the table above.
+- `identity`: the credential whose bucket the request spends, in the form of the executors' budget reports
+  (`installation:<id>` or `app:<id>`, ADR-1914 section 2a), as the client names it on the request (the extension
+  `IDENTITY`, `identified`); `none` where the client names none. This counter is the one count of the hub's GitHub
+  requests: the hub's capacity view takes its counted requests per credential from it (`counted_by_budget`, job
+  `github_budgets.hub_meter`) and counts none of its own (one counter per fact, owner's rule of 2026-12-22).
 - `caller`: the work the request belongs to, from the statement owner of `agent_hub.http.timing` (`CURRENT`):
   `<kind> <name>` for work of the process of every kind of `timing.OWNER_KINDS` - `job <name>` for a periodic job
   (`job pulls.read`, `job merging.execute`, `job release.facts`, `job glance.stages`, ...), `signal <area>`, `thread
@@ -53,12 +62,12 @@ The labels:
 
 The counts live in the hub process only, like `agent_hub.pulls.metrics`: cumulative since the start, no database
 statement, nothing in any request path. The job `storage.textfile` writes them every minute as
-`agent_hub_github_requests_total{exit,caller,resource,endpoint,outcome,status}` (`lines`). A failure of the counting
-never reaches the request: it is counted itself (`failures`) and the request goes on. At most `MAX_KEYS` label sets
-are kept, the overflow line included: once `MAX_KEYS - 1` label sets exist, every new one counts under the one label
-set whose labels are all `OVERFLOW`. The labels are bounded by themselves except `caller` and `endpoint`: 5 exits, 3
-resources, 4 outcomes and 10 statuses, the jobs of the hub as callers and the endpoints of `WORDS`; `MAX_KEYS` bounds
-the product in any case.
+`agent_hub_github_requests_total{exit,identity,caller,resource,endpoint,outcome,status}` (`lines`). A failure of the
+counting never reaches the request: it is counted itself (`failures`) and the request goes on. At most `MAX_KEYS` label
+sets are kept, the overflow line included: once `MAX_KEYS - 1` label sets exist, every new one counts under the one
+label set whose labels are all `OVERFLOW`. The labels are bounded by themselves except `caller`, `identity` and
+`endpoint`: 5 exits, 3 resources, 4 outcomes and 10 statuses, the jobs of the hub as callers, the hub's few
+credentials and the endpoints of `WORDS`; `MAX_KEYS` bounds the product in any case.
 
 GraphQL points are not counted: GitHub names a query's cost only in its body when the query asks `rateLimit { cost }`,
 which the reader's queries do not ask yet; the count of `POST /graphql` per caller is the measured figure until package
@@ -76,6 +85,7 @@ from typing import Any
 
 import httpx
 
+from agent_hub import github_echo
 from agent_hub.http import timing
 
 NAME = "agent_hub_github_requests_total"
@@ -109,9 +119,13 @@ STATUSES = (
 MAX_KEYS = 5000
 """Label sets kept at most, the overflow line included (module docstring)."""
 OVERFLOW = "(overflow)"
-OVERFLOW_KEY = (OVERFLOW,) * 6
+OVERFLOW_KEY = (OVERFLOW,) * 7
 """The one label set every new label set counts under once `MAX_KEYS - 1` exist."""
 NO_CALLER = "none"
+NO_IDENTITY = "none"
+IDENTITY = "agent_hub.github_identity"
+"""The request extension in which a client names the credential a request spends (`identified`, module docstring)."""
+_IDENTITY_RE = re.compile(r"^(?:installation|app):[1-9][0-9]{0,19}$")
 WORDS = frozenset(
     {
         "access_tokens",
@@ -130,12 +144,14 @@ WORDS = frozenset(
         "commits",
         "compare",
         "contents",
+        "deliveries",
         "dispatches",
         "events",
         "files",
         "git",
         "graphql",
         "heads",
+        "hook",
         "installation",
         "installations",
         "issues",
@@ -170,7 +186,7 @@ _ENTERPRISE_PREFIX = "/api/v3"
 _JWT_PREFIX = "eyJ"
 """How the App's JWT begins (the base64url of `{"`); an installation token begins `ghs_`."""
 _LABEL_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n"})
-Key = tuple[str, str, str, str, str, str]
+Key = tuple[str, str, str, str, str, str, str]
 
 
 def _path(path: str) -> str:
@@ -229,6 +245,19 @@ def outcome_of(status: str) -> str:
     return NO_ANSWER if status in NO_ANSWER_STATUSES else COUNTED
 
 
+def identified(identity: str | None) -> dict[str, str]:
+    """The request extensions that name `identity` as the credential a request spends (`IDENTITY`); none for None, so
+    the request counts under `none`."""
+    return {} if identity is None else {IDENTITY: identity}
+
+
+def identity_of(request: httpx.Request) -> str:
+    """The `identity` label of `request` (module docstring): the credential its client named, `none` for none or one
+    out of form."""
+    named = request.extensions.get(IDENTITY)
+    return named if isinstance(named, str) and _IDENTITY_RE.fullmatch(named) else NO_IDENTITY
+
+
 def caller() -> str:
     """The work of the running context (module docstring, `caller`)."""
     owner = timing.CURRENT.get()
@@ -257,7 +286,15 @@ class Calls:
         try:
             method, path = request.method, request.url.path
             resource = resource_of(method, path, request.headers.get("authorization"))
-            key = (exit_name, caller(), resource, endpoint_of(method, path), outcome_of(status), status)
+            key = (
+                exit_name,
+                identity_of(request),
+                caller(),
+                resource,
+                endpoint_of(method, path),
+                outcome_of(status),
+                status,
+            )
             with self._lock:
                 if key not in self._counts and len(self._counts) >= self._max_keys - 1:
                     key = OVERFLOW_KEY
@@ -267,9 +304,21 @@ class Calls:
                 self.failures += 1
 
     def snapshot(self) -> dict[Key, int]:
-        """A copy of the counts by `(exit, caller, resource, endpoint, outcome, status)`."""
+        """A copy of the counts by `(exit, identity, caller, resource, endpoint, outcome, status)`."""
         with self._lock:
             return dict(self._counts)
+
+    def counted_by_budget(self) -> dict[tuple[str, str, str], int]:
+        """The requests GitHub counted (`outcome` `counted`) since the start, by `(identity, resource, exit)`, for every
+        named identity: the counts the hub's capacity view takes (module docstring, `identity`)."""
+        found: dict[tuple[str, str, str], int] = {}
+        with self._lock:
+            items = list(self._counts.items())
+        for (exit_name, identity, _caller, resource, _endpoint, outcome, _status), count in items:
+            if outcome == COUNTED and identity not in (NO_IDENTITY, OVERFLOW):
+                key = (identity, resource, exit_name)
+                found[key] = found.get(key, 0) + count
+        return found
 
     def lines(self) -> list[str]:
         """The counter in the Prometheus text format, and the count of failures of the counting."""
@@ -277,13 +326,13 @@ class Calls:
             counts = sorted(self._counts.items())
             failures = self.failures
         rows = [
-            f'{NAME}{{exit="{_label(e)}",caller="{_label(c)}",resource="{_label(r)}",endpoint="{_label(p)}",'
-            f'outcome="{_label(o)}",status="{_label(s)}"}} {n}'
-            for (e, c, r, p, o, s), n in counts
+            f'{NAME}{{exit="{_label(e)}",identity="{_label(i)}",caller="{_label(c)}",resource="{_label(r)}",'
+            f'endpoint="{_label(p)}",outcome="{_label(o)}",status="{_label(s)}"}} {n}'
+            for (e, i, c, r, p, o, s), n in counts
         ]
         return [
-            f"# HELP {NAME} Requests the hub sent to GitHub, by exit, caller, resource, endpoint, outcome (counted,"
-            " not_modified, refused, no_answer) and status (ADR-2032 S0).",
+            f"# HELP {NAME} Requests the hub sent to GitHub, by exit, identity, caller, resource, endpoint, outcome"
+            " (counted, not_modified, refused, no_answer) and status (ADR-2032 S0, ADR-1914).",
             f"# TYPE {NAME} counter",
             *rows,
             f"# HELP {FAILURES_NAME} Requests to GitHub the hub's counter could not count (the request went on).",
@@ -321,12 +370,14 @@ def counted[ClientT: (httpx.Client, httpx.AsyncClient)](
 
     @functools.wraps(original)
     def send(request: httpx.Request, *args: Any, **kwargs: Any) -> httpx.Response:
+        started = github_echo.ECHO.started()
         try:
             response = original(request, *args, **kwargs)
         except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
             into.count(exit_name, request, failure_of(error))
             raise
         into.count(exit_name, request, status_of(response.status_code, response.headers))
+        github_echo.ECHO.sent(exit_name, request, response, started)
         return response
 
     setattr(client, "send", send)  # noqa: B010 - an instance attribute in place of the bound method
@@ -337,11 +388,14 @@ async def _measured(
     into: Calls, exit_name: str, request: httpx.Request, sending: Awaitable[httpx.Response]
 ) -> httpx.Response:
     """Await the asynchronous `send` of `request` and count it (`counted`); a cancellation - the caller's
-    `asyncio.timeout` firing while `send` waits - counts as `no_answer` and goes on unchanged."""
+    `asyncio.timeout` firing while `send` waits - counts as `no_answer` and goes on unchanged. An answered write goes to
+    the echo of ADR-2032 S1b as well (`github_echo.ECHO`)."""
+    started = github_echo.ECHO.started()
     try:
         response = await sending
     except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
         into.count(exit_name, request, failure_of(error))
         raise
     into.count(exit_name, request, status_of(response.status_code, response.headers))
+    github_echo.ECHO.sent(exit_name, request, response, started)
     return response

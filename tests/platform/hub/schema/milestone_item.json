@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["milestone_id", "uuid"],
+    ["org_id", "uuid"],
+    ["position", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["created_by", "uuid"],
+    ["done_at", "timestamp with time zone"],
+    ["done_by", "uuid"],
+    ["ended_at", "timestamp with time zone"],
+    ["ended_by", "uuid"]
+  ],
+  "indexes": [
+    "(milestone_id, \"position\") WHERE (ended_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

@@ -66,12 +66,19 @@ def call(rebuilder: Rebuilder, connection: Connection, config: HubConfig) -> int
     return int(rebuilder(connection, config))
 
 
-NOT_PROJECTED = frozenset({"audit_read_wait"})
+NOT_PROJECTED = frozenset({"audit_read_wait", "gh_delivery_gap", "session_open_count", "session_open_delta"})
 """Tables the hub changes that no rebuilder reads or writes and that requests write while the hub runs, so the rebuild
 neither locks nor digests them: `audit_read_wait`, where a read stores its first audit row while a writer holds the
 audit lock and the read log's sweeper sets its chain place (`agent_hub.audit.readwait`). Locking it would make reads
 wait for the rebuild again, and the sweeper while it holds the audit lock (ADR-063 section 3, amendment of
-2026-12-18)."""
+2026-12-18). And the numbers of open sessions `session_open_count` and `session_open_delta`, which only the owner's
+functions write (the triggers of `hub.session` and the fold of the job `monitoring.session_counts`, migration
+`20261222182519_session_active_order`): the writer may not lock them, and the fold moves rows between them while a
+rebuild runs without changing their sums. And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
+job `deliveryledger.compare` writes (`agent_hub.deliveryledger`, migration `20261222182000_github_delivery_ledger`):
+the writer may insert a gap and set its `closed_at` and `closed_by` once, a column grant that is no right to lock the
+table, and no rebuilder reads or writes it, so a gap the job appends or closes while a rebuild runs changes nothing the
+rebuild reads, writes or compares."""
 
 
 def mutable_tables(connection: Connection) -> list[str]:

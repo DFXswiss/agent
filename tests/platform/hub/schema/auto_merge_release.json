@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["enabled", "boolean"],
+    ["identity_id", "uuid"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(org_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "auto-merge (ADR-695 section 10, migration 20261211124936_auto_merge): the workgroup switch with its merge",
+      "account, the setting of a pull-request link and the hub's decision state"
+    ],
+    "indexes": [
+      "auto-merge, migration 20261211124936_auto_merge (ADR-695)"
+    ]
+  }
+}

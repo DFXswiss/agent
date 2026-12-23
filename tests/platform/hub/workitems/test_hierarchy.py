@@ -19,6 +19,7 @@ from tests.platform.hub.workitems.support import (
     audited,
     capture,
     fields,
+    followed,
     keys,
     own_type,
     refusal,
@@ -95,7 +96,11 @@ def test_three_levels_and_the_epic_of_a_row(desk: Desk) -> None:
     other = task_of(desk, "epic")
     assert fields(desk, story, {"parent_id": other}).status_code == 200
     assert row(desk, sub)["task"]["epic_id"] == other
-    assert [row[3] for row in audited(desk, "task.fields") if row[2] == story][-1] == {"parent_id": other}
+    # the row names the parent the story left (WM-14, `from_parent_id`)
+    assert [row[3] for row in audited(desk, "task.fields") if row[2] == story][-1] == {
+        "parent_id": other,
+        "from_parent_id": epic,
+    }
 
 
 def test_an_own_type_takes_the_level_it_was_created_with(desk: Desk) -> None:
@@ -139,8 +144,10 @@ def test_a_sub_task_has_the_topic_of_its_parent(desk: Desk, published: MemoryPub
     assert stored(desk, sub)[4] == first
     assert refusal(fields(desk, sub, {"topic_id": second})) == HIERARCHY
     assert fields(desk, sub, {"topic_id": first}).status_code == 200
-    # the story moves: its sub-tasks follow, each audited with the cause and framed
+    # the story moves: its sub-tasks follow after the request (the job), each audited with the cause and framed
     assert fields(desk, story, {"topic_id": second}).status_code == 200
+    assert stored(desk, sub)[4] == first
+    assert followed(desk) == 1
     assert stored(desk, sub)[4] == second
     moved = [entry for entry in audited(desk, "task.fields") if entry[2] == sub][-1]
     assert moved[3] == {"topic_id": second, "cause": "parent_moved"}
@@ -216,6 +223,7 @@ def test_a_sub_task_that_follows_its_parent_has_every_changed_value_audited(desk
         assert fields(desk, task, {"status": "inProgress", "status_id": review}).status_code == 200
     moved = fields(desk, story, {"topic_id": b})
     assert moved.status_code == 200, moved.text
+    assert followed(desk) == 1
     rows_after = {
         task: desk.rows("SELECT status, status_id, resolution_id FROM hub.task WHERE id = %s", task)[0]
         for task in (story, sub)
@@ -230,6 +238,7 @@ def test_a_sub_task_that_follows_its_parent_has_every_changed_value_audited(desk
     assert sub_row == {"topic_id": b, "cause": "parent_moved", "status_id": None, "key_number": 2}
     # back to A, which has no keys: both keys end, and the rows say so (null: no key now)
     assert fields(desk, story, {"topic_id": a}).status_code == 200
+    assert followed(desk) == 1
     story_row, sub_row = (
         [entry[3] for entry in audited(desk, "task.fields") if entry[2] == task][-1] for task in (story, sub)
     )

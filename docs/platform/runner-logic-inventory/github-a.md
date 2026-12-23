@@ -21,6 +21,7 @@
 - `src/agent_runner/github/connect_store.py` | GA-23
 - `src/agent_runner/github/connection.py` | GA-24
 - `src/agent_runner/github/device_flow.py` | GA-25, GA-26, GA-27, GA-28
+- `src/agent_runner/github/events.py` | GA-38
 - `src/agent_runner/github/executors.py` | none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - `src/agent_runner/github/fork.py` | GA-29
 - `src/agent_runner/github/gitobj.py` | none - hashing and parsing
@@ -29,13 +30,12 @@
 - `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - `src/agent_runner/github/issues.py` | GA-37, GB-17
 - `src/agent_runner/github/joblogs.py` | GA-03
-- `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
-- `src/agent_runner/github/keeper_migrations.py` | DY-01, GA-45
 - `src/agent_runner/github/labeller.py` | GA-55
 - `src/agent_runner/github/listing.py` | GA-46
 - `src/agent_runner/github/merge.py` | DW-03, DY-01, DY-02, GA-47, GA-48, GA-49, GA-50
 - `src/agent_runner/github/merge3.py` | GA-51
 - `src/agent_runner/github/merge_base.py` | GA-52, GA-53, GA-54
+- `src/agent_runner/github/migration_note.py` | DY-01
 
 ## Items
 
@@ -196,7 +196,7 @@
 - decides: whether a request is sent now, waited for (up to 60 s), or failed `rate_limited` with a hold time - a GraphQL query with a REST fallback (`graphql_try`) never waits and leaves no hold time in the step's note when it fails; which failures are retryable; the lane admission of `quota.Budget.hold` (writes always, background above 30 %, reads above 5 %).
 - inputs: the rate-limit headers this device saw, per-daemon budgets per account, the device clock, the caller lane (`quota.CALLER`).
 - hub knows today: nothing; the budget lives in each daemon's memory (a monitoring textfile sample only).
-- two devices differ: one GitHub account's quota is shared by all devices but each device budgets it alone: two devices each admit "their" 70 %, exhaust the account together, and the keeper of one starves the person's writes on another.
+- two devices differ: one GitHub account's quota is shared by all devices but each device budgets it alone: two devices each admit "their" 70 %, exhaust the account together, and the background reads of one (the conflict watch; the keeper until ADR-1316 P9a) starve the person's writes on another.
 - verdict: moves
 - why: one budget per GitHub account in the central executor (the single caller after P4); the hub decides holds from its report.
   The plain HTTP timeout stays a transport mechanic.
@@ -321,8 +321,8 @@
 - risk: low
 
 ### GA-22  Device clocks in what is written to GitHub and into records
-- where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/keeper.py` `merge_commit` (619), `act` (757); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
-- names: `agent_runner.github.commit:_attributed`, `agent_runner.github.keeper:merge_commit`, `agent_runner.github.keeper:act`, `agent_runner.github.device_flow:_body`, `agent_runner.github.app_form:app_jwt`, `agent_runner.github.app_form:JWT_BACK_S`, `agent_runner.github.app_form:JWT_AHEAD_S`
+- where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
+- names: `agent_runner.github.commit:_attributed`, `agent_runner.github.device_flow:_body`, `agent_runner.github.app_form:app_jwt`, `agent_runner.github.app_form:JWT_BACK_S`, `agent_runner.github.app_form:JWT_AHEAD_S`
 - kind: measure-decide
 - decides: commit author and committer time, the key title's date, a record's `created_at`, the JWT validity window, the guard's `posted_at`, and the first migration ID of a restamp (GA-45): all from the device's wall clock.
 - inputs: the wall clock of each device.
@@ -533,81 +533,79 @@
 - adr538: P4
 - risk: low
 
-### GA-38  When the branch keeper runs and which pull requests it watches
-- where: `src/agent_runner/github/keeper.py` `run_once` (1484), `candidates` (392), `CANDIDATES` (289), `FORK_CANDIDATES` (300), `TICK_S` (201), `_one` (1461), `running` (1450); scheduled by `src/agent_runner/github/tasks.py` `run_keeper`
-- names: `agent_runner.github.keeper:TICK_S`, `agent_runner.github.keeper:run_once`, `agent_runner.github.keeper:candidates`, `agent_runner.github.keeper:CANDIDATES`, `agent_runner.github.keeper:FORK_CANDIDATES`, `agent_runner.github.keeper:running`
+### GA-38  When the conflict watch runs
+- where: `src/agent_runner/github/events.py` `TICK_S` (79); scheduled by `src/agent_runner/github/tasks.py` `run_watch` (the task `github_pr_watch`)
+- names: `agent_runner.github.events:TICK_S`, `agent_runner.github.tasks:run_watch`
 - kind: schedule, elect, local-state
-- decides: a round every 120 s after the previous one ended; candidates are the pull requests whose `github.create_pull_request` succeeded on this device and whose task has a live main session here, plus the hub's assignment (`watch.extra`).
-- inputs: local `runner.operation` and `runner.session`, the hub's `GET /v1/device/pr-watch`.
-- hub knows today: the hub decides the same thing too for the watch: `agent_hub/contexts/watch.py` `assigned` (the device of the task's newest main session watches).
-  The keeper's own SQL candidate list is a second, local election.
-- two devices differ: a pull request opened on device A whose session now lives on B is a candidate by A's local rows and by B's assignment; the rounds overlap or, with a stale row, nobody merges.
+- decides: a tick of the conflict watch every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices); the moved-target check that ran after it left the runner with ADR-1316 P9b.
+  The branch keeper's own round and candidates (`keeper.run_once`, `candidates`, `CANDIDATES`) were removed by ADR-1316 work package P9a (pull request #1965); the pull requests watched are the hub's assignment.
+- inputs: the device's clock, the events of `github.events` that start a tick early.
+- hub knows today: which links each device watches (`agent_hub/contexts/watch.py` `assigned`); not the device's tick.
+- two devices differ: versions differ in how often a device reads and tells.
 - verdict: moves
-- why: one election and one schedule at the hub (it already assigns the watch): the hub orders a keeper round for a pull request and session.
+- why: one schedule at the hub (it already assigns the watch): the hub orders a round for a pull request and session.
   ADR-538 §2 leaves "the timing of the round" on the runner; this inventory says that timing is a decision too.
 - adr538: P4 (reads and merge only; the timing is none)
 - risk: high
 
 ### GA-39  Whether a round may act now: session state, waiting prompts, pauses, quota
-- where: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203)
-- names: `agent_runner.github.keeper:ACTIVE`, `agent_runner.github.keeper:_interrupted`, `agent_runner.github.keeper:_switch`, `agent_runner.github.keeper:_github_waiting`, `agent_runner.github.keeper:keep`, `agent_runner.github.keeper:Skip`
+- where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203);
+  the hand-over of an obligation's instruction (`ACTIVE`, `_vm`) moved to `src/agent_runner/contexts/obligations.py` (CT-44)
+- names: none since ADR-1316 P9a
 - kind: admit, schedule, measure-decide, local-state
 - decides: act only for `idle` / `suspended` sessions, give way to any person's prompt, never while a credit or model pause holds the session, skip while the account's budget is low or pipeline operations wait for GitHub.
 - inputs: local session state, the deliverer's locks and queues, `credit.deferred`, the per-daemon quota budget (GA-12), the pipeline's waiting set.
 - hub knows today: session states, prompts in flight and pauses (it is their source); not the device's quota view.
 - two devices differ: priority between platform work and a person's instruction is judged from device-local queues; a device with a stale view merges under a person's turn.
-- verdict: moves
-- why: the decision moves: the hub knows session state, prompts and pauses and should order the round only when it is allowed.
-  What stays on the device is the last interlock only: the short lock around the workspace import (`_switch`) is a physical interlock of the device's own VM (never import while a turn runs) and stays as a loud refusal.
+- verdict: removed
+- why: the keeper's round is gone (ADR-1316 P9a, decision D-4: the hub detects and instructs, the session commits); the watch's hand-over is GB-47, the obligation's CT-44.
 - adr538: none
 - risk: medium
 
 ### GA-40  What the keeper does with a moved base: quiet, notice, or merging and moving the branch itself
-- where: `src/agent_runner/github/keeper.py` `act` (726), `told_only` (712), `_write` (795), `_merged` (815), `workspace_is_head` (487), `signer_of` (562), `merge_commit` (583), `compute` (464), `read` (442)
-- names: `agent_runner.github.keeper:act`, `agent_runner.github.keeper:told_only`, `agent_runner.github.keeper:_write`, `agent_runner.github.keeper:_merged`, `agent_runner.github.keeper:workspace_is_head`, `agent_runner.github.keeper:signer_of`, `agent_runner.github.keeper:merge_commit`, `agent_runner.github.keeper:MESSAGE`, `agent_runner.github.keeper:QUIET`, `agent_runner.github.keeper:BEHIND`,
-  `agent_runner.github.keeper:FINDINGS`
+- where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `act` (726), `told_only` (712), `_write` (795), `_merged` (815), `workspace_is_head` (487), `signer_of` (562), `merge_commit` (583), `compute` (464), `read` (442)
+- names: none since ADR-1316 P9a
 - kind: choose, policy-check, admit
 - decides: conflict → notice; clean without findings → nothing; findings without renames → notice; renames and a clean workspace and a signer → the keeper commits a merge, moves the branch ref and replaces the workspace; otherwise `behind`.
 - inputs: the three trees, the migration check (GA-45), a fresh workspace export, `merge_prep` rows, the identity's key, the App's `workflows` permission.
 - hub knows today: the outcome only as far as the conflict watch reports `clean` / `conflict`; a keeper merge reaches the hub only through GitHub.
 - two devices differ: with two runner versions (for example before and after ADR-497) one device still merges every moved base and gives branches new heads that void reviews, another never does: user-visible, and it costs test runs.
-- verdict: moves
-- why: whether the platform changes a task's branch is a platform policy: the hub orders the action, the central executor computes, signs and moves (ADR-538 §2).
-  The runner only exports and imports ciphertext.
+- verdict: removed
+- why: decision D-4 of ADR-1316: the platform makes no commit on a task's branch; the hub detects a conflict and instructs, the session merges itself (ADR-1088); gone with P9a.
 - adr538: P4
 - risk: high
 
 ### GA-41  For whom and with which rights a keeper round acts
-- where: `src/agent_runner/github/keeper.py` `keep` (1134-1149), `_client_data` (1105), `owner_writes` (1120), `Stand` (355), `_keep` (1409)
-- names: `agent_runner.github.keeper:_client_data`, `agent_runner.github.keeper:owner_writes`, `agent_runner.github.keeper:Stand`, `agent_runner.github.keeper:STAND_IN_TYPE`, `agent_runner.github.keeper:MERGE_TYPE`, `agent_runner.credentials.acting:turn_actor`, `agent_runner.credentials.acting:still_acting`
+- where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1134-1149), `_client_data` (1105), `owner_writes` (1120), `Stand` (355), `_keep` (1409);
+  the stand-in of the background reads moved to `src/agent_runner/github/stand_in.py` (`Stand`, `client_data`), used by the watch's GB-48
+- names: none since ADR-1316 P9a
 - kind: choose, admit, policy-check
 - decides: the acting person is the author of the session's last turn while that person still writes in the workgroup; the task owner must still write there; the repository must be on the workgroup's list; a protected head branch is never touched; the identity is resolved as for a `github.push`.
 - inputs: local prompt rows, the membership book, workgroup settings as loaded on the device, GA-30.
 - hub knows today: members, rights, task owner, the last prompt's author; it stores the workgroup settings.
 - two devices differ: a revoked writer still acts on a device whose log copy is behind; a rights difference.
-- verdict: moves
-- why: rights of a platform-initiated action are the hub's; it names the acting person and identity in the order.
+- verdict: removed
+- why: the keeper's round is gone with ADR-1316 P9a; the watch's choice of person and identity is GB-48.
 - adr538: P4
 - risk: high
 
 ### GA-42  The keeper's notices: text, once per base tip, late or dropped, resuming a suspended session
-- where: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202)
-- names: `agent_runner.github.keeper:notify`, `agent_runner.github.keeper:_notice_vm`, `agent_runner.github.keeper:_hand_over`, `agent_runner.github.keeper:_settled`, `agent_runner.github.keeper:_late`, `agent_runner.github.keeper:findings_told`, `agent_runner.github.keeper:seen`, `agent_runner.github.keeper:quiet_heads`, `agent_runner.github.keeper:prompt_id`, `agent_runner.github.keeper:TEXTS`,
-  `agent_runner.github.keeper:NAMED_MAX`
+- where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202);
+  the hand-over of an obligation's instruction (`notify`) moved to `src/agent_runner/contexts/obligations.py` (CT-44), the notice's prompt ID formula to `watch.prompt_id` (GB-49)
+- names: none since ADR-1316 P9a
 - kind: local-state, schedule, admit, policy-check
 - decides: what a session is told and when: one notice per base tip, older conflict notices dropped, findings told once, a suspended session resumed (a VM start) for a notice, which rounds are skipped from memory (`Seen`, `quiet_heads`).
 - inputs: `runner.branch_keeper` rows on this device, two in-memory maps per daemon, session state.
 - hub knows today: for the conflict watch it keeps `told_*` per link (`hub.pr_link_watch`) and the notices (`hub.pr_link_notice`); the keeper's rows are unknown to it.
 - two devices differ: after a session moves, the new device has no rows and tells the same conflict or findings again, or wakes a suspended session a second time (cost of a VM start and a turn).
-- verdict: moves
-- why: what was told to a task is task state at the hub (it already keeps it for the watch); the hub decides to notify and to resume.
-  The runner delivers the prompt it is given.
+- verdict: removed
+- why: the keeper's notices are gone with ADR-1316 P9a; the watch tells a conflict (GB-46, GB-47), and the keeper's migration notice is dropped and open (ADR-1316 status of P9a).
 - adr538: none (a prompt is content: P7 for its sealing)
 - risk: high
 
 ### GA-43  Telling a conflict of a pull request from a fork
-- where: `src/agent_runner/github/keeper.py` `watch` (1168), `_tell_conflict` (1189)
-- names: `agent_runner.github.keeper:watch`, `agent_runner.github.keeper:_tell_conflict`, `agent_runner.github.keeper:FORKED`
+- where: removed with the branch keeper (ADR-1316 P9a, pull request #1965); was: `src/agent_runner/github/keeper.py` `watch` (1168), `_tell_conflict` (1189)
+- names: none since ADR-1316 P9a
 - kind: measure-decide, schedule
 - decides: reads GitHub's `mergeable` each round and tells the conflict once per base tip; never merges into a fork.
 - inputs: GitHub's pull request, local rows.
@@ -619,29 +617,29 @@
 - risk: medium
 
 ### GA-44  Finishing a `merging` row a stopped daemon left behind
-- where: `src/agent_runner/github/keeper.py` `_open` (1014), `_moved` (859), `opened_merge` (1003), `settle` (988), `drop` (996)
-- names: `agent_runner.github.keeper:_open`, `agent_runner.github.keeper:_moved`, `agent_runner.github.keeper:opened_merge`
+- where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `_open` (1014), `_moved` (859), `opened_merge` (1003), `settle` (988), `drop` (996)
+- names: none since ADR-1316 P9a
 - kind: local-state, fallback
 - decides: after a crash, whether the branch holds the keeper's merge (then `stale`, the session must check out again) or nothing happened (row dropped).
 - inputs: the local row, GitHub's compare.
 - hub knows today: nothing.
 - two devices differ: if the device does not come back, the row is lost and the session is never told that its workspace is behind the branch; its next commit undoes the merge.
-- verdict: moves
-- why: the intent ("merge commit X is about to become the branch head for session S") must be recorded where it survives the device: at the hub or central executor that orders and performs the move.
+- verdict: removed
+- why: no device merges into a branch any more (ADR-1316 P9a, D-4), so no `merging` row is left behind; an older runner's row is replaced by the watch's conflict row (GB-46).
 - adr538: P4
 - risk: medium
 
 ### GA-45  Renumbering and restamping a branch's migrations
-- where: `src/agent_runner/github/keeper_migrations.py` `check` (386), `_numbered_renames` (310), `_id_renames` (333), `rivals` (241), `apply` (513), `stamp` (236), constants (102-106)
-- names: `agent_runner.github.keeper_migrations:check`, `agent_runner.github.keeper_migrations:_numbered_renames`, `agent_runner.github.keeper_migrations:_id_renames`, `agent_runner.github.keeper_migrations:rivals`, `agent_runner.github.keeper_migrations:apply`, `agent_runner.github.keeper_migrations:stamp`, `agent_runner.github.keeper_migrations:RENUMBERABLE`,
-  `agent_runner.github.keeper_migrations:TEXT_MAX`, `agent_runner.github.keeper_migrations:OTHERS_MAX_PAGES`, `agent_runner.github.keeper_migrations:NAMED_MAX`
+- where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper_migrations.py` `check` (386), `_numbered_renames` (310), `_id_renames` (333), `rivals` (241), `apply` (513), `stamp` (236), constants (102-106);
+  the text of `github.merge`'s refusal moved to `src/agent_runner/github/migration_note.py` (DY-01)
+- names: none since ADR-1316 P9a
 - kind: choose, policy-check, measure-decide, threshold
 - decides: which migrations of a branch get which new number or ID (IDs from the device's clock and the other open pull requests it read), which references are rewritten, when nothing is renamed (`held`, repair branch), and what the note says.
 - inputs: the trees, `.agent/migrations.json`, the open pull requests' files, the device clock (`env.wall`), `migration_numbers.assess`.
 - hub knows today: the status `agent/migrations` on a pull request is computed by the same `assess` (`agent_runner.ci.migrations`); the hub itself does not pick numbers.
 - two devices differ: two devices (or one with a skewed clock) give two branches the same new ID or different numbers for the same state; a duplicate migration on the base stops runner and hub from starting.
-- verdict: moves
-- why: unique numbers across all open pull requests need one allocator with one clock: the central executor computes (it needs content), the hub serialises per repository and series.
+- verdict: removed
+- why: the platform renames no migration of a branch any more (ADR-1316 P9a, D-4): the session renames its own (`scripts/new_migration.py`), named by the status `agent/migrations` and `github.merge`'s refusal.
 - adr538: P4
 - risk: high
 
@@ -718,7 +716,7 @@
 - decides: which side wins without asking (modes, modify/delete, links, protected names, file against directory: the head), when a text merge is trusted (unique anchors, same result reversed), the 1 MiB text limit, what counts as a leftover marker.
 - inputs: three trees and blobs.
 - hub knows today: nothing.
-- two devices differ: an algorithm change between runner versions makes the same merge clean on one device and conflicting on another; the keeper (GA-40) acts on it.
+- two devices differ: an algorithm change between runner versions makes the same merge clean on one device and conflicting on another; the keeper (GA-40) acted on it until ADR-1316 P9a; since then only the session's own operations use it (`github.merge_base`, `github.rebase` and the marker check of `github.commit`), and the watch reports GitHub's `mergeable`, never this merge.
 - verdict: moves
 - why: a computation, but one that decides the content of a commit; ADR-538 §4 already has the central executor merge.
   Unsure whether it is "a decision" in the owner's sense; listed because its outcome differs by device version.
@@ -794,27 +792,27 @@
 - **Hub versus central executor.**
   Almost every item is "P4" in ADR-538, but P4 moves the *execution* to the central executor; it does not say that the *hub* decides.
   The hub is blind (ADR-003), so I split the targets:
-  - the hub decides from its own data: GA-02, GA-10, GA-16, GA-26, GA-30 (steps 1-5), GA-31, GA-33, GA-38, GA-39, GA-41, GA-42, GA-47, GA-48, GA-49;
-  - the central executor decides because it needs an opened credential or content: GA-01, GA-04, GA-05, GA-12, GA-13, GA-14, GA-17, GA-18, GA-32, GA-40, GA-45, GA-51.
+  - the hub decides from its own data: GA-02, GA-10, GA-16, GA-26, GA-30 (steps 1-5), GA-31, GA-33, GA-38, GA-47, GA-48, GA-49;
+  - the central executor decides because it needs an opened credential or content: GA-01, GA-04, GA-05, GA-12, GA-13, GA-14, GA-17, GA-18, GA-32, GA-51.
+  - GA-39 to GA-45 are removed: the branch keeper left the runner with ADR-1316 work package P9a (pull request #1965, decision D-4).
 - **ADR-538 leaves two decisions on the runner on purpose** (a work package must change the ADR, not only the code):
-  - the keeper's timing ("the runner keeps only the timing of the round", §2 and §6): GA-38, GA-39;
-  - the conflict watch runs on "the device of the task's newest main session" (ADR-608, `agent_hub/contexts/watch.py`): GA-43.
+  - the timing of the round ("the runner keeps only the timing of the round", §2 and §6), since P9a the tick of the conflict watch: GA-38;
+  - the conflict watch runs on "the device of the task's newest main session" (ADR-608, `agent_hub/contexts/watch.py`).
 - **Device-local tables that carry decisions and are lost when a session changes device.**
   They should move together:
-  - `runner.operation` as fact store (GA-10, GA-11, GA-19, GA-38);
+  - `runner.operation` as fact store (GA-10, GA-11, GA-19);
   - `runner.merge_prep` and the remembered digests (GA-20, GA-52, GA-54);
-  - `runner.branch_keeper` (GA-42, GA-44);
+  - `runner.branch_keeper`, since ADR-1316 P9a only the conflict watch's rows (GB-46);
   - the review store of verdicts and committers (GA-47);
   - prompt rows used as "instructors" (GA-16, GA-46);
   - `runner.github_minted` (GA-28);
-  - in-memory only: `CHECKED`, `Seen`, `quiet_heads`, `AppTokens`, the rate budgets and the response cache (GA-05, GA-12, GA-13, GA-35, GA-42).
+  - in-memory only: `CHECKED`, `AppTokens`, the rate budgets and the response cache (GA-05, GA-12, GA-13, GA-35).
 - **The same rule in two code bases today:**
   - usability of an identity: `agent_runner/github/identity.py` `usable` and `agent_hub/github/identities.py` `usable_by` (GA-31);
-  - who watches a pull request: `keeper.CANDIDATES` and `agent_hub/contexts/watch.py` `assigned` (GA-38);
-  - migration findings: keeper and the status `agent/migrations` (GA-45, with `migration_numbers` of the other github group).
+  - migration findings: `github.merge`'s refusal (`migration_note`, DY-01) and the status `agent/migrations`, with `migration_numbers` of the other github group.
 - **Dependencies:**
   - GA-30, GA-31, GA-32, GA-33, GA-34 are one package (identity resolution); GA-16, GA-17 and GA-46 depend on it;
-  - GA-38 to GA-45 are one package (keeper); it needs GA-51 and GA-52/53 (the merge) and GA-12 (budget);
+  - GA-38 is WP-28 with the conflict watch; GA-39 to GA-45 left with the keeper (ADR-1316 P9a);
   - GA-47, GA-48, GA-49, GA-50 are one package (merge rules);
   - GA-12 and GA-13 need `quota.py` (group B: lanes, `fresh_for`, `Budget.hold`), which holds the actual thresholds (30 %, 5 %, 50 %);
   - GA-10 feeds `workvm/public_ci.py`; GA-01 feeds `workvm/full_suite.py` (ADR-655 hold).

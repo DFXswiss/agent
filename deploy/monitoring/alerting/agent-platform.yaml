@@ -77,6 +77,16 @@
 # (agent_hub_device_start_failures of agent_hub.prom, rule E-78 point 6): the
 # hub gives no new work there while another device can take it.
 #
+# agent-hub-restarts-unclean (warning, 0m). More than one start of the hub
+# process within 24 hours followed a process that ended without its orderly
+# stop (agent_hub_unclean_starts{window="24h"} of agent_hub.prom, counted by
+# the hub from its own table hub_start; agent_hub.health.restarts). A kill
+# for memory is such an end: Docker starts the container again in a new cgroup,
+# so its memory.events show nothing, but the killed process wrote no stop. In
+# December 2026 the hub was killed for memory about 37 times a day for three
+# days without an alert. The hub's log line hub.start names the counts at each
+# start; one unclean end (a host reboot) does not fire.
+#
 # agent-hub-github-budget-low (warning, 0m). Less than 30 % of a GitHub
 # budget is left more than 15 minutes before its reset
 # (agent_hub_github_budget_remaining over agent_hub_github_budget_limit of
@@ -84,11 +94,20 @@
 # work already waits; the panel of the platform's view (GET
 # /v1/platform/github-budgets) names the rates and floors of the lanes.
 #
-# agent-hub-github-budget-person-held (critical, 0m). A read or a write - a
-# step a person waits for - was held for a GitHub budget in the last 15
-# minutes (agent_hub_github_budget_held of the lane read or write, ADR-1051).
-# The executor's log line runner.alert github_person_held and the audit row
-# runner.alert of target github_budget name the identity and the longest hold.
+# agent-hub-github-quota-wait (critical, 0m). A wait for a GitHub quota is a
+# defect by the owner's rule of 2026-12-21 (ADR-1914): the counter
+# agent_hub_github_quota_waits_total of the lane write, read or operation of
+# agent_hub.prom increased within 15 minutes - a central executor's, a hub
+# client's (agent_hub.github_budgets.hub_meter) or a session's wait. The audit
+# rows github.quota_wait name the credential, the session and the seconds; GET
+# /v1/platform/github-capacity shows the consumption against the limit. It
+# replaces the gauge rule agent-hub-github-budget-person-held of ADR-1051, so
+# one hold raises one critical alert.
+#
+# agent-hub-github-quota-wait-background (warning, 0m). The same counter of the
+# lane background increased within 15 minutes: auto-merge, the outcomes or
+# other background work waited for a GitHub quota, a defect as well (ADR-1914
+# section 1).
 #
 # agent-hub-github-app-events-missing (critical, 0m). A GitHub App the
 # executors act through does not send every webhook event the hub routes
@@ -150,6 +169,20 @@
 # counted in the hub process; ADR-2032 S0, W4 of ADR-1937 section 4.8): the hub
 # deletes no delivery, so the operator sizes the disk before it fills.
 #
+# agent-hub-github-hook-unhealthy (warning, 5m). A GitHub webhook whose list
+# of deliveries the hub compares is not healthy for the reason in the labels
+# (agent_hub_github_hook_unhealthy of the ledger, ADR-2032 S1): not compared
+# within 90 seconds, a failed list request, open gaps of deliveries GitHub could
+# not deliver, deliveries refused for their signature (a wrong secret), deliveries
+# GitHub lists as answered that the hub does not hold, an import a walk asked
+# for within the last 10 minutes (it clears by itself), or no reading of the
+# App's budget in the last pass (budget_unknown: one page a pass).
+#
+# agent-hub-github-deliveries-lost (warning, 0m). The ledger closed a gap as
+# expired or import within the last hour (agent_hub_github_delivery_gaps_closed_total):
+# a delivery that did not arrive within GitHub's three days, or an import the
+# owner's state needs.
+#
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
 # agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
@@ -186,7 +219,11 @@
 # cancel; metrics_stalled: three rounds in a row cut after 60 s; log lines
 # runner.alert metrics_stuck / metrics_restart name where the round waited).
 # A restart for a new class of the device (reason vm_class, the hub named another
-# class: runner.vm_class changed) is planned and raises no alert.
+# class: runner.vm_class changed) or for new decisions of the hub (reason
+# decisions, runner.decisions changed) is planned and raises no alert, until
+# three planned restarts came within an hour (the bound of the self-restarts,
+# selfcheck RESTARTS_PER_HOUR): then a flapping decision restarts the runner in
+# a loop and the alert fires.
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -300,7 +337,7 @@
 # agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
 # account's request quota is left (agent_runner_github_rate_remaining over
 # agent_runner_github_rate_limit below 0.2, per account and resource; HOT-52,
-# ADR-370). The branch keeper already waits then; GitHub steps of sessions wait
+# ADR-370). The conflict watch already waits then; GitHub steps of sessions wait
 # for the reset once it is used up. The panel "GitHub quota" of the devices
 # dashboard shows which type of work used it.
 #
@@ -1135,6 +1172,121 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
 
+      - uid: agent-hub-github-hook-unhealthy
+        title: Agent hub GitHub webhook not healthy
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A GitHub webhook's list of deliveries shows a gap or is not compared ({{ $labels.reason }})
+          description: >-
+            The ledger of GitHub's deliveries (ADR-2032 S1) finds the webhook
+            not healthy for the reason in the labels: not_compared (its list was
+            not compared within 90 seconds), list_failed (GitHub refused the
+            list), missing (deliveries GitHub could not deliver are open),
+            signature (the route refused deliveries for their signature: the
+            hook's secret is wrong), unstored (GitHub lists an answer 2XX for a
+            delivery the hub does not hold), import (a walk asked for an import within
+            the last 10 minutes; it clears by itself) or budget_unknown (GitHub's
+            answers named no remaining budget of the App; the ledger reads one
+            page a pass). GET /v1/platform/github-mirror names the
+            hook and its gaps (runbook hub-operation.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: max by (server, hook, reason) (agent_hub_github_hook_unhealthy)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-deliveries-lost
+        title: Agent hub lost GitHub deliveries
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: GitHub deliveries could not be had again ({{ $labels.closed_by }})
+          description: >-
+            Within the last hour the ledger of GitHub's deliveries (ADR-2032 S1)
+            closed a gap as expired (the delivery did not arrive within GitHub's
+            three days) or import (more than 2 000 deliveries were missing in
+            one walk, or the hub compared nothing for longer than GitHub's three
+            days): the owner's state is to be read again
+            (runbook hub-operation.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, hook, closed_by)
+                (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
       - uid: agent-runner-vm-broken
         title: Agent runner VM set aside after a failed restart
         condition: C
@@ -1389,18 +1541,23 @@ groups:
             runner log lines runner.alert metrics_stalled, metrics_stuck and
             metrics_restart name where the round waited. A restart for a new
             class of the device (reason vm_class: a platform operator set
-            another class, runner.vm_class changed) is planned and is left
-            out.
+            another class, runner.vm_class changed) or for new decisions of
+            the hub (reason decisions: runner.decisions changed) is planned
+            and is left out, until three of them came within an hour: the
+            bound of the self-restarts is reached and a flapping decision
+            restarts the runner in a loop.
         data:
           - refId: A
-            relativeTimeRange: { from: 900, to: 0 }
+            relativeTimeRange: { from: 3600, to: 0 }
             datasourceUid: prometheus
             model:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))
-                + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m]))
+                + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m]))
+                + (clamp_min(sum by (server) (increase(agent_runner_device_self_restarts_total{reason=~"vm_class|decisions"}[1h])) - 2.5, 0)
+                or 0 * sum by (server) (increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m])))
               instant: true
               range: false
               intervalMs: 1000
@@ -2326,7 +2483,7 @@ groups:
           description: >-
             agent_runner_github_rate_remaining over agent_runner_github_rate_limit
             is below 0.2 for an account (account:<GitHub account ID>) and a
-            resource (core, graphql). The branch keeper waits while it is low;
+            resource (core, graphql). The conflict watch waits while it is low;
             once the quota is used up, GitHub steps of sessions wait for its
             reset (HOT-52, ADR-370). The panel "GitHub quota" of the devices
             dashboard shows the requests by type of work and endpoint.
@@ -2534,6 +2691,60 @@ groups:
                   operator: { type: and }
                   query: { params: [C] }
 
+      - uid: agent-hub-restarts-unclean
+        title: The hub process keeps ending without its orderly stop
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub was started again more than once in 24 hours after an unclean end
+          description: >-
+            agent_hub_unclean_starts of the window 24h is above 1: more than one
+            start of the hub process within 24 hours followed a process that
+            ended without its orderly stop - killed for memory, killed after the
+            stop timeout, or the host went down. The hub log line hub.start
+            names the counts at each start (clean=no); the hub.memory lines
+            before each gap show the growth, the host's kernel log names a kill
+            for memory. Runbook hub-operation.md section 7.1.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_unclean_starts{window="24h"})
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
       - uid: agent-hub-github-budget-low
         title: GitHub budget below 30 % early in its window
         condition: C
@@ -2589,8 +2800,8 @@ groups:
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
                   type: query
-      - uid: agent-hub-github-budget-person-held
-        title: A step a person waits for waited for GitHub's quota
+      - uid: agent-hub-github-quota-wait
+        title: A task waited for a GitHub quota - a defect
         condition: C
         execErrState: OK
         noDataState: OK
@@ -2599,29 +2810,32 @@ groups:
           severity: critical
           component: agent-platform
         annotations:
-          summary: A read or a write was held for a GitHub budget
+          summary: Something waited for a GitHub quota, which is a defect by the owner's rule
           description: >-
-            agent_hub_github_budget_held of the lane read or write is above 0:
-            within the last 15 minutes a request of a step a person waits for
-            was held for the quota of a GitHub identity (ADR-1051). The
-            executor's log line runner.alert github_person_held and the audit
-            row runner.alert of target github_budget name the identity and the
-            longest hold; GET /v1/platform/github-budgets shows the budget.
+            agent_hub_github_quota_waits_total of the lane write, read or
+            operation increased within 15 minutes - a central executor's, a
+            hub client's or a session's wait. By the owner's rule of
+            2026-12-21 no task may ever be slowed by a GitHub quota, and every
+            wait for one is a defect (ADR-1914). The audit rows
+            github.quota_wait name the credential or the session and the
+            seconds; GET /v1/platform/github-capacity shows the consumption of
+            each credential per hour against its limit and its margin. It
+            replaces agent-hub-github-budget-person-held of ADR-1051.
         data:
           - refId: A
-            relativeTimeRange: { from: 300, to: 0 }
+            relativeTimeRange: { from: 900, to: 0 }
             datasourceUid: prometheus
             model:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
-                max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"})
+                sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m]))
               instant: true
               range: false
               intervalMs: 1000
               maxDataPoints: 43200
           - refId: B
-            relativeTimeRange: { from: 300, to: 0 }
+            relativeTimeRange: { from: 900, to: 0 }
             datasourceUid: __expr__
             model:
               refId: B
@@ -2630,7 +2844,64 @@ groups:
               expression: A
               reducer: last
           - refId: C
-            relativeTimeRange: { from: 300, to: 0 }
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-quota-wait-background
+        title: Background work waited for a GitHub quota - a defect
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Background work such as auto-merge or the outcomes waited for a GitHub quota
+          description: >-
+            agent_hub_github_quota_waits_total of the lane background increased
+            within 15 minutes. Background work yields to the steps a person
+            waits for by design (ADR-1051 section 3), but it carries auto-merge
+            and the outcomes, so its wait delays a task's merge or outcome and
+            is a defect by the owner's rule of 2026-12-21 as well (ADR-1914
+            section 1). The audit rows github.quota_wait name the credential
+            and the seconds; GET /v1/platform/github-capacity shows the
+            consumption of each credential per hour against its limit.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane="background"}[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
             datasourceUid: __expr__
             model:
               refId: C

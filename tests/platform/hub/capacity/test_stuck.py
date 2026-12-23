@@ -20,9 +20,11 @@ import pytest
 
 from agent_hub.capacity import marks, rebalance, room, stuck
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL
 from agent_hub.scheduler.core import Candidate, Capacity, Placement
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
+from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, SHORT, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -869,3 +871,63 @@ def test_first_report_of_work_waiting_with_free_agent_slots_moves_the_turn(moves
     assert moves.run() == 1
     mark = moves.mark(session)
     assert (mark.cut, mark.target) == (True, moves.room.id)
+
+
+def placed_device(moves: Moves, task: str, session: str) -> int:
+    """`S` announces `work.placed` (ML-18) and the session holds an open work ticket on it that waits for its retry
+    time a minute from now; its `seq`."""
+    moves.desk.execute(
+        "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed')"
+        " WHERE id = %s",
+        moves.short.id,
+    )
+    now = moves.now()
+    moves.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at) VALUES (%s, %s, %s, 'work', 2, 4096, 30720, %s, %s, %s)",
+        session,
+        moves.short.id,
+        f"{3:016x}",
+        now - timedelta(seconds=STUCK),
+        now + timedelta(seconds=30),
+        now + timedelta(seconds=60),
+    )
+    [(seq,)] = moves.desk.rows("SELECT seq FROM hub.work_start WHERE session_id = %s", session)
+    assert task
+    return int(seq)
+
+
+def test_a_stuck_start_of_a_device_whose_work_vms_go_anywhere_is_placed_anew(moves: Moves) -> None:
+    """ML-18 (`stuck.place_anew`): with the switch `work_vm_anywhere` on and `S` announcing `work.placed`, a stuck
+    start moves no session - the task's open work tickets on `S` are due at once, so the next poll judges every eligible
+    device -, and the rule records nothing: no release asked, no `task.queue_wait`."""
+    task, session = moves.task()
+    seq = placed_device(moves, task, session)
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 0
+    assert moves.desk.rows("SELECT retry_at FROM hub.work_start WHERE seq = %s", seq) == [(moves.now(),)]
+    found = moves.mark(session)
+    assert (found.open, found.target) == (False, None)
+    assert waits(moves, task) == []
+
+
+def test_with_the_switch_off_a_stuck_start_of_such_a_device_moves_as_before(moves: Moves) -> None:
+    """The same device and ticket with `work_vm_anywhere` off: the rule of ADR-631 as before - the task's main session
+    is asked to move to `B`, the wait is recorded, and the ticket's retry time is left as it was."""
+    task, session = moves.task()
+    seq = placed_device(moves, task, session)
+    moves.queue(moves.short, task, waited=STUCK)
+    state = moves.desk.hub.app.state
+    original = state.hub
+    off = feature_switches.without(WORK_VM_ONE_CORE_ALL, WORK_VM_ANYWHERE)
+    state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        assert moves.run() == 1
+    finally:
+        state.hub = original
+    found = moves.mark(session)
+    assert (found.open, found.target) == (True, moves.room.id)
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving"]
+    assert moves.desk.rows("SELECT retry_at FROM hub.work_start WHERE seq = %s", seq) == [
+        (moves.now() + timedelta(seconds=60),)
+    ]

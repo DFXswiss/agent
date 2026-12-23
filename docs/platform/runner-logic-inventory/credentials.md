@@ -465,6 +465,7 @@
 - why: `LOGIN_AUTOMATION` becomes a setting of the central executor; `GUEST_OPERATOR_ROOT` stays a guest matter (ADR-538 section 1) but should be sent by the hub in the desired state instead of a local default.
 - adr538: P6 for `LOGIN_AUTOMATION`; none for `GUEST_OPERATOR_ROOT`
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.guest_operator_root` per device; no install profile writes `GUEST_OPERATOR_ROOT`.
 
 ### CR-27  A device makes itself a DFX key issuer
 - where: `src/agent_runner/dfxkeys/issuer.py` `Issuer.observe` (229), `issuer_for` (545), `fallback_api` (107); `src/agent_runner/dfxkeys/reconcile.py` `step` (18)
@@ -941,3 +942,5 @@
   Hub files are named from a search of `src/agent_hub` by file name and symbol; the hub modules were not read.
   The package (P1 to P7) of each item is a reading of ADR-538 sections 2, 6 and 7.
   Callers in other groups (`quota.further`, `github.*`, `orchestrator.work`, `model.hosted`, `operations.pipeline`) are named but were not read.
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

@@ -41,7 +41,8 @@ Requests the devices counted in the hour 11:00 to 12:00 UTC (`hub.github_budget_
 - The hours 07:00 to 13:00 UTC look alike: 5 800 to 8 400 counted `core` requests of the installation, lowest remaining 361 to 1 579.
 - These figures hold only what the central executors and the CI controller report.
 - The hub counts none of its own requests: `store.record` of `agent_hub.github_budgets` is called only by the device route, so the reader, the merge facts, the release facts and the merge executor are in no figure ([hub.md](github-request-inventory/hub.md), first finding).
-  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, caller, resource (`core`, `graphql`, `app`), endpoint, outcome (`counted`, `not_modified`, `refused`, `no_answer`) and status (`agent_hub_github_requests_total`, `agent_hub.github_calls`); the figures of this section come from production once it is released (section 11).
+  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, credential (`identity`, since ADR-1914), caller, resource (`core`, `graphql`, `app`), endpoint, outcome (`counted`, `not_modified`, `refused`, `no_answer`) and status (`agent_hub_github_requests_total`, `agent_hub.github_calls`).
+  The figures of this section come from production once it is released (section 11).
 - The session operations of the measured hour in the platform's main workgroup were 614 succeeded GitHub operations.
 - By type: `get_pull_request` 158, `bundle` 71, `commit` 64, `checkout` 63, `push` 60, `update_pull_request` 37, `get_checks` 29, `comment` 28, `get_job_logs` 21, `list_pull_requests` 16, `merge_base` 16, `get_issue` 15, `create_pull_request` 14, `create_branch` 10, others 12.
 
@@ -121,7 +122,7 @@ The rules those lines follow, by kind of fact:
 
 How the rules apply to the largest readers:
 
-- The keeper and the conflict watch read every open pull request of every live task every 120 seconds in GraphQL batches; every field of the batch except the merge state is in `pull_request` and `push`.
+- The conflict watch reads every open pull request of every live task every 120 seconds in GraphQL batches (at `a3896471` the branch keeper read them as well; it left the runner with ADR-1316 P9a, #1965); every field of the batch except the merge state is in `pull_request` and `push`.
 - The CI controller's poll asks every 60 seconds for open pull requests, new comments, the Review 1 comment of a head, the gate's run, `.agent/ci.json`, the migration series and the release compare; each is an event of section 2's table.
 - The hub's reader reads the whole pull request again after a comment, a review or a completed check suite, although the stored delivery holds the comment, the review and the check.
 - The hub's merge facts repeat about 40 REST reads per due pull request at least every 300 seconds; all but the files, the comparisons, the rule files and the permissions are in deliveries.
@@ -310,6 +311,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - An owner is healthy when all four signals hold.
 - Signal 1, the list: the list of deliveries of each hook the hub may list was compared within the last 90 seconds, and every listed delivery is stored or recorded in `gh_delivery_gap`.
   A listed delivery the route refused for its owner, its headers or its body is recorded there as settled with that reason and is never asked for again, so the refusals of today keep no owner unhealthy.
+  Amended on 2026-12-22: S1a (#2090) builds signal 1 for the App webhooks (`hub.gh_hook_health.compared_at`, the reasons of `GET /v1/platform/github-mirror`); the redelivery of a gap is S1c's.
 - Signal 2, the projector: its position is at most 10 seconds behind the newest stored row.
 - Signal 3, the lag: the newest deliveries that carry a true event time arrived less than 60 seconds after it.
   Counted are only actions whose payload time is the time of the event itself: `pull_request` `opened` and `synchronize`, `issue_comment` `created`, `pull_request_review` `submitted`, `status`, and `workflow_run` and `check_run` `completed` of GitHub Actions.
@@ -318,6 +320,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - The echo in detail: a comment must return as `issue_comment`, a label or a text change as `pull_request`, a ref update as `push`, a status as `status`, a check run as `check_run`, a dispatch as `workflow_run`, a merge as `pull_request` `closed`.
   A write of a Git object, a write in a fork outside the hooked owner and a write that changes nothing expect no echo.
   That is about 650 write methods an hour in the measured hour, each family tested many times a minute at no cost.
+  Amended on 2026-12-23: S1b (#2177) measures signal 4 for the hub's own writes, in comparison only (section 8, S1); a session's write is not measured, since the hub cannot know its object.
 - An owner on which the platform writes nothing has no echo, and a hook kind whose list the hub may not read has no signal 1 (open decision O-3); the anchor at 60 seconds is the bound for both.
 - A fact is current when its owner is healthy, its table is complete for its repository, its repository is in the anchor's scope (section 5.4) and the row has no open reason in `gh_sync_reason`.
 - A fact that is not current only because its repository is outside the anchor's scope carries that as a standing reason and starts no read of the synchronizer; its consumers, the sessions and the device's rounds, keep the reads of today.
@@ -416,7 +419,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 | The merge is confirmed | a look every 60 seconds | the `closed` delivery; the anchor at 60 seconds bounds a lost one |
 | Merge facts of a pull request | rebuilt on a change, at the latest after 300 seconds | recomputed on every write of a row they depend on |
 | A conflict is told to its sessions | the watch's round of 120 seconds | the read by event after the `push`, seconds |
-| The keeper merges a moved base | a round of 120 seconds, 15 seconds after an event | "behind" derived at the `push`, seconds |
+| A moved base reaches a task branch | the session's own merge since P9a (#1965); at `a3896471` the keeper's round of 120 s | "behind" derived at the `push`, seconds |
 | The CI controller starts checks | a poll of 60 seconds | the Review 1 comment's delivery, seconds |
 | The Pull Requests page | deliveries, bounded by the reconciliation of 60 seconds | the same tables, bounded by section 5.1 and the anchor |
 | Release facts before an approval | a read every 30 seconds, valid 180 seconds | the mirror and the read by event for the test merge commit |
@@ -469,8 +472,8 @@ The rows of each item are named by the groups "Rows by kind for the saving" of t
 
 | Item | Rows | Today per hour | After per hour |
 |---|---|---|---|
-| Keeper and watch batches, both identities | background group (i) | 5 119 `graphql`, background (measured lane) | 0 for repositories in the anchor's scope; the rest is F11 |
-| Other reads of the background rounds | background group (ii) | 4 499 `core`, background (measured lane) | F1, the content of real keeper merges, and F11 |
+| Watch batches, both identities (at `a3896471` also the keeper's) | background group (i) | 5 119 `graphql`, background (measured lane, at `a3896471`, keeper and watch together) | 0 for repositories in the anchor's scope; the rest is F11 |
+| Other reads of the background rounds | background group (ii) | 4 499 `core`, background (measured lane, at `a3896471`, the keeper's reads included) | F1 and F11; the keeper's share, the content of its merges, ended with ADR-1316 P9a (#1965) |
 | The approval gate | background group (iv) | about 10 reads and the guard's reads per judged pull request when it runs | its writes only |
 | CI controller poll | background group (v) | about 1 700 `core`, read (derived, F2) | about 5 per push that names a rule file |
 | Fact reads inside writing operations | operations group (iii) | about 870 `core`, write (derived, F3) | 0 |
@@ -544,14 +547,14 @@ One total per bucket, because the hub's reader, the sessions and the CI controll
 | Account, `core` and `graphql` | 468 and 1 948 | the writes and content reads of account sessions, and F11 | the same |
 
 - The `after` figures of the derived items stand on the per-operation counts of [runner-operations.md](github-request-inventory/runner-operations.md) section 5 and the operation mix of section 0; they are replaced by measured figures in package S0.
-- The firm figure is the background lane of `graphql`: every request of it is a batch of the keeper or the watch (`agent_runner/github/pullbatch.py`), and those rounds end for the repositories in the anchor's scope.
-- A keeper or watch round for a pull request in a repository outside the anchor's scope, such as a person's fork or a repository the reader does not list, keeps its reads; their share of today's lanes is F11.
+- The firm figure is the background lane of `graphql`: every request of it is a batch of the watch (`agent_runner/github/pullbatch.py`; measured at `a3896471`, when the keeper's batches were in it too, before ADR-1316 P9a, #1965, removed the keeper), and those rounds end for the repositories in the anchor's scope.
+- A watch round for a pull request in a repository outside the anchor's scope, such as a person's fork or a repository the reader does not list, keeps its reads; their share of today's lanes is F11.
 - The saving on the hub's side depends on O-1: without the stretch the anchor costs what the reconciliation costs today, and the hub saves only the reads after deliveries.
 
 ### 6.3 The largest savings first
 
-1. The keeper's and the watch's batches: 5 119 `graphql` requests an hour end for repositories in the anchor's scope.
-2. The background rounds in REST: 4 499 `core` requests an hour fall to the content of real merges (F1) and the rounds for repositories outside the anchor's scope (F11).
+1. The watch's batches: 5 119 `graphql` requests an hour (measured at `a3896471`, keeper and watch together; the keeper's share ended with ADR-1316 P9a, #1965) end for repositories in the anchor's scope.
+2. The background rounds in REST: 4 499 `core` requests an hour (measured at `a3896471`, the keeper's merges included) fall to F1 and the rounds for repositories outside the anchor's scope (F11).
 3. The hub's reader: its reads after deliveries fall from about 3 100 points an hour to about 690, and its reconciliation from about 1 800 to about 120 if O-1 is decided so.
 4. The CI controller's poll: about 1 700 `core` requests an hour end.
 5. The fact reads inside writing operations: about 870 `core` requests an hour end, and with them the waits of comments and Ready steps for a budget.
@@ -613,7 +616,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   The label "hooked owner or not" of F11 is a counter of its own, `agent_runner_github_owner_requests_total{type,hooked}`, so the label set of `agent_runner_github_requests_total` stays as #1914's breakdown reads it.
   Amended on 2026-12-22: S0 splits by the owner's live hook, which is what a device knows (`agent_runner_github_owner_requests_total{type,hooked}`), not by the anchor's scope that F11 now names (section 11), so the two splits differ both ways: `hooked="yes"` also holds the requests for repositories of hooked owners outside the scope, which F11 counts,
   and `hooked="no"` also holds those for listed repositories whose owner has no live hook, which F11 does not count;
-  the split by the anchor's scope can be measured only on the hub, where the scope is known, and comes with S11, when the keeper, the watch and the moved-target check take their state from the hub (P3, P8 and P9); the owner's rule of 2026-12-22 keeps the scope off the device.
+  the split by the anchor's scope can be measured only on the hub, where the scope is known, and comes with S11, when the watch, the moved-target check, the outcomes and the obligations take their state from the hub (P3, P8 and P9b; the keeper is gone since P9a, #1965); the owner's rule of 2026-12-22 keeps the scope off the device.
 
 ### S1: the list of deliveries, redelivery and hook health
 
@@ -623,6 +626,82 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: deliveries found missing per day, the time from GitHub's listing to the stored redelivery, and the list's requests per hour per hook.
 - Removes: nothing yet; it is the ground of every removal.
 - Switch: `github_delivery_ledger`.
+- Amended on 2026-12-23 (Review 1 of #2090, second pass): S1 is delivered in three parts.
+  S1a (#2090) is the comparison and the hook health: the job `deliveryledger.compare`, the tables `gh_hook_health` and `gh_delivery_gap`, `GET /v1/platform/github-mirror` and the alarms `agent-hub-github-hook-unhealthy` and `agent-hub-github-deliveries-lost` (`agent_hub.deliveryledger`).
+  S1b is the echo of own writes (signal 4).
+  S1c is the redelivery, with O-3's path of the owners' webhooks behind a switch of its own; its code of #2090's first round is kept on the branch `adr-2032-s1c-redelivery`.
+  Its open points are a refused redelivery asked every pass (a `tried_at` with a backoff and a bound of its own) and the bound of a burst against section 5.2's 90 seconds (a dated line here, or more asks per pass while the budget allows).
+  After S1a alone, the cases of section 5.2 are covered so: "never comes" is FOUND and shown within the comparison's bound (an open gap, the reason `missing`, the alarm) but not yet repaired by a redelivery.
+  GitHub sends a delivery once and does not deliver a failed one again by itself, so the gap closes `stored` only when a person redelivers it from GitHub's list, and `expired` after GitHub's three days.
+  Amended on 2026-12-23 (third pass of Review 1 of #2090): what running S1a costs decides where it runs - the activation of the switch `github_delivery_ledger` beyond the development hub follows S1c, because without the redelivery every failed delivery keeps its hook unhealthy until a person redelivers it or three days pass.
+  A listed answer `2XX` the hub does not hold, sent more than 60 seconds before the walk, is an open gap of its own reason `unstored` (the route answers `2XX` only after the delivery is stored, so the hub lost it or another receiver answered), with the hook's reason `unstored`; a younger one is held until a later walk compares it again.
+  Amended on 2026-12-23 (delta review of #2090): an `unstored` gap is a missing delivery like a `failed` one - it counts toward the 2 000 of section 5.2 and an import closes it.
+  "Is refused for its size" and for its owner are settled gaps; "the hook has a wrong secret" is an open `signature` gap and the reason `signature`; "the hub was down" is found by the walk back, every missed delivery an open gap; down for more than three days asks for an import; more than 2 000 missing in one walk asks for an import.
+  In every case the reader's reconciliation of ADR-1137 keeps the listed repositories current as today.
+- The echo of own writes (S1b): the hub records the object and the family of an own write only for some of its own writers, and an echo of every write would add a statement to the write path of a session's operation, which the owner's limits keep out.
+  Until S1b these cases of section 5.2 stay open, each bounded by the reader's reconciliation of ADR-1137 (every listed repository every 60 seconds, 300 while slowed), not by the anchor, which is not built before S7: a hook that sends nothing at all (deactivated, its URL changed, GitHub not sending) and shows no failed attempt, and a delivery GitHub never lists.
+  The writer that already keeps a record of the object of its own writes is the hub's merge executor (`hub.merge_request` with its `merge_sha`).
+  S1b does not start with it: its echo covers one family of one writer, while the writes of session operations, most of the platform's writes, keep no such record, and an echo of some writes only would show a hook healthy whose silence for every other family goes unseen.
+- Hooks listed until O-3 is decided: only the webhook of a GitHub App the hub holds the key of, `app:<App ID>`, with that App's JWT (the reader App's through `github_access.AppHookDeliveries`, exit E3; "DFX Agent"'s through `DfxAppProvider.hook_page`, exit E2, under its rate guard).
+  O-3 blocks the list of the owners' webhooks and the check of section 5.2 that two hooks of one owner make of each other; the one place a "yes" changes is `deliveryledger.sources.organization_hooks`, which holds none today, and the tables and the route take an `owner:` hook as they take an `app:` hook.
+  The kinds are `app` and `owner` everywhere; the key's prefix is the kind, stated in one place, the docstring of `agent_hub.deliveryledger.sources`.
+  An App the hub is configured for whose hook is not compared (a refused or unverified provider, an incomplete installation setting) is shown `not_compared` while the switch is on.
+- The late margin: a delivery GitHub lists up to `LATE_SECONDS` = 600 seconds after it sent it is compared - an assumption, not verified before the release.
+  Each pass compares 60 seconds below the newest delivery of the last complete walk; the first walk of each 300 seconds of the hub's clock (a sweep) compares 930 seconds below it and at least 600 seconds below the newest delivery the last complete sweep covered (`swept_through`), so a walk that spans many passes leaves no late delivery behind.
+  The measurement of the assumption: on a sweep's last page, which it fetched anyway, the attempts below its floor are compared too, and one the hub does not hold and had no gap for was listed later than the margin allowed; its gap counts in `agent_hub_github_delivery_gaps_beyond_margin_total`.
+  Only a sweep counts: its floor lies at least 600 seconds below what the last sweep covered, while the floor of any other walk lies only 60 seconds back, and a delivery listed later than that is compared by the next sweep, inside the margin.
+- A hook's first walk starts at the hub's newest stored delivery, or with none at its first pass, less the margin: what GitHub lists below that is not compared, so the first walk reads at most the margin's pages and not GitHub's three days (about 7.7 hours at the measured peak of 6 417 deliveries an hour).
+  The first walk's floor stays on the hook (`first_floor`): no later walk, a sweep included, compares or counts as beyond the margin anything GitHub lists below it.
+- The requests, derived from the code (`ledger` module docstring): one list request per page of 100 attempts; for a hook listing `r` attempts an hour, a pass reads `ceil(r x 90 / 360 000)` pages and a sweep `ceil(r x 960 / 360 000)`, twelve sweeps an hour among the 120 passes.
+  So 120 an hour up to 375 attempts an hour, 108 + 12 x 11 = 240 an hour at 4 000, 216 + 12 x 18 = 432 an hour at the measured peak of 6 417; at most 12 pages a pass while a walk catches up after a stop, and one more after a cursor GitHub refused (13, 1 560 an hour).
+  All carry the App's JWT, which GitHub counts against the App's own limit, not the installation's `core`; S0's counter shows them (`agent_hub_github_requests_total{caller="job deliveryledger.compare"}`, endpoint `GET /app/hook/deliveries`).
+- The App's budget: the ledger is the lowest-priority user of the App's own JWT limit.
+  Before each request it reads its own reading of that limit, taken from its own answers only, and sends nothing while fewer than `BUDGET_FLOOR` = 1 000 are left.
+  The ledger's answers never feed the provider's guard; the guard does hold the ledger: through "DFX Agent"'s provider the ledger reads 0 while the guard admits no request (`hook_budget`), and its request goes through the provider's `_send`, which asks the guard first, so a low window of the provider's own answers stops the ledger as well.
+  The other users of the App's JWT are the token mints - one per kept token key, about once an hour - and the providers' verification.
+  The guard of the App's clients pauses every request below 200 (`PAUSE_BELOW`), and the floor is five times that, 800 points above the pause, which carries 800 mints in the hour of one reading; S0's counter measures the mints (`POST /app/installations/*/access_tokens`).
+  Without a reading (an answer without GitHub's rate headers) no floor applies, so the ledger reads one page a pass and no more and the hook shows `budget_unknown` while the pass's last reading is missing.
+  One page a pass covers about 4 000 listed attempts an hour (100 in the 90 seconds a pass compares); a hook listing more falls behind and shows `not_compared` as well, until a reading comes.
+  A rate limit answer to the ledger's own request holds only the ledger.
+- The import until S3: above 2 000 missing deliveries of one walk (`failed` and `unstored` gaps), above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.
+  What the pass's deadline leaves open stays recorded on the hook (`import_since`, `import_until`, `import_before`), and the next passes close it first; an import closes only the `failed` gaps its own walk listed.
+  Until S3's import exists, the deliveries of that window stay incomplete in `hub.github_delivery_raw`, and the reader's reconciliation keeps the listed repositories current; the hook shows the reason `import` for 600 seconds (twice the reader's slowest period), and the walk that ends after them clears the record, so no alarm stays raised.
+- The lease: each pass claims its hook with its own ID for 200 seconds and checks in every transaction that it still holds it.
+  It sends no request after 60 seconds, its last request lasts at most 100 seconds, and its last statements fit in the remaining 40.
+  The provider's client waits up to its timeout of 20 seconds for each of the pool, the connect, the send, the headers and the first piece of the body.
+  The reader App's list request lasts at most 60 seconds: 10 for each of the pool, the connect, the send and the headers, the body's deadline of 10, checked after each piece, and one read of 10 that began before it.
+  A pass that fails for another cause is logged, and the next hook's pass runs; the passes run one after another.
+- The queries of the measurement: deliveries found missing per day `sum by (hook) (increase(agent_hub_github_delivery_gaps_total{reason="failed"}[1d]))`; deliveries listed beyond the margin `sum by (hook) (increase(agent_hub_github_delivery_gaps_beyond_margin_total[1d]))`;
+  the list's requests per hour per hook `sum by (exit, endpoint) (increase(agent_hub_github_requests_total{caller="job deliveryledger.compare"}[1h]))`, one exit per App; nothing is measured before the release.
+- What S1a does not verify yet: that GitHub lists a delivery within ten minutes (the measurement above), that a deactivated hook lists nothing (the double models it so, production's lists are read after the release) and the two premises of O-10, which stays open.
+  Nor whether GitHub's answer to a request with the App's JWT carries the rate headers the budget is read from: without them the ledger reads one page a pass (above).
+  A listed `413` is recorded as a settled gap, and the read of its repository comes with the synchronizer (S3, S6).
+- Built on 2026-12-23 by #2177: S1b, the echo of own writes (signal 4 of section 5.1), in comparison only, behind a switch of its own, `github_write_echo`; it switches no read off and feeds no health, gate or decision.
+  The writes are every write the hub itself sends, taken where every request of the hub leaves, at the clients of S0's exits (`agent_hub.github_calls.counted`), known by what their request and GitHub's answer name (`agent_hub.github_echo.classify`).
+  An answer its caller reads as a stream (the provider of "DFX Agent" and the reader App) is not read by the echo: the write waits, tied weakly to the answer, until the caller has read the body and hands it over, so nothing is buffered and the caller receives the same bytes; a streamed answer never read to its end leaves its write uncounted.
+  A session's write runs on a device, and its parameters and result travel sealed, so the hub cannot know its object: those writes are not measured, and the cases of section 5.2 they would show stay bounded by the reader's reconciliation of ADR-1137 as before.
+  A write and a delivery are matched by what both name: a comment by the ID of GitHub's answer, a label by its name and action, and a text change by the change its body makes (a label delivery only when it carried labels, never a merge's `closed`).
+  A merge matches by the number with `merged`, Ready and draft by the node, and a ref by the ref and the commit it was set to.
+  A status matches by its ID (else its commit and context), a check run by its ID (else its commit and name), a dispatch by the workflow and branch of a run of the event `workflow_dispatch`, and a re-run or cancel by the run and its action.
+  A label's name is compared without its case, as GitHub matches labels; a write is read from its request's raw path, and the parts that may hold an encoded character, a label's and a ref's name, are decoded exactly once; a comment whose answer names no ID falls back to its issue's number.
+  A delivery settles a write only when its `sender` is the account the write's exit writes as, so another account's action on the same object settles nothing.
+  The hub learns that actor from answers it gets anyway, without a request of its own: the verification's `GET /app` names the App's slug, whose bot `<slug>[bot]` is the actor of the exit `dfx_app`, and a comment's `user` or a status's `creator` in a write's answer names the actor of the exit that wrote it.
+  The sender is not compared in exactly three cases, the first a write of an exit that answered none of these since the hub started: today the merge writer's merges and merge queue mutations (a merge's `closed` with `merged` comes once per pull request) and the writes of `dfx_app` before its first verification.
+  The second is a delivery without a `sender`, and the third a cancel of a run, whose echo, the run `completed` as `cancelled`, may name the run's starter as its sender.
+  A delivery that waits for its write's answer waits beside the deliveries of other senders with the same key, so another account's delivery never pushes the own one out.
+  What S1b does not verify yet: that the echo's sender is the account that wrote, for every family (V13 of [webhook-facts.md](github-request-inventory/webhook-facts.md)).
+  The deliveries are those the job `webhooks.relay` relays: the arrival is built inside the transaction of the relay's step from the payload the step parses anyway, guarded so that a failure is counted and the step goes on, and handed to the echo after the commit and after the step's reads went to the pull reader's queue; every call of the echo in the relay is guarded the same way.
+  The time is that of the webhook route's store, so the relay's lag is not measured; a delivery settles, of the open writes sent before it was stored, the one sent first, and a second copy of a delivery (the same event, action, object and update through an `owner` and an `app` hook) settles nothing more.
+  Each write counts once: `echoed` within 60 seconds, `late` within 300, `missing` after them, `unhooked` when its owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, and `none` for a Git object, the merge queue's mutations and every other write, which expect no echo.
+  The 300 seconds are decided on the relay's frontier (its newest arrival, or a pass that found nothing more to hand on), so a relay that falls behind makes no write `missing`, while a hook that sends nothing does.
+  A second hub process on the same database is handled either way: the echo keeps the `seq` it relayed last, and when the next one does not follow it, every open write sent before that delivery is decided `unseen`, never `missing`.
+  A pass that finds nothing more to hand on compares the relay's position, which the relay's one read of its next delivery returns as well (`store.NEXT_RAW`), with that `seq`: a position past it decides every open write `unseen` too, with no statement added.
+  The owners counted as hooked are those of the deliveries this process relayed since its start, with nothing read for them: a write to a hooked owner that sent nothing since the hub started, or nothing for more than a day, counts `unhooked`.
+  Everything is held in the hub process (no table, no statement, no route), at most 10 000 open writes.
+  The job `storage.textfile` writes `agent_hub_github_echo_writes_total{exit,family,outcome}`, the histogram `agent_hub_github_echo_seconds{family}`, the overdue writes per family `agent_hub_github_echo_overdue{family}` and the echo's failures `agent_hub_github_echo_failures_total{stage}`, every series from zero while the switch is on.
+  The queries of the measurement: echoes missing per day `sum by (family) (increase(agent_hub_github_echo_writes_total{outcome="missing"}[1d]))`, and the time of an echo `histogram_quantile(0.99, sum by (family, le) (rate(agent_hub_github_echo_seconds_bucket[1d])))`.
+  What it does not tell apart: a write that changes nothing (a label held already, a pull request ready already) expects an echo all the same and counts `missing`; a restart of the hub drops the open writes uncounted.
+  No alarm comes with it: a later package that takes a state from the echo instead of a read raises its alarm from these figures.
 
 ### S2: hook kinds and every event
 
@@ -631,6 +710,11 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: `hub.github_delivery_count` shows no refusal with the reason `owner` for an installed owner.
 - Removes: nothing.
 - Switch: `github_hook_kinds`.
+- Built on 2026-12-22 (#2092): the App's installations are those that a public organization of the platform chose for the App (`hub.github_app`), looked up after the signature verified, in the first statement of the transaction that stores the delivery (with the order's lock), so a stored delivery keeps its 10 statements, nothing of a forged one is parsed, and the route makes no request to GitHub.
+  That choice is unverified (Review 1 of #2092); until S5, an `app` hook's deliveries are stored for the mirror's later projection and replay and fed to the platform devices' sealed feed, but never handed to the pull reader (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`), so with S2 alone the deliveries of owners without a hook of their own feed no reader.
+  The kind is the column `hub.github_hook.kind` (with `app_id` for an `app` hook), which S1's job can filter on; the runbook is section 2.4 of [hub-operation.md](runbooks/hub-operation.md).
+- Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.
+  So `hub.github_delivery_count` can reach no refusal with the reason `owner` for an installed and bound owner, and `installation` counts what no public organization bound.
 
 ### S3: the projector and the pull request part of the mirror
 
@@ -654,10 +738,12 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 
 - Changes: `gh_ref`, `gh_commit`, `gh_ref_commit`, `gh_installation`, `gh_installation_repo`, `gh_owner`, and the derivation of "behind" and "ahead" from the commit lists.
 - Tests: the chain with a missing link, a forced push, a deleted and recreated ref, a list at the cap, the empty array of cap 19.
-- Compared: branch heads against the anchor; "contains its base's tip" against the keeper's compare; the installation's repositories against the 300-second read.
+- Compared: branch heads against the anchor; "contains its base's tip" against a compare of GitHub (`compare/{base}...{head}`; the keeper's compare it was planned against left with ADR-1316 P9a, #1965); the installation's repositories against the 300-second read.
 - Measurement after the release: the share of pull requests for which the lists decide "contains its base's tip", and the differences per day by cause.
 - Removes, after its comparison and behind a second switch: the rows the parts assign to S5, which are the 300-second reads of the installed repositories and the hourly read of the App's events on every device; one read an hour stays with the hub.
 - Switch: `github_mirror_refs` for the tables, `github_mirror_installations` for the removal.
+- Added on 2026-12-22 (#2092, Review 1): S5 also replaces S2's self-declared binding of an `app` hook's installations (`hub.github_app.installation_id`, an organization admin's unverified choice) by GitHub's own installation facts in `gh_installation`.
+  Only then it lifts `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`, with its tests, so an `app` hook's deliveries reach the pull reader; until then they are stored for the projection and replay, not read.
 
 ### S6: the reads by key and by event
 
@@ -706,7 +792,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 
 ### S11: the device's rounds end
 
-- Changes: the keeper, the conflict watch, the moved-target check, the outcomes and the obligations take their state from the hub, as P3, P8 and P9 plan; this package removes what those leave: the batches, the device's cache events and the device feed.
+- Changes: the conflict watch, the moved-target check, the outcomes and the obligations take their state from the hub, as P3, P8 and P9b plan (the keeper is gone since P9a, #1965); this package removes what those leave: the batches, the device's cache events and the device feed.
+- Status of P8 on 2026-12-23: its first slice (#2178) compares the hub's own outcome of every covered link with the booked one (switch `pr_outcomes_compare`); the device's reads B-032 and B-033 stay until a later slice books from the hub's state.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.
@@ -735,6 +822,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 What the packages add before anything is removed:
 
 - S1 adds 120 to 240 requests an hour per hook; for the App's hook they are sent with the App's JWT and are expected to count against the App's own identity, not against the installation whose `core` window runs low today.
+  Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 560 while a walk catches up (13 pages a pass with a refused cursor), never below the App's budget floor (section 8, S1); S1a sends no redelivery.
   GitHub's pages do not state the cost of these endpoints (V9 of [webhook-facts.md](github-request-inventory/webhook-facts.md)), so S1 measures it on its first day.
 - The anchor adds nothing before S7: until then the comparisons use the answers of the reconciliation that runs today.
 - S3 adds the import, once per repository, paced in the background lane, which ADR-1051 holds back whenever the steps a person waits for need the budget.
@@ -750,6 +838,8 @@ What the packages add before anything is removed:
 - A `push` is the exception: its commit rows are written 200 per statement for each of the two commit tables, so the largest `push` of 2 048 commits takes 22 such statements beside the fixed ones, each within the bound.
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
 - Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
+  Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted).
+  At 250 000 open gaps of one hook, 4 000 open `failed` and `unstored` gaps of the same hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 4.1 ms and its route at most 7.2 ms in three runs on one core, measured on the code of commit 6855157a of #2090 (`hub-call-inventory/M-PR2090.md`).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.
@@ -832,9 +922,9 @@ Decided by this plan, with the reason:
 
 Each is a read-only query; none was guessed.
 
-- **F1, the keeper's requests by endpoint.**
+- **F1, the background requests of type `keeper` by endpoint.**
   `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="keeper"}[1h]))` over all platform devices.
-  It splits the background lane into batches, compares and merge preparation.
+  The type `keeper` counts the conflict watch's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965, and the moved-target check, which read under it too, with P9b); it splits the background lane into the GraphQL batches and the REST reads of pull requests, branch tips, `CONTRIBUTING.md` and file lists - no compare and no merge preparation is left in it.
 - **F2, the CI controller's requests.**
   The installation's read lane of `hub.github_budget_count` minus `sum(increase(agent_runner_github_requests_total{outcome="counted"}[1h]))` of the operation types; the controller has no counter per call until S0.
 - **F3, requests per operation type.**
@@ -862,7 +952,7 @@ Each is a read-only query; none was guessed.
 
 - **F11, the background lanes by the anchor's scope.**
   `sum by (endpoint) (increase(agent_runner_github_requests_total{type="keeper", outcome="counted"}[1h]))` split by the repository, which the metric does not carry today; S0 adds the label "in the anchor's scope or not".
-  It is the share of the keeper's and the watch's reads that stays for repositories outside the anchor's scope.
+  It is the share of the conflict watch's reads (type `keeper`; the branch keeper's until ADR-1316 P9a, #1965, the moved-target check's too until P9b) that stays for repositories outside the anchor's scope.
   Amended on 2026-12-22, because the code is the fact: S0 (#2065) adds no label "in the anchor's scope or not" - a device does not hold the anchor's scope - but the counter `agent_runner_github_owner_requests_total{type,hooked}` by the owner's live hook, which is not F11:
   `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook;
   the split by the anchor's scope comes with S11 on the hub (section 8, S0).
@@ -891,7 +981,8 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 - #1914 (use per credential, breakdown by endpoint and caller): the instrument of S0; no second counter is built.
   Amended on 2026-12-22: S0 did not build on #1914's instrument, which is not merged: it built a counter per call site in the hub process (`agent_hub.github_calls`, `agent_hub_github_requests_total`) beside the runner's `agent_runner_github_requests_total`, and gave the CI controller and the central builds a meter a textfile shows;
   #1914 measures each credential's use per hour against its limit and the executors' breakdown, stored on the hub, and composes with S0 without a common line: S0 answers which call site of the hub spends, #1914 how much of which credential is spent.
-- #1968 (P3), #1965 (P9a), #1970 (P9b): they move the watch, the keeper and the moved-target check to the hub's state; S11 removes what they leave, and S5 tells them from the commit lists of `push` when a head contains its base's tip, so the compare is asked only where the lists cannot prove it.
+- #1968 (P3), #1965 (P9a), #1970 (P9b): #1968 and #1970 move the watch and the moved-target check to the hub's state, and #1965 removes the keeper (no platform commit on a task branch; the hub only detects and instructs, D-4);
+  S11 removes what they leave, and S5 tells the watch and the moved-target check from the commit lists of `push` when a head contains its base's tip, so the compare is asked only where the lists cannot prove it.
 - #1948 (a brief pull request read from the hub): the precedent S9 widens.
 - #1939 (Ready on the hub), #1950 (the hub posts review comments): writes whose own deliveries are their confirmation.
 - #2021 and #1958: more readers of the stored pull request state; they read the mirror through the same routes after S12.

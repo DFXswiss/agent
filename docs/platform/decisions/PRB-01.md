@@ -48,7 +48,7 @@ Results: `../measurements/M0.md`, ADR-029.
    its CSVs by `tests/platform/probes/test_m0_document.py`.
 8. The TUI probe runs as root inside a dedicated golden clone through a one-time Lima system provisioning step (the
    pattern of VM-02's pool self-test), because the Lima default user of a hardened clone has no root (only on devices
-   with `GUEST_OPERATOR_ROOT=on`, ADR-465 section 6 and its addendum).
+   with `guest_operator_root` true, ADR-465 section 6 and its addendum).
    It uses the
    self-test's throw-away session (own user and directories) with the real driver command line and unit properties;
    the token is unknown to the guest API, so hooks are refused after the measured marks.

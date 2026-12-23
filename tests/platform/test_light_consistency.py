@@ -106,6 +106,7 @@ LISTED = {
         "tests/platform/test_coverage_config.py",
         "tests/platform/test_derived_files.py",
         "tests/platform/test_develop_merge_gate.py",
+        "tests/platform/test_dispatch_status.py",
         "tests/platform/test_docs.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
@@ -326,7 +327,7 @@ def test_the_script_runs_exactly_the_listed_tests() -> None:
     assert "--no-loadscope-reorder" in platform
     ordered = platform[platform.index("--durations=10") + 1 :]
     assert sorted(ordered) == listed["platform"]
-    seconds = json.loads((ROOT / "tests/platform/shard_seconds.json").read_text("utf-8"))["files"]
+    seconds = TOOL._shard_seconds(ROOT / "tests/platform/shard_seconds")
     durations = [seconds[TOOL.file_of(test).removeprefix("tests/platform/")] for test in ordered]
     assert durations == sorted(durations, reverse=True)
     web = TOOL.command("web", listed["web"])
@@ -618,7 +619,9 @@ def test_a_malformed_list_is_refused(
 def test_worker_order_keeps_node_ids_and_ties(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TOOL, "LIST", tmp_path / "light-consistency.json")
     seconds = {"a.py": 0, "b.py": 50, "c.py": 50, "d.py": 60}
-    (tmp_path / "shard_seconds.json").write_text(json.dumps({"files": seconds}), encoding="utf-8")
+    (tmp_path / "shard_seconds").mkdir()
+    for name, value in seconds.items():  # one file per test file (`scripts/pytest_shard.py`)
+        (tmp_path / "shard_seconds" / name.replace(".py", ".json")).write_text(f"{value}\n", encoding="utf-8")
     paths = ["tests/platform/" + path for path in ("a.py", "b.py::test_a", "b.py::test_b", "c.py", "d.py")]
     original = paths.copy()
     args = TOOL.command("platform", paths)

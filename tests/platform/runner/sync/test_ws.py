@@ -200,12 +200,12 @@ def test_session_order_heartbeat_and_hint_dispatch(
             log = env.log()
             assert "runner.sync ws_connected count=1\n" in log
             assert env.hub.ws_features == [
-                "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
+                "run.placed,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
-                "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,central.requests,"
-                "central.measurement,central.revocation"
+                "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,ready.hub,"
+                "central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log

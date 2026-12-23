@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["frozen", "boolean"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261218170000_merge_requests)"
+    ]
+  }
+}

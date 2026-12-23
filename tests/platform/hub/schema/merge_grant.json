@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["repo", "text"],
+    ["base", "text"],
+    ["release", "boolean"],
+    ["until", "timestamp with time zone"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"],
+    ["revoked_by", "uuid"],
+    ["revoked_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "merge grants, merge requests and the merge freeze (ADR-1660, migration 20261218170000_merge_requests)"
+    ],
+    "plaintext_allowed": [
+      "the repository of a merge grant and of a merge request (ADR-1660, migrations 20261218170000_merge_requests and",
+      "20261219110644_merge_repo_scope): `owner/name` in lower case (a CHECK of the form) - a name, never content"
+    ],
+    "writer": [
+      "revoked, never deleted (E-66, migration 20261218170000_merge_requests)"
+    ]
+  }
+}

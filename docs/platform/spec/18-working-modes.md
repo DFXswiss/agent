@@ -90,14 +90,25 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The hub's driver of `coordinator` writes `task.mode_driver` with `reason` once per new reason or code while it stays
   in `start`, with `read_failed` and `read_throttled` also the failed read (`read_code`, `read_status`, `read_at`,
   `read_remaining`, `read_reset_at`, as `pr.auto_merge`; ADR-1417 section 2).
+  A hand-back writes its `reason` row in the step `handed_back`, after the row of its job (ADR-1417, "The hand-back").
+  Its reason is one of auto-merge's reasons of a link without facts, or `not_named` (the hub cannot name the pull request).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
   when it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  A `hand_back` job that stays unconfirmed gets its `undelivered` row too (ADR-1417, "The hand-back").
+  The row of the job `hand_back` names `head` only where the hub keeps its pull request's head (ADR-1417, "The hand-back").
   While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
   `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
   failed read; ADR-1417, addendum "Every silent wait names its reason").
+  A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
+  2026-12-22).
+  The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,
+  for at most 15 minutes, after which the session merges the base (ADR-1417, addendum of 2026-12-23).
+  Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
+  The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
   row `closed` once it is merged or closed (ADR-1417, addendum "Every open pull request").
+  A hand-back's rows and its delivery's row name `number` only where the hub can name the pull request (ADR-1417, "The hand-back").
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
   `agent-platform task show` show them; the web shows chips with "Ausschalten" and a notice line in the task header.
 
@@ -115,7 +126,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - Device state section `task_modes {api: 1, tasks: {task_id: [{mode, version, chosen_by, way, changed_at, driver}]}}`
   for the tasks with live sessions on the device; the runner keeps it (`runner.task_mode`, migration 0053).
   Since the ADR-1417 addendum of 2026-12-21 each entry also carries `turns`, the turn rules of a mode whose next turn the hub gives (`agent_hub.coordinator.turns`): `answer_turn_end`, `quiet_operations` and `wake_on_stopped_child`, null for every mode but `coordinator` and absent from an older hub.
-  The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries them out in the turn-end guard of ADR-497 and the wake of `pings.wake`.
+  It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back").
+  The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries out `quiet_operations` and `wake_on_stopped_child` in `pings.wake` and `pings.note`.
+  `answer_turn_end` is the hub's decision since ADR-1316 P9b (`agent_hub.movedtarget.store`, a case of such a task is `final` `unanswered`); the runner answers no turn end itself.
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each
   due mode once: state in `runner.mode_driver` (take-over from the hub's last reported state on a new device), rate
   budget per GitHub identity (`runner.mode_rate`, 600 per hour for all drivers of the device), the step, its
@@ -135,7 +148,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   elsewhere (section 8).
   The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
   hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
-  For the coordinator the hub sends the mode's turn rules in `turns` instead: the turn-end guard answers no turn end, and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
+  For the coordinator the hub sends the mode's turn rules in `turns` instead: no turn end is answered (the hub's moved-target decision, `agent_hub.movedtarget.store`, since ADR-1316 P9b), and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
+  While the task keeps a hand-back and the machine drives no open pull request of it, `turns` is null: the hub answers its turn ends (`agent_hub.movedtarget.store` reads the same condition) and every such end wakes the session, as without the mode (ADR-1417, "The hand-back").
 
 ## 8. The mode `auto_merge`
 
@@ -156,6 +170,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   production (ADR-1276, correction of 2026-12-16).
 - Every pull-request link whose own setting is `inherit` (the default) wants auto-merge, with or without the mode; a
   link set `on` wants it as well, a link set `off` never - `off` is the opt-out, and the link wins.
+  An `off` holds for the pull request (ADR-695 §1, amendment of 2026-12-22): while any link of the same core pull
+  request that is not `merged` is `off`, no link of it wants auto-merge, whatever its own setting or the mode.
   A link is a **candidate** only when
   the workgroup's switch is on with a merge account, the task is open, the pull request has no outcome, and the hub has
   not ended auto-merge of the link (`merged`, `stopped`): 03-api.md §4.5 (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`),

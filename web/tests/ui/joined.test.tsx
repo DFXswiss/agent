@@ -45,6 +45,8 @@ describe('joined notice', () => {
       );
     });
     mount(w, [{ path: '/', element: <Header items={[joinedItem, bellItem]} /> }], '/');
+    // the bell's code loads with the first signed-in screen (`ui/shell/header/bell.tsx`)
+    await screen.findByTestId('bell.link');
     const bar = screen.getByTestId('shell.header.actions');
     const actions = screen.getByTestId('shell.header.items');
     const notices = screen.getByTestId('shell.header.notices');

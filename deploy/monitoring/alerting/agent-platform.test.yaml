@@ -333,6 +333,47 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: class-device }
 
+  # 2026-12-23: a restart for new decisions of the hub (reason decisions, #1966) is planned like vm_class and raises no
+  # alert: decisions-device restarts once at minute 5 and once more at minute 30. loop-device's decisions flap: its
+  # third planned restart within an hour (minute 15) reaches the bound of the self-restarts, and the alert fires; it
+  # clears once the first of them left the hour.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_self_check_failures_total{server="decisions-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="decisions-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="decisions-device",reason="vm_class"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="decisions-device",reason="decisions"}'
+        values: '0x20 1x99 2x180'
+      - series: 'agent_runner_device_self_check_failures_total{server="loop-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="loop-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="loop-device",reason="vm_class"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="loop-device",reason="decisions"}'
+        values: '0x20 1x20 2x20 3x239'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: loop-device }
+      - eval_time: 35m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: loop-device }
+      - eval_time: 74m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+
   # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
   - interval: 15s
     input_series:
@@ -653,6 +694,26 @@ tests:
         alertname: agent-hub-device-start-failing
         exp_alerts: []
 
+  # The hub's unclean starts (task 01a29f27): the hub counts the 24 hours itself, so the rule has no `for`. Two unclean
+  # starts within the day fire at once; one (a host reboot) does not.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_unclean_starts{server="hub-host", window="24h"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-restarts-unclean
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_unclean_starts{server="rebooted-hub", window="24h"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-restarts-unclean
+        exp_alerts: []
+
   # Hub database per active task (HOT-37): 60 MB from the start fires at minute 30; a healthy hub (1 MB per task)
   # never fires.
   - interval: 15s
@@ -804,6 +865,43 @@ tests:
         alertname: agent-hub-github-deliveries-fill-disk
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+
+  # The ledger of GitHub's deliveries (ADR-2032 S1): app:1 has deliveries refused for their signature from the start and
+  # fires after the 5 minutes the rule waits, naming the reason; its gap of missing deliveries closes after a minute
+  # (a person redelivered it from GitHub's list) and never fires; app:2 is healthy.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_hook_unhealthy{server="hub-host", hook="app:1", reason="signature"}'
+        values: '1x40'
+      - series: 'agent_hub_github_hook_unhealthy{server="hub-host", hook="app:1", reason="missing"}'
+        values: '1x4 0x36'
+      - series: 'agent_hub_github_hook_unhealthy{server="hub-host", hook="app:2", reason="missing"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-github-hook-unhealthy
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-hook-unhealthy
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", reason: signature }
+
+  # A gap the ledger closes as expired after minute 5 fires at the next evaluation; gaps closed as stored never do. The
+  # series start at 0 as the hub writes them: every counter of a compared hook from its first textfile on.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_delivery_gaps_closed_total{server="hub-host", hook="app:1", closed_by="expired"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_delivery_gaps_closed_total{server="hub-host", hook="app:1", closed_by="stored"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-github-deliveries-lost
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: agent-hub-github-deliveries-lost
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", closed_by: expired }
 
   # Memory inside a VM (08-monitoring.md section 1.1): a work VM in alarm from the start fires at minute 5; a workgroup
   # VM whose alarm lasts 2 minutes and one without an alarm never fire, checked after the window.
@@ -1042,25 +1140,34 @@ tests:
           - exp_labels:
               { severity: warning, component: agent-platform, server: hub-host, identity: "installation:1", resource: core }
 
-  # A read or a write held for a GitHub budget (ADR-1051): one hold of a write fires at once; holds of background work
-  # never do.
+  # Every wait for a GitHub quota is a defect (ADR-1914): one counted wait of a write from minute 2 fires the critical
+  # rule once, one of background work the warning rule; a read lane that never waits fires nothing. The critical rule
+  # replaces agent-hub-github-budget-person-held of ADR-1051, so the write raises one critical alert, not two.
   - interval: 15s
     input_series:
-      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="write"}'
+      - series: 'agent_hub_github_quota_waits_total{server="hub-host", identity="installation:1", resource="core", lane="write"}'
         values: '0x7 1x32'
-      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="read"}'
+      - series: 'agent_hub_github_quota_waits_total{server="hub-host", identity="installation:1", resource="core", lane="read"}'
         values: '0x40'
-      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="background"}'
-        values: '50x40'
+      - series: 'agent_hub_github_quota_waits_total{server="hub-host", identity="installation:1", resource="core", lane="background"}'
+        values: '0x7 3x32'
     alert_rule_test:
       - eval_time: 1m
-        alertname: agent-hub-github-budget-person-held
+        alertname: agent-hub-github-quota-wait
         exp_alerts: []
       - eval_time: 5m
-        alertname: agent-hub-github-budget-person-held
+        alertname: agent-hub-github-quota-wait
         exp_alerts:
           - exp_labels:
-              { severity: critical, component: agent-platform, server: hub-host, identity: "installation:1", resource: core }
+              { severity: critical, component: agent-platform, server: hub-host, identity: "installation:1", resource: core, lane: write }
+      - eval_time: 1m
+        alertname: agent-hub-github-quota-wait-background
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-quota-wait-background
+        exp_alerts:
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: hub-host, identity: "installation:1", resource: core, lane: background }
 
   # A GitHub App without all routed webhook events (ADR-1051): dfx-agent lacks two events from minute 2 and fires;
   # other-app lacks none and never fires.

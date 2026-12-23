@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner carries out no placed test run; the hub places a run only on a device that announced run.placed"}

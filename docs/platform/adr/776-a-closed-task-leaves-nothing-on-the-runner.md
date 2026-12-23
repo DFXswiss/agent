@@ -1,6 +1,7 @@
 # ADR-776: A closed task leaves nothing on the runner device
 
 Status: Accepted (2026-12-07)
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so no scratch directory `op-keeper-*` is made and no merge of it finds conflict paths; the table `runner.branch_keeper`, which the conflict watch keeps, is wiped as before.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [Idee 39](../KONZEPT.md#k-idee-39), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no

@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["referrer_org_id", "uuid"],
+    ["invite_id", "text"],
+    ["since", "timestamp with time zone"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "invite_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "referrer_org_id": {"uuid": "new"},
+    "invite_id": "AAAAAAAAAAAAAAAAAAAAAA",
+    "since": {"time": "now"},
+    "created_at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "referral credit (ADR-1104, migration 20261214090514_referral_credit)"
+    ],
+    "append_only": [
+      "referral credit (ADR-1104, migration 20261214090514_referral_credit)"
+    ],
+    "unique": [
+      "ADR-1104: one referred org per invitation"
+    ],
+    "append_only_sample": [
+      "referral credit (ADR-1104, migration 20261214090514_referral_credit)"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["instance", "text"],
+    ["until", "timestamp with time zone"],
+    ["kbps", "integer"]
+  ],
+  "primary_key": ["session_id", "instance"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "unlogged": true,
+  "notes": {
+    "columns": [
+      "the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)"
+    ]
+  }
+}

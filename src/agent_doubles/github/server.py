@@ -149,6 +149,7 @@ from agent_doubles.common.state import state_document
 from agent_doubles.github import appjwt, gitpack, render
 from agent_doubles.github.deviceflow import DeviceFlow, DeviceFlowError
 from agent_doubles.github.faults import CONTINUING, Fault, FaultError, Plan, parse_expectation, parse_fault
+from agent_doubles.github.hookdeliveries import HookLedger, Sink, http_sink
 from agent_doubles.github.objects import (
     BLOB_MODES,
     FILE_MODE,
@@ -264,6 +265,7 @@ _PARAM_PATTERNS = {
     "run_id": r"[0-9]+",
     "job_id": r"[0-9]+",
     "workflow": r"[^/]+",
+    "attempt_id": r"[0-9]+",
 }
 
 
@@ -304,6 +306,7 @@ ROUTES = (
     Route("GET", "/app/installations", "api", "app_installations"),
     Route("GET", "/app/installations/{installation_id}", "api", "app_installation"),
     Route("POST", "/app/installations/{installation_id}/access_tokens", "api", "app_access_token"),
+    Route("GET", "/app/hook/deliveries", "api", "app_hook_deliveries"),
     Route("GET", "/installation/repositories", "api", "token_repositories"),
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
@@ -434,7 +437,16 @@ DRAFT_WRITES = "contents"
 ``markPullRequestReadyForReview`` and ``convertPullRequestToDraft`` ``FORBIDDEN`` without ``contents: write``."""
 SIGNING_SCOPES = ("read:ssh_signing_key", "write:ssh_signing_key", "admin:ssh_signing_key")
 """The classic scopes of SSH signing keys, each including the ones before it."""
-JWT_ROUTES = frozenset({"app", "app_installations", "app_installation", "app_access_token", "repo_installation"})
+JWT_ROUTES = frozenset(
+    {
+        "app",
+        "app_installations",
+        "app_installation",
+        "app_access_token",
+        "repo_installation",
+        "app_hook_deliveries",
+    }
+)
 """The routes an App answers with its JWT (ADR-681); every other route refuses a JWT."""
 USER_ROUTES = frozenset(
     {
@@ -628,6 +640,9 @@ class GitHubDouble:
         self._reset_at: int | None = None
         self._downloads = _Downloads()
         self._token_count = 0
+        self.hooks = HookLedger()
+        self.hook_sink: Sink = http_sink
+        """How the App webhooks of `hooks` post a delivery (a test passes one into the hub it runs in process)."""
         self._server = DoubleServer(_handler_for(self), host, port)
 
     # --- lifecycle ----------------------------------------------------------------------------------
@@ -753,6 +768,7 @@ class GitHubDouble:
             self._downloads.count = 0
         with self.world.lock:
             self._token_count = 0
+        self.hooks.reset()
         self.journal.clear()
 
     def seed(self, payload: Any) -> None:
@@ -1371,6 +1387,23 @@ class _Handler(DoubleHandler):
             raise unprocessable(str(refused)) from None
         call.entry.extra["minted"] = {"repositories": names, "permissions": token.permissions}
         return 201, render.access_token(self.double.urls, token, repos), []
+
+    def _r_app_hook_deliveries(self, call: Call) -> Result:
+        """``GET /app/hook/deliveries`` with the App's JWT (ADR-2032 S1, `hookdeliveries.HookLedger.page`): ``404``
+        for an App without a webhook; ``per_page`` (at most 100) and ``cursor`` page newest first, the next page in
+        ``Link``."""
+        assert call.app is not None
+        if self.double.hooks.hook(call.app.id) is None:
+            raise not_found()
+        _page, per_page = _page_args(call.query)
+        items, following = self.double.hooks.page(
+            call.app.id, call.query.get("cursor"), per_page, int(self.double.clock())
+        )
+        headers = []
+        if following is not None:
+            query = urlencode({"per_page": str(per_page), "cursor": following})
+            headers.append(("link", f'<{self.double.urls.api}{call.entry.path}?{query}>; rel="next"'))
+        return 200, items, headers
 
     def _r_repo_installation(self, call: Call) -> Result:
         """``GET /repos/{owner}/{repo}/installation`` with the App's JWT: the App's installation that covers the
@@ -2106,12 +2139,16 @@ class _Handler(DoubleHandler):
     def _hub_pull(self, repo: Repo, pull: Pull, variables: dict[str, Any]) -> dict[str, Any]:
         node = self._hub_listed(repo, pull)
         merged_by = self.double.world.users.get(pull.user.lower()) if pull.merged_at is not None else None
+        _head, _base, changes, _commits = render.pull_changes(repo, pull)
         node.update(
             {
                 "baseRefOid": repo.recorded_base(pull),
                 "merged": pull.merged_at is not None,
                 "mergedAt": None if pull.merged_at is None else iso(pull.merged_at),
                 "closedAt": None if pull.closed is None else iso(pull.closed),
+                # GitHub computes the diff of a new head asynchronously and answers 0 until then, which it shows as
+                # the merge state `UNKNOWN` (ADR-1417 addendum of 2026-12-22, `pulls.store.changed_files_of`)
+                "changedFiles": 0 if node.get("mergeable") == "UNKNOWN" else len(changes),
                 "mergedBy": None if merged_by is None else {"__typename": merged_by.type, "login": merged_by.login},
             }
         )

@@ -59,9 +59,12 @@
   list of its own.
   While the feature `multi_agent` is on (ADR-1027) every model names its `provider_family` - a catalog model `claude`
   when the catalog allows it for a Claude access, else `openrouter` -, and the models of the relayed families
-  (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's: per model only the access
-  `api_key` (the caller's own record of the family, sealed to the central executor), `available` while that record is
-  usable, else `no_access`; no output limit and no price (null). While it is off the answer is as before ADR-1027.
+  (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's (`_family_access`): for
+  `openai` the caller's own `api_key` and `subscription` records under `CK`, for `subscription` also the caller's
+  organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21; one indexed probe, `access.org_record`); for
+  the relayed `google` only the access `api_key` (the caller's own record of the family, sealed to the central
+  executor). A model is `available` while one of its accesses is usable, else `no_access`; no output limit and no
+  price (null). While it is off the answer is as before ADR-1027.
 """
 
 from __future__ import annotations
@@ -411,10 +414,11 @@ def _catalog_family(catalog: ModelCatalog, model: str) -> str:
 
 def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]) -> dict[str, Any]:
     """A model of a further program's family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model: its
-    accesses are the caller's own records of the family (`usable`, by access kind) - for `openai` the API key and the
-    subscription under `CK` like the first program's, for the relayed `google` the API key sealed to the central
-    executor (its subscription waits for the owner's decision) -, every other access is `not_offered`; the family's
-    table names no output limit and no price (null)."""
+    accesses are the caller's records of the family (`usable`, by access kind, `_family_access`) - for `openai` the API
+    key and the subscription under `CK` like the first program's, the subscription also as the caller's
+    organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21), for the relayed `google` the API key
+    sealed to the central executor (its subscription waits for the owner's decision) -, every other access is
+    `not_offered`; the family's table names no output limit and no price (null)."""
     found = [
         _entry(kind, available=usable[kind], reason=NO_ACCESS)
         if kind in usable
@@ -439,24 +443,39 @@ def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]
     }
 
 
-def _family_access(connection: Connection, user: UUID, family: str, root_key: bytes) -> dict[str, bool]:
-    """The caller's own accesses of a further program's family, by access kind: for a family that is not relayed
+def _family_access(
+    connection: Connection, user: UUID, family: str, root_key: bytes, org: UUID | None = None
+) -> dict[str, bool]:
+    """The caller's accesses of a further program's family, by access kind: for a family that is not relayed
     (`openai`) the own records of both kinds under `CK` (`access.has_record`, the first program's check of an own
-    record); for the relayed family (`google`) only the API key record sealed to a central executor
+    record) and, for the subscription kind, the record the organization `org` holds of it (ADR-1882 as amended on
+    2026-12-21, `access.org_record`: one indexed probe), which every session of the organization runs on; for the
+    relayed family (`google`) only the API key record sealed to a central executor
     (`agent_hub.agents.relay.has_record`)."""
     rows = [row for row in combinations.ALLOWED if row.family == family]
     if not any(row.relayed for row in rows):
-        return {row.kind: access.has_record(connection, user, row.credential_kind) for row in rows}
+        return {
+            row.kind: access.has_record(connection, user, row.credential_kind)
+            or (
+                row.kind == combinations.SUBSCRIPTION
+                and org is not None
+                and access.org_record(connection, org, row.credential_kind) is not None
+            )
+            for row in rows
+        }
     pinned = next(row for row in rows if row.kind == combinations.API_KEY)
     return {combinations.API_KEY: relay.has_record(connection, user, pinned, root_key)}
 
 
-def _family_models(connection: Connection, user: UUID, root_key: bytes) -> list[dict[str, Any]]:
+def _family_models(
+    connection: Connection, user: UUID, root_key: bytes, org: UUID | None = None
+) -> list[dict[str, Any]]:
     """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each
-    available while the caller holds a usable own access of the family (`_family_access`)."""
+    available while the caller holds a usable access of the family, its own or the organization's subscription
+    (`_family_access`)."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
-        usable = _family_access(connection, user, family, root_key)
+        usable = _family_access(connection, user, family, root_key, org)
         listed.extend(_relayed(family, item, usable=usable) for item in items)
     return listed
 
@@ -560,7 +579,7 @@ def org_models(
                 _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
                 for model, info in catalog.models().items()
             ),
-            *(_family_models(connection, user, root_key) if families else ()),
+            *(_family_models(connection, user, root_key, org) if families else ()),
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}

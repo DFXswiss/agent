@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["executor_id", "uuid"],
+    ["url", "text"],
+    ["reported_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "plaintext_allowed": [
+    "url"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the addresses of the central executors' archive channels, routing metadata (ADR-538 section 4b point 3,",
+      "migration 20261216122457_central_channel)"
+    ],
+    "primary_key": [
+      "ADR-538 section 4b, step P4 (20261216122457_central_channel)"
+    ],
+    "plaintext_allowed": [
+      "the address of a central executor's archive channel, routing metadata the executor reports from its setting",
+      "`ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration",
+      "20261216122457_central_channel)"
+    ]
+  }
+}

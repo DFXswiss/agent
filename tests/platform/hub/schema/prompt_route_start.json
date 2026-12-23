@@ -1,0 +1,44 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["seq_mark", "bigint"],
+    ["sessions_before", "integer"],
+    ["recorded_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["session_id", "seq_mark", "sessions_before"],
+  "indexes": [
+    "(task_id, created_at, session_id)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "session_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "created_at": {"time": "now"},
+    "seq_mark": 0,
+    "sessions_before": 1,
+    "recorded_at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,",
+      "migration 20261215234412_prompt_route_start)"
+    ],
+    "append_only": [
+      "a start of the prompt routing stays a start (ADR-1191, migration 20261215234412_prompt_route_start)"
+    ],
+    "primary_key": [
+      "a start of the prompt routing with the fingerprint it was recorded with (ADR-1191, migration",
+      "20261215234412_prompt_route_start)"
+    ],
+    "indexes": [
+      "the routing from its newest start on (ADR-1191, migrations 20261215234412_prompt_route_start and",
+      "20261215234413_prompt_route_start_index): a task's starts, and its prompts from the index alone"
+    ],
+    "append_only_sample": [
+      "a start of the prompt routing (migration 20261215234412_prompt_route_start)"
+    ]
+  }
+}

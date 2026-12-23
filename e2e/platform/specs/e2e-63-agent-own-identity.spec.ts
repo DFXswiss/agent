@@ -218,7 +218,12 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
 
   // 2. The agent writes like Ada: a workgroup (a log entry of its own), a task with a prompt, a whiteboard entry.
   const wg = (await agentTool(orchestrator, HOME, ['wg', 'create', '--org', org, '--name', WG_NAME])).wg_id as string;
-  const task = await agentTool(orchestrator, HOME, ['task', 'create', '--wg', wg, '--text', PROMPT], 120_000);
+  const task = await agentTool(
+    orchestrator,
+    HOME,
+    ['task', 'create', '--no-coordinator', '--wg', wg, '--text', PROMPT],
+    120_000,
+  );
   expect(task).toMatchObject({ org_id: org, wg_id: wg });
   const taskId = task.task_id as string;
   expect(

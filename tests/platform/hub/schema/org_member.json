@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["principal_id", "uuid"],
+    ["kind", "text"],
+    ["role", "text"],
+    ["joined_seq", "integer"],
+    ["removed_seq", "integer"],
+    ["consented", "boolean"]
+  ],
+  "primary_key": ["org_id", "principal_id"],
+  "closed": [
+    ["role", ["admin", "member", "device"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

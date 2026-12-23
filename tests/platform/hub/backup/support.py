@@ -57,6 +57,8 @@ Json = dict[str, Any]
 CANARIES = ("canary-prompt-7f3a", "canary-whiteboard-91bc", "canary-credential-0d2e", "canary-community-5c1d")
 DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
 """The ID of the estate's direct message (ADR-1050)."""
+LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
+"""The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -298,6 +300,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         merge_obligation, release_id = new_id(), new_id()
+        automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         board, board_column = new_id(), new_id()
@@ -396,6 +399,12 @@ class Estate:
                 "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
                 " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
                 (new_id(), org, captured, self.task, writer.id, now),
+            ),
+            (
+                # a finished follow of the sub-tasks of the captured task (ADR-906 section 2)
+                "INSERT INTO hub.task_follow (task_id, org_id, wg_id, requested_by, requested_at, state, next_at,"
+                " finished_at) SELECT id, org_id, wg_id, %s, %s, 'done', %s, %s FROM hub.task WHERE id = %s",
+                (writer.id, now, now, now, captured),
             ),
             # a workflow of the org with a status and a transition, a resolution and a topic that uses the workflow
             # (ADR-906 section 1)
@@ -630,6 +639,24 @@ class Estate:
                 (self.task, now.date(), org, wg, now),
             ),
             (
+                # an admin's automation rule, a run of it on the task and the offer it made (ADR-906 section 8)
+                "INSERT INTO hub.automation_rule (id, org_id, trigger, condition, actions, state, version, saved_by,"
+                " saved_at, created_by, created_at, since_seq) VALUES (%s, %s, 'task_created', '{}',"
+                " '[{\"kind\": \"offer\"}]', 'enabled', 1, %s, %s, %s, %s, 0)",
+                (automation_rule, org, writer.id, now, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq,"
+                " event_key, chain_id, depth, outcome, acted_as, at) VALUES (%s, %s, 1, %s, %s, %s, 'task_created', 1,"
+                " 'seq:1', %s, 0, 'done', %s, %s)",
+                (automation_run, automation_rule, org, wg, self.task, automation_run, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.automation_offer (id, rule_id, run_id, org_id, wg_id, task_id, offered_to, created_at,"
+                " state) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open')",
+                (new_id(), automation_rule, automation_run, org, wg, self.task, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
                 " VALUES (%s, 1, 'working', %s, %s, %s)",
                 (self.session, now, now, device.id),
@@ -682,6 +709,24 @@ class Estate:
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
                 (device.id, wg, now, now, device.id, now, now),
+            ),
+            # the order key and the open numbers of the overview (V57, migration 20261222182519_session_active_order):
+            # a later transition of the session (its `active_at` is no longer its `created_at`), an ended session and an
+            # open one on the running VM, so a restore that derived `active_at` again or counted the VMs wrong differs
+            (
+                "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+                " VALUES (%s, 2, 'idle', %s, %s, %s)",
+                (self.session, now + timedelta(minutes=1), now + timedelta(minutes=1), device.id),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at, ended_at) VALUES (%s, %s, %s, %s, %s, %s, NULL, 0, 'stopped', %s, %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at) VALUES (%s, %s, %s, %s, %s, %s, 'vm-0000000a', 0, 'working', %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now),
             ),
             (
                 "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
@@ -763,6 +808,40 @@ class Estate:
                 "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at,"
                 " expires_at, retry_at, target, closed_at) VALUES (%s, %s, %s, 2, 4096, 'work', %s, %s, %s, NULL, %s)",
                 (self.session, device.id, "0123456789abcdef", now, now + timedelta(minutes=2), now, now),
+            ),
+            (
+                # a test run of the session placed by the hub (ADR-1776, migration 20261219103000_run_placement):
+                # its closed ticket of kind `run` and the attempt that ended on the device, both kept as their record
+                "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at,"
+                " expires_at, retry_at, target, closed_at, operation_id)"
+                " VALUES (%s, %s, %s, 2, 4096, 'run', %s, %s, %s, NULL, %s, %s)",
+                (self.session, device.id, "fedcba9876543210", now, now + timedelta(minutes=2), now, now, operation),
+            ),
+            (
+                "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target,"
+                " cpus, memory_mib, disk_mib, state, created_at, expires_at, accepted_at, started_at, ended_at,"
+                " outcome)"
+                " SELECT %s, w.seq, %s, s.id, s.task_id, %s, %s, 2, 4096, 30720, 'ended', %s, %s, %s, %s, %s, 'passed'"
+                " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id WHERE w.ticket = 'fedcba9876543210'",
+                (new_id(), operation, device.id, device.id, now, now + timedelta(minutes=2), now, now, now),
+            ),
+            (
+                # a CI check of the session the hub placed on a device with room and that ended, kept with its sealed
+                # order and result (ML-20, migration 20261222190103_ci_placement, E-66)
+                "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib,"
+                " order_sealed, target_id, state, result_sealed, created_at, placed_at, started_at, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, 1, 2, 4096, 'c2VhbGVkLW9yZGVy', %s, 'ended', 'c2VhbGVkLXJlc3VsdA', %s,"
+                " %s, %s, %s)",
+                (new_id(), device.id, "0" * 31 + "1", self.session, wg, device.id, now, now, now, now),
+            ),
+            (
+                # the work VM of that start placed on the device and ended when the device deleted it, kept as its
+                # record (ML-18, migration 20261222222426_work_placement)
+                "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
+                " disk_mib, state, created_at, expires_at, accepted_at, started_at, ended_at)"
+                " SELECT %s, w.seq, %s, %s, %s, %s, 2, 4096, 30720, 'ended', %s, %s, %s, %s, %s FROM hub.work_start w"
+                " WHERE w.session_id = %s AND w.ticket = '0123456789abcdef'",
+                (new_id(), self.session, self.task, device.id, device.id, now, now, now, now, now, self.session),
             ),
             (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
@@ -884,6 +963,14 @@ class Estate:
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",
                 (new_id(), wg, new_id(), writer.id, "a" * 40, "A" * 43, '{"error": "not_found"}', now),
+            ),
+            (
+                # a case of the moved-target check, as the guest's report stored it (ADR-1316 P9b), with the `seq` of
+                # the turn's end the table's check asks of a `found` row
+                "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule,"
+                " turn_at, turn_seq, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, %s, 1, %s"
+                " FROM (SELECT %s::uuid AS c) k",
+                (org, wg, new_id(), new_id(), now, now, new_id()),
             ),
             (
                 # the merge freeze of the organization (ADR-1660 section 6)
@@ -1044,6 +1131,34 @@ class Estate:
             (
                 "UPDATE hub.device SET load_score = 63, load_measured_at = %s WHERE id = %s",
                 (now, device.id),
+            ),
+            # a queued start of the minimal VM launcher with its boot data, which no export carries (ML-03, migration
+            # 20261222201830_launcher_orders), and the newest report of the device
+            (
+                "INSERT INTO hub.launcher_order (id, device_id, kind, spec, boot, state, created_at, expires_at)"
+                " VALUES (%s, %s, 'start', %s, %s, 'queued', %s, %s)",
+                (
+                    LAUNCHER_ORDER,
+                    device.id,
+                    Jsonb({"name": "vm-1", "image": "ubuntu-24.04", "cpus": 1, "memory_mib": 2048}),
+                    b"#cloud-config\nenrollment: single-use\n",
+                    now,
+                    now + timedelta(minutes=10),
+                ),
+            ),
+            (
+                "INSERT INTO hub.launcher_report (device_id, received_at, measured_at, version, uptime_s, instances,"
+                " images, capacity, health, running) VALUES (%s, %s, %s, '1.0.0', 3600, %s, %s, %s, %s, %s)",
+                (
+                    device.id,
+                    now,
+                    now,
+                    Jsonb([{"name": "vm-1", "state": "running"}]),
+                    Jsonb([{"name": "ubuntu-24.04"}]),
+                    Jsonb({"cpus": 8, "memory_mib": 16384}),
+                    Jsonb({"ok": True}),
+                    Jsonb([]),
+                ),
             ),
             (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"
@@ -1682,6 +1797,18 @@ class Estate:
                 " VALUES (%s, 1, 'tag', %s, %s, %s, %s)",
                 (wg, self.task, "K" * 42 + "Q", "sealed", now),
             ),
+            # the hub's own outcome of it beside the booked one and the day's count of that kind (ADR-1316 P8)
+            (
+                "INSERT INTO hub.pr_link_outcome_compare (wg_id, epoch, tag, task_id, kind, covered, left_reason,"
+                " hub_outcome, hub_at, booked_outcome, booked_at, booked_seen_at, hub_changed_at, hub_since,"
+                " kind_since, changed_at) VALUES (%s, 1, 'tag', %s, 'time', true, NULL, 'merged', %s,"
+                " 'merged', %s, %s, %s, %s, %s, %s)",
+                (wg, self.task, now, now, now, now, now, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_outcome_compare_day (day, kind, changes) VALUES (%s, 'time', 1)",
+                (now.date(),),
+            ),
             # its auto-merge setting and the hub's decision on it (ADR-695)
             (
                 "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
@@ -1725,6 +1852,24 @@ class Estate:
                     now,
                     now,
                 ),
+            ),
+            # the link of that involvement row, set `off`, and the row's task link of the core pull request: the setting
+            # row takes that pull request (migration 20261222193551_pr_link_auto_merge_pull), and a restore keeps it
+            (
+                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (wg, "T" * 42 + "Q", self.task, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+                " VALUES (%s, 1, %s, 'off', '{}', %s, %s)",
+                (wg, "T" * 42 + "Q", self.session, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+                " source, at) VALUES ('01930033-0000-7000-8000-0000000006a0', %s, %s, 7, %s, %s,"
+                " '01930033-0000-7000-8000-0000000006a0', 'pushed', 'operation', %s)",
+                (org, core_repo, self.task, self.session, now),
             ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (

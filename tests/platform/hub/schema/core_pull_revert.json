@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["by_number", "integer"],
+    ["found_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "repo_id": null,
+    "number": 1,
+    "by_number": 2,
+    "found_at": {"time": "now"}
+  },
+  "notes": {
+    "append_only": [
+      "every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)"
+    ],
+    "append_only_sample": [
+      "a revert of a core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages)"
+    ]
+  }
+}

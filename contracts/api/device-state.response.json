@@ -218,6 +218,183 @@
           "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
           "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives gate work takes the decision (ADR-1932 section 2 as amended on 2026-12-22), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
+        "moved_target_rule_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "ADR-1316 P9b (contracts/changes/ADR-1316-P9b.md): the version of the hub's moved-target text rule; a runner that holds another version fetches the rule with GET /v1/device/moved-target-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub, and then the runner hands no rule"
+        },
+        "decisions": {
+          "type": "object",
+          "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS) and declare each here (a closed object)",
+          "properties": {
+            "vm_size": {
+              "type": "object",
+              "description": "the cores of the session-VM warm pool and of the golden image, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",
+              "properties": {
+                "cpus": {
+                  "$ref": "../common.json#/$defs/vm_cpus"
+                },
+                "memory_mib": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "disk_gib": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "cpus",
+                "memory_mib",
+                "disk_gib"
+              ],
+              "additionalProperties": false
+            },
+            "idle": {
+              "type": "object",
+              "properties": {
+                "session_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "vm_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "workvm_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "workvm_keep_stopped_s": {
+                  "type": "integer",
+                  "minimum": 600,
+                  "maximum": 2592000
+                },
+                "browser_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 3600
+                },
+                "mac_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "mac_lost_s": {
+                  "type": "integer",
+                  "minimum": 30,
+                  "maximum": 86400
+                }
+              },
+              "additionalProperties": false
+            },
+            "queue": {
+              "type": "object",
+              "properties": {
+                "workvm_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400
+                },
+                "mac_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400
+                }
+              },
+              "additionalProperties": false
+            },
+            "pool": {
+              "type": "object",
+              "properties": {
+                "session": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "workvm": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16
+                }
+              },
+              "additionalProperties": false
+            },
+            "workvm": {
+              "type": "object",
+              "properties": {
+                "max_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "additionalProperties": false
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "interval_s": {
+                  "type": "integer",
+                  "minimum": 30,
+                  "maximum": 86400
+                },
+                "workspace_mib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 999999999
+                },
+                "transcript_mib": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999999999
+                },
+                "wait_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                }
+              },
+              "additionalProperties": false
+            },
+            "log_max_mib": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "browser": {
+              "type": "object",
+              "properties": {
+                "live_max_kbps": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 100000
+                },
+                "search_url": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "description": "empty: automated search is off; else an http(s) URL template with {q}"
+                }
+              },
+              "additionalProperties": false
+            },
+            "guest_operator_root": {
+              "type": "boolean",
+              "description": "the runner account gets root in the guest VMs of this device (ADR-465 section 6)"
+            },
+            "image": {
+              "description": "WP-02 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-02): the image version (golden, work) the device builds and runs; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+            },
+            "vm_health": {
+              "description": "WP-16 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-16): the thresholds of the memory light, the alarms and the disk of a VM; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+            }
+          },
+          "additionalProperties": false
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },
@@ -269,6 +446,24 @@
             "type": "object",
             "description": "desired session (03-api.md section 6.1)",
             "properties": {
+              "vm": {
+                "description": "WP-01 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-01): the VM the session runs on, or wait with its reason; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "profile": {
+                "description": "WP-09 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-09): the session's effective rights profile; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "restore": {
+                "description": "WP-11 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-11): the checkpoint the session starts from; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "credit": {
+                "description": "WP-14 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-14): the billing directive of the session; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "model": {
+                "description": "WP-21 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-21): the model and access of the session; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "turn_retry": {
+                "description": "WP-22 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-22): the retry of a turn that failed for model reasons; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
               "session_id": {
                 "$ref": "../common.json#/$defs/uuid"
               },
@@ -421,6 +616,10 @@
               "orchestrator_kept": {
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
+              },
+              "rest_at_limit": {
+                "const": true,
+                "description": "the hub's order for a main session whose unit has a lifetime (task 01a29fc0): when RuntimeMaxSec ends its unit while it rests between turns, the session ends suspended, as after the idle suspend, not failed; the runner passes it to the guest as limits.rest_at_limit; absent means it fails as before"
               },
               "agent_program": {
                 "type": "string",
@@ -1618,6 +1817,60 @@
           ],
           "additionalProperties": false
         },
+        "work_placements": {
+          "type": "array",
+          "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4): the live placements the hub placed on this device - each the work VM of a session of another device or of this one, which the device obtains, reports (POST /v1/device/work-placements/report) and serves to the session's device; a placement the list no longer names is deleted. Sent, also empty, only to a runner that announced work.placed, whether the switch work_vm_anywhere is on or off (the switch gates only new placements, so a placement made while it was on is settled after it went off); absent otherwise and from older hubs. Never a command, a workspace or a credential",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "source": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "accepted",
+                  "running"
+                ]
+              },
+              "expires_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "placement_id",
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "source",
+              "cpus",
+              "state",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
         "queue_move": {
           "type": "object",
           "description": "ADR-953: sent by a hub that moves a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) on its device to a device with room (no gate since ADR-1284). It accepts the outbox item session_release and the stop reason device_short, and lists the release request (sessions[].release) of such a move. A runner answers release requests when the hub sends queue_move or capacity_move; queue_move alone turns on nothing else of ADR-631 (no child_prompt, no handover, no workspace_copy). Absent from older hubs",
@@ -1744,6 +1997,78 @@
           },
           "minItems": 0,
           "maxItems": 10000
+        },
+        "ci_placements": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "ML-20 (agent_hub.ciplace, only for a runner that announced ci.placed_check, while the feature ci_check_anywhere is on or, with it off, while checks placed on the device have not ended): the CI checks the hub placed on this device from another device's controller that have not ended - ID, workgroup, key epoch, the ticket the order is bound to, cores, state, the controller's cancel and the order sealed under the workgroup key (04-crypto.md section 4.11e); absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "ticket": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "cpus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "running"
+                ]
+              },
+              "cancel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "superseded",
+                      "closed",
+                      "stopped"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "order_sealed": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": [
+              "id",
+              "wg_id",
+              "epoch",
+              "ticket",
+              "cpus",
+              "state",
+              "cancel",
+              "order_sealed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ci_place": {
+          "type": "boolean",
+          "description": "ML-20 (agent_hub.ciplace): sent with ci_placements and only with it; true only while the feature ci_check_anywhere is on, so the controller's device asks POST /v1/device/ci-placements/room and hands a check to the hub only then; false while the feature is off and ci_placements is sent only for the placements on the device that have not ended"
         },
         "ci_retry": {
           "type": "object",
@@ -2731,6 +3056,64 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "run_placements": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "Rule E-92, ADR-1776: the live attempts of placed test runs the hub placed on this device, sent to every device whose runner announced run.placed, also empty (its presence is the hub's word that it places the device's test runs). The device carries each out (the sealed order, the workspace and the result travel as run.* frames on the device socket GET /v1/device/ws) and stops one the list no longer names. Never a command, a workspace or a credential. Absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "operation_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "source": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "accepted",
+                  "running"
+                ]
+              },
+              "expires_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "placement_id",
+              "operation_id",
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "source",
+              "cpus",
+              "state",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

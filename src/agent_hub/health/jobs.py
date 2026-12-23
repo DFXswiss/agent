@@ -17,6 +17,10 @@
 - `health.memory_release` (every `memory.RELEASE_SECONDS`): gives the memory glibc holds free in the arenas of the
   hub's threads back to the system and writes the line `hub.memory` (`agent_hub.health.memory`). Nothing runs where the
   C library is no glibc.
+- `health.restarts` (first run right after the start, then every `restarts.REFRESH_SECONDS`): the first pass records
+  the hub's start in `hub.hub_start` with the container's `memory.events` and writes the line `hub.start`, every later
+  pass reads `memory.events` again (`agent_hub.health.restarts`). Not `at_start`: a failed record must never stop the
+  hub from starting; a failed first pass is retried by the next one.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
-from agent_hub.health import backup, memory, subscriptions
+from agent_hub.health import backup, memory, restarts, subscriptions
 from agent_hub.jobs import Job
 from agent_hub.orgs.logs import platform_state
 
@@ -62,4 +66,5 @@ JOBS = (
     Job("health.backup_state", backup.REFRESH_SECONDS, refresh_backup_state),
     Job("health.subscription_state", subscriptions.REFRESH_SECONDS, refresh_subscription_state),
     Job("health.memory_release", memory.RELEASE_SECONDS, memory.release_pass),
+    Job("health.restarts", restarts.REFRESH_SECONDS, restarts.refresh),
 )

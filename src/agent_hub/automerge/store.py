@@ -45,9 +45,20 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
 - **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
   merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
   clean, no red check but the verdicts on A38, and every other condition holds but those only its checks or GitHub's
-  ready state can bring (`conditions.ready_wanted`) - the hub orders the device once per head (`readied`) to mark it
-  ready for review with the merge account (`ready`, the head key), audits `readied` and tells the task. A pull request
-  no longer a draft then gets its light checks started as above (`dispatch`), and is merged once they pass.
+  ready state can bring (`conditions.ready_wanted`) - the hub marks it ready for review itself once per head
+  (`readied`): it records its own `ready` intent of the mode `hub`, which its writer carries out (`_readied`,
+  `agent_hub.prflow.ready`, WP-29b of ADR-1932; no device is ordered, the answer's `ready` stays null), audits
+  `readied` and tells the task. Where the hub cannot write for the organization now, a runner of version
+  `policy.GATE_WORK_MINIMUM` (7) or later that did not announce `ready.hub` gets the order with the head key as before
+  (it judges it with its own rule, which takes the hub's Review 2 model; `orders_ready`), and one that announced it, or
+  a runner below that version or of an unknown version (ADR-1932, amendment of 2026-12-22 point 3: no gate work),
+  keeps the head readied and has `not_ready` with `WRITER_UNAVAILABLE` audited once per head - a person marks it ready,
+  and the hub writes it once it can; otherwise, when the hub cannot record it (no open draft at that head, a refusal
+  of the hub's Ready rule, the bound of `readying.MAX_ATTEMPTS` per head reached) it forgets the Ready and wants it
+  again on the next report. A hub Ready that ended without the write is told (`not_ready`) and wanted again, the one
+  that reaches the bound told with the reason `stopped`; a readied head without any hub Ready (an older hub's device
+  order, or no writer then) is wanted again once the hub can write (`_ready_failed`). A pull request no longer a draft
+  then gets its light checks started as above (`dispatch`), and is merged once they pass.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
   the hub took the merge, `refused` and `stopped` with the refusal's code, `readied` when it had a draft marked ready,
   and `waiting` with the reason when a head whose reviews are clean (`review1` and `review2` clean, ADR-1153) cannot
@@ -175,7 +186,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import psycopg
@@ -195,6 +206,7 @@ from agent_hub.automerge.conditions import (
     ready_wanted,
 )
 from agent_hub.automerge.reads import READ_REASONS
+from agent_hub.automerge.rules import policy
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -204,6 +216,9 @@ from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
 from agent_hub.orgs import rights
+
+if TYPE_CHECKING:
+    from agent_hub.operations import readying
 
 Connection = psycopg.Connection[Any]
 Key = tuple[str, int, str]
@@ -240,7 +255,6 @@ PROTECTED_PATHS = (
     "src/agent_runner/github/merge.py",
     "src/agent_runner/github/merge_release.py",
     "src/agent_runner/github/review_rule.py",
-    "src/agent_runner/github/checks_rule.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/*_auto_merge*.sql",
@@ -455,6 +469,20 @@ class Link:
         return self.state is not None and self.state.state == MERGING
 
 
+PULL_OFF = (
+    "EXISTS (SELECT 1 FROM ("
+    + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
+    + ") mp WHERE "
+    + merge_requests.off_at("q", "mp.repo_id", "mp.number")
+    + ")"
+)
+"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
+`WAITING_SQL`): the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
+`merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
+keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
+`merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
+holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
+merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -465,6 +493,8 @@ _LINKS = (
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
     " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed, "
     + orders.COVERING.format(link="l", task="t")
+    + ", "
+    + PULL_OFF.format(link="l")
     + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -501,7 +531,8 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order, pull_off) = row  # fmt: skip
+    own = INHERIT if setting is None else cast(str, setting)
     return Link(
         merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
@@ -511,7 +542,8 @@ def _link(row: tuple[Any, ...]) -> Link:
         org_id=cast(UUID, org_id),
         task_open=bool(task_open),
         ended=bool(ended),
-        setting=INHERIT if setting is None else cast(str, setting),
+        # an `off` of any link of the pull request holds for this one too (`PULL_OFF`): the strictest setting wins
+        setting=OFF if pull_off else own,
         conditions=replace(conditions_of(stored), merge_order=merge_order is not None),
         mode_on=bool(mode_on),
         enabled=bool(enabled),
@@ -622,10 +654,11 @@ workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,32
 22-30 ms of the first page of `GET .../pr-links?state=open`)."""
 WAITING_SQL = (
     f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
-    f" AND (wa.state IS NULL OR wa.state = '{WAITING}'))"
+    f" AND (wa.state IS NULL OR wa.state = '{WAITING}') AND NOT {PULL_OFF})"
 )
 """SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
-watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off` (else `gone`: the
+watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off`, neither the link's
+own nor that of any other link of its pull request (`PULL_OFF`) (else `gone`: the
 setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
 (a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
 a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
@@ -693,7 +726,11 @@ READIED = "readied"
 """The event of an order to mark a finished draft ready for review (module docstring, "Ready")."""
 UNCLEAR = "upstream_error"
 """The code of an `outdated` outcome after a merge call without a clear answer (`_outcome`): counted like a refusal."""
-TELL_ORDER = (MERGED, STOPPED, "refused", READIED, WAITING_EVENT)
+NOT_READY = "not_ready"
+"""The event of a hub Ready of the head that ended without the write (WP-29b, Review 2 of #1939,
+`readying.failed`): the task is told (the device's text `automerge.TELL_TEXTS["not_ready"]`, which runners before
+WP-29b know as their own notice) and the Ready is wanted again (`_ready_failed`)."""
+TELL_ORDER = (MERGED, STOPPED, "refused", READIED, NOT_READY, WAITING_EVENT)
 """The events the task is told of, the first of a decision in this order (`_tell`)."""
 
 
@@ -715,10 +752,11 @@ class Report:
 
 @dataclass(frozen=True)
 class Scope:
-    """Who reports, for the audit: the device and the task's newest main session."""
+    """Who reports, for the audit: the device and the task's newest main session; both None when the hub decides a
+    finished link itself (`agent_hub.automerge.hubdecide`), audited with the actor `hub`."""
 
-    device: UUID
-    session_id: UUID
+    device: UUID | None
+    session_id: UUID | None
 
 
 @dataclass
@@ -732,6 +770,9 @@ class Decision:
     """The head key the light checks are to be started for now (module docstring, "Finished")."""
     ready: str | None = None
     """The head key whose draft is to be marked ready for review now (module docstring, "Ready")."""
+    ready_by_device: bool = False
+    """The Ready of `ready` goes to the device as an order, as before WP-29b: the hub cannot write for the organization
+    and the device did not announce `ready.hub` (`_readied`)."""
     waiting: str | None = None
     """The waiting reason of the report's head the task is to be told of now (`_told`, and not told for this head
     yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
@@ -931,7 +972,7 @@ def _tell(decision: Decision, attempted: tuple[str | None, str | None]) -> dict[
     # an outcome is taken only from a state row that holds or ordered its attempt, and the schema keeps both keys with
     # every attempt (`auto_merge_state_attempt`), so the head of an outcome is always known (`_merged`)
     state = cast(State, decision.state)
-    head, sha = (state.head_key, state.head_sha) if name in (WAITING_EVENT, READIED) else attempted
+    head, sha = (state.head_key, state.head_sha) if name in (WAITING_EVENT, READIED, NOT_READY) else attempted
     # the head in the clear, which the device writes into the notice (ADR-1316 P5: it reads no head of its own)
     told: dict[str, Any] = {"event": name, "reason": reason, "code": code, "head_key": head, "head_sha": sha}
     if name == WAITING_EVENT and reason in READ_REASONS:
@@ -1012,7 +1053,7 @@ def _audit(
         connection,
         AuditRow(
             at=now,
-            actor_kind="device",
+            actor_kind="hub" if scope.device is None else "device",
             actor_id=scope.device,
             action=AUDIT,
             result="ok",
@@ -1026,6 +1067,11 @@ def _audit(
             detail=detail,
         ),
     )
+
+
+Runner = tuple[bool, int | None]
+"""The reporting device's runner as a Ready reads it (`_runner`): whether it announced `ready.hub`, and the runner
+version it reported (None: unknown, or no device)."""
 
 
 @dataclass(frozen=True)
@@ -1069,6 +1115,17 @@ class Prefetched:
     fresh: frozenset[Key] = frozenset()
     """The links whose watch rows the report stored before this prefetch (`agent_hub.contexts.watch._batch`): their
     `ended` in `links` is current, so `_current` reads it from there instead of `_ENDED`."""
+    hand_overs: int | None = None
+    """The most hand-overs this round tries (`_hand_over`): None for a device's report, whose bound is
+    `HAND_OVERS_PER_REPORT`; the hub's own bound per pass for its decision of finished links
+    (`agent_hub.automerge.hubdecide.HAND_OVERS_PER_PASS`)."""
+    runners: dict[UUID | None, Runner] = field(default_factory=dict)
+    """Whether the reporting device announced `ready.hub` and the runner version it reported (`_runner`), read at most
+    once per report in one statement: a report that tells `not_ready` or decides a Ready for many links probes the
+    device once, not once per link (ADR-1191, #1939)."""
+    looks: readying.Looks | None = None
+    """The Ready reads of the report's links whose state marks a head readied (`readying.Looks`, registered by
+    `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191, #1939)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1113,14 +1170,35 @@ def prefetch(
     statement per report instead of four per link); the executor's requests follow in one more only for a report with
     a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
+    kept = hubfacts.kept_many(connection, wanted, now)
+    locked = _locked_many(connection, wanted)
     return Prefetched(
-        hubfacts.kept_many(connection, wanted, now),
+        kept,
         reads.rows(connection, wanted),
         keys=tuple(wanted),
         links=links(connection, wanted),
-        locked=_locked_many(connection, wanted),
+        locked=locked,
         fresh=fresh,
+        looks=_looks(kept, locked),
     )
+
+
+def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]) -> readying.Looks:
+    """The heads the report's links mark readied, registered for the report's Ready reads (`readying.Looks`, ADR-1191,
+    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`; no statement of its own."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    looks = readying.Looks()
+    for key, state in locked.items():
+        found = kept.get(key)
+        if state is None or found is None or state.readied is None or state.head_sha is None:
+            continue
+        pull = (UUID(str(found.repo_id)), int(found.number), state.head_sha)
+        if state.readied == state.head_key:
+            looks.heads.append(pull)
+        else:
+            looks.marks.append((*pull, state.readied))
+    return looks
 
 
 _STATE_COLUMNS = (
@@ -1180,7 +1258,7 @@ _EXECUTED = (
 )
 """The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
 (`merge_request_key_hub`)."""
-STOPPED_BY_HUB = frozenset({"switch_off", "order_ended"})
+STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
 HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"}) | merging_policy.HEAD_CRITERIA
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - also the workgroup's own
@@ -1398,7 +1476,7 @@ def _hand_over(
     key = _key_of(attempt)
     if (
         memo.waited
-        or len(memo.tried) >= HAND_OVERS_PER_REPORT
+        or len(memo.tried) >= (HAND_OVERS_PER_REPORT if memo.hand_overs is None else memo.hand_overs)
         or _frozen(connection, link.org_id, memo.frozen)
         or _held(connection, link, found, key, memo)
     ):
@@ -1652,12 +1730,21 @@ def decide(
         current = decision.state
         if current is None or current.state != MERGING:
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
+            kept, looks = prefetched.kept.get(key), prefetched.looks
+            _reverted(connection, decision, kept, now, looks)
+            _ready_failed(connection, decision, kept, now, device=scope.device, looks=looks, prefetched=prefetched)
+            _readied(connection, decision, before, kept, now, device=scope.device, looks=looks, prefetched=prefetched)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
         # a detail goes only with a reason without facts (module docstring, "Without facts")
         decision.state = replace(decision.state, detail=None)
         link = replace(link, state=decision.state)
     tell = _tell(decision, attempted) if link.task_open else None  # a closed task is told nothing
+    if tell is not None and tell["event"] == NOT_READY and not _knows_hub_ready(connection, scope.device, prefetched):
+        # a runner before WP-29b words `not_ready` as its own failed call with the merge account (ask an admin for
+        # `Pull requests: write`, "does not try again"), which is wrong for the hub's Ready: such a device is told
+        # nothing of it, the event stays audited (Review 1 of #1939)
+        tell = None
     if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
         tell["guard_source"] = facts.guard_source
@@ -1683,10 +1770,220 @@ def decide(
         "dispatch": None
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "head_sha": head_sha, "workflow": DISPATCH_WORKFLOW},
-        "ready": None if decision.ready is None else {"head_key": decision.ready, "head_sha": head_sha},
+        # WP-29b of ADR-1932: the hub writes Ready itself (`_readied`); only where it cannot write for the organization
+        # a runner of version 7 or later without `ready.hub` gets the order it got before (`orders_ready`, ADR-1932)
+        "ready": {"head_key": decision.ready, "head_sha": head_sha}
+        if decision.ready is not None and decision.ready_by_device
+        else None,
         "tell": tell,
     }
     return answer, [event[0] for event in decision.events]
+
+
+def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Prefetched) -> bool:
+    """The watching device announced `ready.hub` (WP-29b), so it words the hub's `not_ready` tells (one probe of the
+    device's primary key, only for such a tell or a Ready, and at most once per report: `_runner`)."""
+    return _runner(connection, device, prefetched)[0]
+
+
+def _runner(connection: Connection, device: UUID | None, prefetched: Prefetched) -> Runner:
+    """Whether the reporting device announced `ready.hub` and the runner version it reported, in one statement
+    (`features.features_and_version`, a probe of the primary key), read at most once per report
+    (`Prefetched.runners`); without a device (the hub's own decision, `hubdecide`) neither, and nothing is read."""
+    from agent_hub.device.features import READY_HUB, features_and_version  # noqa: PLC0415 - kept local like `readying`
+
+    if device in prefetched.runners:
+        return prefetched.runners[device]
+    found: Runner = (False, None)
+    if device is not None:
+        features, version = features_and_version(connection, device)
+        found = (READY_HUB in features, version)
+    prefetched.runners[device] = found
+    return found
+
+
+def orders_ready(version: int | None) -> bool:
+    """Auto-merge may hand the `ready` order to a device whose runner is of `version` (ADR-1932, amendment of
+    2026-12-22 point 3): only from `policy.GATE_WORK_MINIMUM`, read at the call, whose own Ready rule takes the hub's
+    Review 2 model (`review2_models`); never to an unknown version (None) or one below it, whose rule would judge
+    Review 2 with the base's `review2_model` (`_readied`)."""
+    return version is not None and version >= policy.GATE_WORK_MINIMUM
+
+
+READY_CODES = {"stale": "merge_outdated"}
+"""The code a `not_ready` tell names by the outcome of the hub's Ready (`readying.failed`): `merge_outdated` when the
+pull request or the hub's facts no longer allowed it, `upstream_error` for every other (`refused:<code>`, `failed`,
+`expired`), as the contract's codes of a tell go."""
+
+
+READY_STOPPED = STOPPED
+"""The reason of the `not_ready` tell after `readying.MAX_ATTEMPTS` hub Ready intents of one head ended without the
+write: auto-merge wants no further one for the head, a person marks it ready (`_ready_failed`)."""
+WRITER_UNAVAILABLE = "ready_writer_unavailable"
+"""The reason of the `not_ready` tell of a finished draft whose watching device announced `ready.hub`, or runs a runner
+below `policy.GATE_WORK_MINIMUM` (`orders_ready`), while the hub has no writer for the organization: audited once per
+head (told only to a device that announced `ready.hub`), a person marks it ready, and the hub writes it itself once it
+can (`_readied`, `readying.ORPHANED`)."""
+READY_HELD = "draft_hold"
+"""The reason of the `not_ready` tell of a finished draft a person's draft hold keeps a draft (ADR-1905: only a
+person's Ready ends it; the hub reads the hold without bots and apps, `readying.HELD`): told once per head."""
+
+
+READY_REVERTED = "ready_reverted"
+"""The reason of the `not_ready` tell of a pull request the hub set back to draft because its Ready reached a newer head
+than the one it decided (`readying.revert`, ADR-1298): told once; the new head needs its own reviews."""
+
+
+def _reverted(
+    connection: Connection,
+    decision: Decision,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    looks: readying.Looks | None = None,
+) -> None:
+    """The compensation of a Ready that reached a newer head (`readying.revert`, Review 1 of #1939 and of 8340779): only
+    for a link whose state marks another head readied than its current one. The mark stays while the answer is `OPEN`
+    (it cannot be told yet, also while the compensation waits for its write; `revert` bounds it by
+    `store.LIVE_WINDOW`) and is dropped on a conclusive one, so the task is told once (`NOT_READY` with
+    `READY_REVERTED`, audited) when the compensation - recorded by the job from GitHub's answer or by this fallback -
+    was written back to draft (`done`); one that ended without its write is told nothing."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    state = decision.state
+    if state is None or kept is None or state.readied is None or state.readied == state.head_key:
+        return
+    if state.head_sha is None:
+        return
+    found = readying.revert(
+        connection, kept.repo_id, kept.number, state.head_sha, readied=state.readied, now=now, looks=looks
+    )
+    if found == readying.OPEN:
+        return
+    decision.state = replace(state, readied=None)
+    if found == readying.REVERTED:
+        decision.events.append((NOT_READY, None, READY_REVERTED, None))
+
+
+def _ready_failed(
+    connection: Connection,
+    decision: Decision,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    *,
+    device: UUID | None,
+    prefetched: Prefetched,
+    looks: readying.Looks | None = None,
+) -> None:
+    """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
+    `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
+
+    - a hub Ready ended without the write (its outcome, `expired`, or a claim without an outcome, `unsettled`): the task
+      is told (`NOT_READY`, audited) and the mark is dropped, so the decision wants the Ready again and the hub records
+      a new attempt (`readying.ordered`) - after `readying.MAX_ATTEMPTS` of the head it records none any more, and the
+      tell of the last one names `READY_STOPPED`, once, because the mark is never set again for that head by
+      auto-merge;
+    - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
+      write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
+      had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` or its
+      runner is below `policy.GATE_WORK_MINIMUM` (`orders_ready`: it was handed no order, `_readied`) - a runner from
+      version 7 before WP-29b carried out the order itself and stays untouched -, once recorded the rule above bounds
+      it.
+
+    Read with the report's other marked heads (`looks`: `NEWEST`, `SHOWN` and the counts after a failure, one
+    statement each for the whole report), and one probe of the device's primary key for an orphaned head (`_runner`,
+    once per report), only while the state marks the head readied. A hub's own decision without a device
+    (`hubdecide`) wants no orphaned head again: no device announced `ready.hub` for it."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    state = decision.state
+    if state is None or kept is None or state.readied is None or state.readied != state.head_key:
+        return
+    if state.head_sha is None or decision.ready is not None:
+        return
+    found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now, looks=looks)
+    if found is None:
+        return
+    if found == readying.ORPHANED:
+        hub_ready, version = _runner(connection, device, prefetched)
+        if device is None or (not hub_ready and orders_ready(version)):
+            # a runner from version 7 before WP-29b carried out the order itself (and told its own failure):
+            # untouched, nothing is wanted again for that head (Review 2 of #1939, item 3)
+            return
+        decision.ready = state.head_key
+        decision.events.append((READIED, None, state.reason, None))
+        return
+    attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
+    exhausted = attempted >= readying.MAX_ATTEMPTS
+    decision.state = replace(state, readied=None)
+    reason = READY_STOPPED if exhausted else None
+    decision.events.append((NOT_READY, None, reason, READY_CODES.get(found, "upstream_error")))
+
+
+def _readied(
+    connection: Connection,
+    decision: Decision,
+    before: State | None,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    *,
+    device: UUID | None,
+    prefetched: Prefetched,
+    looks: readying.Looks | None = None,
+) -> None:
+    """The Ready the decision wants (module docstring, "Ready") is written by the hub itself (WP-29b of ADR-1932): its
+    `ready` intent of the mode `hub` for exactly the head (`agent_hub.operations.readying.ordered`, carried out by
+    `agent_hub.prflow.ready`), and no device is ordered. Where the hub cannot write for the organization now and the
+    reporting device did not announce `ready.hub` - a runner without the raise file `ADR-1939.json`, which still judges
+    Ready with its own rule - the decision keeps the device's order as before WP-29b (`Decision.ready_by_device`), but
+    only for a runner from `policy.GATE_WORK_MINIMUM` (`orders_ready`), whose rule takes the hub's Review 2 model
+    (ADR-1932, amendment of 2026-12-22 point 3). A runner below it, or of an unknown version, gets no order: as for a
+    runner of WP-29b, the mark stays and `not_ready` with `WRITER_UNAVAILABLE` is audited once per head (a person marks
+    it ready; such a runner, which would word the tell as its own failed call, is told nothing of it,
+    `_knows_hub_ready`), and once the hub can write, the head is wanted again (`_ready_failed`).
+    Otherwise, when nothing is recorded - no kept facts of the link, no open draft at that head in the reader's row or
+    a refusal of the hub's Ready rule - the decision forgets the Ready (its `readied` head and its event), so the next
+    report wants it again. The device's features and runner version are read in one statement, only where the hub
+    cannot write, and once per report (`_runner`)."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    if decision.ready is None:
+        return
+    state = cast(State, decision.state)
+    head_sha = state.head_sha
+    outcome = readying.NOT_NOW
+    if kept is not None and head_sha is not None:
+        outcome = readying.ordered(connection, kept.repo_id, kept.number, head_sha, head_key=decision.ready, now=now)
+    if outcome == readying.RECORDED:
+        if looks is not None:
+            # the new intent changes what a later link of the same pull request reads in this report
+            looks.forget(cast(hubfacts.Kept, kept).repo_id, cast(hubfacts.Kept, kept).number)
+        return
+    if outcome == readying.NO_WRITER:
+        hub_ready, version = _runner(connection, device, prefetched)
+        if not hub_ready and orders_ready(version):
+            # a runner from version 7 before WP-29b: its order and its own rule with the hub's Review 2 model
+            decision.ready_by_device = True
+            return
+        # a runner of WP-29b writes no Ready, and a runner below `GATE_WORK_MINIMUM` gets no gate work (ADR-1932), and
+        # the hub cannot write for the organization now: the mark stays, so the task is told once per head that a
+        # person marks it ready (`WRITER_UNAVAILABLE`); once the hub can write, the head without a hub Ready is wanted
+        # again (`readying.ORPHANED`, `_ready_failed`)
+        decision.events = [event for event in decision.events if event[0] != READIED]
+        decision.events.append((NOT_READY, None, WRITER_UNAVAILABLE, None))
+        decision.ready = None
+        return
+    if outcome == readying.HELD:
+        # a person's draft hold stands (ADR-1905: only a person's Ready ends it; bots and apps hold nothing): the mark
+        # stays and the task is told once per head that a person marks it ready (`READY_HELD`), never a silent stall;
+        # a head marked before (wanted again as orphaned) is told nothing more
+        decision.events = [event for event in decision.events if event[0] != READIED]
+        if before is None or before.readied != state.head_key:
+            decision.events.append((NOT_READY, None, READY_HELD, None))
+        decision.ready = None
+        return
+    decision.state = replace(state, readied=None if before is None else before.readied)
+    decision.events = [event for event in decision.events if event[0] != READIED]
+    decision.ready = None
 
 
 # ---------------------------------------------------------------------------------------------- the person's records
@@ -1775,6 +2072,35 @@ def restarts(state: State | None) -> bool:
     return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
 
 
+_TAKE_BACK = (
+    "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
+    " FROM hub.pr_link ol, ("
+    + merge_requests.NEWEST_ROW.format(alias="m", wg="%(wg)s", epoch="%(epoch)s", tag="%(tag)s")
+    + ") mp WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
+    " AND os.repo_id = mp.repo_id AND os.number = mp.number AND os.setting = 'off' AND os.wg_id = %(wg)s"
+    " AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
+)
+"""A person's `on` or `inherit` of a link takes back every `off` of the other links of the same pull request in the same
+workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
+the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
+held. An `off` of a link of another workgroup stays: the person has no say there. The other links are found by the
+pull request their setting row keeps (`merging.requests.off_at`), one probe of the partial index
+`pr_link_auto_merge_off`."""
+
+
+def _take_back_offs(
+    connection: Connection, key: Key, user: UUID, setting: str, now: datetime
+) -> list[tuple[int, str, UUID, Any]]:
+    """Take back the `off` of the other links of the pull request in the workgroup (`_TAKE_BACK`): `(epoch, tag, task,
+    conditions)` of each."""
+    wg, epoch, tag = key
+    rows = connection.execute(
+        _TAKE_BACK, {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
+    ).fetchall()
+    return [(int(row[0]), str(row[1]), cast(UUID, row[2]), row[3]) for row in rows]
+
+
 def set_link(
     connection: Connection,
     user: UUID,
@@ -1797,7 +2123,9 @@ def set_link(
     when reported - `merged` ends auto-merge of the link, a refusal or an outdated attempt starts it afresh then. The
     same setting and conditions of a link that holds none of these (or whose attempt was restarted already) change
     nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
-    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing."""
+    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
+    A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
+    workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request (`PULL_OFF`)."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -1839,9 +2167,37 @@ def set_link(
             ordered=current.ordered,
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
+    taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)
     link = links(connection, [key])[key]
-    if not changed and not restart:
+    if not changed and not restart and not taken_back:
         unchanged()
+        return view(link)
+    for other_epoch, other_tag, other_task, other_conditions in taken_back:
+        # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
+        found = conditions_of(other_conditions)
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user,
+                action=AUDIT_SETTING,
+                result="ok",
+                org_id=link.org_id,
+                wg_id=wg,
+                task_id=other_task,
+                target_kind="pr_link",
+                target_id=other_tag,
+                detail={
+                    "epoch": other_epoch,
+                    "setting": setting,
+                    "github_approvals": found.github_approvals,
+                    "checks": len(found.checks),
+                    "quiet_minutes": found.quiet_minutes,
+                },
+            ),
+        )
+    if not changed and not restart:
         return view(link)
     append_audit(
         connection,
