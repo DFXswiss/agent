@@ -751,9 +751,11 @@ WORK_THROUGH = [
     "Record the decision and its reason - in the pull request text, or in your answer when there is no pull request -"
     " and go on.",
     "Such a decision is never a question to a person.",
-    "Do everything you can do.",
+    "Do everything the task asks that you can do.",
+    'Other work worth doing that the task does not ask for you name and do not do (section "Who instructs you"),'
+    " each in a line of its own that begins with `Other work worth doing:`.",
     "A point only a person can settle does not stop the rest: first finish all work that does not depend on it.",
-    "Come to a standstill only when everything you could do is done.",
+    "Come to a standstill only when everything the task asks that you could do is done.",
     "Your last answer then names each remaining point in one exact line of its own, in this form: `Open for a person:"
     " <what> | <why only a person can do it> | <link or command>`.",
     "A subagent reports to its main agent and does not ask: it names what needs a decision in its answer, and the main"
@@ -772,7 +774,8 @@ WORK_THROUGH = [
     "Elsewhere a `reason` is accepted and ignored; never use `AskUserQuestion` in either case.",
     "for a question to the reader in the last two sentences, a next step it announces itself",
     'or work it names as still open ("still open", "not yet done", "TODO") in the last four.',
-    "A line in the form `Open for a person: ...` of point 3 is left out of that reading.",
+    "A line in the form `Open for a person: ...` of point 3 or `Other work worth doing: ...` of point 2 is left out"
+    " of that reading.",
     "at most two times per instruction of a person, and not again after a continuation in which the session started"
     " no operation; the next instruction of a person starts the count anew.",
     "- a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;",
@@ -882,3 +885,16 @@ def test_the_guide_of_the_agent_tool_says_the_same() -> None:
     ):
         assert statement in guide, statement
     assert "never decide for them." not in guide
+
+
+def test_a_refusal_of_the_profile_names_who_is_asked_and_why(text: str) -> None:
+    """Review 1 of #2194 at 9318e82: as the profile's harness line (`agent_runner.profiles.session_request`), a
+    subagent reports a refused operation to its main agent, and a main session asks only with `missing_access`, after
+    the work that needs none of it."""
+    flat = " ".join(text.split())
+    assert "ask the session that started you or the person" not in flat
+    assert (
+        "when the platform refuses an operation for the profile, first do the work that needs none of it; then a"
+        " subagent reports the refusal to its main agent, and a main session asks the person with `human.question` and"
+        " the reason `missing_access` \N{EN DASH} never look for another way."
+    ) in flat

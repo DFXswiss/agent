@@ -8,18 +8,25 @@ alone can do. The hub names the closed list of such reasons in the device state 
   session, whose guest keeps the rule of its newest start): its guest refuses `AskUserQuestion`, which carries no
   reason, instead of passing it on (`agent_guest.questions`); a subagent gets none (it never asks a person), an older
   guest neither (its contract is closed);
+- the record of what that start handed the guest, in the runner's own store (`runner.session_question_rule`, migration
+  `20261223111312_session_question_rule`): the reasons, or null when it handed none. It survives a restart of the
+  daemon;
 - the pre-check of `human.question`, `human.approval` and `person.request` (`check`, registered in
-  `op_prechecks.py`): a main session whose guest has the change and whose start carried the rule is refused with
+  `op_prechecks.py`): a main session whose newest start handed its guest the rule is refused with
   `question_needs_reason` and the guest's sentence (`agent_guest.questions.REFUSED`) unless its `reason` is one of the
-  rule's - registered `rejected` at the hub like every local refusal, so the refusals are counted per type, state and
-  error code (`list_workgroup_operations` with `group_by` `type`, the audit `operation.rejected`).
+  reasons that start carried - registered `rejected` at the hub like every local refusal, so the refusals are counted
+  per type, state and error code (`list_workgroup_operations` with `group_by` `type`, the audit `operation.rejected`).
+
+The pre-check and the guest therefore always agree about a session: the guest passes `AskUserQuestion` on as a
+`human.question` without a reason exactly when its start held no rule, and exactly then the pre-check checks nothing,
+so a question the guest passed on is never refused (no session believes it asked while nobody sees the question).
+Such a session is unchecked until its next start - the switch was off or went on later, the hub is older, the guest
+lacks the change, the session started on a runner before this record, or the hub's rule was out of form.
 
 Without the field (an older hub, which has no such decision) or with null (the switch off) nothing is handed and
-nothing is checked, and a `reason` a session sends is accepted and ignored. A value in another form is a visible
-refusal (`RuleMissing`, `decision_missing question_rule`), never a silent default. A session whose start carried no
-rule (it started before the switch went on) is not checked until its next start, so the question its guest passed on
-from `AskUserQuestion` reaches the person as that guest told the session; after a restart of the daemon, which forgets
-what each start carried (`_STARTED`), the device state decides alone.
+nothing is checked, and a `reason` a session sends is accepted and ignored. A value in another form is no silent
+default: the start hands no rule, records none, and the runner logs it (`runner.rules question_rule_unusable`, as for
+the early-stop rule) with every start it concerns, so the hub's defect stays visible on the device.
 
 A subagent is never checked here: the hub denies its `human.question`, `human.approval` and `person.request` with
 `rights_denied` (check H4, ADR-076 section 3, HOT-53), whatever the switch, and that answer stays the one it gets.
@@ -30,6 +37,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from agent_guest import questions as guest_rule
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.sessions.records import LocalSession
@@ -39,20 +48,18 @@ FIELD = "question_rule"
 """The field of the device state that names the hub's rule."""
 TYPES = ("human.question", "human.approval", "person.request")
 """The operation types the rule gates (ADR-2194 decision 3: `person.request` follows the same list)."""
-MISSING = (
-    "decision_missing question_rule: the platform's rule of the questions to a person is unreadable on this device,"
-    " so the question was not passed on. Try again in a minute."
+UNUSABLE = "runner.rules question_rule_unusable reason=form"
+"""The log line of a start for which the device state named a rule out of form (module docstring)."""
+_RECORD = (
+    "INSERT INTO runner.session_question_rule (session_id, reasons, updated_at) VALUES (%s, %s, now())"
+    " ON CONFLICT (session_id) DO UPDATE SET reasons = EXCLUDED.reasons, updated_at = EXCLUDED.updated_at"
 )
-"""The sentence of the refusal for a malformed rule (printable ASCII)."""
-_STARTED: dict[str, bool] = {}
-"""Whether the newest start of a main session of a guest with `QUESTION_RULE` carried the rule (module docstring),
-by session ID; forgotten with the daemon."""
+_CARRIED = "SELECT reasons FROM runner.session_question_rule WHERE session_id = %s"
 
 
 class RuleMissing(Exception):
-    """The device state names `question_rule` in a form the runner cannot apply (rule E-76, ADR-820 §4 and §5): the
-    question is refused visibly (`decision_missing question_rule`), never passed without the check or with a rule of the
-    device's own."""
+    """The device state names `question_rule` in a form the runner cannot apply (rule E-76, ADR-820 §4 and §5): no
+    rule is handed, and the runner logs it (`UNUSABLE`) instead of applying a rule of its own."""
 
 
 def of(desired: Mapping[str, object] | None) -> dict[str, Any] | None:
@@ -76,39 +83,53 @@ def _desired(context: Any) -> Mapping[str, object] | None:
     return None if service is None else service.env.desired
 
 
-def forget() -> None:
-    """Back to no record of the starts (tests, a restart)."""
-    _STARTED.clear()
+def _log(context: Any, line: str) -> None:
+    """A line of the daemon's log, as `agent_runner.rules.early_stop` writes its `early_stop_unusable`."""
+    context.log.write(line + "\n")
+    context.log.flush()
+
+
+async def _record(pool: Any, session_id: str, reasons: list[str] | None) -> None:
+    """What the newest start of the session handed its guest (module docstring)."""
+    async with pool.connection() as conn:
+        await conn.execute(_RECORD, (session_id, None if reasons is None else Jsonb(reasons)))
+
+
+async def carried(pool: Any, session_id: str) -> list[str] | None:
+    """The reasons the newest start of the session handed its guest; None when it handed none or no start of this
+    runner recorded one."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(_CARRIED, (session_id,))).fetchone()
+    if row is None or not isinstance(row[0], list):
+        return None
+    return [str(item) for item in row[0]]
 
 
 async def amend(context: Any, session: LocalSession, request: dict[str, Any]) -> None:
-    """The rule with the start of a main session whose guest applies it (module docstring); a rule out of form is
-    handed to no guest, and the start is not recorded as one without a rule: the pre-check then refuses the session's
-    questions visibly (`upstream_error`), never passes them unchecked. Only a start for which the hub named no rule
-    (null or absent) is recorded as unchecked."""
-    if session.depth != 0 or not await current_guest(context.pool, session.vm_id, QUESTION_RULE):
+    """The rule with the start of a main session whose guest applies it, and the record of what the start handed
+    (module docstring): none for a guest without the change and for a rule out of form, which is logged."""
+    if session.depth != 0:
         return
-    try:
-        rule = of(_desired(context))
-    except RuleMissing:
-        _STARTED.pop(session.id, None)  # the pre-check reads the device state again and refuses visibly
-        return
-    _STARTED[session.id] = rule is not None
+    rule: dict[str, Any] | None = None
+    if await current_guest(context.pool, session.vm_id, QUESTION_RULE):
+        try:
+            rule = of(_desired(context))
+        except RuleMissing:
+            _log(context, f"{UNUSABLE} session={session.id}")
+    await _record(context.pool, session.id, None if rule is None else rule["reasons"])
     if rule is not None:
         request[guest_rule.FIELD] = rule
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
-    """The pre-check of `human.question`, `human.approval` and `person.request` (module docstring)."""
+    """The pre-check of `human.question`, `human.approval` and `person.request` (module docstring): against the reasons
+    the session's newest start handed its guest, nothing when it handed none."""
     session = request.session
-    if session.depth != 0 or _STARTED.get(session.id) is False:
+    if session.depth != 0:
         return PrecheckResult()
-    try:
-        rule = of(_desired(request.context))
-    except RuleMissing:
-        raise CheckFailed("upstream_error", message=MISSING) from None
-    if rule is None or not await current_guest(request.context.pool, session.vm_id, QUESTION_RULE):
+    reasons = await carried(request.context.pool, session.id)
+    if reasons is None:
         return PrecheckResult()
-    if request.params.get("reason") not in rule["reasons"]:
+    if request.params.get("reason") not in reasons:
         raise CheckFailed(guest_rule.CODE, message=guest_rule.REFUSED)
     return PrecheckResult()

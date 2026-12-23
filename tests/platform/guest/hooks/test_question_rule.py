@@ -21,6 +21,7 @@ from agent_guest.schema import SchemaSet
 from agent_guest.state import Session
 from tests.platform.guest.hooks.conftest import HookClient, bodies, tool_body
 from tests.platform.guest.hooks.test_ask_question import ASK_INPUT, ASK_TEXT, PASSED
+from tests.platform.guest.test_profiles import LOOKUPS
 
 RULE = {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict"]}
 
@@ -133,4 +134,24 @@ def test_another_tool_is_not_touched_by_the_rule(
     start(context, session, RULE)
     answer = hook_client.post("PreToolUse", tool_body("PreToolUse", "Bash", {"command": "ls"})).json()
     assert answer["hookSpecificOutput"]["permissionDecisionReason"] == TOOL_FORBIDDEN.format(name="Bash")
+    assert bodies(context, "operation.request") == []
+
+
+def test_the_hosted_orchestrator_keeps_its_own_way_of_asking(
+    hook_client: HookClient,
+    context: ControlContext,
+    session: Session,
+    depth: dict[str, int | None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #2194 at 9318e82: the hosted orchestrator asks in its own chat, never as an operation; its profile
+    withholds `AskUserQuestion` (ADR-320), and that denial comes before the question rule's, so a start that held the
+    rule changes nothing for it - no `question_needs_reason` sentence that would send it to `human.question`."""
+    orchestrator = {"name": "orchestrator", "operations": LOOKUPS, "reads": "all"}
+    monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: orchestrator)
+    start(context, session, RULE)
+    answer = hook_client.post("PreToolUse", tool_body("PreToolUse", "AskUserQuestion", ASK_INPUT)).json()
+    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason == TOOL_FORBIDDEN.format(name="AskUserQuestion")
+    assert reason != questions.ASK_REFUSED
     assert bodies(context, "operation.request") == []

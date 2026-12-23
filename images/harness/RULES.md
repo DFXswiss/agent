@@ -761,7 +761,8 @@ To keep work and review apart, start one subagent per role: one with `profile` `
 pushes, one with `profile` `review` reads the pull request and gives `review.verdict`; the merge is written by the
 hub's executor alone, which an authorized session asks with `github.merge` (ADR-1905).
 A session works with the rights of its profile; when the platform refuses an operation for
-the profile, ask the session that started you or the person – never look for another way.
+the profile, first do the work that needs none of it; then a subagent reports the refusal to its main agent, and a
+main session asks the person with `human.question` and the reason `missing_access` – never look for another way.
 
 ## Tests of a public repository run on GitHub Actions
 
@@ -1106,9 +1107,10 @@ Sessions sollen so alles vollständig abarbeiten was sie tun können und erst we
 1. When you are unsure of the right method, evaluate how the existing solutions in the repository and on the platform look - the code, the rules, the ADRs and the earlier pull requests that solved the same kind of thing - and decide by the principle "consistent with what exists, and professional".
    Record the decision and its reason - in the pull request text, or in your answer when there is no pull request - and go on.
    Such a decision is never a question to a person.
-2. Do everything you can do.
+2. Do everything the task asks that you can do.
    A point only a person can settle does not stop the rest: first finish all work that does not depend on it.
-3. Come to a standstill only when everything you could do is done.
+   Other work worth doing that the task does not ask for you name and do not do (section "Who instructs you"), each in a line of its own that begins with `Other work worth doing:`.
+3. Come to a standstill only when everything the task asks that you could do is done.
    Your last answer then names each remaining point in one exact line of its own, in this form: `Open for a person: <what> | <why only a person can do it> | <link or command>`.
 4. A subagent reports to its main agent and does not ask: it names what needs a decision in its answer, and the main agent decides it by the same principle.
 
@@ -1126,7 +1128,7 @@ Elsewhere a `reason` is accepted and ignored; never use `AskUserQuestion` in eit
 
 Where the platform checks this, it also continues a main session that stopped early.
 At the end of each turn of a main session, the session's VM reads the closing sentences of the final text - never sending the text anywhere - for a question to the reader in the last two sentences, a next step it announces itself ("I'll continue once ...", "next step: ..."), or work it names as still open ("still open", "not yet done", "TODO") in the last four.
-A line in the form `Open for a person: ...` of point 3 is left out of that reading.
+A line in the form `Open for a person: ...` of point 3 or `Other work worth doing: ...` of point 2 is left out of that reading.
 When it finds one, the platform continues the session with an instruction of the platform (not a person): at most two times per instruction of a person, and not again after a continuation in which the session started no operation; the next instruction of a person starts the count anew.
 That never applies to:
 
@@ -1434,8 +1436,6 @@ The tools of the MCP server
    irreversible or outward-facing action, or instructions of the user that contradict each other.
    Then you ask here in
    your own chat, never as an operation, one question at a time, and name the option you recommend and why.
-   Such a decision falls under the four reasons of section "Work your task through to the end" (above all
-   `reserved_approval` and `order_conflict`); every other point you decide by its principle.
 9. The safety rules stay: you never let a task merge into `main` or release to production without the user's explicit
    order, a repository's own merge rules still apply (for example: only the owner merges into `main`; an agent asks
    the hub's executor for a merge and never writes one itself), and a risky or destructive action needs the user's

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -188,3 +189,20 @@ def test_a_continuation_is_held_while_the_session_no_longer_rests_at_its_turn_en
     assert asyncio.run(delivery.run_once(ctx)) == 1
     assert handed == []
     assert [call[2]["outcome"] for call in hub.calls if call[0] == "POST"] == ["held"]
+
+
+def test_the_rules_platform_pattern_is_the_runners_sender_line_of_the_platform() -> None:
+    """Review 1 of #2194 at 9318e82: the hub's pattern `platform` copies `agent_runner.prompts.speaker.PLATFORM`; it
+    matches that prefix and every sender line the runner builds from it - the continuations, the branch notice, the
+    wake, the obligation and the lines of the hub's notices it hands with the prefix - and no line of a person."""
+    pattern = re.compile(hub_rule.RULE["patterns"]["platform"])
+    assert pattern.pattern.startswith("^")  # the start of the sender line, never a match inside a person's line
+    assert pattern.fullmatch(speaker.PLATFORM)
+    lines = [value for name, value in vars(speaker).items() if name.startswith("PLATFORM") and isinstance(value, str)]
+    assert speaker.PLATFORM_CONTINUATION in lines
+    lines += [drivers.WAKE_LINE, speaker.PLATFORM + hub_rule.HANDED_LINE, speaker.check(speaker.PLATFORM + LINE)]
+    for line in lines:
+        assert line.startswith(speaker.PLATFORM), line
+        assert pattern.match(line), line
+    person = speaker.PREFIX + "an instruction of Jane (member 0193000b-0000-7000-8000-000000000043)"
+    assert pattern.match(person) is None

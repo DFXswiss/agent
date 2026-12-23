@@ -36,12 +36,12 @@ from agent_hub.features import WORK_THROUGH, Switches
 
 KIND = "early_stop"
 LINE = texts.LINE
-EARLY_STOP_RUNNER = 21
+EARLY_STOP_RUNNER = 22
 """The first runner version that hands notices of this kind: the version its raise file
-`runner_raises/ADR-2194.json` gives (ADR-1299, amendment of 2026-12-22), the tenth raise file after the frozen 11 in
-merge order (`tests/platform/hub/earlystop/test_earlystop.py`); 12 to 20 are the raise files develop merged before it,
-the last `PR-1970.json`. Should another raise file merge first, this number and the texts that name 21 follow the
-position of this file in merge order when this change takes develop."""
+`runner_raises/ADR-2194.json` gives (ADR-1299, amendment of 2026-12-22), the eleventh raise file after the frozen 11 in
+merge order; 12 to 21 are the raise files develop merged before it, the last `PR-2029.json`. The guard's own merge order
+pins it (`tests/platform/test_runner_raises_guard.py`, `GATES`): should another raise file merge first, that test fails
+until this number and the texts that name 22 follow the position of this file."""
 LIST_WINDOW = timedelta(hours=6)
 """How old an ordered continuation the devices are still listed: one that waited longer is stale."""
 _RUNNER = "SELECT COALESCE(runner_version >= %s, false) FROM hub.device WHERE id = %s"

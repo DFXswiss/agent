@@ -15,7 +15,8 @@ The hub names the rule and the device applies it ([KONZEPT E-76](../../docs/plat
 - `enums/operation-error-codes.json` (and `common.json#/$defs/operation_error_code`): `question_needs_reason` - a `human.question`, `human.approval` or `person.request` of a main session whose `reason` the rule does not name (missing, or a name outside the list).
   The runner refuses it in the pre-check of the rules area (`agent_runner.rules.questions`) and registers it `rejected` with its code, so the hub counts the refusals per type, state and error code (`list_workgroup_operations` with `group_by` `type`, the audit `operation.rejected`).
   Its message tells the session to evaluate how the repository and the platform already solve it, decide by the principle "consistent with what exists, and professional", record the decision with its reason and go on (`agent_guest.questions.REFUSED`).
-- A rule the runner cannot read refuses the question visibly with `upstream_error` (`decision_missing question_rule`), never passes it without the check.
+- The pre-check reads what the session's newest start handed its guest (`runner.session_question_rule`, the runner's own store, migration `20261223111312_session_question_rule`): it checks a session only when that start handed the rule, and against the reasons it carried, so it never refuses a question the guest passed on from `AskUserQuestion`; the record survives a restart of the daemon.
+- A rule the runner cannot read hands no rule, records none and is logged with the session (`runner.rules question_rule_unusable reason=form`): that session is unchecked until its next start, never half-checked and never silent.
 - A subagent is not checked: the hub denies its `human.question`, `human.approval` and `person.request` with `rights_denied` (check H4), whatever the switch.
 
 ## Guest: change `WORK-THROUGH`
@@ -24,7 +25,7 @@ The hub names the rule and the device applies it ([KONZEPT E-76](../../docs/plat
   The denial is audited as `hook.denied` and counted in `agent_runner_session_hook_denies_total`.
 - Only the sessions of a guest with the change are checked by the runner: an older guest's session asks as before.
   A guest without the change reads `question_needs_reason` of another session (`get_operation`, `list_operations`, `list_workgroup_operations`) as `params_invalid` with the same message (`agent_runner.subagents.guest_features.QUESTION_CODES`).
-- A session that started before the switch went on is not checked until its next start: its guest passes `AskUserQuestion` on as before, and the question reaches the person as the guest told the session.
+- A session whose guest holds no rule - it started before the switch went on, on a runner before the record, or while the rule was out of form - is not checked until its next start: its guest passes `AskUserQuestion` on as before, and the question reaches the person as the guest told the session.
 
 ## Compatibility
 - A new hub with an older runner or guest: the runner reads past `question_rule`, hands nothing and checks nothing; no refusal, no crash.

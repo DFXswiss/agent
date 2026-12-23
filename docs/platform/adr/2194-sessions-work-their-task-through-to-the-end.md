@@ -8,7 +8,7 @@ It amends step 8 of the instruction "fix merge conflicts" of [ADR-1088](1088-the
 - [KONZEPT](../KONZEPT.md): [E-98](../KONZEPT.md#e-98), [E-76](../KONZEPT.md#e-76), [E-72](../KONZEPT.md#e-72)
 - Deviates from DESIGN.md: no
 - Summary: A session that is unsure of the right method evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision and goes on.
-  It does everything it can do, asks a person only for one of four reasons (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`), and comes to a standstill only when all of its own work is done, its last answer naming each remaining point in one exact line.
+  It does everything its task asks that it can do, asks a person only for one of four reasons (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`), and comes to a standstill only when all of its own work is done, its last answer naming each remaining point in one exact line.
   The question gate and the continuation of an early stop sit behind the switch `work_through`.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -34,8 +34,9 @@ The owner's order of 2026-12-23, in the owner's words:
    It records the decision and its reason in the pull request text, or in its answer when there is no pull request, and goes on.
    Such a decision is never a question to a person.
 2. **The three goals.**
-   1. A session does everything it can do; a point only a person can settle does not stop the rest, which it finishes first.
-   2. A session comes to a standstill only when everything it could do is done; its last answer then names each remaining point in one exact line: what is open, why only a person can do it, and the link or command that does it.
+   1. A session does everything its task asks that it can do; a point only a person can settle does not stop the rest, which it finishes first.
+      Other work worth doing that the task does not ask for it names and does not do, as the harness rules of #2029 say (section "Who instructs you"), each in a line `Other work worth doing: ...`.
+   2. A session comes to a standstill only when everything its task asks that it could do is done; its last answer then names each remaining point in one exact line: what is open, why only a person can do it, and the link or command that does it.
    3. A subagent reports to its main agent and does not ask; the main agent decides by the same principle.
 3. **The closed list of reasons.**
    A person is really needed only for:
@@ -67,7 +68,8 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
    A constant of the configuration: no statement, no route, so ADR-1191 holds unchanged for the device state.
 2. **The operations.**
    `human.question`, `human.approval` and `person.request` take the optional parameter `reason` (`ops/objects.json#/$defs/question_reason`); the same list holds for all three.
-   The runner's pre-check of the rules area (`agent_runner.rules.questions`, registered in `rules/op_prechecks.py`) refuses such an operation of a main session whose `reason` the rule does not name - missing or outside the list - with the operation error code `question_needs_reason` and the sentence
+   The runner records in its own store what the newest start of each main session handed its guest - the reasons, or none (`runner.session_question_rule`, migration `20261223111312_session_question_rule`); the record survives a restart of the daemon.
+   The runner's pre-check of the rules area (`agent_runner.rules.questions`, registered in `rules/op_prechecks.py`) refuses such an operation of a main session whose start handed the rule and whose `reason` is none of the reasons that start carried - missing or outside the list - with the operation error code `question_needs_reason` and the sentence
    `agent_guest.questions.REFUSED`, which tells the session to evaluate, decide by the principle, record and go on.
    The refusal is registered `rejected` like every local refusal.
 3. **`AskUserQuestion`.**
@@ -78,10 +80,11 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
 5. **Counting.**
    Refused operations are counted by type, state and error code (`list_workgroup_operations` with `group_by` `type`) and audited `operation.rejected`; a denied `AskUserQuestion` is audited `hook.denied` and counted in the metric `agent_runner_session_hook_denies_total`.
 6. **Honest limits.**
-   - A session that started before the switch went on is unchecked until its next start: its guest passes `AskUserQuestion` on as before, and the runner checks no operation of a session whose start carried no rule.
-     After a restart of the runner daemon, which forgets what each start carried, the device state decides alone.
+   - A session whose guest holds no rule is unchecked until its next start: one that started before the switch went on, on a runner before the record, or while the hub's rule was out of form.
+     Its guest passes `AskUserQuestion` on as before, and the pre-check, which reads the same start from the record, never refuses that question, so no session believes it asked while nobody sees the question.
+     The guest and the pre-check always agree about a start; the switch going off leaves a session checked by its start's reasons until its next start, as its guest keeps refusing `AskUserQuestion` until then.
    - A session of an older guest (without `WORK-THROUGH`) is never checked: it gets no rule, and its operations pass as before; such a guest reads a `question_needs_reason` of another session as `params_invalid` with the same message.
-   - A rule the runner cannot read refuses the question visibly with `upstream_error` (`decision_missing question_rule`), never passes it without the check.
+   - A rule the runner cannot read is no silent default: the start hands no rule, records none, and the runner logs it with the session (`runner.rules question_rule_unusable reason=form`, as for the early-stop rule's `early_stop_unusable`); that session is unchecked, not half-checked.
    - The check sees only the name of the reason, never whether it is true: a session can name `missing_access` for a design question.
      The reviews and the person who reads the question see the reason with it; the gate makes every question say why only a person can answer it, it does not prove it.
 
@@ -107,7 +110,7 @@ the rule's version and the kind, the hub decides from its own state and continue
    - every legitimate wait (`legitimate`): a `human.question`, `human.approval` or `person.request` of the session since the person's prompt; a `task.complete` or `review.verdict` of the task that succeeded since the turn began; a `test.run` of the task that has not ended; a subagent of the task at
      work; an operation of the session that has not ended (one that answered `pending` with a wake, checks waited for with `wait_seconds`); a task the task captured with `person.request` that is not closed, also one of an earlier instruction (the read `agent_hub.tasks.completion._asked` keeps the task open for);
    - the bound (below): `no_person`, `limit`, `no_progress`.
-   Else `ordered`: the session's device gets the hint `notice_now` and lists the notice of the kind `early_stop` (`agent_hub.notices.early_stop`), only to a runner of version 21 (the raise file `ADR-2194.json`) or later, for six hours, while the session is idle, the task's newest main session and began no turn since.
+   Else `ordered`: the session's device gets the hint `notice_now` and lists the notice of the kind `early_stop` (`agent_hub.notices.early_stop`), only to a runner of version 22 (the raise file `ADR-2194.json`) or later, for six hours, while the session is idle, the task's newest main session and began no turn since.
    The device hands it only while the session rests at its turn end and no instruction of a person waits (`TURN_BOUND`), as an instruction of the platform (not a person) with the hub's sentence (`agent_hub.earlystop.texts`), and reports its delivery.
 3. **The bound.**
    At most `MAX_CONTINUATIONS` = 2 continuations per instruction of a person, counted from the session's last `working` transition without a reason (a person's prompt), as the supervision wakes a task at most `MAX_WAKES` times under one input of a person.
@@ -119,7 +122,7 @@ the rule's version and the kind, the hub decides from its own state and continue
    Continued stops and reached bounds are counted from these rows per reason and from the job's log line `earlystop.decide ordered=… limit=… no_progress=…`; no new metric.
 5. **The switch off.**
    The device state names no `early_stop_rule_version`, the route `GET /v1/device/early-stop-rule` does not exist, the job reads nothing and no continuation is listed: the behaviour before the change.
-   An older runner (before 21) under a new hub hands no rule and is listed nothing; a new runner under an older hub finds no version and hands no rule; an older guest gets no rule.
+   An older runner (before 22) under a new hub hands no rule and is listed nothing; a new runner under an older hub finds no version and hands no rule; an older guest gets no rule.
 6. **ADR-1191.**
    The job's reads of a session's operations ask for the newest match in the order of `operation_session` (`ORDER BY created_at DESC, id DESC LIMIT 1`), as migration `20261222232441_attention_inputs_open` taught: without it the planner scanned `hub.operation` for a session with a long history.
    The route and the notice reads are timed with `tests/platform/hub/earlystop/test_earlystop_timing.py` and, in generic plans at a long-running volume, `test_earlystop_plan_timing.py` (hub-call inventory [M-PR2194](../hub-call-inventory/M-PR2194.md)).

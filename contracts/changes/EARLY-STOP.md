@@ -36,15 +36,15 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - Audit `session.early_stop {case_id, step, reason, answers}` for every decision (`ordered` names the cause as its reason) and for the delivery.
 
 ## Notices: kind `early_stop`
-- `GET /v1/device/notices` lists the hub's continuation for the session's device only while the switch is on and only to a runner of version 21 (`agent_hub.notices.early_stop.EARLY_STOP_RUNNER`) or later; `POST /v1/device/notices/{id}` with `kind` `early_stop` records its delivery once.
+- `GET /v1/device/notices` lists the hub's continuation for the session's device only while the switch is on and only to a runner of version 22 (`agent_hub.notices.early_stop.EARLY_STOP_RUNNER`) or later; `POST /v1/device/notices/{id}` with `kind` `early_stop` records its delivery once.
 - `line` is the hub's own sentence after the platform's prefix (`agent_hub.earlystop.texts.LINE`): an instruction of the platform, not of a person.
 - The device hands it only while the session rests at its turn end and no instruction of a person waits (`TURN_BOUND`), and reports a lost delivery again (`REPORT_UNLISTED`), as for the kind `moved_target`.
 
 ## Runner version
 - One raise file, `runner_raises/ADR-2194.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).
-- The runner version is the frozen 11 plus the count of raise files: this file is the tenth after the frozen raises in merge order, after the nine develop holds (the last `PR-1970.json`), so the runner reports 21 and `EARLY_STOP_RUNNER` is 21.
-- Should another raise file merge first, `EARLY_STOP_RUNNER` and the texts that name 21 follow the position of this file in merge order when this change takes develop.
-- A runner of version 20 or older under the new hub hands no rule and is listed no continuation, so it behaves as before; a runner of version 21 under an older hub finds no `early_stop_rule_version`, hands no rule and is listed nothing.
+- The runner version is the frozen 11 plus the count of raise files: this file is the eleventh after the frozen raises in merge order, after the ten develop holds (the last `PR-2029.json`), so the runner reports 22 and `EARLY_STOP_RUNNER` is 22.
+- Should another raise file merge first, `tests/platform/test_runner_raises_guard.py` (`GATES`, the guard's own merge order) fails until `EARLY_STOP_RUNNER` and the texts that name 22 follow the position of this file.
+- A runner of version 21 or older under the new hub hands no rule and is listed no continuation, so it behaves as before; a runner of version 22 under an older hub finds no `early_stop_rule_version`, hands no rule and is listed nothing.
 
 ## Compatibility
 - Old runner, new hub: no rule reaches its guests, no case is reported, no continuation is listed to it.

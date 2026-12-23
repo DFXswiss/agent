@@ -3056,9 +3056,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   written only there; every other action must be requested with `mcp__platform__request_operation` (list of
   types with parameter examples from `03-api.md` §9); subagents only via `subagent.request`; platform notices
   arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; when only a person can
-  decide (a question, an approval), a main agent asks with `request_operation` `human.question` or
-  `human.approval` (`{question}`) and then ends its turn – the person answers with the next prompt, an approval
-  starts with `Approved.` or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8).
+  decide for one of the four reasons below (a question, an approval), a main agent first does the work that does not
+  depend on it, then asks with `request_operation` `human.question` or `human.approval` (`{question, reason}`; also
+  `person.request`) and ends its turn – the person answers with the next prompt, an approval starts with `Approved.`
+  or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8, ADR-2194).
   A session works its task through to the end ([ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md)):
   it decides an unclear method by the principle "consistent with what exists, and professional" and records it, does
   everything it can do before it asks, comes to a standstill only when that is done and names each remaining point in

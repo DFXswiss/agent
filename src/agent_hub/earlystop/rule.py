@@ -14,8 +14,9 @@ audit `session.stopped_early`). Whether to continue - the legitimate reasons to 
 expression. The guest's algorithm (`agent_guest.early_stop`) names what each one does:
 
 - `sentences`: where the casefolded final text falls into sentences;
-- `handed`: a line that hands a point to a person in the form of `HANDED_LINE`, taken out of the text before it is read:
-  such a point is reported as the rule asks, never an early stop;
+- `handed`: a line that hands a point to a person in the form of `HANDED_LINE`, or names other work worth doing that the
+  task does not ask for in the form of `OTHER_LINE`, taken out of the text before it is read: such a point is reported
+  as the rules ask, never an early stop;
 - `negated`: a negation bound to open work or a next step ("nothing is open", "no remaining steps", "I will not"), taken
   out of a sentence before it is read;
 - `question`, `announced`, `open`: the three causes - a question to the reader in the closing sentences, an announced
@@ -50,8 +51,15 @@ HANDED_LINE = "Open for a person: <what> | <why only a person can do it> | <link
 out of the final text, so a turn that ends with it is no early stop."""
 
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
-_HANDED = re.compile(r"(?m)^[ \t>*+\-]*(?:open\s+for\s+a\s+person|offen\s+für\s+eine\s+person)\s*:[^\n]*$")
-"""A line in the form of `HANDED_LINE` (also in German), after list marks or a quote mark."""
+OTHER_LINE = "Other work worth doing: <what>"
+"""The form of a line that names other work worth doing, which the task does not ask for and the session names and does
+not do (images/harness/RULES.md, "Who instructs you" and "Work your task through to the end" point 2): `handed` takes
+such a line out as well, so naming it is no early stop and no continuation asks for it."""
+_HANDED = re.compile(
+    r"(?m)^[ \t>*+\-]*(?:open\s+for\s+a\s+person|offen\s+für\s+eine\s+person|other\s+work\s+worth\s+doing"
+    r"|weitere\s+lohnende\s+arbeit)\s*:[^\n]*$"
+)
+"""A line in the form of `HANDED_LINE` or `OTHER_LINE` (also in German), after list marks or a quote mark."""
 _NEGATED = re.compile(
     r"\b(?:nothing|none|no(?:\s+\w+){0,2}?|keine?\w*(?:\s+\w+){0,1}?|nichts)\s+"
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"

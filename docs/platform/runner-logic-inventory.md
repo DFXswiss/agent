@@ -6268,7 +6268,7 @@ covers that.
 - Module: `src/agent_runner/rules/op_prechecks.py`
   - Items: none - registers the pre-check of the hub's question rule (ADR-2194)
 - Module: `src/agent_runner/rules/questions.py`
-  - Items: none - carries the hub's question rule of the device state to the guests and refuses a question whose reason the rule does not name; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
+  - Items: none - carries the hub's question rule of the device state to the guests, records what each start handed (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/runplace/__init__.py`

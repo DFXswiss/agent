@@ -113,6 +113,9 @@ def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
         "Everything I can do is done.\nOpen for a person: merge into main | only the owner merges into main | "
         "https://github.com/example-org/example-repo/pull/42",
         "Alles erledigt.\n- Offen für eine Person: Freigabe | nur der Owner gibt frei | agent task show 42",
+        # other work worth doing that the task does not ask for: named and not done (RULES.md, #2029), never continued
+        "The fix is pushed and both reviews are clean.\nOther work worth doing: the retry loop is still open, a TODO.",
+        "Fertig.\n- Weitere lohnende Arbeit: die Doku der Route ist noch offen.",
         # a question the text goes on to answer is no question to the reader
         "Why did the check fail? Because the index was missing. I added it, and the check is green.",
         "Review 2 found no defect and the checks are green.",

@@ -20,8 +20,10 @@ CAUSES = {
 }
 """What each cause of the guest's report (`agent_guest.early_stop.CAUSES`) is called in the continuation."""
 ANSWER = (
-    "Your last turn ended with {cause} while your task still leaves work you can do yourself. Do not stop to ask,"
-    " announce or defer: do the open work now. Where you are not sure what the right way is, first look at how the"
+    "Your last turn ended with {cause} while your task still leaves work it asks for that you can do yourself. Do"
+    " not stop to ask, announce or defer: do that open work now; other work worth doing that the task does not ask"
+    " for you name in a line of its own that begins with 'Other work worth doing:' and do not do. Where you are not"
+    " sure what the right way is, first look at how the"
     ' repository and the platform already solve the same kind of thing, then decide by the principle "consistent with'
     ' what exists, and professional", write the decision and its reason down (in your answer or in the pull request)'
     " and go on. End your turn only when everything you can do yourself is done. Name each point that only a person"
