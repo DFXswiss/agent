@@ -24,9 +24,9 @@ export const RULE_KIND = 'rule.profile';
 export const RULE_NAME_MAX = 100;
 export const RULE_DESCRIPTION_MAX = 2000;
 
-/** The hub's bounds (`agent_hub.automation.store`): rules not archived and stored per organization, a page of a list. */
+/** The hub's bounds (`agent_hub.automation.store`): rules not archived per organization - so one page of the live
+ *  rules is the whole list -, and the most items of a page. */
 export const RULES_LIVE_MAX = 200;
-export const RULES_STORED_MAX = 2000;
 export const PAGE_MAX = 200;
 
 /** The most runs the landing part of a rule shows (calm pages: at most ten per list). */
@@ -323,17 +323,6 @@ export async function readRulesPage(
   if (query.before !== undefined) params.set('before', query.before);
   const body = await context.client.request('GET', `/v1/orgs/${seg(org)}/rules?${params.toString()}`);
   return parseRules(body) ?? out();
-}
-
-/** The rules of `org` that are not archived (of `topic` and of the whole organization when it is named): one page, as
- *  the hub keeps at most `RULES_LIVE_MAX` of them, so the answer is whole. */
-export async function readLiveRules(
-  context: Pick<TasksContext, 'client'>,
-  org: string,
-  topic?: string,
-): Promise<Rule[]> {
-  const page = await readRulesPage(context, org, topic === undefined ? {} : { topic });
-  return [...page.items];
 }
 
 /** One rule of `org`; `404` when the organization holds none of that ID. */

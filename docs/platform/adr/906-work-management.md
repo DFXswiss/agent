@@ -3223,6 +3223,68 @@ of work management").
 - *Reused and added:* section 13, "Reused and added by WM-19b".
 - *Exceptions to the invariants:* none.
 
+**Built by WM-15a: the automation rules in the web client** (pull request #2241; the specification is 06-web.md
+§12.1g).
+
+- *What it is.*
+  The first part of WM-15 (section 8): the rules of the organization on the page "Automation" of the category
+  "Organization", `/o/:org/settings/automation`, with its full list; a topic's view "Automation"
+  `/o/:org/topics/:topic/automation` (through the extension point of section 10, "Topic views") with its full list; and
+  the page of one rule `/o/:org/settings/automation/rules/:rule` with the full list of its runs, routes of the feature.
+  It shows a rule in words, saves one of the catalog's ready rules with its sealed name and description, changes the
+  name and description, switches a rule off and on, archives it, and lists its runs on the tasks of a workgroup the
+  reader reads.
+  The parts are `web/src/ui/screens/automation/`, `web/src/core/work/automation.ts` and `web/src/core/work/rule-text.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls the
+  routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
+  `GET /v1/orgs/{org}/rule-catalog` and `GET …/rules/{rule}/runs`, and writes the sealed `rule.profile` through
+  `POST /v1/events` (agent-parity.md, row `automation-rules`; the row `automation-task` stays WM-15b's).
+- *What WM-15 still holds* (from the same package row, WM-15b, behind the switch):
+  the editor of a rule's trigger, condition (as a query of section 6, edited with the query field of WM-11) and actions,
+  with the people, statuses, topics and fields they name; the runs of the rules and the offer to start an agent on the
+  task page, with "Start an agent" and "Dismiss"; and the sentences and the preference entries of the notification kinds
+  `task.agent_offer` and `automation.notice` in the registry of WM-17.
+  Until then the agent tool changes what a rule does (`automation save`) and answers an offer (`task offer-answer`).
+- *Settled here because the design left it open.*
+  1. **A switch reads the rule right before its write.**
+     `PUT /v1/orgs/{org}/rules/{rule}` replaces a rule whole and takes no version, so a switch built from the page's
+     earlier read would undo another admin's save made since.
+     "Switch off" and "Switch on" read the rule again, send its stored parts with only `enabled` changed, and say in
+     words when it was archived meanwhile or already is as asked; the page's actions wait until its read after the write.
+     A save landing between that read and the write is still lost; only a version on the hub route closes that window, a
+     hub follow-up outside this package.
+  2. **A new rule is one of the ready rules.**
+     The dialog offers the catalog's templates (section 8: all sub-tasks done moves the parent to done, a merged pull
+     request moves its task to done, a task in progress without an agent gets the offer), for the whole organization on
+     its page and for the topic on a topic's view; a rule of another shape is the editor's of WM-15b.
+     The rule is stored under an ID the client chose once and its name after it, as the agent tool writes them, so a
+     repeated save after a lost answer is the same rule, and a rule whose name failed stays and is named again.
+  3. **A condition is shown as text of the query language** (`conditionText`): the hub's `query_node` with its fields, the
+     operators in capitals and the values as bare words or quoted, an ID by the name the reader knows (a topic, a person,
+     a workflow status, a resolution, an own type) or "(not known here)", never an ID (rule E-19).
+     The text is shown only; the editor of WM-15b parses what a person types.
+  4. **The runs of one workgroup at a time.**
+     The hub lists a rule's runs per workgroup the caller reads (invariant 2); the page reads the reader's first
+     workgroup, offers the others as a choice kept in the address, and its full list reads page by page.
+     A run's task is named by its key and title where the store holds its row, else "Task", always as the link.
+  5. **Sentences with a person name it after a colon** ("Tell this person: Ada."), and the person who caused the change
+     has sentences of its own, so a name that is not known yet still makes a whole sentence in both languages.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
+  nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
+  reads nothing (invariant 16).
+  It reuses WM-19a's parts unchanged (`useConfigPage`, the notice line, the hold until the re-read); no shared component
+  changes.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the three full lists use the sub-page shell, are entered into the one-place
+  check and measured by the volume gate (`e2e/volume/automation.spec.ts`; the volume data hold 2,000 rules, 200 of them
+  not archived, and 500 runs of one rule).
+- *ADR-1191.*
+  The routes it calls were measured through the served hub at 5,000 and 100,000 tasks (hub-call inventory `M-PR2241`).
+- *Design acceptance.* [design-acceptance/WM-15a](../design-acceptance/WM-15a/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-15a".
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**

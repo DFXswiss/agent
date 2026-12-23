@@ -336,8 +336,11 @@ describe('the organization page of the rules', () => {
     const t = await world();
     hub(t);
     stranger(t);
+    const before = t.client.calls.length;
     mount(t, org(t));
     expect(await screen.findByTestId('automation.org.not-open')).toBeInTheDocument();
+    // nothing of the organization is read for such a reader
+    expect(t.client.calls.length).toBe(before);
   });
 });
 
@@ -903,7 +906,7 @@ describe('the page of a rule', () => {
     const t = await world({ member: true });
     hub(t, { one: rule(t, RULE, { actions: [{ kind: 'status', status_id: STATUS }] }) });
     t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
-      if (target.includes('workflow.profile') || target.includes('resolution.profile')) {
+      if (['workflow.profile', 'resolution.profile', 'topic.profile'].some((kind) => target.includes(kind))) {
         throw new HubError('unavailable', 503);
       }
       return { events: [], next_before: null };

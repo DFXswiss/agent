@@ -123,7 +123,7 @@ function RunRow({ item }: RowProps<Run & { readonly org: string }>) {
     >
       <Link
         to={to}
-        className="min-w-0 text-blue-800 underline [overflow-wrap:anywhere]"
+        className="inline-flex min-h-11 min-w-0 flex-wrap items-center gap-x-1 self-start text-blue-800 underline [overflow-wrap:anywhere]"
         data-testid="automation.run.task"
       >
         {row !== null && <TaskKey row={row} />}

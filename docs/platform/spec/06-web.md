@@ -5576,6 +5576,69 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   nothing of them is read; a reader whose verified log gives no right on the organization's scope is told that the
   configuration is open to members only, and nothing is read.
 
+### 12.1g The automation rules (WM-15a; [ADR-906](../adr/906-work-management.md) §§8, 10)
+
+The organization's page "Automation" `/o/:org/settings/automation` of the category "Organization" (after the issue
+types and the resolutions) with its full list `/o/:org/settings/automation/all`, the page of one rule
+`/o/:org/settings/automation/rules/:rule` with the full list of its runs `/o/:org/settings/automation/rules/:rule/runs`,
+and a topic's view "Automation" `/o/:org/topics/:topic/automation` (`order` 80, before the settings) with its full list
+`/o/:org/topics/:topic/automation/all`, routes of the feature `work_management`.
+The parts are `web/src/ui/screens/automation/`, their reads and writes `web/src/core/work/automation.ts`, and the text of
+a condition `web/src/core/work/rule-text.ts`.
+
+- **What the lists show.**
+  The organization's page shows how many rules are switched on and off and the first ten that are not archived, the
+  switched-on ones first, each newest first as the hub sends them; a topic's view shows the rules of the topic and those
+  of the whole organization, which act on its tasks too.
+  A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
+  rule's page, with what it applies to and its state.
+  "Show all {n}" leads to the full list, which also lists the archived rules, page by page ("Load more"), with a search
+  over the names; a list of ten or fewer links "All rules, the archived ones too".
+- **What the rule's page shows.**
+  The rule's name and description; what it applies to (the whole organization or a topic by its name), its state, its
+  trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,
+  a topic, a status or a resolution by its sealed name, and a name not known here in words of its own, never an ID.
+  The condition is the actor ("only when a person caused the change", "no person", or one person) and the query the task
+  must match, written as text of the query language (`conditionText`), an ID by its name or "(not known here)"; the text
+  is shown, never sent.
+  Who saved the rule last, with the version and the time: the rule acts with that person's rights.
+  The runs on the tasks of one workgroup the reader reads (a choice when there are several, kept in the address as
+  `workgroup`): the first ten, newest first, each with its task (its key and title where the store holds them, else
+  "Task", as the link to the task), its outcome in words, its step in a chain of rules and its time, and "Show all runs on
+  the tasks of this workgroup" to the full list, read page by page.
+- **What an admin does.**
+  "New rule" reads the catalog's ready rules and opens the one dialog (`Sheet`): a choice of the ready rules, each with
+  its name and a sentence of what it does, the rule's name (the ready rule's name until the person types one), an
+  optional description and "Switch the rule on at once"; on the organization's page the rule is the whole
+  organization's, on a topic's view the topic's.
+  The rule is stored first under an ID the client chose once (`PUT /v1/orgs/{org}/rules/{rule}`), then its name (the
+  sealed `rule.profile`, `{name, description?}`); a rule stored whose name failed stays stored, the dialog says so and
+  "Save rule" sends the name again, and closing it reads the page again.
+  A name has 1 to 100 code points on one line and a description at most 2,000, as the contract counts them.
+  On the rule's page: "Name and description" changes the sealed profile (a newest event this browser cannot open is
+  refused in words, never replaced); "Switch off" and "Switch on" read the rule right before the write and send it whole
+  with only the switch changed, and say in words when it was archived meanwhile or already is as asked; "Archive" asks
+  first and archives (`POST …/archive`); an archived rule is read only.
+  What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15b, and until
+  then the agent tool changes it.
+  A member reads every page and is told that only an admin adds, changes and archives rules.
+- **The reads.**
+  The rules (`GET /v1/orgs/{org}/rules`, with `topic` on a topic's view, with `archived=true` page by page on a full
+  list), one rule (`GET /v1/orgs/{org}/rules/{rule}`), the catalog when "New rule" is chosen
+  (`GET /v1/orgs/{org}/rule-catalog`) and the runs (`GET …/rules/{rule}/runs?workgroup=`), with the names of the rules
+  read to the start, at every visit and after every write; a failed read is said by the calm read state with "Reload",
+  a failed re-read above what the earlier read showed.
+  Every read is checked against the request it answers: a later page of rules or runs that answers after the list was
+  read again, or after another workgroup was chosen, is dropped.
+- **Focus and announcements.**
+  As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
+  focus fell to the page's body until the read after the action answered; the switch and the archive wait from their
+  write until that read.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, no page or view is offered, their addresses are the not-found page and nothing of
+  them is read; a reader whose verified log gives no right on the organization's scope is told that the configuration
+  is open to members only, and nothing is read.
+
 ### 12.2 Performance budget
 
 Initial JS ≤ 300 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,

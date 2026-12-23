@@ -12,7 +12,6 @@ import {
   parseRuns,
   parseTemplates,
   putRule,
-  readLiveRules,
   readRule,
   readRuleNames,
   readRulesPage,
@@ -241,10 +240,10 @@ describe('the reads of the rules', () => {
     expect(target).toContain(`topic=${TOPIC}`);
     expect(target).toContain('archived=true');
     expect(target).toContain(`before=${C}`);
-    expect((await readLiveRules(t.context, t.org, TOPIC)).map((found) => found.id)).toEqual([A]);
+    expect((await readRulesPage(t.context, t.org, { topic: undefined })).items.map((found) => found.id)).toEqual([A]);
     expect(t.client.of(route)[1]!.target).not.toContain('archived');
-    await readLiveRules(t.context, t.org);
-    expect(t.client.of(route)[2]!.target).not.toContain('topic=');
+    expect(t.client.of(route)[1]!.target).not.toContain('topic=');
+    expect(t.client.of(route)[1]!.target).not.toContain('before=');
     t.client.on(route, () => ({ rules: 'no' }));
     await expect(readRulesPage(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });
   });
