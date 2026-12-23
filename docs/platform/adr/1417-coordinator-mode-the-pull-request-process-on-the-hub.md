@@ -402,8 +402,9 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
 - **Limits.**
   A row that carries no pull request in the clear (a person's row, a row of an older device) is tied through another row of the same place where one carries it.
   A pull request of a workgroup gets a new place with a new epoch, and with it a hand-back of its own.
-  That holds only for a place the hub cannot name: a new place of a named pull request the task handed back already gets no second job.
-  It is kept under its own key with the kept reason, without a job (`store.hand_backs`), so no false reason is audited.
+  That holds only for a place the hub cannot name: a place of a named pull request the task handed back already gets no second job, in whatever order its places come.
+  The hub first names every kept place as this pass's rows name it, then reads which pull requests are handed back, then decides each new place: one of a handed-back pull request is kept under its own key with the kept reason, without a job, so no false reason is audited (`store.hand_backs`).
+  Of several new places of one pull request in one pass the oldest gets the job and the others are kept with its reason, and none of them is kept while that job must wait (`store._followed`).
 - No new switch, bound or refusal.
   The sweep (`coordinator.sweep`, not a route) reads at least two more statements per task, its newest main session (`store.newest_main`) and the open places of its involvement (`store._INVOLVED`).
   It reads the pull requests the machine drives (`store._DRIVEN`) and one reason per new place (`store._WHY`) besides.

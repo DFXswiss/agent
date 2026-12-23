@@ -15,6 +15,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -588,46 +589,177 @@ def test_a_row_that_names_a_handed_back_pull_request_later_names_it_on_the_kept_
     assert _supervised(ops, task, now + LATER) == [(NUMBER, True)]
 
 
-def test_a_second_place_of_a_handed_back_pull_request_gets_no_second_job(ops: Ops, core_org: CoreOrg) -> None:
-    """Round 8 of #2144 (Review 2 at 80c79ca): the task's rows of one named pull request lie under two key epochs of
-    its workgroup, so it has two places. The first is handed back (`not_core`); the second, named after the
-    workgroup's key rotated, gets no second job and no false reason (`_WHY` leaves the handed-back pull request out,
-    which read `not_tied`): it is kept under its own key with the kept reason, without a job, and no row is audited."""
+SECOND = store.hand_key(2, TAG)
+"""The key of the pull request's second place: the task's rows of it under the workgroup's second key epoch."""
+RENAMED = "invented-org/renamed"
+
+
+@dataclass
+class Places:
+    """One run of the ordering table (`ORDERINGS`): the task, its session and the passes so far."""
+
+    ops: Ops
+    task: str
+    session: str
+    now: datetime
+    passes: int = 0
+
+    def sweep(self) -> None:
+        """One pass of the sweep, the session's turn ended."""
+        _session(self.ops, self.session, "idle")
+        self.passes += 1
+        _sweep(self.ops, self.now + timedelta(minutes=self.passes))
+
+    def delivered(self) -> None:
+        """Every listed hand-back delivered, and the turn of its prompt ended."""
+        for job in _hand_backs(self.ops):
+            assert _post(self.ops, job["id"], self.session).status_code == 200
+        _turn(self.ops, self.session)
+
+    def rotated(self) -> None:
+        """The workgroup's key rotates to the epoch 2 (once)."""
+        self.ops.desk.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) SELECT 'wg', %s, 2, %s WHERE NOT EXISTS"
+            " (SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = 2)",
+            self.ops.scene.wg,
+            self.now,
+            self.ops.scene.wg,
+        )
+
+    def pushed(self, epoch: int, repo: str = REPO) -> None:
+        """The task's row that names the pull request in the clear, at the place `TAG` of `epoch`."""
+        operation = done(self.ops, self.session, "github.push")
+        found = involve(self.ops, self.session, operation, "pushed", pull={**PULL, "repo": repo}, epoch=epoch)
+        assert found == (200, {"replayed": False})
+
+    def kept(self, reason: str) -> None:
+        """The first place keeps the pull request's job with `reason`, named; the second is kept with that reason
+        and without a job."""
+        others = _driver(self.ops, self.task)[store.OTHERS]
+        first, second = others[KEY], others[SECOND]
+        assert (first["number"], first["start_reason"], first["order"]["kind"]) == (NUMBER, reason, "hand_back")
+        assert (second["step"], second["number"], second["start_reason"]) == ("handed_back", NUMBER, reason)
+        assert second["order"] is None
+
+
+def _after_kept_by_name(run: Places) -> tuple[list[str], str]:
+    """(a) The second place comes after the first was handed back by name."""
+    repo = cast(str, _not_core(run.ops, run.task, run.session, "created"))
+    run.sweep()
+    run.delivered()
+    run.ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
+    _read(run.ops, repo)
+    run.rotated()
+    run.pushed(2)
+    run.sweep()
+    run.kept("not_core")
+    run.sweep()
+    return ["not_core"], "not_core"
+
+
+def _named_with_a_second_place(run: Places, *, between: bool = False) -> tuple[list[str], str]:
+    """(b) The first place is handed back unnamed (a person's row); then a row naming it and a row of a second place
+    come in one pass - (d) with a pass between the two (`between`)."""
+    repo = _repo(run.ops)
+    _read(run.ops, repo)
+    _take_part(run.ops, run.task, run.session, "asked", PULL)
+    run.sweep()
+    run.delivered()
+    run.rotated()
+    run.pushed(1)
+    if between:
+        run.sweep()
+    run.pushed(2)
+    run.sweep()
+    run.kept("not_named")
+    run.sweep()
+    return ["not_named"], "not_named"
+
+
+def _two_new_places(run: Places) -> tuple[list[str], str]:
+    """(c) Two new places of one pull request in one pass: the oldest gets the job, the other is kept with its
+    reason in the same pass."""
+    repo = _repo(run.ops)
+    _read(run.ops, repo)
+    run.rotated()
+    run.pushed(1)
+    run.pushed(2)
+    run.sweep()
+    run.kept("not_tied")
+    run.delivered()
+    run.sweep()
+    return ["not_tied"], "not_tied"
+
+
+def _renamed(run: Places) -> tuple[list[str], str]:
+    """(e) As (a), but the repository is renamed before the second place's row: the first place takes the new name
+    in the same pass as the second place comes."""
+    repo = cast(str, _not_core(run.ops, run.task, run.session, "created"))
+    run.sweep()
+    run.delivered()
+    run.ops.desk.execute("UPDATE hub.core_repo SET coordinated = true, full_name = %s WHERE id = %s", RENAMED, repo)
+    _read(run.ops, repo)
+    run.rotated()
+    run.pushed(2, RENAMED)
+    run.sweep()
+    run.kept("not_core")
+    others = _driver(run.ops, run.task)[store.OTHERS]
+    assert (others[KEY]["repo"], others[SECOND]["repo"]) == (RENAMED, RENAMED)
+    run.sweep()
+    return ["not_core"], "not_core"
+
+
+def _behind_another_job(run: Places) -> tuple[list[str], str]:
+    """(f) As (c), while another hand-back's job of the task is not delivered: the new job waits (`_one_job`), and
+    the second place is not kept without it (`_followed`); once that job is delivered, (c)."""
+    repo = _repo(run.ops)
+    _read(run.ops, repo)
+    run.rotated()
+    _take_part(run.ops, run.task, run.session, "pushed", ELSEWHERE, tag=OTHER)
+    run.sweep()
+    run.pushed(1)
+    run.pushed(2)
+    run.sweep()
+    others = _driver(run.ops, run.task)[store.OTHERS]
+    assert {KEY, SECOND}.isdisjoint(others)  # neither place is kept without the job
+    run.delivered()
+    run.sweep()
+    run.kept("not_tied")
+    run.delivered()
+    run.sweep()
+    return ["not_named", "not_tied"], "not_tied"
+
+
+ORDERINGS: dict[str, Callable[[Places], tuple[list[str], str]]] = {
+    "a_after_kept_by_name": _after_kept_by_name,
+    "b_named_with_a_second_place": _named_with_a_second_place,
+    "c_two_new_places": _two_new_places,
+    "d_named_then_a_second_place": partial(_named_with_a_second_place, between=True),
+    "e_renamed": _renamed,
+    "f_behind_another_job": _behind_another_job,
+}
+"""Every order in which the places of one pull request come (two key epochs of the workgroup, so two places): each
+returns the reasons of the task's hand-backs in their order and the pull request's."""
+
+
+@pytest.mark.parametrize("ordering", ORDERINGS)
+def test_one_pull_request_gets_one_hand_back_in_every_order_of_its_places(
+    ops: Ops, core_org: CoreOrg, ordering: str
+) -> None:
+    """Rounds 8 and 9 of #2144 (Reviews at 80c79ca and d6c05e3): over all passes the pull request gets exactly one
+    `hand_back` job, its other place is kept with that job's reason and without a job, and no reason row of
+    `handed_back` is a false one (`_WHY` leaves a handed-back pull request out, which read `not_tied`)."""
     core_org(ops.scene.org)
     task, session = _on(ops)
     assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
-    repo = cast(str, _not_core(ops, task, session, "created"))
-    _session(ops, session, "idle")
-    now = _now(ops)
-    _sweep(ops, now)
-    [job] = _hand_backs(ops)
-    assert _post(ops, job["id"], session).status_code == 200
-    _turn(ops, session)  # delivered and its turn ended: a second job would not wait behind it
-    first = _driver(ops, task)[store.OTHERS][KEY]
-    assert (first["order"]["reason"], first["start_reason"]) == ("not_core", "not_core")
-    audited = audit_rows(ops.desk, "task.mode_driver")
-    # the hub coordinates the repository again, and the workgroup's key rotates: the task's next row of the same pull
-    # request lies under the new epoch and names it in the clear
-    ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
-    _read(ops, repo)
-    ops.desk.execute(
-        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('wg', %s, 2, %s)", ops.scene.wg, now
-    )
-    operation = done(ops, session, "github.push")
-    assert involve(ops, session, operation, "pushed", pull=PULL, epoch=2) == (200, {"replayed": False})
-    _session(ops, session, "idle")
-    for later in (now + timedelta(minutes=1), now + LATER):
-        _sweep(ops, later)
-        others = _driver(ops, task)[store.OTHERS]
-        second = others[store.hand_key(2, TAG)]
-        assert others[KEY] == first
-        assert (second["step"], second["repo"], second["number"]) == ("handed_back", CORE, NUMBER)
-        assert (second["start_reason"], second["order"]) == ("not_core", None)
-        assert _hand_backs(ops) == []  # the first job is delivered, and no second one is listed
-        # no second job and no false `not_tied` row of a hand-back
-        assert [row for row in audit_rows(ops.desk, "task.mode_driver") if row[3]["step"] == "handed_back"] == [
-            row for row in audited if row[3]["step"] == "handed_back"
-        ]
+    run = Places(ops, task, session, _now(ops))
+    reasons, reason = ORDERINGS[ordering](run)
+    run.kept(reason)
+    rows = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[3]["step"] == "handed_back"]
+    # one job row per hand-back (the pull request's one among them), and its reason row after it; a delivery report's
+    # row (`store.delivered`) names neither
+    assert [row["job"] for row in rows if "job" in row and "reason" not in row] == ["hand_back"] * len(reasons)
+    assert [row["reason"] for row in rows if "job" not in row and "reason" in row] == reasons
 
 
 def _title(ops: Ops, task: str, repo: str) -> None:

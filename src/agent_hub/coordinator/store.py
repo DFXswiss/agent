@@ -612,10 +612,22 @@ def hand_backs(
     kept under its
     key (`hand_key`) and never given again; it stays handed back while its pull request is open - the machine gives it
     no job (`_UNHANDED`), also once the reader reads it or a title link names it - and drops out once its link has an
-    outcome or the hub keeps it closed (`_held_backs` keeps one whose job may still run). A pull request a row names
-    only later gets its name on the kept state, no new job. A new place of a named pull request the task handed back
-    already (its rows under another key epoch) gets no second job either: it is kept under its own key with the kept
-    reason, without a job, and a second place of a pull request handed back in the same pass waits for the next one."""
+    outcome or the hub keeps it closed (`_held_backs` keeps one whose job may still run).
+
+    One pull request gets one job, whatever the order its places come in (the task's rows of it may lie under several
+    key epochs, each its own place), decided in three steps from one view of the pass:
+
+    1. Every kept hand-back is named as this pass's rows name it: a place a row names only now, or under a renamed
+       repository, puts that repository and number on its kept state, no new job.
+    2. The pull requests the task handed back are read from that complete view: every kept state that names one by
+       repository and number (also one whose place is no longer open). This is `handed_back`'s condition in Python:
+       its first half reads the same repository and number of the stored state, and its by-place half (an
+       involvement row of the place names the pull request) is the naming of step 1, which this pass writes.
+    3. Each new place, oldest first, is decided against that view: one of a pull request handed back already is kept
+       under its own key with that kept reason, without a job (`_WHY` leaves a handed-back pull request out, so its own
+       reason would be a false one); of several new places of one pull request not yet handed back, the oldest gets
+       the job and joins the view, the others are kept with its reason (`Decision.follows`: they drop with it when
+       the job must wait, `_followed`)."""
     places = involved(connection, task_id)
     if not places:
         return []
@@ -623,38 +635,70 @@ def hand_backs(
     driven = {(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_DRIVEN, (task_id,)).fetchall()}
     # a driven pull request no place names in the clear: an unnamed place may be it (its title link has no row)
     unnamed = bool(driven - {place.pull for place in places if place.pull is not None})
-    # the named pull requests the task handed back already: a place of one of them (another key epoch of the task's
-    # rows) gets no second job - `_WHY` leaves a handed-back pull request out, so its reason would be a false one
-    kept_named = {(state.repo, state.number): state for state in map(machine.State.of, handed.values())}
-    named_now: set[tuple[UUID, int]] = set()
+    kept, taken = _handed_view(places, handed)
+    # 3. each place decided against that view, the oldest first (`involved`)
     found: list[Decision] = []
     for place in places:
         number = None if place.pull is None else place.pull[1]
         extra = {} if number is None else {"number": number}
-        if place.key in handed:
-            was = machine.State.of(handed[place.key])
-            named = place.pull is None or (was.repo, was.number) == (place.repo, number)
-            kept = was if named else replace(was, repo=place.repo, number=number)
-            found.append(Decision(place.key, extra, was, _unconfirmed(kept, now)))
+        if place.key in kept:
+            found.append(
+                Decision(place.key, extra, machine.State.of(handed[place.key]), _unconfirmed(kept[place.key], now))
+            )
             continue
         # a pull request the machine drives is never a candidate: its waits (`machine.WAITS`, `no_change_yet` among
         # them) are waits for the session or the reader, no outcome without a job
         if not ended or (place.pull in driven if place.pull is not None else unnamed):
             continue
-        if place.pull is not None and (place.repo, number) in kept_named:
-            # kept under its own key with the kept reason, without a job (as a place named later, above)
-            same = replace(kept_named[(place.repo, number)], order=None)
-            found.append(Decision(place.key, extra, same, same))
+        name = None if number is None else (place.repo, number)
+        if name is not None and name in taken:
+            # kept under its own key with the kept reason, without a job; one of this pass's job follows it
+            state, leader = taken[name]
+            same = replace(state, order=None)
+            found.append(Decision(place.key, extra, same, same, follows=leader))
             continue
-        if place.pull is not None:
-            if place.pull in named_now:
-                continue  # a second place of a pull request handed back in this pass: kept once that one is kept
-            named_now.add(place.pull)
         why = (NOT_NAMED, None, ()) if place.pull is None else start_reason_of(connection, task_id, place.pull)
         if why[0] not in LASTING and now - place.at < HAND_BACK_AFTER:
-            continue  # the reader has not read it yet, or cannot read it now: the machine may still drive it
-        found.append(Decision(place.key, extra, machine.State(), _handed(place, why, now)))
+            # the reader has not read it yet, or cannot read it now: the machine may still drive it; a later place of
+            # the same pull request has the same reason and a newer row (`involved` orders by it), so it waits too
+            continue
+        state = _handed(place, why, now)
+        found.append(Decision(place.key, extra, machine.State(), state))
+        if name is not None:
+            taken[name] = (state, place.key)
     return found
+
+
+Taken = dict[tuple[str | None, int], tuple[machine.State, str | None]]
+"""The pull requests the task handed back, by repository and number: the kept state that names each, and the key of
+its place where its job is one of this pass (`hand_backs` step 3), else None."""
+
+
+def _handed_view(places: list[Place], handed: dict[str, Any]) -> tuple[dict[str, machine.State], Taken]:
+    """Steps 1 and 2 of `hand_backs`: every kept hand-back of an open place named as this pass's rows name it (by
+    key), and from that complete view the pull requests the task handed back - every kept state that names one, also
+    of a place no longer open; of several, the one that holds the job."""
+    kept: dict[str, machine.State] = {}
+    for place in places:
+        if place.key in handed:
+            was = machine.State.of(handed[place.key])
+            number = None if place.pull is None else place.pull[1]
+            named = place.pull is None or (was.repo, was.number) == (place.repo, number)
+            kept[place.key] = was if named else replace(was, repo=place.repo, number=number)
+    taken: Taken = {}
+    for key, value in handed.items():
+        state = kept.get(key) or machine.State.of(value)
+        if state.number is not None and ((state.repo, state.number) not in taken or state.order is not None):
+            taken[(state.repo, state.number)] = (state, None)
+    return kept, taken
+
+
+def _followed(decisions: list[Decision]) -> list[Decision]:
+    """The decisions after `_one_job`, without a place kept for a job of this pass (`Decision.follows`) that is not
+    taken because it must wait: that place is decided again with its job's place in the next pass, so the pull
+    request is never kept as handed back without its job."""
+    jobs = {item.key for item in decisions if _new(item.before.order, item.after.order)}
+    return [item for item in decisions if item.follows is None or item.follows in jobs]
 
 
 def _unconfirmed(state: machine.State, now: datetime) -> machine.State:
@@ -844,7 +888,9 @@ def step(
     busy = {key for key, state in left.items() if key != newest and _delivered(state) and running(state)}
     # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
     # them whose new job must wait keeps its state, it is never dropped
-    decisions = _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
+    decisions = _followed(
+        _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
+    )
     ended: list[Decision | None] = [
         Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
         if key in busy
@@ -963,12 +1009,14 @@ def _one_job(
 @dataclass(frozen=True)
 class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
-    audit rows (its `number`), its state before and after."""
+    audit rows (its `number`), its state before and after, and - for a place kept for a hand-back of this pass - the
+    key of that hand-back (`hand_backs`, `_followed`)."""
 
     key: str | None
     extra: dict[str, int]
     before: machine.State
     after: machine.State
+    follows: str | None = None
 
 
 def _one_wake(
