@@ -764,6 +764,17 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
   Amended on 2026-12-23 (#2110): #2090 merged first, so #2110 adds them: the route answers them as `mirror` while `github_mirror` is on, and leaves the key out while it is off (03-api.md section 4.17).
   Amended on 2026-12-23 (#2110, after Review 1): no figure counts rows that grow with the data; the route and the textfile read running totals (`hub.gh_total`, at most 303 rows) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and `agent-hub ghmirror totals` checks them against the rows.
+- Amended on 2026-12-23 (#2252, the settling time of S3a's comparison): the pull reader and the projector learn of the same change at different moments, so S3a counted differences of seconds and no day could be told clean.
+  Now a `mirror_behind` or `core_behind` that a delivery in flight explains, by facts the hub holds, is held for at most 101 seconds (`agent_hub.ghmirror.compare.SETTLE_MAX_SECONDS`, the reader's reconciliation of 60 seconds and two reads of at most 20 seconds each and its pass of 1 second).
+  It is counted as a difference of its cause, on the UTC day its hold began, only when it outlasts that time, and counted `settled` when it returns to `equal` first; every other cause is counted at once.
+  The exact conditions are in the module docstring of `agent_hub.ghmirror.compare`; the totals gain `held` and the count `settled`, so `hub.gh_total` holds at most 309 rows.
+- Clean day of S3 (defined on 2026-12-23, #2252, the proposal of the activation #2247): a UTC day is clean when all of these hold for it.
+  - No difference was counted that day by any cause (`hub.gh_count`, outcomes `pull` and `review`); held differences and `settled` ones do not break it.
+  - No projector reason `unreadable`, `field_missing` or `failed` is left open (`agent_hub_github_mirror_reasons_open`).
+  - The projector's lag returned to 0 (`agent_hub_github_mirror_lag_seconds`).
+  - No rebuild ran (`agent_hub_github_mirror_rebuild` stayed at `none`).
+  - Excluded until their packages exist: `not_projected`, until the import of S3c brings the objects no delivery named since the hook; `repository_unknown` for repositories of owners whose deliveries the hub refuses, until their organization webhooks exist (runbook `hub-operation.md` section 2.4).
+  - A held difference is decided at the first pass after its 101 seconds, at most 131 seconds after its hold began while no more than 200 holds run out in one pass (`compare.DUE_LIMIT`), so a day is read no earlier than three minutes after its end.
 
 ### S4: checks, statuses, workflow runs and jobs
 

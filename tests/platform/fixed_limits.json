@@ -2035,6 +2035,10 @@
   "src/agent_hub/ghmirror/figures.py": {
    "MAX_DELIVERIES": "page"
   },
+  "src/agent_hub/ghmirror/compare.py": {
+   "DUE_LIMIT": "page",
+   "SETTLE_MAX_SECONDS": "time"
+  },
   "src/agent_hub/ghmirror/totals.py": {
    "NAMES_MAX": "answer",
    "ROWS_MAX": "answer"
@@ -4695,9 +4699,13 @@
    "/properties/mirror/properties/behind/maximum": "integer",
    "/properties/mirror/properties/deliveries/items/properties/count/maximum": "integer",
    "/properties/mirror/properties/deliveries/maxItems": "page",
+   "/properties/mirror/properties/held/items/properties/count/maximum": "integer",
+   "/properties/mirror/properties/held/maxItems": "answer",
    "/properties/mirror/properties/position/maximum": "integer",
    "/properties/mirror/properties/reasons/items/properties/count/maximum": "integer",
    "/properties/mirror/properties/reasons/maxItems": "answer",
+   "/properties/mirror/properties/settled/items/properties/count/maximum": "integer",
+   "/properties/mirror/properties/settled/maxItems": "answer",
    "/properties/mirror/properties/ties/items/properties/count/maximum": "integer",
    "/properties/mirror/properties/ties/maxItems": "answer"
   },

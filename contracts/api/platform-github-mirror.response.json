@@ -315,7 +315,66 @@
         },
         "differences_found": {
           "$ref": "#/$defs/differences",
-          "description": "Each change of a row to a difference, counted so far by subject and cause."
+          "description": "Each counted difference so far by subject and cause: a cause that is not held at once, a held mirror_behind or core_behind only when it outlasted the settling time (agent_hub.ghmirror.compare)."
+        },
+        "held": {
+          "type": "array",
+          "maxItems": 4,
+          "description": "The differences held by the settling time and not counted yet, by subject and cause; only mirror_behind and core_behind that a delivery in flight explains are held.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "enum": [
+                  "pull",
+                  "review"
+                ]
+              },
+              "cause": {
+                "enum": [
+                  "mirror_behind",
+                  "core_behind"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "subject",
+              "cause",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "settled": {
+          "type": "array",
+          "maxItems": 2,
+          "description": "The held differences that returned to equal within the settling time, counted so far by subject; they break no clean day.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "enum": [
+                  "pull",
+                  "review"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "subject",
+              "count"
+            ],
+            "additionalProperties": false
+          }
         },
         "rebuild": {
           "enum": [
@@ -336,6 +395,8 @@
         "reasons",
         "differences",
         "differences_found",
+        "held",
+        "settled",
         "rebuild"
       ],
       "additionalProperties": false

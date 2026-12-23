@@ -13,6 +13,8 @@
     "reasons": [],
     "differences": [],
     "differences_found": [],
+    "held": [],
+    "settled": [],
     "rebuild": "running"
   }
 }

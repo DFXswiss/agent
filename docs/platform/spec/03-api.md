@@ -4437,12 +4437,14 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the newest open gaps of every hook (`hub.gh_delivery_gap`, at most 50, `truncated` when older ones were left out); the arrival of the newest stored delivery.
     Off, the route does not exist (`404 not_found`).
     While the switch `github_mirror` is on as well (ADR-2032 S3a, #2110), the answer also carries `mirror:{position, behind, lag_seconds, deliveries:[{outcome, name, count}], deliveries_truncated, ties:[{table, count}],`
-    `reasons:[{kind, cause, count}], differences:[{subject, cause, count}], differences_found:[{subject, cause, count}], rebuild}`, the mirror's figures as the hub's textfile names them (`agent_hub.ghmirror.figures`):
+    `reasons:[{kind, cause, count}], differences:[{subject, cause, count}], differences_found:[{subject, cause, count}], held:[{subject, cause, count}], settled:[{subject, count}], rebuild}`, the mirror's figures as the hub's textfile names them (`agent_hub.ghmirror.figures`):
     the `seq` of the last stored delivery the projector took, how many it has not taken yet and the age of the oldest of them in seconds;
     the deliveries it took by outcome in the order `failed`, `unreadable`, `projected`, `skipped`, then by event or action, at most 100 cut from the end - the tail of the skipped names first (`deliveries_truncated` when more were counted); the ties by table; the open reasons by kind and cause;
     the comparison's current differences and every change of a row to a difference counted so far, by subject and cause; the state of a rebuild (`none`, `requested`, `clearing`, `replaying`).
+    `held` names the current differences the comparison holds by its settling time and has not counted yet (only `mirror_behind` and `core_behind` that a delivery in flight explains, at most 4 entries), and `settled` the held differences that returned to `equal` within it, counted so far by subject (at most 2 entries; amended on 2026-12-23, the follow-up of S3a, `agent_hub.ghmirror.compare`).
+    A held difference enters `differences_found` only when it outlasts the settling time of 101 seconds; every other difference enters it at once.
     While `github_mirror` is off, `mirror` is absent and no statement of the mirror runs; nothing of it is served from the mirror's facts, only these counts.
-    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 303 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
+    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 309 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).

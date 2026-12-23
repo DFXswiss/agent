@@ -410,6 +410,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences: each change of a row's cause to a difference, counted on the UTC day of the change in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
   - Type: counter
   - Labels: `subject`, `cause`
+  - Settling time (amended on 2026-12-23, the follow-up of S3a): a `mirror_behind` or `core_behind` that a delivery in flight explains is held and counted here only when it outlasts `compare.SETTLE_MAX_SECONDS` (101 s), on the UTC day its hold began; every other difference is counted at once.
+    The conditions under which a difference is held are in the module docstring of `agent_hub.ghmirror.compare`.
+- Metric: `agent_hub_github_mirror_differences_held` (the differences the comparison holds by its settling time and has not counted yet, by subject and cause - only `mirror_behind` and `core_behind`; a subset of `agent_hub_github_mirror_differences`)
+  / `agent_hub_github_mirror_differences_settled_total` (the held differences that returned to `equal` within the settling time, counted in `hub.gh_count` with the outcome `settled` on the UTC day their hold began; they break no clean day, and their volume shows how many transient differences the settling time absorbs)
+  - Type: gauge / counter
+  - Labels: `subject`, `cause` / `subject`
 - Metric: `agent_hub_github_mirror_rebuild` (the state of a rebuild of the mirror by its projector, `agent_hub.ghmirror.rebuild`: 1 for the state, 0 for the three others; `agent_hub.ghmirror.figures.REBUILD_STATES`)
   - Type: gauge
   - Labels: `state` (`none`, `requested`, `clearing`, `replaying`)

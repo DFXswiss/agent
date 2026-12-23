@@ -58,6 +58,19 @@
         "count": 49000
       }
     ],
+    "held": [
+      {
+        "subject": "pull",
+        "cause": "core_behind",
+        "count": 3
+      }
+    ],
+    "settled": [
+      {
+        "subject": "pull",
+        "count": 412
+      }
+    ],
     "rebuild": "replaying"
   }
 }
