@@ -16,8 +16,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
-from uuid import UUID
+from typing import Any, cast
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -32,7 +32,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
-from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -618,7 +618,8 @@ def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Op
     assert open_list(ops)[0] == [544, 614]
     # a late read or delivery of the old number names no row any more
     with transaction(ops.hub.pool) as connection:
-        assert linked.store_reads(connection, ops.scene.org, NAME, [linked.Read(614, "merged", at(ops))], at(ops)) == 0
+        old = [linked.Read(614, "merged", at(ops))]
+        assert linked.store_reads(connection, ops.scene.org, NAME, old, at(ops), mark=uuid4()) == 0
         stamp = at(ops).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         late = {"pull_request": {"number": 614, "state": "closed", "merged": True, "updated_at": stamp}}
         assert linked.from_delivery(connection, [ops.scene.org], REPO, late, at(ops)) == 0
@@ -1014,20 +1015,22 @@ def delivered(ops: Ops, number: int, state: str, github_at: datetime, now: datet
         return linked.from_delivery(connection, [ops.scene.org], REPO, {"pull_request": pull}, now)
 
 
+@pytest.mark.parametrize("offset", [-5, 0, 1])
 @pytest.mark.parametrize("failure", ["failed", "rate_limited"])
 def test_a_failure_or_a_hold_never_hides_an_answer_that_arrived_after_the_claim(
-    ops: Ops, core_org: CoreOrg, failure: str
+    ops: Ops, core_org: CoreOrg, failure: str, offset: int
 ) -> None:
-    """Review 1 of 55cfb275, defect 1: a delivery that commits between the pass's claim and its read's result keeps its
-    answer when the read fails or the budget holds it, and the link settles - before, the failure overwrote the
-    delivered end with its code and the merged row was never read again."""
+    """Review 1 of 55cfb275, defect 1, and of 1adfe8f5, defect 1: a delivery that commits between the pass's claim and
+    its read's result keeps its answer when the read fails or the budget holds it, and the link settles - whatever its
+    own clock says against the pass's (earlier, equal or later: the relay takes its time before its transaction, and
+    it may wait on the claim's row lock)."""
     close(ops, scene(ops, core_org))
     github = GitHub()
     original = github.graphql
 
     async def late(query: str, variables: dict[str, Any]) -> GraphQLAnswer:
         # GitHub's delivery of the merge commits while the pass reads; then the read fails or is held
-        assert delivered(ops, 614, "merged", at(ops), at(ops, 1)) == 1
+        assert delivered(ops, 614, "merged", at(ops), at(ops, offset)) == 1
         github.refusal = GitHubAppError("unavailable", 502) if failure == "failed" else GitHubAppError(failure, 403)
         return await original(query, variables)
 
@@ -1038,38 +1041,39 @@ def test_a_failure_or_a_hold_never_hides_an_answer_that_arrived_after_the_claim(
 
 
 def test_a_slow_failure_never_hides_the_answer_of_a_later_claim(ops: Ops, core_org: CoreOrg) -> None:
-    """A failure or a hold belongs to its claim: a pass that claimed the pull request later and stored its answer -
-    also one that repeats the stored state - keeps that answer when the first pass's failure arrives after it."""
+    """Review 1 of 1adfe8f5, defect 1: a failure or a hold belongs to its claim's mark, not to a time. A later claim
+    replaces the mark, so the first claim's slow failure writes nothing, also after the later claim's answer repeated
+    the stored state; a delivery that repeats the stored state after a claim removes the mark too, whatever its clock
+    (earlier than the claim's or equal); a failure of the claim whose mark is still on the row writes its code."""
     close(ops, scene(ops, core_org))
-    first = at(ops)
+    start, interval = at(ops), linked.RECHECK_CLOSED_S + 1
+    reads = [linked.Read(544, "open", start), linked.Read(614, "closed", start)]
+    failed = [linked.Read(544, error="failed"), linked.Read(614, error="failed")]
     with transaction(ops.hub.pool) as connection:
-        assert linked.claim(connection, ops.scene.org, first) == [(NAME, [544, 614])]
-    later = at(ops, linked.RECHECK_CLOSED_S + 1)
+        mark = uuid4()
+        assert linked.claim(connection, ops.scene.org, start, mark=mark) == [(NAME, [544, 614])]
+        assert linked.store_reads(connection, ops.scene.org, NAME, reads, start, mark=mark) == 2
+    first, second = uuid4(), uuid4()
     with transaction(ops.hub.pool) as connection:
-        assert linked.claim(connection, ops.scene.org, later) == [(NAME, [544, 614])]
-        reads = [linked.Read(544, "open", first), linked.Read(614, "closed", first)]
-        assert linked.store_reads(connection, ops.scene.org, NAME, reads, later, claimed=later) == 2
-    again = at(ops, 2 * linked.RECHECK_CLOSED_S + 2)
+        assert linked.claim(connection, ops.scene.org, at(ops, interval), mark=first) == [(NAME, [544, 614])]
     with transaction(ops.hub.pool) as connection:
-        assert linked.claim(connection, ops.scene.org, again) == [(NAME, [544, 614])]
-        # the second answer repeats the stored state: its time is recorded all the same
-        assert linked.store_reads(connection, ops.scene.org, NAME, reads, again, claimed=again) == 0
-        slow = at(ops, linked.RECHECK_CLOSED_S + 2)  # the failures of the first claim arrive now
-        failed = [linked.Read(544, error="failed"), linked.Read(614, error="failed")]
-        linked.store_reads(connection, ops.scene.org, NAME, failed, slow, claimed=first)
-        held = [(NAME, [544, 614])]
-        linked.hold_reads(connection, ops.scene.org, held, GitHub(), slow, claimed=later)  # type: ignore[arg-type]
+        assert linked.claim(connection, ops.scene.org, at(ops, 2 * interval), mark=second) == [(NAME, [544, 614])]
+        # the later claim's answer repeats the stored state; then the first claim's failure and hold arrive
+        assert linked.store_reads(connection, ops.scene.org, NAME, reads, at(ops, 2 * interval), mark=second) == 0
+        linked.store_reads(connection, ops.scene.org, NAME, failed, at(ops, 2 * interval), mark=first)
+        held, app = [(NAME, [544, 614])], cast(GitHubApp, GitHub())
+        linked.hold_reads(connection, ops.scene.org, held, app, at(ops, 2 * interval), mark=first)
     assert named(ops) == [(544, "device", "open", None), (614, "device", "closed", None)]
-    assert ops.desk.rows("SELECT read_at FROM hub.pr_link_pull ORDER BY number") == [(again,), (again,)]
-    # a delivery that only repeats the state after a claim records its time too
-    last = at(ops, 4 * linked.RECHECK_CLOSED_S)
-    with transaction(ops.hub.pool) as connection:
-        assert linked.claim(connection, ops.scene.org, last) == [(NAME, [544, 614])]
-    assert delivered(ops, 614, "closed", first, last + timedelta(seconds=1)) == 1
-    with transaction(ops.hub.pool) as connection:
-        failed = [linked.Read(614, error="failed")]
-        linked.store_reads(connection, ops.scene.org, NAME, failed, last + timedelta(seconds=2), claimed=last)
-    assert named(ops)[1] == (614, "device", "closed", None)
+    # a delivery that repeats the state after a claim, its clock earlier than the claim's and then equal to it
+    for step, offset in enumerate((-60, 0), start=3):
+        claimed, mark = at(ops, step * interval), uuid4()
+        with transaction(ops.hub.pool) as connection:
+            assert linked.claim(connection, ops.scene.org, claimed, mark=mark) == [(NAME, [544, 614])]
+        assert delivered(ops, 614, "closed", start, claimed + timedelta(seconds=offset)) == 1
+        with transaction(ops.hub.pool) as connection:
+            linked.store_reads(connection, ops.scene.org, NAME, failed, claimed, mark=mark)
+        assert named(ops) == [(544, "device", "open", "failed"), (614, "device", "closed", None)]
+        ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = NULL WHERE number = 544")
 
 
 def test_a_stored_end_whose_newest_read_failed_is_read_again_as_an_open_one(ops: Ops, core_org: CoreOrg) -> None:
@@ -1142,11 +1146,58 @@ def test_the_cause_of_a_closed_tasks_failed_read_is_audited_and_framed(
     assert len(audit_rows(ops.desk, watch.AUDIT)) == 2
 
 
+def test_every_changed_cause_past_the_bound_is_framed(
+    ops: Ops, core_org: CoreOrg, published: publish.MemoryPublisher
+) -> None:
+    """Review 1 of 1adfe8f5, defect 2: a pass frames the changed or cleared cause of every link past the bound, none
+    dropped - here 300 links whose tags all name one pull request (one number of one query), more than the 250 frames
+    a pass used to send, beside the scene's two links still within the bound."""
+    task = scene(ops, core_org)
+    close(ops, task)
+    many = 300
+    tag = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
+        f" SELECT %s, 1, {tag}, %s, %s, %s FROM generate_series(1, %s) i",
+        ops.scene.wg,
+        task,
+        ops.scene.writer.id,
+        at(ops, -watch.BOUND_S - 60),
+        many,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        f" SELECT %s, 1, {tag}, %s, %s, 614, 'device', %s FROM generate_series(1, %s) i",
+        ops.scene.wg,
+        ops.scene.org,
+        NAME,
+        at(ops),
+        many,
+    )
+    github, scope = GitHub(), scope_of(ops.scene.org, NAME)
+
+    def codes() -> list[str | None]:
+        found = [item.data for item in published.items() if item.frame == watch.FRAME]
+        published.clear()
+        return [(data["untold"] or {}).get("read", {}).get("code") for data in found]
+
+    published.clear()
+    github.refusal = REFUSALS["forbidden"]
+    assert job(ops, github, scope) == 0
+    assert codes() == ["forbidden"] * many  # the cause appears: every link past the bound, not the scene's two
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.refusal, github.answers = None, {544: ("OPEN", at(ops)), 614: ("OPEN", at(ops))}
+    assert job(ops, github, scope) == 0
+    assert codes() == [None] * many  # the cause goes: every one of them again
+
+
 STEPS = (
     "claim",
     "delivery merged",
     "delivery closed",
     "delivery reopened",
+    "delivery merged early",
+    "delivery closed same",
     "read open",
     "read closed",
     "read merged",
@@ -1154,9 +1205,11 @@ STEPS = (
     "budget hold",
     "settle",
 )
+"""The steps; `early` is a delivery whose clock is earlier than the newest claim's but that commits after it, `same` one
+whose clock equals the claim's (Review 1 of 1adfe8f5)."""
 SEQUENCE_MAX = 3
-"""The longest sequence of `test_every_short_sequence_ends_as_github_says`: 1,110 sequences of up to three steps (the
-asked four would be 11,110 and take about a minute)."""
+"""The longest sequence of `test_every_short_sequence_ends_as_github_says`: 1,884 sequences of up to three steps (the
+asked four would be 22,620 and take about a minute)."""
 
 
 class World:
@@ -1167,7 +1220,9 @@ class World:
         self.true, self.true_at = "open", start - timedelta(hours=1)
         self.known: tuple[str, datetime] | None = None
         self.claimed = start - timedelta(seconds=1)
-        """The claim the next read belongs to: before the sequence until a claim step claims."""
+        """The time of the claim the next read belongs to: one before the sequence until a claim step claims."""
+        self.mark = uuid4()
+        """That claim's mark."""
         self.fresh = False
         """Whether the newest answer arrived after that claim."""
 
@@ -1187,7 +1242,8 @@ class World:
 
 def play(connection: psycopg.Connection[Any], org: str, sequence: tuple[str, ...], start: datetime) -> str | None:
     """Play `sequence` on the pull request 614 with the real functions in `connection`; what went wrong, or None."""
-    world, app = World(start), GitHub()
+    world, app = World(start), cast(GitHubApp, GitHub())
+    linked.claim(connection, org, world.claimed, mark=world.mark)  # the claim before the sequence
 
     def row() -> tuple[Any, ...]:
         found = connection.execute(
@@ -1198,11 +1254,13 @@ def play(connection: psycopg.Connection[Any], org: str, sequence: tuple[str, ...
 
     for step in sequence:
         world.now += timedelta(seconds=1)
-        kind, _, what = step.partition(" ")
+        kind, what, clock = [*step.split(" "), "", ""][:3]
         if step == "claim":
             world.now += timedelta(seconds=linked.RECHECK_CLOSED_S)
-            if any(614 in numbers for _repo, numbers in linked.claim(connection, org, world.now)):
-                world.claimed, world.fresh = world.now, False  # else the next read belongs to the earlier claim
+            mark = uuid4()
+            if any(614 in numbers for _repo, numbers in linked.claim(connection, org, world.now, mark=mark)):
+                # else the next read belongs to the earlier claim
+                world.claimed, world.mark, world.fresh = world.now, mark, False
         elif kind == "delivery":
             state = "open" if what == "reopened" else what
             github_at = world.answer(state)
@@ -1212,17 +1270,18 @@ def play(connection: psycopg.Connection[Any], org: str, sequence: tuple[str, ...
                 "merged": state == "merged",
                 "updated_at": github_at.isoformat(),
             }
-            linked.from_delivery(connection, [org], REPO, {"pull_request": pull}, world.now)
+            relay = {"early": world.claimed - timedelta(seconds=30), "same": world.claimed}.get(clock, world.now)
+            linked.from_delivery(connection, [org], REPO, {"pull_request": pull}, relay)
             world.told(state, github_at)
         elif step == "read fails":
             failed = [linked.Read(614, error="failed")]
-            linked.store_reads(connection, org, NAME, failed, world.now, claimed=world.claimed)
+            linked.store_reads(connection, org, NAME, failed, world.now, mark=world.mark)
         elif step == "budget hold":
-            linked.hold_reads(connection, org, [(NAME, [614])], app, world.now, claimed=world.claimed)  # type: ignore[arg-type]
+            linked.hold_reads(connection, org, [(NAME, [614])], app, world.now, mark=world.mark)
         elif kind == "read":
             github_at = world.answer(what)
             read = [linked.Read(614, what, github_at)]
-            linked.store_reads(connection, org, NAME, read, world.now, claimed=world.claimed)
+            linked.store_reads(connection, org, NAME, read, world.now, mark=world.mark)
             world.told(what, github_at)
         else:
             linked.settle(connection, world.now)
@@ -1232,9 +1291,10 @@ def play(connection: psycopg.Connection[Any], org: str, sequence: tuple[str, ...
             return f"{step} hid the answer that arrived after the claim"
     # one good read of the true state and a settling
     world.now += timedelta(seconds=linked.RECHECK_CLOSED_S + 1)
-    linked.claim(connection, org, world.now)
+    mark = uuid4()
+    linked.claim(connection, org, world.now, mark=mark)
     read = [linked.Read(614, world.true, world.true_at)]
-    linked.store_reads(connection, org, NAME, read, world.now, claimed=world.now)
+    linked.store_reads(connection, org, NAME, read, world.now, mark=mark)
     linked.settle(connection, world.now)
     ended = row()[1] in ("merged", "closed")
     if ended != (world.true in ("merged", "closed")):
@@ -1243,14 +1303,15 @@ def play(connection: psycopg.Connection[Any], org: str, sequence: tuple[str, ...
 
 
 def test_every_short_sequence_ends_as_github_says(ops: Ops, core_org: CoreOrg) -> None:
-    """Review 1 of 55cfb275: every sequence of up to `SEQUENCE_MAX` steps of claims, deliveries, reads (answered,
-    failed or held by the budget) and settlings, played with the real functions on the database (each sequence in a
+    """Review 1 of 55cfb275 and of 1adfe8f5: every sequence of up to `SEQUENCE_MAX` steps of claims, deliveries (also
+    one whose clock is earlier than the claim's or equal to it), reads (answered, failed or held by the budget) and
+    settlings, played with the real functions on the database (each sequence in a
     transaction rolled back after it, so they share one scene): no settling ends the link while the newest state the hub
     was told is open, no failure or hold hides an answer that arrived after its claim, and one good read of GitHub's
     true state and a settling leave the link off the open list exactly when the pull request is merged or closed."""
     close(ops, scene(ops, core_org))
     sequences = [sequence for size in range(1, SEQUENCE_MAX + 1) for sequence in itertools.product(STEPS, repeat=size)]
-    assert len(sequences) == 1110
+    assert len(sequences) == 1884
     wrong: list[tuple[tuple[str, ...], str]] = []
     with ops.hub.pool.connection() as connection:
         for sequence in sequences:

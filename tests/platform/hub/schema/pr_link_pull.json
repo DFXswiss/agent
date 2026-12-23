@@ -59,6 +59,10 @@
     [
       "read_reset_at",
       "timestamp with time zone"
+    ],
+    [
+      "claim_id",
+      "uuid"
     ]
   ],
   "primary_key": [

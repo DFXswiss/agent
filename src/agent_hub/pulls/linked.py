@@ -52,15 +52,18 @@ decides whether the pull request ended.
   GitHub has named the installation's repositories once (`Scope.known`) the pass reads and records nothing. A
   repository the installation does not reach is not read: its rows get `not_installed` and stay open. A read GitHub
   refuses or does not answer keeps the stored state and records only its code (`not_found`, `forbidden`, `failed`):
-  a failed read is never taken as an end, and while a code is recorded the stored state does not count either
-  (`_STATE`: the pull request may have been reopened since), until a read or a delivery answers again. A failure or a
-  hold never overwrites an answer that arrived after the claim it belongs to (`_TRIED`). The pass claims
-  what it reads first (`claim`: under the transaction lock `LOCK_KEY` their `tried_at` moves, so a second process reads
-  none of them) and holds no connection while GitHub answers. A hold of the budget ends the pass and records
-  `rate_limited` with the time the guard reads again on what it claimed and did not read (`hold_reads`); a pass that
-  starts while the budget is held claims the due pull requests only for that. The open list shows every such cause
-  with the link, as it shows the cause of a core link whose reader does not keep its repository current
-  (`agent_hub.contexts.watch.untold`, reason `reader` with `read`).
+  a failed read is never taken as an end, and while a code is recorded a stored `merged` or `closed` does not count
+  either (`_STATE`: the pull request may have been reopened since; a stored `open` still counts, it only opens a
+  settled link again), until a read or a delivery answers again. The pass claims what it reads first (`claim`: under
+  the transaction lock `LOCK_KEY` their `tried_at` moves, so a second process reads none of them, and the claim leaves
+  its own mark, `claim_id`) and holds no connection while GitHub answers. Every stored answer, a read's or a
+  delivery's, removes the mark in its own statement, and a failure or a hold writes its code only where its own
+  claim's mark is still on the row (`_TRIED`): no clock decides that, so a failure never hides an answer that arrived
+  after its claim, and a later claim's mark makes an earlier claim's slow failure write nothing. A hold of the budget
+  ends the pass and records `rate_limited` with the time the guard reads again on what it claimed and did not read
+  (`hold_reads`); a pass that starts while the budget is held claims the due pull requests only for that. The open
+  list shows every such cause with the link, as it shows the cause of a core link whose reader does not keep its
+  repository current (`agent_hub.contexts.watch.untold`, reason `reader` with `read`).
 - A delivery of `pull_request` (`agent_hub.pulls.handoff`, ADR-2032: the stored delivery carries the fact) writes the
   state of the rows naming that pull request at once (`from_delivery`), without a read.
 - Both keep GitHub's `updated_at` (`github_at`): an older read or delivery never replaces a newer state.
@@ -118,7 +121,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 
@@ -152,9 +155,6 @@ LOCK_KEY = 1316_0201
 """The transaction lock of a claim (`claim`): one process claims at a time."""
 NUMBER_MAX = 2**31 - 1
 SOURCES = ("device", "member")
-CAUSE_FRAMES_MAX = 250
-"""The most links one pass sends the frame of a changed cause of a failed read for (`run_pass`): at most
-`REPOS_PER_PASS` repositories of `PULLS_PER_QUERY` pull requests each are read in a pass."""
 HELD = "rate_limited"
 """The code of a pull request whose read a hold of the budget kept from GitHub (with the time it reads again)."""
 READ_ERRORS = ("not_installed", "not_found", "forbidden", "failed", HELD)
@@ -214,7 +214,7 @@ def name(
             connection.execute(
                 "UPDATE hub.pr_link_pull SET org_id = %s, repo = %s, number = %s, named_by = %s, named_at = %s,"
                 " state = NULL, github_at = NULL, read_at = NULL, read_error = NULL, tried_at = NULL,"
-                " read_reset_at = NULL"
+                " read_reset_at = NULL, claim_id = NULL"
                 " WHERE wg_id = %s AND epoch = %s AND tag = %s",
                 (org_id, repo, pull[1], by, now, *link),
             )
@@ -330,17 +330,18 @@ def _time(value: object) -> datetime | None:
 
 _STORE = (
     "UPDATE hub.pr_link_pull p SET state = k.state, github_at = k.github_at, read_at = %(now)s, read_error = NULL,"
-    " read_reset_at = NULL"
+    " read_reset_at = NULL, claim_id = NULL"
     " FROM unnest(%(numbers)s::int[], %(states)s::text[], %(times)s::timestamptz[]) AS k(number, state, github_at)"
     " WHERE p.org_id = ANY(%(orgs)s::uuid[]) AND p.repo = %(repo)s AND p.number = k.number"
     " AND (p.github_at IS NULL OR p.github_at <= k.github_at)"
     " AND (p.state IS DISTINCT FROM k.state OR p.github_at IS DISTINCT FROM k.github_at OR p.read_error IS NOT NULL"
-    " OR p.read_at < p.tried_at)"
+    " OR p.claim_id IS NOT NULL)"
 )
 """Write the state of the read or delivered pull requests of one repository on the rows of the organizations the read
-or delivery belongs to (the installation's), unless a row holds a newer state already (GitHub's `updated_at`); a row
-whose state is current is not written again, unless it was claimed since its last answer (`tried_at` after `read_at`):
-then the answer's time is recorded, so the claimed read's failure does not hide it (`_TRIED`). Another organization's
+or delivery belongs to (the installation's), unless a row holds a newer state already (GitHub's `updated_at`, both
+times GitHub's own); the write removes a claim's mark (`claim_id`), so that claim's failure no longer writes
+(`_TRIED`). A row whose state is current is not written again, unless a claim's mark is on it: then the answer removes
+the mark all the same. Another organization's
 row naming the same repository and number keeps its state: its links never learn the end of a pull request through an
 installation that is not theirs."""
 
@@ -399,38 +400,41 @@ _TRIED = (
     " WHERE repo = %(repo)s AND number = ANY(%(numbers)s) AND org_id = %(org)s"
     ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR UPDATE)'
     " UPDATE hub.pr_link_pull p SET tried_at = %(now)s, read_error = %(error)s, read_reset_at = %(reset)s,"
-    " read_at = CASE WHEN %(error)s::text IS NULL AND p.state IS NOT NULL THEN %(now)s ELSE p.read_at END FROM old o"
+    " claim_id = NULL FROM old o"
     " WHERE p.wg_id = o.wg_id AND p.epoch = o.epoch AND p.tag = o.tag"
-    " AND (%(error)s::text IS NULL OR p.read_at IS NULL OR p.read_at <= %(claimed)s)"
+    " AND (%(error)s::text IS NULL OR p.claim_id = %(mark)s)"
     " RETURNING p.wg_id, p.epoch, p.tag,"
     " o.read_error IS DISTINCT FROM p.read_error OR o.read_reset_at IS DISTINCT FROM p.read_reset_at"
 )
-"""Mark a read of the numbers tried (`error` null for one that was answered, which moves `read_at` to the answer's
-time; `reset` the time a held budget reads again, only with `HELD`): their state stays as it was, but no longer counts
-while `error` is set (`_STATE`). A failure or a hold never overwrites an answer that arrived after the claim it belongs
-to (`claimed`): every answer - a read's, also one that changes nothing, or a delivery's `_STORE` - moves `read_at`
-past that claim, also when another pass claimed and read the row meanwhile, so it never hides a newer answer. The
-rows written, and whether their cause of a failed read appeared, changed or went away (its code or the time a hold
-reads again; their frame, `watch.unread_frames` - a read that only repeats the cause sends none)."""
+"""Mark a read of the numbers tried (`error` null for one that was answered; `reset` the time a held budget reads
+again, only with `HELD`): their state stays as it was, but no longer counts while `error` is set (`_STATE`), and the
+claim's mark goes (`claim_id`). An answer writes every row of its numbers; a failure or a hold only the rows that
+still carry the mark of the claim it belongs to (`mark`, `claim`): a stored answer (`_STORE`, this statement with
+`error` null) removed the mark, and a later claim replaced it, so a failure never hides an answer that arrived after
+its claim, whatever the clocks of the relay, the pass and the database say. The rows written, and whether their cause
+of a failed read appeared, changed or went away (its code or the time a hold reads again; their frame,
+`watch.unread_frames` - a read that only repeats the cause sends none)."""
 
 
 _CLAIMED = (
-    "UPDATE hub.pr_link_pull SET tried_at = %(now)s"
+    "UPDATE hub.pr_link_pull SET tried_at = %(now)s, claim_id = %(mark)s"
     " WHERE repo = %(repo)s AND number = ANY(%(numbers)s) AND org_id = %(org)s"
 )
-"""Claim the numbers a pass reads: their `tried_at` moves, their state and read error stay as they were."""
+"""Claim the numbers a pass reads: their `tried_at` moves and they carry the claim's mark (`claim_id`, replacing an
+earlier claim's); their state and read error stay as they were."""
 
 
-def claim(connection: Connection, org_id: str, now: datetime) -> list[tuple[str, list[int]]]:
+def claim(connection: Connection, org_id: str, now: datetime, *, mark: UUID) -> list[tuple[str, list[int]]]:
     """The due pull requests of the organization (`due`), claimed for this pass in the caller's transaction: under the
     transaction lock `LOCK_KEY` (another process's claim at the same moment gets nothing) their `tried_at` moves, so no
-    other pass reads them again before they are due; no connection is held while GitHub is read (module docstring)."""
+    other pass reads them again before they are due, and they carry the claim's `mark`, which the read's result names
+    (`store_reads`, `hold_reads`); no connection is held while GitHub is read (module docstring)."""
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK_KEY,)).fetchone()
     if locked is None or not locked[0]:
         return []
     work = due(connection, org_id, now)
     for repo, numbers in work:
-        connection.execute(_CLAIMED, {"now": now, "repo": repo, "numbers": numbers, "org": org_id})
+        connection.execute(_CLAIMED, {"now": now, "mark": mark, "repo": repo, "numbers": numbers, "org": org_id})
     return work
 
 
@@ -508,15 +512,14 @@ def store_reads(
     reads: Sequence[Read],
     now: datetime,
     *,
-    claimed: datetime | None = None,
+    mark: UUID,
     causes: list[Link] | None = None,
 ) -> int:
     """Write what a read found (`_STORE` for the answered ones, `_TRIED` for all); the number of rows whose state was
-    written. `claimed` is the time of the read's claim (`claim`, default `now`): a failure leaves a row answered after
-    it as it is (`_TRIED`). `causes` collects the links whose shown cause of a failed read may have changed
-    (`_TRIED`)."""
+    written. `mark` is the mark of the read's claim (`claim`): a failure writes only where it is still on the row
+    (`_TRIED`). `causes` collects the links whose shown cause of a failed read may have changed (`_TRIED`)."""
     answered = [read for read in reads if read.error is None]
-    base = {"now": now, "claimed": now if claimed is None else claimed, "reset": None, "repo": repo, "org": org_id}
+    base = {"now": now, "mark": mark, "reset": None, "repo": repo, "org": org_id}
     for code in READ_ERRORS:
         failed = [read.number for read in reads if read.error == code]
         if failed:
@@ -635,7 +638,10 @@ def settle(connection: Connection, now: datetime) -> list[tuple[UUID, int, str, 
 def frames(
     connection: Connection, settled: Sequence[tuple[UUID, int, str, str]], effects: Effects, now: datetime
 ) -> None:
-    """Queue the `pr_watch` frame of every settled link (`watch.link_frame`; a closed task's link is never `untold`)."""
+    """Queue the `pr_watch` frame of every settled link (`watch.link_frame`) without `untold`. A link settled `merged`
+    or `closed` shows none (`watch._UNREAD` leaves such watch rows out). A link set `checking` again was settled by a
+    stored `open`, which an answer wrote and so cleared the cause of a failed read; should a cause be recorded on it
+    since, the list shows it (`watch.untold`) and the next change of the cause is framed (`watch.unread_frames`)."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
 
     wgs = sorted({row[0] for row in settled})
@@ -725,17 +731,18 @@ def hold_reads(
     app: GitHubApp,
     now: datetime,
     *,
-    claimed: datetime | None = None,
+    mark: UUID,
     causes: list[Link] | None = None,
 ) -> None:
     """Record on the claimed pull requests `work` that a hold of the budget kept their read from GitHub (`HELD`, with
     the time the guard reads again): their state stays and no longer counts (`_STATE`), and the cause is shown with the
-    link (`watch.untold`) until a read or a delivery answers; a row answered after the claim (`claimed`, default `now`)
-    keeps its answer (`_TRIED`). `causes` collects the links whose shown cause may have changed."""
+    link (`watch.untold`) until a read or a delivery answers; only a row that still carries the claim's `mark` is
+    written, so a row answered after the claim keeps its answer (`_TRIED`). `causes` collects the links whose shown
+    cause may have changed."""
     until = app.guard.paused_until(now.timestamp())
     reset = None if until is None else datetime.fromtimestamp(until, UTC)
     for repo, numbers in work:
-        params = {"now": now, "claimed": now if claimed is None else claimed, "error": HELD, "reset": reset}
+        params = {"now": now, "mark": mark, "error": HELD, "reset": reset}
         _tried(connection, {**params, "repo": repo, "numbers": numbers, "org": org_id}, causes)
 
 
@@ -744,13 +751,14 @@ def read_pass(
 ) -> int:
     """Read the due pull requests (module docstring, "The state"); the number of rows whose state was written.
     `causes` collects the links whose shown cause of a failed read may have changed (their frames, `run_pass`)."""
-    now = context.clock()
+    now, mark = context.clock(), uuid4()
     if app is None or scope is None:
         return 0
     if not _spare(app, now):
         if scope.known:  # the due pull requests wait for the budget: their cause is shown, not an old state
             with transaction(context.pool) as connection:
-                hold_reads(connection, scope.org_id, claim(connection, scope.org_id, now), app, now, causes=causes)
+                work = claim(connection, scope.org_id, now, mark=mark)
+                hold_reads(connection, scope.org_id, work, app, now, mark=mark, causes=causes)
         return 0
     scope.refresh_installed()  # GitHub's word on the installation, outside every transaction (ADR-1778)
     if (scope.answers, scope.failures) != STATE.kept:
@@ -760,7 +768,7 @@ def read_pass(
     if not scope.known:
         return 0  # before GitHub has answered once no repository is known to be out of reach
     with transaction(context.pool) as connection:
-        work = claim(connection, scope.org_id, now)
+        work = claim(connection, scope.org_id, now, mark=mark)
     written = 0
     for index, (repo, numbers) in enumerate(work):
         if not scope.reaches(repo):
@@ -775,17 +783,18 @@ def read_pass(
                 reads = None
         with transaction(context.pool) as connection:
             if reads is None:  # held: this repository and the rest of the claim wait for the budget
-                hold_reads(connection, scope.org_id, work[index:], app, context.clock(), claimed=now, causes=causes)
+                hold_reads(connection, scope.org_id, work[index:], app, context.clock(), mark=mark, causes=causes)
                 break
-            written += store_reads(connection, scope.org_id, repo, reads, context.clock(), claimed=now, causes=causes)
+            written += store_reads(connection, scope.org_id, repo, reads, context.clock(), mark=mark, causes=causes)
     return written
 
 
 def run_pass(context: Any) -> int:
-    """One pass: the read, then the settling and its frames, then the frames of the links whose shown cause of a
-    failed read appeared, changed or went away with this pass's reads (`watch.unread_frames`: only a closed task's link
-    past the bound, not settled; at most `CAUSE_FRAMES_MAX`); the number of links settled. A cause that appears only as
-    the bound passes is framed and audited by the bound's pass (`contexts.pr_watch_untold`), as a core link's."""
+    """One pass: the read, then the settling and its frames, then the frames of every link whose shown cause of a
+    failed read appeared, changed or went away with this pass's reads (`watch.unread_frames`: each such closed task's
+    link past the bound and not settled, all of them, none dropped); the number of links settled. A cause that appears
+    only as the bound passes is framed and audited by the bound's pass (`contexts.pr_watch_untold`), as a core
+    link's."""
     causes: list[Link] = []
     read_pass(context, app_of(context), STATE.scope, causes)
     now = context.clock()
@@ -799,7 +808,7 @@ def run_pass(context: Any) -> int:
 
         with context.pool.connection() as connection:
             frames(connection, settled, effects, now)
-            watch.unread_frames(connection, effects, changed[:CAUSE_FRAMES_MAX], now=now)
+            watch.unread_frames(connection, effects, changed, now=now)
         effects.flush()
     if settled:
         LOG.info("pulls.linked settled=%d", len(settled))

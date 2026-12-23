@@ -2383,7 +2383,6 @@
    "PULLS_MAX": "answer"
   },
   "src/agent_hub/pulls/linked.py": {
-   "CAUSE_FRAMES_MAX": "page",
    "NAMES_MAX": "answer",
    "NUMBER_MAX": "integer",
    "SETTLE_MAX": "page"

@@ -19,13 +19,18 @@
 -- `merged`, `closed`) with GitHub's `updated_at` of it (`github_at`, a later read or delivery never sets an older one)
 -- and the hub's time of that read or delivery (`read_at`); both null while the hub never read it. A read that failed
 -- keeps the last state and records only `read_error` (a code, never GitHub's text) and `tried_at`: a failed read is never
--- taken as an end, and while `read_error` is set the stored state does not count either (it may be outdated). A read a
--- hold of the budget kept from GitHub records `rate_limited` with the time the budget reads again (`read_reset_at`).
+-- taken as an end, and while `read_error` is set a stored `merged` or `closed` does not count either (it may be
+-- outdated; a stored `open` still counts, it only opens a settled link again). A read a hold of the budget kept from
+-- GitHub records `rate_limited` with the time the budget reads again (`read_reset_at`). A pass's claim leaves its own
+-- mark on the rows it reads (`claim_id`); every stored answer, a read's or a delivery's, removes the mark, and a failure
+-- or a hold writes `read_error` only where its own claim's mark is still on the row - no clock decides that, so a
+-- failure never hides an answer that arrived after its claim, and a later claim's mark makes an earlier claim's slow
+-- failure write nothing.
 -- The open list shows the cause with the link (`agent_hub.contexts.watch.untold`, reason `reader`). The pull request of a repository the hub keeps itself (`hub.core_repo`) is never read here: its state
 -- is the reader's (`hub.core_pull`).
 --
 -- The hub deletes no row (E-66); an overwritten row is kept in `hub.row_history` by the trigger, but for an update
--- that only moves the times of a read (`read_at`, `tried_at`, its bump columns).
+-- that only moves the times of a read or the mark of a claim (`read_at`, `tried_at`, `claim_id`, its bump columns).
 --
 -- Settled by itself after the deploy: every link whose tag a device's involvement row already named to the hub for a
 -- core repository (`hub.core_pull_task` under the row's own ID, ADR-1137 section 6) is named here once, from that
@@ -48,13 +53,14 @@ CREATE TABLE hub.pr_link_pull (
     CHECK (read_error IN ('not_installed', 'not_found', 'forbidden', 'failed', 'rate_limited')),
   tried_at   timestamptz NULL,
   read_reset_at timestamptz NULL CHECK (read_reset_at IS NULL OR read_error = 'rate_limited'),
+  claim_id   uuid        NULL,
   PRIMARY KEY (wg_id, epoch, tag),
   CONSTRAINT pr_link_pull_read CHECK ((state IS NULL) = (read_at IS NULL) AND (state IS NULL) = (github_at IS NULL))
 );
 CREATE INDEX pr_link_pull_number ON hub.pr_link_pull (repo, number);
 
 CREATE TRIGGER pr_link_pull_history AFTER UPDATE OR DELETE ON hub.pr_link_pull
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'wg_id,epoch,tag', '', '', '', 'read_at,tried_at');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'wg_id,epoch,tag', '', '', '', 'read_at,tried_at,claim_id');
 
 -- The job of this change clears columns of a link's watch row that the row history did not watch: the settling drops
 -- the device's `reason`, and a member's other number clears `reason`, `conflict_at`, the core pull request a report
