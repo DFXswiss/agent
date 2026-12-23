@@ -204,7 +204,7 @@ def record(
     of the configuration. No row for a change that leaves no task to move and finds no move of the topic unfinished."""
     if not statuses:
         found = connection.execute(
-            "SELECT 1 FROM hub.topic_move WHERE topic_id = %s AND state <> 'done'", (topic,)
+            "SELECT 1 FROM hub.topic_move WHERE topic_id = %s AND org_id = %s AND state <> 'done'", (topic, org)
         ).fetchone()
         if found is None:
             return
@@ -229,38 +229,43 @@ def record_archive(
         "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
         " moved, generation) SELECT w.topic_id, w.org_id, %s::uuid[], %s, %s, 'running', 0, %s, 0, 1"
         " FROM hub.topic_workflow w WHERE w.workflow_id = %s AND EXISTS (SELECT 1 FROM hub.task t"
-        " WHERE t.topic_id = w.topic_id AND t.status_id = ANY(%s::uuid[]))" + _UPSERT,
+        " WHERE t.topic_id = w.topic_id AND t.status_id = ANY(%s::uuid[]) AND t.org_id = w.org_id)" + _UPSERT,
         (going, user, now, now, workflow, going),
     )
 
 
 HOLDING_SQL = (
-    "SELECT c FROM unnest(%s::uuid[]) c WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = %s"
-    " AND t.status_id = c AND t.id > coalesce((SELECT m.cursor FROM hub.topic_move m WHERE m.topic_id = %s"
-    " AND m.state <> 'done' AND m.cursor_status = c), %s::uuid))"
-    " OR EXISTS (SELECT 1 FROM hub.topic_move m JOIN hub.task t ON t.id = ANY(m.skipped) WHERE m.topic_id = %s"
-    " AND m.state <> 'done' AND m.cursor_status = c AND t.topic_id = %s AND t.status_id = c) ORDER BY c"
+    "SELECT c FROM unnest(%(statuses)s::uuid[]) c WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = %(topic)s"
+    " AND t.status_id = c AND t.org_id = %(org)s AND t.id > coalesce((SELECT m.cursor FROM hub.topic_move m"
+    " WHERE m.topic_id = %(topic)s AND m.org_id = %(org)s AND m.state <> 'done' AND m.cursor_status = c),"
+    " %(first)s::uuid))"
+    " OR EXISTS (SELECT 1 FROM hub.topic_move m JOIN hub.task t ON t.id = ANY(m.skipped) WHERE m.topic_id = %(topic)s"
+    " AND m.org_id = %(org)s AND m.state <> 'done' AND m.cursor_status = c AND t.topic_id = %(topic)s"
+    " AND t.org_id = %(org)s AND t.status_id = c) ORDER BY c"
 )
 
 
-def holding(connection: Connection, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
-    """The statuses of `statuses` a task of `topic` holds: one probe of the index `task_topic_status` each, whatever the
-    number of tasks; for the status the topic's move works on, above its cursor (`step`) and the tasks a step passed
-    over below it (`skipped`, by their keys), so the probe skips the index entries of the tasks the move took away,
-    which stay until the table is vacuumed."""
+def holding(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
+    """The statuses of `statuses` a task of `org` in `topic` holds: one probe of the index `task_topic_status` each,
+    whatever the number of tasks; for the status the topic's move works on, above its cursor (`step`) and the tasks a
+    step passed over below it (`skipped`, by their keys), so the probe skips the index entries of the tasks the move
+    took away, which stay until the table is vacuumed. Every probe is bound to the organization: a topic is the `ref`
+    of an organization's event, which another organization may name as well."""
     if not statuses:
         return []
-    found = connection.execute(HOLDING_SQL, (sorted(set(statuses)), topic, topic, FIRST_ID, topic, topic)).fetchall()
+    found = connection.execute(
+        HOLDING_SQL, {"statuses": sorted(set(statuses)), "topic": topic, "org": org, "first": FIRST_ID}
+    ).fetchall()
     return [row[0] for row in found]
 
 
-def waiting(connection: Connection, topic: UUID) -> list[UUID]:
+def waiting(connection: Connection, org: UUID, topic: UUID) -> list[UUID]:
     """The statuses a task of `topic` may hold that are no live status of its workflow: those of its move while it runs
     or failed, none once it is done (module docstring, "Readers": the request writes the move in the transaction of the
     change and the trigger `task_workflow_status` keeps every other write to a live status). So no request probes the
-    statuses of an earlier workflow, whose index entries a finished move left behind."""
+    statuses of an earlier workflow, whose index entries a finished move left behind. Only a move of `org`."""
     found = connection.execute(
-        "SELECT statuses FROM hub.topic_move WHERE topic_id = %s AND state <> 'done'", (topic,)
+        "SELECT statuses FROM hub.topic_move WHERE topic_id = %s AND org_id = %s AND state <> 'done'", (topic, org)
     ).fetchone()
     return [] if found is None else list(found[0])
 
@@ -276,32 +281,40 @@ _NAMING = "(m.statuses && %(live)s::uuid[] OR m.cursor_status = ANY(%(live)s::uu
 
 
 def forget_live(
-    connection: Connection, statuses: Sequence[UUID], *, topics: Sequence[UUID] = (), workflow: UUID | None = None
+    connection: Connection,
+    org: UUID,
+    statuses: Sequence[UUID],
+    *,
+    topics: Sequence[UUID] = (),
+    workflow: UUID | None = None,
 ) -> None:
     """The statuses `statuses` are live again for `topics`, or for every topic that uses `workflow` (a topic goes back
     to its workflow, an archive is taken back), and the caller found no task of them still to move
-    (`holding`): they leave the moves' lists, with a cursor on one of them and its skipped tasks. So no probe skips a
-    task a person gives such a status from now on, and the read counts none of them as pending (`answer`): a live
-    status holds no task to move. A step that would have probed it found its final status to be itself and dropped it
-    as well; the order of the other statuses stays."""
+    (`holding`): they leave the moves' lists of `org`, with a cursor on one of them and its skipped tasks. So no probe
+    skips a task a person gives such a status from now on, and the read counts none of them as pending (`answer`): a
+    live status holds no task to move. A step that would have probed it found its final status to be itself and
+    dropped it as well; the order of the other statuses stays."""
     if not statuses:
         return
-    live = {"live": list(statuses)}
+    live = {"live": list(statuses), "org": org}
     if workflow is not None:
         connection.execute(
             _LIVE_AGAIN + " FROM hub.topic_workflow w WHERE w.topic_id = m.topic_id AND w.workflow_id = %(workflow)s"
-            f" AND {_NAMING}",
+            f" AND m.org_id = %(org)s AND {_NAMING}",
             {**live, "workflow": workflow},
         )
     if topics:
         connection.execute(
-            _LIVE_AGAIN + f" WHERE m.topic_id = ANY(%(topics)s::uuid[]) AND {_NAMING}", {**live, "topics": list(topics)}
+            _LIVE_AGAIN + f" WHERE m.topic_id = ANY(%(topics)s::uuid[]) AND m.org_id = %(org)s AND {_NAMING}",
+            {**live, "topics": list(topics)},
         )
 
 
-def state(connection: Connection, topic: UUID) -> str | None:
-    """The state of the topic's move (`running`, `done`, `failed`), None when the topic never had one."""
-    found = connection.execute("SELECT state FROM hub.topic_move WHERE topic_id = %s", (topic,)).fetchone()
+def state(connection: Connection, org: UUID, topic: UUID) -> str | None:
+    """The state of the topic's move of `org` (`running`, `done`, `failed`), None when the topic never had one there."""
+    found = connection.execute(
+        "SELECT state FROM hub.topic_move WHERE topic_id = %s AND org_id = %s", (topic, org)
+    ).fetchone()
     return None if found is None else cast(str, found[0])
 
 
@@ -404,7 +417,7 @@ def _audit_rows(
 
 def _move(
     connection: Connection,
-    topic: UUID,
+    place: tuple[UUID, UUID],
     status: UUID,
     after: UUID | None,
     skipped: Sequence[UUID],
@@ -412,12 +425,14 @@ def _move(
     now: datetime,
     moved_tasks: Moved,
 ) -> Taken:
-    """At most `BATCH` tasks of `topic` that hold `status` with an ID above `after` (the move's cursor, `step`), moved
-    to their final status; their audit rows come back for the step's append (`Taken.rows`), and the tasks join
+    """At most `BATCH` tasks of the topic of `place` (topic, organization) that hold `status` with an ID above `after`
+    (the move's cursor, `step`), moved to their final status - only tasks of the move's organization; their audit rows
+    come back for the step's append (`Taken.rows`), and the tasks join
     `moved_tasks` for their frames after the commit. A task another transaction holds is passed over (`SKIP LOCKED`)
     and remembered below the cursor; with the list at `SKIPPED_MAX` the tasks are taken `NOWAIT` (`LockNotAvailable`,
     `busy`). With no task left above the cursor, the tasks passed over before (`skipped`) are taken by their keys, at
     most `BATCH` of them, again without waiting; the others, and those still held, stay remembered."""
+    topic, org = place
     target, cause, person = _final(connection, topic, status)
     if target == status:
         # the status is a live one of the topic's workflow again: no task of it is to move
@@ -425,8 +440,9 @@ def _move(
     candidates = [
         cast(UUID, row[0])
         for row in connection.execute(
-            "SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s ORDER BY id LIMIT %s",
-            (topic, status, after or FIRST_ID, BATCH),
+            "SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s AND org_id = %s"
+            " ORDER BY id LIMIT %s",
+            (topic, status, after or FIRST_ID, org, BATCH),
         ).fetchall()
     ]
     # with no task left above the cursor, the tasks passed over before - at most BATCH of them, as every step's tasks;
@@ -438,10 +454,10 @@ def _move(
     wait = "NOWAIT" if candidates and len(skipped) + BATCH > SKIPPED_MAX else "SKIP LOCKED"
     moved = connection.execute(
         "WITH held AS (SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s AND status_id = %s"
-        f" FOR NO KEY UPDATE {wait}) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held"
+        f" AND org_id = %s FOR NO KEY UPDATE {wait}) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held"
         " WHERE t.id = held.id"
         f" RETURNING {', '.join(f't.{name}' for name in _TASK_COLUMNS)}, t.status_id, t.created_at",
-        (taking, topic, status, target, now),
+        (taking, topic, status, org, target, now),
     ).fetchall()
     done = {cast(UUID, row[0]) for row in moved}
     passed = [task for task in taking if task not in done]
@@ -450,8 +466,9 @@ def _move(
         passed = [
             cast(UUID, row[0])
             for row in connection.execute(
-                "SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s AND status_id = %s ORDER BY id",
-                (passed, topic, status),
+                "SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s AND status_id = %s"
+                " AND org_id = %s ORDER BY id",
+                (passed, topic, status, org),
             ).fetchall()
         ]
     rows = _audit_rows(moved, status, cause, person, now)
@@ -503,9 +520,9 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
     of its own, which waits for no lock and decides nothing - the step reads everything again under its locks. The
     tasks it read (none when the move has none left above its cursor)."""
     found = connection.execute(
-        "SELECT statuses[1], cursor_status, cursor, skipped FROM hub.topic_move WHERE topic_id = %s"
+        "SELECT statuses[1], cursor_status, cursor, skipped FROM hub.topic_move WHERE topic_id = %s AND org_id = %s"
         " AND state = 'running'",
-        (move.topic_id,),
+        (move.topic_id, move.org_id),
     ).fetchone()
     if found is None or found[0] is None:
         return []
@@ -515,8 +532,9 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
     tasks = [
         cast(UUID, row[0])
         for row in connection.execute(
-            "SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s ORDER BY id LIMIT %s",
-            (move.topic_id, first, after, BATCH),
+            "SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s AND org_id = %s"
+            " ORDER BY id LIMIT %s",
+            (move.topic_id, first, after, move.org_id, BATCH),
         ).fetchall()
     ]
     if not tasks and own:
@@ -532,8 +550,8 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
             columns = ", ".join(_TASK_COLUMNS)
             moving = connection.execute(
                 f"SELECT {columns}, %s::uuid, created_at FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s"
-                " AND status_id = %s",
-                (target, tasks, move.topic_id, first),
+                " AND status_id = %s AND org_id = %s",
+                (target, tasks, move.topic_id, first, move.org_id),
             ).fetchall()
             touch(connection, _audit_rows(moving, first, cause, person, now))
     return tasks
@@ -587,8 +605,8 @@ def step(
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
     held = connection.execute(
         "SELECT statuses, cursor_status, cursor, skipped, generation FROM hub.topic_move WHERE topic_id = %s"
-        " AND state = 'running' AND next_at <= %s FOR UPDATE",
-        (move.topic_id, now),
+        " AND org_id = %s AND state = 'running' AND next_at <= %s FOR UPDATE",
+        (move.topic_id, move.org_id, now),
     ).fetchone()
     if held is None:
         return None
@@ -599,35 +617,35 @@ def step(
     probes = 0
     while statuses and probes < PROBES_MAX:
         own = cursor_status == statuses[0]
-        taken = _move(
+        moving = _move(
             connection,
-            move.topic_id,
+            (move.topic_id, move.org_id),
             statuses[0],
             cursor if own else None,
             list(held[3]) if own else [],
             now=now,
             moved_tasks=moved_tasks,
         )
-        if taken.count or taken.advanced or taken.skipped:
+        if moving.count or moving.advanced or moving.skipped:
             # the move goes behind every move due before this step (`run`: fair to the other moves); a status with
             # nothing left but held tasks comes back after BUSY_SECONDS
-            later = not (taken.count or taken.advanced)
+            later = not (moving.count or moving.advanced)
             connection.execute(
                 "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s,"
                 " skipped = %s::uuid[], moved = moved + %s, attempts = 0, next_at = %s WHERE topic_id = %s",
                 (
                     statuses,
                     statuses[0],
-                    taken.cursor,
-                    taken.skipped,
-                    taken.count,
+                    moving.cursor,
+                    moving.skipped,
+                    moving.count,
                     now + timedelta(seconds=BUSY_SECONDS) if later else now,
                     move.topic_id,
                 ),
             )
-            if taken.rows:
-                append_audits(connection, taken.rows)
-            return taken.count
+            if moving.rows:
+                append_audits(connection, moving.rows)
+            return moving.count
         statuses.pop(0)
         probes += 1
     if statuses:
@@ -656,8 +674,9 @@ def failed(connection: Connection, move: Move, now: datetime) -> None:
     step started a new move, which this failure does not touch. The failed steps in a row are read under the row's
     lock."""
     found = connection.execute(
-        "SELECT attempts FROM hub.topic_move WHERE topic_id = %s AND state = 'running' AND generation = %s FOR UPDATE",
-        (move.topic_id, move.generation),
+        "SELECT attempts FROM hub.topic_move WHERE topic_id = %s AND org_id = %s AND state = 'running'"
+        " AND generation = %s FOR UPDATE",
+        (move.topic_id, move.org_id, move.generation),
     ).fetchone()
     if found is None:
         return
@@ -696,8 +715,9 @@ def busy(connection: Connection, move: Move, now: datetime) -> None:
     after `BUSY_SECONDS` - no failure is counted, because the move is not broken, only waiting. Only the move the step
     carried out is touched (`generation`, `_one_step`)."""
     connection.execute(
-        "UPDATE hub.topic_move SET next_at = %s WHERE topic_id = %s AND state = 'running' AND generation = %s",
-        (now + timedelta(seconds=BUSY_SECONDS), move.topic_id, move.generation),
+        "UPDATE hub.topic_move SET next_at = %s WHERE topic_id = %s AND org_id = %s AND state = 'running'"
+        " AND generation = %s",
+        (now + timedelta(seconds=BUSY_SECONDS), move.topic_id, move.org_id, move.generation),
     )
 
 
@@ -772,14 +792,16 @@ def visible_state(connection: Connection, user: UUID, org: UUID, topic: UUID) ->
     `answer`)."""
     if not reads_every_workgroup(connection, user, org):
         return None
-    return state(connection, topic)
+    return state(connection, org, topic)
 
 
-def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
-    """The move of `topic` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic never
-    had one: the state, when it was requested and ended, how often a step failed in a row and why it failed, the tasks
-    it moved (`moved`, of this generation) and the topic's tasks still to move (`pending`, counted through the index
-    `task_topic_status` up to `PENDING_MAX`; `pending_more`: more are left).
+def answer(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | None:
+    """The move of `topic` of `org` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic
+    never had one there: the state, when it was requested and ended, how often a step failed in a row and why it
+    failed, the tasks it moved (`moved`, of this generation) and the organization's tasks of the topic still to move
+    (`pending`, counted through the index `task_topic_status` up to `PENDING_MAX`; `pending_more`: more are left). A
+    topic is the `ref` of an organization's event, which another organization may name too: its move and its tasks are
+    another organization's.
 
     Only for a caller who reads every workgroup of the organization (`reads_every_workgroup`, `read`): a move exists
     only when a change left a task to move, so its existence, its state and its times tell of the topic's tasks in every
@@ -792,14 +814,14 @@ def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
         " (SELECT count(*) FROM ("
         # the status the move works on: only above its cursor (`step`), never the entries of the tasks it moved
         "SELECT 1 FROM hub.task t WHERE m.cursor_status = ANY(m.statuses) AND t.topic_id = m.topic_id"
-        " AND t.status_id = m.cursor_status AND t.id > m.cursor"
+        " AND t.status_id = m.cursor_status AND t.id > m.cursor AND t.org_id = m.org_id"
         # and the tasks of it a step passed over below the cursor (`skipped`), by their keys
         " UNION ALL SELECT 1 FROM hub.task t WHERE m.cursor_status = ANY(m.statuses) AND t.id = ANY(m.skipped)"
-        " AND t.topic_id = m.topic_id AND t.status_id = m.cursor_status"
+        " AND t.topic_id = m.topic_id AND t.status_id = m.cursor_status AND t.org_id = m.org_id"
         " UNION ALL SELECT 1 FROM hub.task t WHERE t.topic_id = m.topic_id"
-        " AND t.status_id = ANY(array_remove(m.statuses, m.cursor_status)) LIMIT %s) p)"
-        " FROM hub.topic_move m WHERE m.topic_id = %s",
-        (PENDING_MAX + 1, topic),
+        " AND t.status_id = ANY(array_remove(m.statuses, m.cursor_status)) AND t.org_id = m.org_id LIMIT %s) p)"
+        " FROM hub.topic_move m WHERE m.topic_id = %s AND m.org_id = %s",
+        (PENDING_MAX + 1, topic, org),
     ).fetchone()
     if found is None:
         return None
@@ -824,7 +846,7 @@ def read(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str
         raise HubError("not_found")
     if not reads_every_workgroup(connection, user, org):
         return {"topic_id": str(topic), "move": None}
-    return {"topic_id": str(topic), "move": answer(connection, topic)}
+    return {"topic_id": str(topic), "move": answer(connection, org, topic)}
 
 
 # --- the retry ---
@@ -858,12 +880,14 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
     done = connection.execute(
         "UPDATE hub.topic_move m SET state = 'running', attempts = 0, reason = NULL, finished_at = NULL, next_at = %s,"
         " requested_at = %s, requested_by = %s, moved = 0, generation = m.generation + 1"
-        " FROM (SELECT topic_id, reason FROM hub.topic_move WHERE topic_id = %s AND state = 'failed' FOR UPDATE) o"
-        " WHERE m.topic_id = o.topic_id RETURNING o.reason, m.generation",
-        (now, now, user, topic),
+        " FROM (SELECT topic_id, reason FROM hub.topic_move WHERE topic_id = %s AND org_id = %s AND state = 'failed'"
+        " FOR UPDATE) o WHERE m.topic_id = o.topic_id RETURNING o.reason, m.generation",
+        (now, now, user, topic, org),
     ).fetchone()
     if done is None:
-        found = connection.execute("SELECT 1 FROM hub.topic_move WHERE topic_id = %s", (topic,)).fetchone()
+        found = connection.execute(
+            "SELECT 1 FROM hub.topic_move WHERE topic_id = %s AND org_id = %s", (topic, org)
+        ).fetchone()
         if found is None:
             raise HubError("not_found")
         raise HubError("conflict", detail={"reason": MOVE_NOT_FAILED})
@@ -881,4 +905,4 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
             detail={"reason": done[0], "generation": done[1]},
         ),
     )
-    return {"topic_id": str(topic), "move": answer(connection, topic)}
+    return {"topic_id": str(topic), "move": answer(connection, org, topic)}

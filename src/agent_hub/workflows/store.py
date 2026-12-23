@@ -428,7 +428,7 @@ def put_workflow(
     going = _check_statuses(statuses, stored_statuses, created=created, moves=moves)
     by_id = {spec.id: spec for spec in statuses}
     back = [spec.id for spec in statuses if not spec.archived and spec.id in moves]
-    if back and _waiting(connection, workflow, back):
+    if back and _waiting(connection, org, workflow, back):
         # tasks of a status taken back still wait for their move: back now, they would stay where a move in one go
         # had taken them away from; the request is refused until the job has moved them
         raise HubError("conflict", detail={"reason": "moving"})
@@ -488,7 +488,7 @@ def put_workflow(
     return {"workflow": workflow_json(connection, org, workflow)}
 
 
-def _waiting(connection: Connection, workflow: UUID, statuses: Sequence[UUID]) -> bool:
+def _waiting(connection: Connection, org: UUID, workflow: UUID, statuses: Sequence[UUID]) -> bool:
     """Whether a task of a topic that uses `workflow` still holds one of the archived `statuses` (its move waits for
     the job), and else take them out of the moves of those topics (they are live again, `topic_moves.forget_live`). A
     task holds an archived status only while its topic's move names it (`topic_moves.waiting`), so only the topics whose
@@ -498,16 +498,17 @@ def _waiting(connection: Connection, workflow: UUID, statuses: Sequence[UUID]) -
     named = list(statuses)
     found = connection.execute(
         "SELECT 1 FROM hub.topic_workflow w JOIN hub.topic_move m ON m.topic_id = w.topic_id AND m.state <> 'done'"
-        " AND m.statuses && %s::uuid[] CROSS JOIN LATERAL unnest(m.statuses) c WHERE w.workflow_id = %s"
-        " AND c = ANY(%s::uuid[]) AND (EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = w.topic_id"
-        " AND t.status_id = c AND t.id > coalesce(CASE WHEN m.cursor_status = c THEN m.cursor END, %s::uuid))"
+        " AND m.org_id = %s AND m.statuses && %s::uuid[] CROSS JOIN LATERAL unnest(m.statuses) c"
+        " WHERE w.workflow_id = %s AND c = ANY(%s::uuid[]) AND (EXISTS (SELECT 1 FROM hub.task t"
+        " WHERE t.topic_id = w.topic_id AND t.status_id = c AND t.org_id = m.org_id"
+        " AND t.id > coalesce(CASE WHEN m.cursor_status = c THEN m.cursor END, %s::uuid))"
         " OR EXISTS (SELECT 1 FROM hub.task t WHERE m.cursor_status = c AND t.id = ANY(m.skipped)"
-        " AND t.topic_id = w.topic_id AND t.status_id = c)) LIMIT 1",
-        (named, workflow, named, topic_moves.FIRST_ID),
+        " AND t.topic_id = w.topic_id AND t.status_id = c AND t.org_id = m.org_id)) LIMIT 1",
+        (org, named, workflow, named, topic_moves.FIRST_ID),
     ).fetchone()
     if found is not None:
         return True
-    topic_moves.forget_live(connection, named, workflow=workflow)
+    topic_moves.forget_live(connection, org, named, workflow=workflow)
     return False
 
 
@@ -858,21 +859,21 @@ def put_topic_workflow(
     # A task of the topic holds a live status of the old workflow or a status of the topic's move that runs or failed
     # (`topic_moves.waiting`), so only those are probed - never a status of an earlier workflow, whose index entries
     # a finished move left behind until the table is vacuumed.
-    waiting = topic_moves.waiting(connection, topic)
+    waiting = topic_moves.waiting(connection, org, topic)
     if workflow is not None and waiting:
         back = sorted(set(waiting) & {row[0] for row in _statuses(connection, workflow)})
-        if topic_moves.holding(connection, topic, back):
+        if topic_moves.holding(connection, org, topic, back):
             # the topic goes back to a workflow some of its tasks still wait to leave: under it their status would
             # read as their own again, where a move in one go had taken them away; refused until the job moved them
             raise HubError("conflict", detail={"reason": "moving"})
         # the statuses of the workflow are live for the topic again: they leave its move, with a cursor on one of them
-        topic_moves.forget_live(connection, back, topics=[topic])
+        topic_moves.forget_live(connection, org, back, topics=[topic])
     # The stored mapping is the request's, carried forward for every status a task of the topic holds: where a move
     # in one go had taken the task before this change (its final status under the old configuration) is what the
     # request maps - so a task that still waits for an earlier change of the topic or for an archive of the old
     # workflow ends where it had ended if every move had been made at once (`final_status`).
     candidates = sorted({*(row[0] for row in old_rows if row[3] is None), *waiting})
-    holding = topic_moves.holding(connection, topic, candidates)
+    holding = topic_moves.holding(connection, org, topic, candidates)
     topic_moves.recorded_here(connection)
     stored_map: dict[UUID, UUID | None] = {}
     for status in sorted({*targets, *holding}):

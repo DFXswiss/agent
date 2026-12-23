@@ -229,7 +229,7 @@ def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     assert moves.run(_context(desk)) == 2
     assert desk.rows("SELECT cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [(UUID(a1),)]
     with desk.hub.pool.connection() as connection:
-        assert moves.holding(connection, UUID(subject), [UUID(a1)]) == [UUID(a1)]
+        assert moves.holding(connection, UUID(desk.org), UUID(subject), [UUID(a1)]) == [UUID(a1)]
     response = assign(desk, subject, old.id, {own[0]: a1})
     assert refusal(response)[:2] == (409, "conflict"), response.text
     assert moves.run(_context(desk)) == 1
@@ -566,7 +566,8 @@ def test_a_task_another_transaction_holds_is_skipped_and_taken_later(
         assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [([UUID(held)],)]
         assert _read(desk, subject)["move"]["pending"] == 1
         with desk.hub.pool.connection() as connection:
-            assert moves.holding(connection, UUID(subject), [UUID(waiting_status)]) == [UUID(waiting_status)]
+            found = moves.holding(connection, UUID(desk.org), UUID(subject), [UUID(waiting_status)])
+            assert found == [UUID(waiting_status)]
         # going back to the old workflow stays refused while the skipped task waits
         response = assign(desk, subject, old_workflow, {own[0]: waiting_status})
         assert refusal(response)[:2] == (409, "conflict"), response.text
