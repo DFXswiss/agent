@@ -2,7 +2,7 @@
 
 The concept is [pull request records](../../docs/platform/pull-request-records.md), section "The visual review as a record".
 
-Additive contract change (ADR-027 section 3) behind the kind's own feature switch `pull_records_visual_review` together with `pull_records` and `records_decide` (`src/agent_hub/features.json`, all off).
+Additive contract change (ADR-027 section 3) behind the kind's own feature switch `pull_records_visual_review` together with `pull_records` and `records_decide` (`src/agent_hub/features.json`).
 The record is stored only while `pull_records` and `pull_records_visual_review` are on; it decides only while `records_decide` and `pull_records_visual_review` are on.
 While a pair is off the hub does that part as before: it stores no visual review record, ignores the new fields, and every existing answer stays as it was.
 
@@ -37,6 +37,10 @@ No field of an existing answer changes while the switches are off.
 - With `records_decide` and `pull_records_visual_review` on, a registration of `github.comment` with `visual_comment` on a listed coordinated core repository is rejected with `visual_recorded`: the record decides and the comment is not posted.
 - With `records_decide` and `pull_records_visual_review` on, the visual baseline carry of ADR-1525 reads the records (`agent_hub.automerge.visual_carry`, the fact `visual_carried`, `agent_hub.automerge.review_columns`).
 - Migration `20261223201500_pull_record_visual` adds the five clear columns of the kind to `hub.pull_record`.
+
+## Runner
+
+- The runner version rises by one raise file, `runner_raises/PR-2353.json` of both packages, kind `rule` (ADR-1299, amendment of 2026-12-22): an older runner refuses the parameter `visual` of `review.verdict` and names neither `visual_record` nor `visual_comment`; `MINIMUM` stays as it is (ADR-1932).
 
 ## Fixtures
 

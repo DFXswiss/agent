@@ -19,6 +19,7 @@ from agent_hub.operations import review_records
 from agent_hub.operations.device_state import API
 from agent_runner.operations import checks
 from agent_runner.operations import review_record as runner_record
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.register import parse_decision
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_review_records import (
@@ -340,6 +341,54 @@ def test_the_runner_checks_the_form_of_the_visual_review(change: dict[str, Any],
     `contracts/ops/objects.json#/$defs/visual_review`)."""
     value = {"base_sha": REVIEWED, "defects": 0, "files": CHANGES, **change}
     assert checks.VISUAL(value) is valid
+
+
+VERDICT = {"repo": REPO, "number": 7, "head_sha": HEAD, "outcome": "passed"}
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"record": {}, "visual": {"base_sha": REVIEWED, "defects": 0}}, "A verdict names record or visual, not both."),
+        ({"visual": {"base_sha": HEAD.upper(), "defects": 0}}, "never head_sha itself"),
+        ({"visual": {"base_sha": REVIEWED, "defects": 1}}, "A passed visual review names no defect"),
+        ({"outcome": "rejected", "visual": {"base_sha": REVIEWED, "defects": 0}}, "a rejected one at least one"),
+    ],
+)
+def test_the_runner_refuses_a_verdict_out_of_the_rules_of_a_visual_review(params: dict[str, Any], message: str) -> None:
+    """`checks.BETWEEN["review.verdict"]`: `record` and `visual` never together, the reviewed head is another head,
+    and the outcome is the result (`passed` without a defect, `rejected` with at least one)."""
+    with pytest.raises(CheckFailed) as refused:
+        checks.BETWEEN[TYPE]({**VERDICT, **params})
+    assert (refused.value.code, message in str(refused.value.message)) == ("params_invalid", True)
+
+
+def test_the_runner_lets_a_verdict_in_the_rules_pass() -> None:
+    between = checks.BETWEEN[TYPE]
+    between(VERDICT)
+    between({**VERDICT, "visual": {"base_sha": REVIEWED, "defects": 0}})
+    between({**VERDICT, "outcome": "rejected", "visual": {"base_sha": REVIEWED, "defects": 2}})
+
+
+def test_the_runner_names_the_facts_only_of_a_visual_review() -> None:
+    """`review_record.visual_field`: a rejection names `rejected` with its defects; a verdict without `visual`, another
+    type and a comment without a visual review comment name nothing."""
+    rejected = {**VERDICT, "outcome": "rejected", "visual": {"base_sha": REVIEWED, "defects": 2, "files": CHANGES}}
+    sent = runner_record.visual_field(TYPE, rejected, enabled=True)["visual_record"]
+    assert (sent["result"], sent["defects"], sent["files"]) == ("rejected", 2, 2)
+    assert runner_record.visual_field(TYPE, VERDICT, enabled=True) == {}
+    assert runner_record.visual_field("github.get_issue", rejected, enabled=True) == {}
+    assert runner_record.visual_field(COMMENT, {"repo": REPO, "number": 7}, enabled=True) == {}
+    assert runner_record.field(TYPE, VERDICT, enabled=True, visual=True) == {}
+
+
+@pytest.mark.parametrize(
+    "value", [{"accepted": True, "decides": True, "more": 1}, {"accepted": True, "decides": "yes"}, {"decides": True}]
+)
+def test_the_runner_refuses_an_answer_out_of_form(value: dict[str, Any]) -> None:
+    assert not runner_record.decides(value)
+    with pytest.raises(ValueError, match="decision"):
+        runner_record.parse(value)
 
 
 def test_the_outcome_and_field_of_a_deciding_record() -> None:

@@ -15,6 +15,7 @@ import pytest
 
 from agent_cli import a38_review as guard
 from agent_cli import a38_visual as visual
+from agent_cli import a38_visual_record as record_cli
 from agent_hub.automerge.rules import guard_reviews as hub
 from agent_hub.automerge.rules import visual_copy
 from tests.platform.hub.automerge.rules.test_guard_reviews_parity import Api
@@ -149,3 +150,21 @@ def test_a_rate_limit_is_passed_on() -> None:
 
     with pytest.raises(hub.RateLimited):
         asyncio.run(hub.visual_carried(limited, REPO, HEAD, [recorded(visual_copy)], base_sha=BASE))
+
+
+def test_the_verdict_names_the_reviewed_head_the_result_and_the_changed_baselines_in_order() -> None:
+    renamed = visual.Change("renamed", f"{ROOT}/d.png", SHA_A, f"{ROOT}/c.png")
+    changes = [*reversed(CHANGES), renamed]
+    approved = record_cli.verdict_visual(REVIEWED, changes, approved=True, defects=3)
+    assert approved["outcome"] == "passed"
+    assert approved["visual"]["base_sha"] == REVIEWED
+    assert approved["visual"]["defects"] == 0
+    files = approved["visual"]["files"]
+    assert [entry["path"] for entry in files] == [change.path for change in sorted(changes)]
+    assert [entry for entry in files if "previous" in entry] == [
+        {"status": "renamed", "path": f"{ROOT}/d.png", "sha": SHA_A, "previous": f"{ROOT}/c.png"},
+    ]
+    rejected = record_cli.verdict_visual(REVIEWED, changes, approved=False, defects=0)
+    assert rejected["outcome"] == "rejected"
+    assert rejected["visual"]["defects"] == 1
+    assert record_cli.verdict_visual(REVIEWED, changes, approved=False, defects=4)["visual"]["defects"] == 4

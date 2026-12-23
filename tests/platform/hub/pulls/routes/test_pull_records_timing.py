@@ -2,7 +2,8 @@
 6; docs/platform/pull-request-records.md, "The Agent API"): `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` with its
 counts and records at the head, every page of `.../records` and `/v1/orgs/{org}/records/{record}/findings`, at a
 production-like volume - 5 coordinated repositories of 400 pull requests each, every pull request with 14 records over
-3 heads (both review runs at each head, four other kinds at the two newer ones), and one busy pull request with 300
+3 heads (both review runs at each head, four other kinds at the two newer ones, the visual review record with its clear
+facts of #2353), and one busy pull request with 300
 heads of 2 review records of 50 findings each and 2 notices each (1,200 records, 30,000 findings).
 
 Measured, `ROUNDS` times each: the pull request of 20 pull requests and of the busy one, every page of the records of
@@ -35,6 +36,13 @@ ROUTES = (
 )
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 HEAD = "lpad(to_hex(h), 40, '0')"
+VISUAL = (
+    "CASE WHEN k.kind = 'visual_review' THEN lpad(to_hex(h + 1000000), 40, '0') END,"
+    " CASE WHEN k.kind = 'visual_review' THEN 'approved' END, CASE WHEN k.kind = 'visual_review' THEN 0 END,"
+    " CASE WHEN k.kind = 'visual_review' THEN 3 END, CASE WHEN k.kind = 'visual_review' THEN repeat('e', 64) END"
+)
+"""The clear facts of a visual review record (migration `20261223201500_pull_record_visual`), NULL on every other
+kind: the reviewed head, an approval without defects of three baselines and their digest."""
 SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
 SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
@@ -45,13 +53,14 @@ SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author', false, 'open', 'develop',
   %(now)s, %(now)s, 'waiting', true, false, false, %(now)s, 'reconcile'
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
 INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
-  models, blockers, todos, hints)
+  models, blockers, todos, hints, visual_base_sha, visual_result, visual_defects, visual_files, visual_digest)
 SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, k.kind, {HEAD},
   CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,
   CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,
   %(now)s - make_interval(mins => {HEADS} * 10 - h * 10 + k.n), k.run, CASE WHEN k.run IS NULL THEN NULL ELSE 2 END,
   CASE WHEN k.run IS NULL THEN NULL ELSE ARRAY['model-a', 'model-b'] END, CASE WHEN k.run IS NULL THEN NULL ELSE 1 END,
-  CASE WHEN k.run IS NULL THEN NULL ELSE 2 END, CASE WHEN k.run IS NULL THEN NULL ELSE 3 END
+  CASE WHEN k.run IS NULL THEN NULL ELSE 2 END, CASE WHEN k.run IS NULL THEN NULL ELSE 3 END,
+  {VISUAL}
 FROM hub.core_pull p CROSS JOIN generate_series(1, {HEADS}) h
 CROSS JOIN (VALUES ('review', 1::smallint, 1), ('review', 2::smallint, 2), ('local_ci', NULL, 3),
   ('visual_review', NULL, 4), ('closing', NULL, 5), ('notice', NULL, 6)) AS k(kind, run, n)
@@ -119,6 +128,11 @@ def test_every_request_of_the_records_of_a_pull_request_stays_below_100_ms(
     assert len(busy_rows) == BUSY_HEADS * 4
     head = timed(busy)[0]
     assert [item["kind"] for item in head["head_records"]] == ["review", "review", "notice"]
+    # a head of the other pull requests holds a visual review record, which the pull request answers with its facts
+    other = timed(pulls[1])[0]["head_records"]
+    assert [item["visual"] for item in other if item["kind"] == "visual_review"] == [
+        {"base_sha": f"{HEADS + 1_000_000:040x}", "result": "approved", "defects": 0, "files": 3, "digest": "e" * 64}
+    ]
     reviews = [item["id"] for item in busy_rows if item["kind"] == "review"][:40]
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
