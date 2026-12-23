@@ -230,7 +230,7 @@ def test_the_record_assesses_nothing_and_the_jobs_next_cycle_decides_again(
 ) -> None:
     """The record's transaction neither assesses nor queues the stored decision: the job `evaluation.decide` assesses
     every open pull request of a coordinated repository in every cycle, so its next step for the pull request
-    (`decide_one`) decides again, from the review columns (`records`). The record's review row moves the pull request's
+    (`decide_switched`) decides again, from the review columns (`ON`). The record's review row moves the pull request's
     `changed_at`, as a parsed comment does; that only makes the kept facts of the head stale until they are rebuilt."""
 
     def stored_decision() -> tuple[Any, ...]:
@@ -243,7 +243,7 @@ def test_the_record_assesses_nothing_and_the_jobs_next_cycle_decides_again(
         return tuple(row)
 
     with writer.transaction():
-        evaluation.decide_one(writer, scene.repo, NUMBER, NOW)  # the job's pass before the record
+        evaluation.decide_switched(writer, scene.repo, NUMBER, NOW, OFF)  # the job's pass before the record
     assessed, source, changed = stored_decision()
     assert source == changed
     later = NOW + timedelta(minutes=1)
@@ -252,7 +252,7 @@ def test_the_record_assesses_nothing_and_the_jobs_next_cycle_decides_again(
     assert (after[0], after[1]) == (assessed, source)  # nothing assessed in the record's transaction
     assert after[2] == later > source  # the review row moved the pull request's time of change
     with writer.transaction():
-        evaluation.decide_one(writer, scene.repo, NUMBER, later, records=True)
+        evaluation.decide_switched(writer, scene.repo, NUMBER, later, ON)
     assert stored_decision()[1:] == (later, later)
 
 

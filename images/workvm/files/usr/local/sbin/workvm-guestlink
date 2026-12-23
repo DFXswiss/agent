@@ -57,6 +57,9 @@ UNIT = "workvm-guestlink.service"
 ENROLL_CONTEXT = "agent-guest-enroll/v1"
 HEALTH_CONTEXT = "agent-guest-health/v1"
 HUB_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+HUB_LENGTH = 256
+"""The longest hub origin the contract allows (`maxLength` of `hub` in `contracts/api/device-guest-link.response.json`;
+the device's `GUEST_HUB_LENGTH`)."""
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 LINK_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 """The form of the hub's link ID (`contracts/common.json#/$defs/uuid`, a UUIDv7)."""
@@ -225,12 +228,17 @@ def _link_valid(link: object) -> bool:
     (`_hubs_period`), each whole; for a link fresh from a sign-in (`_taken`) and one read back from `LINK` alike."""
     return (
         isinstance(link, dict)
-        and isinstance(link.get("hub"), str)
-        and HUB_RE.fullmatch(link["hub"]) is not None
+        and _hub_valid(link.get("hub"))
         and isinstance(link.get("link"), str)
         and LINK_RE.fullmatch(link["link"]) is not None
         and _hubs_period(link.get("report_s"))
     )
+
+
+def _hub_valid(hub: object) -> bool:
+    """Whether `hub` is an origin of the contract: its form, whole (`HUB_RE`), and at most `HUB_LENGTH` characters; for
+    the hub of a grant (`enroll`) and of a kept link (`_link_valid`) alike."""
+    return isinstance(hub, str) and len(hub) <= HUB_LENGTH and HUB_RE.fullmatch(hub) is not None
 
 
 def public_key(seconds: float = CALL_SECONDS) -> bytes:
@@ -290,8 +298,7 @@ def enroll(granted: dict, deadline: Deadline) -> bytes | None:
     """The one sign-in with the code (module docstring), each step bounded by the time `deadline` leaves; the link to
     keep (`link.json`), or None for a VM that holds a link and signs in no more. It writes no link itself."""
     hub, code = granted.get("hub"), granted.get("code")
-    hub_ok = isinstance(hub, str) and HUB_RE.fullmatch(hub) is not None
-    if not hub_ok or not isinstance(code, str) or not CODE_RE.fullmatch(code):
+    if not _hub_valid(hub) or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise RuntimeError("stdin")
     if os.path.exists(LINK):
         return None
@@ -417,7 +424,8 @@ def _kept_link() -> dict | None:
     """The link `LINK` holds, checked as a fresh one (`_link_valid`). A file that cannot be read or holds another form
     - an older image kept any positive period - is said (`link_unreadable cause=decision_missing`) and removed, so the
     guest adopts no period of its own: the hub reads the link `silent` and the device asks the VM itself, and once the
-    hub names no enrolled link of the VM any more (its age bound) the device hands it a new code; None then."""
+    hub names no enrolled link of the VM any more (about 10 minutes without a report) the device hands it a new code;
+    None then."""
     try:
         with open(LINK, encoding="utf-8") as handle:
             link = json.load(handle)

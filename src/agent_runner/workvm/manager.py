@@ -688,6 +688,13 @@ def _tell(words: Mapping[str, asyncio.Future[GuestWord]], vm: WorkVm, word: Gues
         future.set_result(word)
 
 
+def _abandoned(words: Mapping[str, asyncio.Future[GuestWord]]) -> bool:
+    """A probe of the pass stopped waiting for its word: its pass is being cancelled, as a probe's word is cancelled
+    only with its probe, at once when the cancellation reaches it (`WorkVms._link_phase` asks the hub for no further
+    code then; Review 2 of #2336 at 96e306d8)."""
+    return any(future.cancelled() for future in words.values())
+
+
 def hub_delay(error: BaseException) -> int | None:
     """The delay in seconds a refusal of the hub names for asking again (`HubRefusal.retry_after`, its `Retry-After` as
     the hub client caps it), else None: the one reading of the hub's retry for the guest link routes (ML-06; the end of
@@ -1194,7 +1201,11 @@ class WorkVms:
         self.alerted: set[str] = set()
         """The VMs whose alarm is raised (once per silence)."""
         self.linked: set[str] = set()
-        """The running VMs whose guest link the hub was asked for once (ML-06, `health_pass`)."""
+        """The running VMs that hold a guest link (ML-06, `health_pass`): handed over in an ask that answered, and kept
+        while the hub's state read names an enrolled link of the VM; one the hub names no such link of holds none."""
+        self.no_guest_link: set[str] = set()
+        """The running VMs whose work image has no `workvm-guestlink` (`jobs.NO_GUEST_LINK`): handed no code while they
+        run, asked with `list` like every VM (Review 2 of #2336 at 96e306d8)."""
         self.asked: dict[str, datetime] = {}
         """Per running VM the time it last answered an ask of the health pass itself (ML-06: a VM the hub reads `live`
         is asked again the hub's `GuestState.own_ask_max_s` after it; a failed ask removes the time, so the VM is asked
@@ -4091,15 +4102,19 @@ class WorkVms:
         (`_guest_link`). A VM whose link the hub has no route for (`404`) is not asked for one again; a code the hub
         gave counts as handed over only once the VM's ask that carried it answered, so a code that reached no waiting
         probe, or whose ask failed, raised or was cancelled, is asked for again in the next pass unless the hub then
-        names an enrolled link of the VM.
+        names an enrolled link of the VM. The hub's state read decides whether a VM still holds its link: one the hub
+        names no enrolled link of (its guest gave up its link, or the hub no longer counts it) gets a new code, also
+        while it runs on. Once a probe of the pass stopped waiting for its word (the pass is being cancelled), the
+        phase asks the hub for no further code (`_abandoned`).
 
         Which VM waits for the phase: a VM that holds a link and has no answer of an own ask on record (none since the
         runner started, or its last own ask failed) is asked at once, as no state of the hub spares its ask. Only a VM
         the hub's state could spare (it holds a link and answered an own ask) or that may carry a code (no link yet)
         waits for the phase's word on it, at most until the phase ends; without a word in time it is asked the ordinary
-        way. When the hub gave a link, the VM's
-        one ask of the pass is `jobs.link_argv` with the code on stdin instead of `list`: the VM's guest signs in and
-        starts its reports, and the answer of its job helper is the answer of the ask. The health of a VM never depends
+        way. When the hub gave a link, the VM's one ask of the pass is `jobs.link_argv` with the code on stdin instead
+        of `list` (`_ask`): the VM's guest signs in and starts its reports, and the answer of its job helper is the
+        answer of the ask. A work image without the guest's program answers `jobs.NO_GUEST_LINK`: the VM is asked with
+        `list` in the same pass and handed no code while it runs (`no_guest_link`). The health of a VM never depends
         on the hub answering."""
         running = await records.live(self.deps.db, "running")
         live = {vm.id for vm in running}
@@ -4107,12 +4122,13 @@ class WorkVms:
             del self.silent[gone]
         self.alerted &= live
         self.linked &= live
+        self.no_guest_link &= live
         for gone in set(self.asked) - live:
             del self.asked[gone]
         linking = self._guest_links_switch() and bool(running)
 
         def waits(vm: WorkVm) -> bool:
-            if vm.id not in self.linked:
+            if vm.id not in self.linked and vm.id not in self.no_guest_link:
                 return True  # it may carry a code, or the hub names its enrolled link
             return vm.id in self.asked  # only the hub's answer of this pass can tell whether its own answer is recent
 
@@ -4135,9 +4151,8 @@ class WorkVms:
             ):
                 self.heard(vm)
                 return
-            argv = jobs.list_argv() if stdin is None else jobs.link_argv()
             try:
-                result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
+                result, carried = await self._ask(vm, stdin)
             except Exception:  # `_step` logs it; with the guest links on it also counts as a failed ask (Review 2)
                 self.asked.pop(vm.id, None)  # always: no later pass with the links on is spared on an older answer
                 if linking:  # the silence only with the links on; off, nothing else changes
@@ -4145,7 +4160,7 @@ class WorkVms:
                 raise
             if result.returncode == 0:
                 self.asked[vm.id] = self.deps.now()
-                if stdin is not None:  # the ask that carried the code answered: only now is it handed over
+                if carried:  # the ask that carried the code answered: only now is it handed over
                     self.linked.add(vm.id)
                 self.heard(vm)
             else:
@@ -4184,6 +4199,8 @@ class WorkVms:
                 if needing and self._link_deferred():  # the hub named a delay: they are asked the ordinary way
                     return
                 for vm in needing:
+                    if _abandoned(words):  # the pass is being cancelled: no code for a probe that is gone
+                        return
                     answered, stdin = await self._guest_link(vm)
                     _tell(words, vm, (states.get(vm.id), stdin))  # a code counts once its ask answered (`health_pass`)
                     if not answered:  # the rest waits for the next pass
@@ -4203,19 +4220,37 @@ class WorkVms:
         states: Mapping[str, GuestState],
         words: Mapping[str, asyncio.Future[GuestWord]],
     ) -> list[WorkVm]:
-        """The running VMs that still need a link, in their order (`_link_phase`): a VM the hub names an enrolled link
-        of counts as linked from now on, and every linked VM's probe gets its word at once (the hub's state, no
-        code)."""
+        """The running VMs that still need a link, in their order (`_link_phase`). The hub's state read decides (E-76):
+        a VM it names an enrolled link of holds a link, one it names none of holds none, also when a link was handed to
+        it before - its guest gave the link up, or the hub no longer counts it -, so it gets a new code (Review 2 of
+        #2336 at 96e306d8). Every VM that needs no code, and one whose image has no guest program (`no_guest_link`),
+        gets its word at once (the hub's state, no code)."""
         needing: list[WorkVm] = []
         for vm in running:
             found = states.get(vm.id)
-            if vm.id not in self.linked and found is not None and found.enrolled:
+            if found is not None and found.enrolled:
                 self.linked.add(vm.id)
-            if vm.id in self.linked:
+            else:
+                self.linked.discard(vm.id)
+            if vm.id in self.linked or vm.id in self.no_guest_link:
                 _tell(words, vm, (found, None))
             else:
                 needing.append(vm)
         return needing
+
+    async def _ask(self, vm: WorkVm, stdin: bytes | None) -> tuple[jobs.ShellResult, bool]:
+        """The pass's one ask of the VM (`health_pass`): `list`, or with the hub's code the guest's `link`; and whether
+        the code went to the guest's program. An image without the program answers `jobs.NO_GUEST_LINK` (Review 2 of
+        #2336 at 96e306d8): the VM is recorded once (`no_guest_link`, logged), handed no code while it runs, and asked
+        with `list` in the same pass, so its health is asked as on an image of before ML-06."""
+        shell = self.deps.shell_for(vm)
+        if stdin is not None:
+            result = await shell(jobs.link_argv(), stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
+            if result.returncode != jobs.NO_GUEST_LINK:
+                return result, True
+            self.no_guest_link.add(vm.id)
+            self.deps.log(f"runner.workvm guest_link_missing workvm_id={vm.id}")
+        return await shell(jobs.list_argv(), stdin=None, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT), False
 
     async def _end_guest_link(self, vm: WorkVm) -> None:
         """ML-06: the VM was deleted; while the hub's device state names `guest_links`, the hub ends its guest links
@@ -4228,6 +4263,7 @@ class WorkVms:
         `guest_links`. Any other failure is logged and changes nothing of the deletion; the link then ends by its
         supersession or by the hub's age bound (`store.LINK_AGE_MAX`)."""
         self.linked.discard(vm.id)
+        self.no_guest_link.discard(vm.id)
         self.asked.pop(vm.id, None)
         if not self.deps.guest_links():
             return

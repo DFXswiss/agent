@@ -201,6 +201,8 @@ def guest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Guest:
 
 
 GRANT = json.dumps({"hub": HUB, "code": CODE}).encode()
+LONG_HUB = "https://" + "a" * 249
+"""An origin of the contract's form one character longer than its `maxLength` of 256."""
 
 
 @needs_openssl
@@ -288,12 +290,27 @@ def test_the_guests_forms_of_the_hubs_answers_are_the_contracts(guest: Guest) ->
     assert enroll["properties"]["link"] == {"$ref": "../common.json#/$defs/uuid"}
     assert _contract("common.json")["$defs"]["uuid"]["pattern"] == guest.program.LINK_RE.pattern
     assert store.REPORT_S == guest.program.REPORT_S  # the hub answers the one value the contract allows
+    hub = _contract("api/device-guest-link.response.json")["properties"]["hub"]
+    assert hub["pattern"] == guest.program.HUB_RE.pattern
+    assert hub["maxLength"] == guest.program.HUB_LENGTH
+
+
+def test_a_hub_of_the_contracts_greatest_length_is_taken_and_a_longer_one_refused(guest: Guest) -> None:
+    """Review 2 of #2336 at 96e306d8, defect 5: an origin is taken up to the contract's `maxLength` of 256 characters,
+    in a grant and in a kept link alike, and refused one character beyond it."""
+    longest = LONG_HUB[:-1]
+    assert len(longest) == guest.program.HUB_LENGTH
+    assert guest.program._hub_valid(longest)
+    assert not guest.program._hub_valid(LONG_HUB)
+    assert guest.program._link_valid({"hub": longest, "link": LINK, "report_s": 30})
+    assert not guest.program._link_valid({"hub": LONG_HUB, "link": LINK, "report_s": 30})
 
 
 @pytest.mark.parametrize(
     "stdin",
     [
         b'{"hub": "https://agent.example.org/path", "code": "x"}',
+        json.dumps({"hub": LONG_HUB, "code": CODE}).encode(),
         json.dumps({"hub": HUB + "\n", "code": CODE}).encode(),
         json.dumps({"hub": HUB, "code": CODE + "\n"}).encode(),
         b"not json",
@@ -302,6 +319,7 @@ def test_the_guests_forms_of_the_hubs_answers_are_the_contracts(guest: Guest) ->
     ],
     ids=[
         "hub-with-path",
+        "hub-longer-than-the-contract",
         "hub-with-a-trailing-newline",
         "code-with-a-trailing-newline",
         "no-json",
@@ -412,16 +430,17 @@ def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
 @needs_openssl
 @pytest.mark.parametrize(
     "kept",
-    [{"report_s": 45}, {"report_s": 0}, {"hub": HUB + "/path"}, {"link": LINK + "\n"}, None],
-    ids=["older-period", "zero-period", "hub-with-path", "link-with-a-trailing-newline", "no-json"],
+    [{"report_s": 45}, {"report_s": 0}, {"hub": HUB + "/path"}, {"hub": LONG_HUB}, {"link": LINK + "\n"}, None],
+    ids=["older-period", "zero-period", "hub-with-path", "hub-too-long", "link-with-a-trailing-newline", "no-json"],
 )
 def test_a_restart_with_a_kept_link_outside_its_form_reports_nothing_and_says_so(
     guest: Guest, capsys: pytest.CaptureFixture[str], kept: dict[str, object] | None
 ) -> None:
     """Review 2 of #2336 at 5bf70206, defect 4: an older image kept any positive period in `link.json`; after a restart
     the loop checks the kept link as a fresh one. One outside that form (here an older period, and siblings: another
-    hub, link or no JSON) sends no report, sleeps no period of its own, says so and is removed, so the VM signs in again
-    with the next code its device hands it."""
+    hub - also one longer than the contract's 256 characters (defect 5 at 96e306d8) -, link or no JSON) sends no report,
+    sleeps no period of its own, says so and is removed, so the VM signs in again with the next code its device hands
+    it once the hub names no enrolled link of it."""
     guest.ask(GRANT)
     path = guest.state / "link.json"
     link = json.loads(path.read_text(encoding="utf-8"))

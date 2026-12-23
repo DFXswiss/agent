@@ -365,7 +365,10 @@ class FakeHelper:
             self.world.shell_calls.append((vm.id, "guestlink.link"))
             assert isinstance(stdin, bytes)
             self.world.guest_codes.append((vm.id, stdin))
-            return self.world.helper_fail.get("guestlink.link", ShellResult(0, b"[]\n", False))
+            answered = self.world.helper_fail.get("guestlink.link", ShellResult(0, b"[]\n", False))
+            if answered.returncode == 0:  # the guest signed in with the code before the helper answered
+                self.world.enrolled.add(vm.id)
+            return answered
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -597,6 +600,8 @@ class World:
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
     guest_codes: list[tuple[str, bytes]] = field(default_factory=list)
     """The stdin of every `workvm-guestlink link` (ML-06): VM and the hub's code with its address."""
+    enrolled: set[str] = field(default_factory=set)
+    """The VMs whose guest signed in with a code (a `workvm-guestlink link` that answered): the hub's enrolled links."""
     volumes: list[tuple[str, int, bytes]] = field(default_factory=list)
     """The openings of each VM's task volume: VM, size and key (`workvm-job crypt`)."""
     started: list[dict[str, Any]] = field(default_factory=list)

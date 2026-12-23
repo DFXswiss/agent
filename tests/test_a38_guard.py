@@ -13,6 +13,7 @@ import json
 import os
 import runpy
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -7551,6 +7552,88 @@ class A38ChangedFunctionFailClosedTests(unittest.TestCase):
             self._gate(RateLimitError("limited", retry_at=None))
         with self.assertRaises(KeyError):  # not a guard error: the caller's fail-closed handler sees it
             self._gate(KeyError("x"))
+
+
+class A38FindingClassesSwitchTests(unittest.TestCase):
+    """ADR-2294: the guard on GitHub reads the hub's switch finding_classes from the
+    switch file of its own source tree, without a GitHub request; anything but an
+    exact true of the production environment there is off."""
+
+    @staticmethod
+    def _file(prd: object) -> bytes:
+        environments = {"dev": True, "stg": True, "prd": prd, "local": True}
+        return json.dumps({"features": {"finding_classes": {"environments": environments}}}).encode()
+
+    def test_only_an_exact_true_of_the_production_environment_is_on(self) -> None:
+        self.assertTrue(a38_guard.finding_classes_in(self._file(True)))
+        for value in (False, "true", 1, None):
+            self.assertFalse(a38_guard.finding_classes_in(self._file(value)))
+        for raw in (None, b"", b"{not json", b"[]", b'{"features": []}', b'{"features": {}}'):
+            self.assertFalse(a38_guard.finding_classes_in(raw))
+
+    def test_the_switch_file_is_the_one_of_the_guard_s_own_source_tree(self) -> None:
+        root = Path(a38_guard.__file__).resolve().parents[2]
+        self.assertEqual(a38_guard.FINDING_CLASSES_FILE, root / "src" / "agent_hub" / "features.json")
+        self.assertTrue(a38_guard.FINDING_CLASSES_FILE.is_file())
+
+    def _main(self, switch_file: Path) -> tuple[list[bool], mock.Mock]:
+        """``main`` as the action runs it (no client handed in, so it builds its
+        own from the token), with GitHub's transport mocked and ``_run`` replaced
+        by a probe of the run's switch."""
+        seen: list[bool] = []
+
+        def probe(*_args: object) -> int:
+            seen.append(a38_guard.classes_now(None))
+            return 0
+
+        opener = mock.Mock()
+        argv = ["reconcile", "--repo", REPO, "--all-open"]
+        with mock.patch.object(a38_guard, "FINDING_CLASSES_FILE", switch_file), mock.patch.object(
+            a38_guard, "_finding_classes", [False]
+        ), mock.patch.object(a38_guard, "_run", side_effect=probe), mock.patch.object(
+            a38_guard, "_OPENER", opener
+        ), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(a38_guard.main(argv, env={"GH_TOKEN": "fake"}), 0)
+        return seen, opener
+
+    def test_the_run_reads_the_switch_in_both_states_without_a_github_request(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            switch_file = Path(directory) / "features.json"
+            switch_file.write_bytes(self._file(True))
+            seen, opener = self._main(switch_file)
+            self.assertEqual(seen, [True])
+            opener.open.assert_not_called()
+            for content in (self._file(False), b"{not json"):
+                switch_file.write_bytes(content)
+                seen, opener = self._main(switch_file)
+                self.assertEqual(seen, [False])
+                opener.open.assert_not_called()
+            seen, opener = self._main(Path(directory) / "absent.json")  # a tree without the file: off
+            self.assertEqual(seen, [False])
+            opener.open.assert_not_called()
+
+    def test_a_caller_that_hands_in_its_client_keeps_the_switch_off(self) -> None:
+        seen: list[bool] = []
+
+        def probe(*_args: object) -> int:
+            seen.append(a38_guard.classes_now(None))
+            return 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            switch_file = Path(directory) / "features.json"
+            switch_file.write_bytes(self._file(True))
+            with mock.patch.object(a38_guard, "FINDING_CLASSES_FILE", switch_file), mock.patch.object(
+                a38_guard, "_finding_classes", [False]
+            ), mock.patch.object(a38_guard, "_run", side_effect=probe):
+                self.assertTrue(a38_guard.finding_classes_of())
+                self.assertEqual(main(["reconcile", "--repo", REPO, "--all-open"], env={}, api=FakeAPI().api()), 0)
+        self.assertEqual(seen, [False])
+
+    def test_the_value_given_wins_over_the_run_s(self) -> None:
+        with mock.patch.object(a38_guard, "_finding_classes", [True]):
+            self.assertTrue(a38_guard.classes_now(None))
+            self.assertFalse(a38_guard.classes_now(False))
+        self.assertFalse(a38_guard.classes_now(None))
 
 
 if __name__ == "__main__":
