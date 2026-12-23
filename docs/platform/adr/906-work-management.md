@@ -3294,7 +3294,7 @@ of work management").
   `task.agent_offer` and `automation.notice` in the registry of WM-17.
   Until then the agent tool changes what a rule does (`automation save`) and answers an offer (`task offer-answer`).
   The rest is split in two: WM-15b, the runs and the offer on the task page, and WM-15c, the rule editor.
-  The owner's answers for them (2026-12-23):
+  The coordinator's decisions for them under the owner's standing rules (2026-12-23):
   1. the rule editor waits for the version of `PUT /v1/orgs/{org}/rules/{rule}` (#2277), so that follow-up comes first;
   2. the sprint field stays out of the editor until V31 is repaired; a rule that already names sprints shows them read
      only;
