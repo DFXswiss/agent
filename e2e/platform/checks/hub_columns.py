@@ -343,7 +343,8 @@ sprint: sprints | id:uuid org_id:uuid board_id:uuid number:number state:code sta
   archived_at:time archived_by:uuid
 task_due_day: dates | task_id:uuid day:time org_id:uuid wg_id:uuid at:time
 task_follow: tasks | task_id:uuid org_id:uuid wg_id:uuid topic_id:uuid requested_by:uuid requested_at:time state:code
-  attempts:number next_at:time finished_at:time reason:code frames:flag generation:number
+  attempts:number next_at:time finished_at:time reason:code frames:flag generation:number requested_kind:code
+  rule_id:uuid run_id:uuid
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code

@@ -1,10 +1,10 @@
 """The stand-in operation of the GitHub identity resolution for a read no task operation makes (ADR-078, ADR-636): the
-background reads of a task - the conflict watch (`github.watch`), the moved-target check (`github.moved_target`) and
-the auto-merge facts (`github.automerge`) - resolve the identity the task's operations use with `Stand`, an operation
-of the task in its workgroup with the nil ID (`NIL`), acting for the task owner (`client_data`). The branch keeper,
-whose stand-in this was (`github.keeper.Stand`), left the runner with ADR-1316 work package P9a. The stand-ins of a
-person's own read of pull requests (`Reader`, `Scope`) went with the device's pull status (ADR-1316 work package P2)
-and the repository overview (P1), and with them the path of a person's own read (`own_read`)."""
+background reads of a task - the conflict watch (`github.watch`) and the auto-merge facts (`github.automerge`) -
+resolve the identity the task's operations use with `Stand`, an operation of the task in its workgroup with the nil ID
+(`NIL`), acting for the task owner (`client_data`). The branch keeper, whose stand-in this was (`github.keeper.Stand`),
+left the runner with ADR-1316 work package P9a, the moved-target check (`github.moved_target`) with P9b. The
+stand-ins of a person's own read of pull requests (`Reader`, `Scope`) went with the device's pull status (ADR-1316 work
+package P2) and the repository overview (P1), and with them the path of a person's own read (`own_read`)."""
 
 from __future__ import annotations
 

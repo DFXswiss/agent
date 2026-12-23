@@ -162,6 +162,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "CI-LOGS",  # ADR-080 clarification of 2026-12-16: a device reads a task's ci.check events for `get_task`
         "WORK-START",  # ADR-1452 amendment of 2026-12-17: a device polls the hub's central admission of a VM start
         "ADR-1776",  # a target reports its attempt of a placed test run, a source cancels it
+        "ML-18",  # a target reports a placed work VM, a source ends it (runner-host-inventory.md, second part)
         "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request
         "ML-03",  # ADR-2020 section 4: the minimal VM launcher fetches the hub's orders, posts results and reports
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
@@ -288,6 +289,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "task.worklog",
             # the name and the goal of a sprint (ADR-906 section 4)
             "sprint.profile",
+            # the name and the description of an automation rule (ADR-906 section 8)
+            "rule.profile",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"

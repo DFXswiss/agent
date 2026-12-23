@@ -40,6 +40,21 @@ PLATFORM: Mapping[str, object] = {
 """The decisions of a platform device of class M6 with the hub's seeded defaults."""
 
 
+def wired(leaves: Mapping[str, object] = PLATFORM) -> dict[str, object]:
+    """The device state's section `decisions` of `leaves` (dotted names, grouped as the hub sends them): what a test's
+    desired state names so that the reconcile step `decisions` keeps them held instead of installing none."""
+    out: dict[str, object] = {}
+    for name, value in leaves.items():
+        group, _, key = name.partition(".")
+        if key:
+            found = out.setdefault(group, {})
+            assert isinstance(found, dict)
+            found[key] = value
+        else:
+            out[group] = value
+    return out
+
+
 def install(changes: Mapping[str, object] | None = None, *, base: Mapping[str, object] | None = PLATFORM) -> None:
     """Hold `base` with `changes` (dotted names, each a leaf of `agent_runner.decisions.LEAVES`); `base` None and no
     changes: no decisions at all."""

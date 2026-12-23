@@ -5,7 +5,6 @@
 - `src/agent_runner/github/merge_commit.py` | GB-01
 - `src/agent_runner/github/merge_prep.py` | GB-02, GB-03
 - `src/agent_runner/github/migration_numbers.py` | DY-01, GB-04
-- `src/agent_runner/github/moved_target.py` | GB-05, GB-06, GB-07, GB-08
 - `src/agent_runner/github/op_prechecks.py` | none - registry table only
 - `src/agent_runner/github/operator.py` | GB-09, GB-10, GB-11
 - `src/agent_runner/github/operator_audit.py` | GB-12
@@ -17,7 +16,7 @@
 - `src/agent_runner/github/pull_update.py` | none - carries out parameters
 - `src/agent_runner/github/pulls.py` | GB-17, GB-23, GB-24, GB-25
 - `src/agent_runner/github/push.py` | GB-17, GB-26, GB-27
-- `src/agent_runner/github/quota.py` | DW-02, GB-28, GB-29, GB-30
+- `src/agent_runner/github/quota.py` | DW-02, GB-28, GB-29, GB-30, GB-50
 - `src/agent_runner/github/reach.py` | GB-31
 - `src/agent_runner/github/rebase.py` | GB-32, GB-33
 - `src/agent_runner/github/reconcile.py` | GB-34, GB-35
@@ -103,11 +102,12 @@
 - inputs: the session's final text and drafts (plaintext on the device), the device's operation journal and child sessions, GitHub's `mergeable` / draft state of the task's pull requests, the account's quota (`client.low()` gives `unknown`, asked again next tick).
 - hub knows today: the outcome as audit `runner.alert` `target_moved_idle` with the count; not the inputs.
 - two devices differ: versions with other patterns catch or miss the same sentence; a session is woken on one device and left idle on another.
-- verdict: moves
+- verdict: removed
 - why: a platform rule about session behaviour; the party that reads the turn end and GitHub centrally should judge it and order the answer.
   The device only hands over a prompt it is given.
 - adr538: P4 for the GitHub reads ("the moved-target check"); the reading of the final text is session content (P7); the judgement itself is named by no package
 - risk: medium
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-06  Moved-target check: answer limit and per-device memory
 - where: `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626)
@@ -118,10 +118,11 @@
 - inputs: row `runner.moved_target` of this device; counters since daemon start.
 - hub knows today: the answer count inside the audit detail; nothing else.
 - two devices differ: a session that moves starts at zero answers again; the metric restarts with each daemon.
-- verdict: moves
+- verdict: removed
 - why: the count belongs to the session, not to the device; the hub keeps it with the decision of GB-05.
 - adr538: none
 - risk: low
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-07  Moved-target check: which sessions are checked
 - where: `src/agent_runner/github/moved_target.py` `CANDIDATES`, `run_once` (805-824)
@@ -131,10 +132,11 @@
 - inputs: this device's operation journal (the query of the branch keeper's `CANDIDATES` without the fork exclusion; the keeper left with ADR-1316 P9a).
 - hub knows today: the hub knows every task's pull-request links (`src/agent_hub/contexts/watch.py` assigns them for the conflict watch) but is not asked here.
 - two devices differ: a task whose pull request was opened on device A and whose session now runs on device B is never checked.
-- verdict: moves
+- verdict: removed
 - why: the hub's link assignment (as for `pr-watch`) should name the sessions to check.
 - adr538: none
 - risk: medium
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-08  Moved-target check: when the answer is handed over
 - where: `src/agent_runner/github/moved_target.py` `_free`, `_answer`, `_register`, `_accepted` (742-802)
@@ -144,10 +146,11 @@
 - inputs: session state, prompt queue, deliverer state, pause state, guest answers - all local.
 - hub knows today: nothing until the prompt's turn produces events.
 - two devices differ: versions differ in when a suspended VM is started for a platform prompt; cost and timing differ per device.
-- verdict: moves
+- verdict: removed
 - why: a platform prompt and the resume it causes should be ordered by the hub (as it already starts sessions for the conflict watch); the device delivers.
 - adr538: none
 - risk: medium
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-09  Who connects through the operator's GitHub token
 - where: `src/agent_runner/github/operator.py` `approved`, `for_org` (73-92)
@@ -420,6 +423,20 @@
 - adr538: P4
 - risk: medium
 
+### GB-50  How long a hold below the daemon's own budget floors lasts
+- where: `src/agent_runner/github/quota.py` `OWN_FLOOR_RECHECK_S` (126), `Budget.recheck` (528), `Budget.hold` (546); line numbers of `develop` a6bc5da
+- names: `agent_runner.github.quota:OWN_FLOOR_RECHECK_S` (listed in `tests/platform/runner_decisions/WP-30.json`, `ceiling` 18)
+- kind: threshold, schedule, fallback
+- decides: How long a request held below the daemon's own floors of GB-28 waits before the scheduler judges it again: at most 60 s instead of until the reset, because the daemon's own floors hold only while no view of the hub does (its start before the first answer, a hub out of reach, a budget the hub has no view of yet) and the next report may bring a view with lower floors (`Budget.recheck`).
+- inputs: the hub's view of the account's budget (`Budget.shared`: its `until`, `reset` and `following`), the device's clock.
+- hub knows today: its own validity of a view, `agent_hub.github_budgets.view.VALID_FOR_S`, which the device's constant copies; it decides the floors anew every `NEXT_S` (ADR-1051 section 2).
+- two devices differ: Only when the constants of the hub and the device differ between releases: a device judges a held request again earlier or later than the hub's next view would allow.
+- verdict: moves
+- why: a policy threshold and a schedule of a fallback, not a physical necessity (ADR-820 section 3, `REVIEW.md` "A device decides nothing (E-76)"): it goes with the scheduler of GB-28, and once the central executor holds the one budget of an account no device holds a request below a floor of its own.
+  Added after #2108, which brought the name; the inventory had missed it.
+- adr538: P4
+- risk: low
+
 ### GB-31  The one next step of an access refusal
 - where: `src/agent_runner/github/reach.py` `next_step`, `_missing`, `_token_step`, `_approval_url`, `check_write`, `_installed`, `fine_grained_url`, `classic_url` (104-216)
 - names: `agent_runner.github.reach:next_step`, `agent_runner.github.reach:_missing`, `agent_runner.github.reach:_token_step`, `agent_runner.github.reach:_approval_url`, `agent_runner.github.reach:install_step`, `agent_runner.github.reach:check_write`, `agent_runner.github.reach:_installed`, `agent_runner.github.reach:refusal`, `agent_runner.github.reach:FINE_GRAINED_PERMISSIONS`,
@@ -544,10 +561,10 @@
 - risk: high
 
 ### GB-40  The conflict watch's tick (the branch keeper's until ADR-1316 P9a)
-- where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (25-44)
+- where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (24-42)
 - names: `agent_runner.github.tasks:run_watch`, `agent_runner.github.tasks:_watch`, `agent_runner.github.tasks:TASKS`, `agent_runner.github.events:TICK_S`
 - kind: schedule
-- decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the moved-target check, for its own sessions (the branch keeper's round between them was removed by ADR-1316 P9a); a failing part is logged and the loop goes on.
+- decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch for its own sessions (the branch keeper's round was removed by ADR-1316 P9a, the moved-target check after the watch by P9b); a failing part is logged and the loop goes on.
 - inputs: the device's clock and whether it is enrolled.
 - hub knows today: nothing of the timing; it answers `GET /v1/device/pr-watch` when asked (`src/agent_hub/contexts/watch.py`).
 - two devices differ: every device polls on its own rhythm; a daemon restart or a slow round delays all its sessions; no election, so the load at GitHub grows with the number of devices.
@@ -703,7 +720,8 @@
   - the identity gap rules (GB-35).
     These need a package of their own or an amendment of P4.
 - **Per-device state that breaks when a session moves devices** (implement together, as one "GitHub working state of a session" at the central side):
-  `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.moved_target` (GB-06), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24), `moved_target.CANDIDATES` (GB-07) and `watch.LOCAL` (GB-44).
+  `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24) and `watch.LOCAL` (GB-44).
+  `runner.moved_target` (GB-06) and `moved_target.CANDIDATES` (GB-07) left the list with ADR-1316 P9b: the hub runs the check, and the table is no longer read or written.
 - **Quota (GB-28 to GB-30) depends on a single place of all GitHub calls.**
   Budgets, meter, cache and flights are per daemon; they are only correct once one executor makes every request of an account.
   Until then two devices with one account each assume the full budget.

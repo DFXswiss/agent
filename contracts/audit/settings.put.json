@@ -63,6 +63,14 @@
     "notify_sprint": {
       "type": "boolean",
       "description": "sprint.state, the start and the end of a sprint (ADR-906 section 4, WM-07)"
+    },
+    "notify_offer": {
+      "type": "boolean",
+      "description": "task.agent_offer, an offer to start an agent (ADR-906 section 8, WM-14)"
+    },
+    "notify_rule": {
+      "type": "boolean",
+      "description": "automation.notice, a rule's notice (ADR-906 section 8, WM-14)"
     }
   },
   "required": [

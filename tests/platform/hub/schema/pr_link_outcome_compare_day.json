@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["day", "date"],
+    ["kind", "text"],
+    ["changes", "bigint"]
+  ],
+  "primary_key": ["day", "kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "how many times a link's comparison became each kind per UTC day (ADR-1316 P8, F-PR2178, 20261223040233_pr_outcome_compare)"
+    ],
+    "primary_key": [
+      "one row per UTC day and kind (F-PR2178)"
+    ],
+    "writer": [
+      "an update only adds (E-66, F-PR2178)"
+    ]
+  }
+}

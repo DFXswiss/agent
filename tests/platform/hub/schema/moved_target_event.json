@@ -1,0 +1,45 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["case_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["event", "text"],
+    ["rule", "integer"],
+    ["turn_at", "timestamp with time zone"],
+    ["turn_seq", "integer"],
+    ["reason", "text"],
+    ["answers", "integer"],
+    ["heads", "jsonb"],
+    ["device_id", "uuid"],
+    ["at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": "01930005-0000-7000-8000-0000000000ca",
+    "case_id": "01930005-0000-7000-8000-0000000000ca",
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "session_id": {"uuid": "new"},
+    "event": "found",
+    "rule": 2,
+    "turn_at": {"time": "now"},
+    "turn_seq": 1,
+    "at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "the cases of the moved-target check, append-only (ADR-1316 P9b, migration 20261221212136_moved_target_event)"
+    ],
+    "append_only": [
+      "every step of a case of the moved-target check (ADR-1316 P9b, migration 20261221212136_moved_target_event)"
+    ],
+    "append_only_sample": [
+      "a found row, its own case (case_id = id), of the moved-target check (ADR-1316 P9b)"
+    ]
+  }
+}

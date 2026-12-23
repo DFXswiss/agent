@@ -390,6 +390,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_mirror",
+      "group": "read"
+    },
+    {
       "action": "read.platform.github_capacity",
       "group": "read"
     },
@@ -482,6 +486,10 @@
       "group": "runner"
     },
     {
+      "action": "session.target_moved",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -516,6 +524,10 @@
     {
       "action": "pr.unattended",
       "group": "pr"
+    },
+    {
+      "action": "session.moved_target",
+      "group": "session"
     },
     {
       "action": "attachment.stored",
@@ -1123,6 +1135,10 @@
     },
     {
       "action": "read.device.notices",
+      "group": "read"
+    },
+    {
+      "action": "read.device.moved_target_rule",
       "group": "read"
     },
     {
@@ -2170,6 +2186,10 @@
       "group": "read"
     },
     {
+      "action": "task.follow_retry",
+      "group": "task"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2251,6 +2271,46 @@
     },
     {
       "action": "read.org.board.backlog.tasks",
+      "group": "read"
+    },
+    {
+      "action": "rule.put",
+      "group": "settings"
+    },
+    {
+      "action": "rule.archive",
+      "group": "settings"
+    },
+    {
+      "action": "task.offer",
+      "group": "task"
+    },
+    {
+      "action": "task.offer_answer",
+      "group": "task"
+    },
+    {
+      "action": "read.org.rule_catalog",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rules",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rule",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rule.runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.rule_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.offers",
       "group": "read"
     },
     {

@@ -185,6 +185,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
+    " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -330,6 +331,9 @@ WM07_AUDIT = "sprint.put sprint.start sprint.complete sprint.archive sprint.unar
 # ADR-906 section 9 (contracts/changes/WM-09.md): the job dates.due recorded that a task's due day was reached; the read
 # of the timeline comes from INDEX.json.
 WM09_AUDIT = "task.due"
+# ADR-906 section 8 (contracts/changes/WM-14.md): an admin saved or archived a rule, a rule's action offered to start
+# an agent on a task, a person answered the offer; the reads come from INDEX.json.
+WM14_AUDIT = "rule.put rule.archive task.offer task.offer_answer"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -453,6 +457,8 @@ SPEC_EVENT_MATRIX = [
     ("topic.key", "org", "user", "org_admin"),
     # ADR-906 section 3 (contracts/changes/WM-05.md)
     ("board.profile", "org", "user", "org_admin"),
+    # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saves a rule (D-906-2)
+    ("rule.profile", "org", "user", "org_admin"),
     # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
     ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
@@ -529,6 +535,7 @@ SPEC_EVENT_KINDS = (
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
+    " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
 )
 
 
@@ -648,6 +655,9 @@ merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md).""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""
+ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
+"""The hub decided a case of the moved-target check, or a device reported its answer delivered or a matched turn end
+(ADR-1316 P9b, contracts/changes/ADR-1316-P9b.md)."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
@@ -672,6 +682,8 @@ contracts/changes/ADR-1914.md)."""
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
+FOLLOW_RETRY_AUDIT = "task.follow_retry"
+"""A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""

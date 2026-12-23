@@ -64,6 +64,12 @@
         },
         "sprint": {
           "type": "boolean"
+        },
+        "offer": {
+          "type": "boolean"
+        },
+        "rule": {
+          "type": "boolean"
         }
       },
       "minProperties": 1,

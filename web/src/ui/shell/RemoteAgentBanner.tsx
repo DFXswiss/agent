@@ -7,6 +7,7 @@
 // elsewhere. "Disconnect" revokes the agent at once and reloads the list.
 import { useEffect, useState } from 'react';
 import { agentChanges, loadAgents } from '../../core/agents/list';
+import { revokeAgent } from '../../core/agents/revoke';
 import { relativeTime } from '../../core/calm/time';
 import { localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
@@ -30,7 +31,7 @@ export function RemoteAgentBanner() {
     setBusy(true);
     setFailure(null);
     try {
-      await import('../../core/agents/revoke').then((revoke) => revoke.revokeAgent(app.tasks, remote.agentId));
+      await revokeAgent(app.tasks, remote.agentId);
     } catch (caught) {
       setFailure(requestErrorCode(caught));
     } finally {

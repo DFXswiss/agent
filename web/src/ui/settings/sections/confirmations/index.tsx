@@ -4,6 +4,7 @@
 // when it expires; the person confirms one with the passkey (a fresh assertion, as before a further
 // passkey) or declines it. A calm card (06-web.md section 12.3c): there are rarely more than one or two, and none shows
 // one quiet line. It reads again while it is open, so a request an agent just made appears without a reload.
+import '../../../../core/i18n/lazy/confirmations';
 import { useCallback, useEffect, useState } from 'react';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import {

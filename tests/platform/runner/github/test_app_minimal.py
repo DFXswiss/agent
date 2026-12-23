@@ -470,10 +470,6 @@ async def outcome(client: GitHubClient) -> None:  # `contexts.outcomes._read`
     await client.request("GET", f"/repos/{REPO}/pulls/1")
 
 
-async def moved_target(client: GitHubClient) -> None:  # `moved_target.conflicted`
-    await pulls.read_pull(client, REPO, 1)
-
-
 async def link_watch(client: GitHubClient) -> None:  # `watch._github_round`: the pull request and its base tip
     await pulls.read_pull(client, REPO, 1)
     await merge_base._tip(client, REPO, "main")
@@ -485,7 +481,6 @@ async def upstream_tip(client: GitHubClient) -> None:  # `rebase._upstream_tip` 
 
 READERS: list[tuple[str, str, Reader]] = [
     (ops.READ_PULLS, REPO, outcome),
-    (ops.READ_PULLS, REPO, moved_target),
     (ops.READ_CONTENTS, REPO, link_watch),
     (ops.READ_REFS, REPO, upstream_tip),
 ]
