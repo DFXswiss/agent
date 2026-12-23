@@ -10,7 +10,8 @@
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
 - **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
-  freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
+  freeze puts it back to `queued` without an attempt, also one only the assessment saw (`policy.FROZEN`, `_failed`,
+  ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
   `requests.PULL_OFF`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
   `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
@@ -438,8 +439,12 @@ def _passes(assessment: Assessment, request: Pinned) -> bool:
 def _failed(assessment: Assessment) -> str:
     """The reason of a failed assessment: the workgroup's own criteria's refusal of exactly the head
     (`policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`, `approvals_missing`) as it is, so the request names
-    what the head lacks; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
+    what the head lacks; an assessment that found the organization frozen (`policy.FROZEN`, the stored decision's
+    gate, ADR-2363) the requeue `REQUEUED`, also when the freeze ended before the second check, since nothing of the
+    head failed; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
     first = assessment.reasons[0] if assessment.reasons and not assessment.passes else None
+    if first == policy.FROZEN:
+        return REQUEUED
     return first if first in policy.HEAD_CRITERIA else "assessment_failed"
 
 

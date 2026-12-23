@@ -63,9 +63,33 @@ SUPPORT_RELEASED = ReadRefused(
     " (workgroup names, members, the organization's whiteboard), until the release ends.",
 )
 
-REACH_SENTENCE = (
-    "This session's rights profile reads only its own {reach}; ask the session that started you or a person."
+SUBAGENT_NEXT = (
+    "do the work that needs none of it, then report this refusal and the work you completed to the session that"
+    " started you; never ask a person"
 )
+"""What a subagent does after a refusal for a right it lacks (ADR-2194 decision 2.3, #2310): it reports to its main
+agent, which decides; it asks no person."""
+MAIN_NEXT = (
+    "do the work that needs none of it first, then ask the person with human.question and the reason missing_access"
+)
+"""What a main session does after a refusal for a right it lacks (ADR-2194 decision 3, #2310): its independent work
+first, then a question with the reason `missing_access`."""
+
+
+def refused_next(depth: int) -> str:
+    """What the session of `depth` does after a refusal for a right it lacks: `SUBAGENT_NEXT` below the main session,
+    else `MAIN_NEXT`."""
+    return SUBAGENT_NEXT if depth > 0 else MAIN_NEXT
+
+
+REACH_SENTENCE = (
+    "This session's rights profile reads only its own {reach}. A subagent does the work that needs none of it, then"
+    " reports this refusal and the work it completed to the session that started it and asks no person; a main session"
+    " does the work that needs none of it first, then asks the person with human.question and the reason"
+    " missing_access."
+)
+"""The refusal of a read beyond the profile's reach. The reads that refuse it (`ReadScope.outside_reach`,
+`profiles.check.read_refusal`) know no depth of the session, so the sentence names both (#2310)."""
 
 
 def decide(state: OrgState, *, own_wg: str, owner_id: str, wg_id: str) -> str:

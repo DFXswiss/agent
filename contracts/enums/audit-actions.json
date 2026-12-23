@@ -1158,7 +1158,15 @@
       "group": "read"
     },
     {
+      "action": "read.device.ci_starts",
+      "group": "read"
+    },
+    {
       "action": "read.device.launcher_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.device.guest_links",
       "group": "read"
     },
     {
@@ -1434,6 +1442,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.ci_start",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1459,6 +1471,10 @@
     },
     {
       "action": "read.workgroup.merge_requests",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.ci_starts",
       "group": "read"
     },
     {
@@ -2055,6 +2071,14 @@
     },
     {
       "action": "read.org.pull_overview",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_records",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_record_findings",
       "group": "read"
     },
     {

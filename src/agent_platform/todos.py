@@ -9,15 +9,18 @@ person may.
 - **Sealed texts.** The text of a person's to-do is the sealed `task.todo` (`ref` the to-do, `task` the task, in the
   task's workgroup): `add` seals it with the user's keys under a new ID, stores it and then asks the hub to add the
   to-do with that ID (`POST /v1/tasks/{task}/todos`). The text of a session's to-do is the `operation.params` of its
-  `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` opens the newest verified event of each
-  to-do of the page; a text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or
-  `none` (no readable event). `pull` names the to-dos a pull request left without their texts: they belong to tasks of
-  several workgroups; `todo list --task` opens them.
-- **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>` of a listed core repository of the
-  organization) and its head; `drop` names the caller as the one who dropped it. The rows stay at the hub.
-- **Refusals of the hub.** `404 not_found` (no such task, to-do or repository), `409 conflict` with `detail.reason`
-  `todo_state` (the to-do is not open) is `hub_refused` with `reason` `todo_state`, `413 quota_exceeded` (200 open
-  to-dos) `hub_refused` with `reason` `open_todos_limit`; every other refusal comes as it is.
+  `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` reads the events of each to-do of the page by
+  its `ref` and opens the newest verified one; a text that cannot be read is null with `text_state` `locked` (a key
+  the user does not hold) or `none` (no readable event). `pull` names the to-dos a pull request left without their
+  texts: they belong to tasks of several workgroups; `todo list --task` opens them.
+- **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
+  and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
+  the one who dropped it. The rows stay at the hub.
+- **Refusals of the hub.** `404 not_found` (no such task, to-do or repository; with `detail.reason` `pull` a pull
+  request that is not the task's), `409 conflict` with `detail.reason` `todo_state` (the to-do is not open),
+  `todo_exists` (the ID is taken) or `head` (not the head the hub knows) is `hub_refused` with that `reason`, `413
+  quota_exceeded` (200 open to-dos) `hub_refused` with `reason` `open_todos_limit`; every other refusal comes as it
+  is.
 """
 
 from __future__ import annotations
@@ -45,8 +48,10 @@ KIND = "task.todo"
 ADD_TYPE = "task.todo_add"
 TEXT_MAX = 300
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-REASONS = {"conflict": "todo_state", "quota_exceeded": "open_todos_limit"}
-"""The hub's refusals with a reason of their own (module docstring)."""
+REASONS = {"quota_exceeded": "open_todos_limit"}
+"""The hub's refusals with a reason of their own whatever their detail (module docstring)."""
+DETAIL_REASONS = {"conflict": ("todo_state", "todo_exists", "head"), "not_found": ("pull",)}
+"""The hub's refusals whose `detail.reason` is their reason (module docstring); any other detail passes as it is."""
 WORDS = "todo to-do aufgabe offen erledigt liste task list open done"
 
 
@@ -77,6 +82,9 @@ def _call(account: Account, method: str, path: str, body: dict[str, Any] | None 
     except PlatformError as error:
         code = error.fields.get("hub_error")
         reason = REASONS.get(str(code))
+        named = error.detail.get("reason")
+        if reason is None and isinstance(named, str) and named in DETAIL_REASONS.get(str(code), ()):
+            reason = named
         if reason is not None:
             raise PlatformError("hub_refused", hub_error=code, reason=reason) from None
         raise
@@ -90,36 +98,40 @@ def _task(account: Account, task: str) -> dict[str, Any]:
     return row
 
 
+def _body_text(body: object, ref: str, session: bool) -> str | None:
+    """The text of an opened body: a person's `{text}`, or the `params.text` of the session's `task.todo_add` whose
+    operation is the to-do itself."""
+    if not isinstance(body, dict):
+        return None
+    if session:
+        if body.get("operation_id") != ref or body.get("type") != ADD_TYPE:
+            return None
+        params = body.get("params")
+        body = params if isinstance(params, dict) else {}
+    text = body.get("text")
+    return text if isinstance(text, str) else None
+
+
 def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """The text of each to-do of the page (module docstring): a person's `task.todo`, a session's `operation.params`."""
+    """The text of each to-do of the page (module docstring), read by the to-do's own `ref` - a person's `task.todo`,
+    a session's `operation.params` -, so a page reads the events of its own to-dos only; the newest verified event
+    decides."""
     org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
     ring = account.keys(org)
     found: dict[str, dict[str, Any]] = {}
-    people = {str(todo["id"]) for todo in todos if todo.get("origin") != "session"}
-    if people:
-        items = scope_events(account, wg, {"kinds": KIND, "task": task})
-        for opened in filter(None, (open_item(account, org, (WG, wg), item, ring=ring) for item in items)):
-            ref, body = str(opened.get("ref")), opened.get("body")
-            if ref not in people or opened.get("task") != task:
-                continue
-            if opened.get("locked"):
-                found[ref] = {"text": None, "text_state": "locked"}
-            elif isinstance(body, dict) and isinstance(body.get("text"), str):
-                found[ref] = {"text": body["text"], "text_state": "available"}
     for todo in todos:
-        if todo.get("origin") != "session":
-            continue
-        for item in scope_events(account, wg, {"kinds": "operation.params", "task": task, "ref": todo["id"]}):
+        ref, session = str(todo["id"]), todo.get("origin") == "session"
+        query = {"kinds": "operation.params" if session else KIND, "task": task, "ref": ref}
+        for item in scope_events(account, wg, query):
             event = open_item(account, org, (WG, wg), item, ring=ring)
-            if event is not None and event.get("locked"):
-                found[str(todo["id"])] = {"text": None, "text_state": "locked"}
-            body = None if event is None else event.get("body")
-            if not isinstance(body, dict) or body.get("operation_id") != todo["id"] or body.get("type") != ADD_TYPE:
+            if event is None or event.get("ref") != ref or event.get("task") != task:
                 continue
-            params = body.get("params")
-            text = params.get("text") if isinstance(params, dict) else None
-            if isinstance(text, str):
-                found[str(todo["id"])] = {"text": text, "text_state": "available"}
+            if event.get("locked"):
+                found[ref] = {"text": None, "text_state": "locked"}
+                continue
+            text = _body_text(event.get("body"), ref, session)
+            if text is not None:
+                found[ref] = {"text": text, "text_state": "available"}
     return found
 
 

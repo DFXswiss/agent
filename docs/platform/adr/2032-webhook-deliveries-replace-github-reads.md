@@ -240,6 +240,16 @@ Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are
 Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
 A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
 This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
+Amended on 2026-12-23 (#2318): S4 is built without its comparison, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
+The tables of check suites and jobs and a table of the derived state are not built either ([github-request-inventory.md](../github-request-inventory.md), section 8, S4, #2256).
+S4 (#2256) builds the tables of check runs, statuses and workflow runs and the read function `head_checks`, which answers `unknown` while the data is missing or not current (E-93).
+What the row "in comparison" names for S4 is not built: none of the comparisons and measurements the plan names for S4 ([github-request-inventory.md](../github-request-inventory.md), section 8, S4), and so no clean days of section 3.7.
+Section 3.7 stays as it is: what gates the use of S4's answers, now that its comparison is not built for S4, is not decided here and is left to the plan's amendment (task #2596) or to the owner.
+Amended on 2026-12-23 (#2313): `github.commit`, `github.merge_base` and `github.rebase` read a commit's tree and its files with one request, `GET /repos/{r}/git/trees/{commit}?recursive=1`, whose answer names the root tree.
+The read of the commit before it (R-084, R-095 and the first request of R-103) is no longer sent; the answer is an object named by its SHA and kept as before, so section 3.7 does not apply either.
+Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 in the estimated rolling hour, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480, below GitHub's 500 an hour.
+S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
+So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 
 ## 10. Open decisions of the owner
 

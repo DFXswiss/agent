@@ -19,11 +19,11 @@ import {
   operatorOrgs,
   type SubscriptionList,
   type SubscriptionRow,
+  syncOwnAddresses,
 } from '../../core/subscriptions/subscriptions';
 import { historyRange, loadSummary, type Summary, type VariantName } from '../../core/subscriptions/summary';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
-import { syncAddresses } from './addressBook';
 
 export const REFRESH_MS = 60_000;
 
@@ -70,10 +70,10 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     let live = true;
     openSubscriptions(app.tasks, list).then(
       (found) => {
-        // the addresses of the opened records for the members who may only use them (`syncAddresses`, owner order of
-        // 2026-12-23): written in the background, whatever the page shows meanwhile
-        void syncAddresses(app.tasks, found).catch(() => undefined);
         if (!live) return;
+        // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
+        // section 6c): written in the background, only while this load is still the newest of the page
+        void syncOwnAddresses(app.tasks, list, found, () => live).catch(() => undefined);
         setRows(found);
         setError(null);
       },

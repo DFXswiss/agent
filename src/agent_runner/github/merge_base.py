@@ -44,7 +44,7 @@ line names the request.
 
 Executor (HOT-43; no slot, nothing waits for a place: everything before the import within `LIMIT_S` seconds, else
 `timeout` with the workspace unchanged - a started import is never cut off; one log line per phase, `Progress`): the
-trees of the merge base, the head and the base tip (`GET /git/commits/{sha}`, `GET /git/trees/{tree}?recursive=1`; a
+trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recursive=1` of each commit, `commit_tree`; a
 truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
@@ -291,6 +291,35 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
     return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
 
 
+async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
+    """The root tree of `commit` and GitHub's recursive listing of it, in one request: `GET
+    /repos/{r}/git/trees/{commit}?recursive=1` (GitHub's trees API resolves a commit to its root tree and names that
+    tree in the answer's `sha`, so no `GET /git/commits/{commit}` comes before it; ADR-2032). The answer is kept by the
+    response cache like every answer of an object named by its SHA. A tree ID of another format than `fmt`, or one
+    that is the commit's own ID (a tree and a commit never share an ID, so such an answer names no tree), is an invalid
+    answer (`upstream_error`): nothing is written on it. Another tree of the same format passes here, so no caller
+    takes the `sha` as a commit's tree unchecked: `commit._parent_files` requires the tree the listed entries make
+    (`gitobj.listing_root`), and every posted tree is compared with the local one (`commit.upload_tree`)."""
+    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params={"recursive": "1"})
+    listing = ops.obj(answer.data)
+    tree = ops.text(listing.get("sha"), ops.SHA_RE)
+    if gitobj.object_format(tree) != fmt or tree == commit.lower():
+        raise ops.invalid()
+    return tree, listing
+
+
+def listed_entries(listing: Mapping[str, Any]) -> list[Any] | None:
+    """The entries of a recursive listing (member `tree`), None when GitHub cut it (`truncated` true). GitHub names
+    `truncated` in every listing: one whose `truncated` is no boolean or whose `tree` is no list is an invalid answer
+    (`upstream_error`), never taken as a complete listing."""
+    truncated, items = listing.get("truncated"), listing.get("tree")
+    if truncated is True:
+        return None
+    if truncated is not False or not isinstance(items, list):
+        raise ops.invalid()
+    return items
+
+
 async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | None = None) -> Files:
     """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing). `fmt` is the
     repository's object format, taken from the operation's anchor (the pull request's or branch's head); a commit, tree
@@ -299,17 +328,12 @@ async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | No
         fmt = gitobj.object_format(commit)
     elif gitobj.object_format(commit) != fmt:
         raise ops.invalid()
-    answer = await github.request("GET", f"/repos/{repo}/git/commits/{commit}")
-    tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-    if gitobj.object_format(tree) != fmt:
-        raise ops.invalid()
-    answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
-    listing = ops.obj(answer.data)
-    if listing.get("truncated") is True:
+    _tree, listing = await commit_tree(github, repo, commit, fmt)
+    items = listed_entries(listing)
+    if items is None:
         raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
-    items = listing.get("tree")
     try:
-        return gitobj.flatten(items if isinstance(items, list) else [None], fmt)
+        return gitobj.flatten(items, fmt)
     except ValueError:
         raise ops.invalid() from None
 

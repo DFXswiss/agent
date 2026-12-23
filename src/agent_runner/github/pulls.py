@@ -39,7 +39,7 @@ does a creation of this session found again after a lost answer, but never a pul
 reads nothing: it decides from the text of this operation alone, and the answer of the second write is the creation's
 result (ADR-2032 pull request B: no read after a write whose answer names the result). The
 pull request exists whatever that write does: a refusal is logged (`runner.github page_line ... outcome=`) and the
-result stands; a job of the hub that puts a missing line first follows as its own pull request. Without the hub's
+result stands; the hub's job `pulls.page_link` (#2319) puts a missing line first. Without the hub's
 answer the creation is the one write it was before.
 
 `existing` names only a pull request this session did not open (D-12, CI-02: the runner seals its link as adopted). An
@@ -190,31 +190,41 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
     return {"mergeable": value, "mergeable_state": ops.text(pull.get("mergeable_state", "unknown"), MERGEABLE_STATE_RE)}
 
 
-def review2_of(repo: str, result: dict[str, Any]) -> dict[str, str | None]:
+def review2_of(repo: str, result: dict[str, Any], task: str | None = None) -> dict[str, str | None]:
     """`review2_model` of the answer (ADR-1882), only for the centrally governed Review 2 scope
-    (`review_rule.governed_model`): the model Review 2 of this pull request must run with now, so a session starts its
-    Review 2 subagent with it and the profile `review` before the review runs; null while the rule applies but the
-    hub's decision is not known on this device yet (wait: the merge's review rule refuses `review_unreadable` then);
-    absent where no central Review 2 model rule applies, so a review there goes on exactly as before."""
+    (`review_rule.governed_model`): the model Review 2 of this pull request must run with now - for a session of `task`
+    the base's model where the hub named the task as one that cannot start the preferred one (second amendment of
+    2026-12-23) -, so a session starts its Review 2 subagent with it and the profile `review` before the review runs;
+    null while the rule applies but the hub's decision is not known on this device yet (wait: the merge's review rule
+    refuses `review_unreadable` then); absent where no central Review 2 model rule applies, so a review there goes on
+    exactly as before."""
     from agent_runner.github import review_rule  # noqa: PLC0415 - the review rule imports the guard's modules
 
-    model = review_rule.governed_model(repo, str(result["base"]["ref"]))
+    model = review_rule.governed_model(repo, str(result["base"]["ref"]), task)
     if model is None:
         return {}
     return {"review2_model": None if model == review_rule.GOVERNED_UNKNOWN else model}
+
+
+def _task_of(ctx: OperationContext) -> str | None:
+    """The task of the operation's session, whose Review 2 model the hub may have decided apart from its base's
+    (`review2_of`); None where the session names none."""
+    task = getattr(ctx.session, "task_id", None)
+    return None if task is None else str(task)
 
 
 async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     """The brief answer (module docstring): the hub's state of a core pull request without a request to GitHub, else
     one GraphQL query, REST the fallback; either asks GitHub for the pull request once."""
     kept = await hubpull.brief(ctx, repo, number)
+    task = _task_of(ctx)
     if kept is not None:
-        return {**kept, **review2_of(repo, kept)}
+        return {**kept, **review2_of(repo, kept, task)}
     queried = await pullquery.brief(client, repo, number)
     pull, state = queried if queried is not None else (await read_pull(client, repo, number, settled=False), None)
     result, cut_title, _cut_body = _header(pull)
     result.update(mergeability(pull))
-    result.update(review2_of(repo, result))
+    result.update(review2_of(repo, result, task))
     return await _brief(client, repo, result, cut_title, state)
 
 
@@ -228,7 +238,7 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     pull = await read_pull(client, repo, number, settled=False)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
-    result.update(review2_of(repo, result))
+    result.update(review2_of(repo, result, _task_of(ctx)))
     truncated = cut_title or cut_body
     text = result["body"]
     # `body_next_offset` holds its widest value while `fit` measures (`follow` sets it)
@@ -451,8 +461,8 @@ async def _open_pull(
     """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`, `existing`
     unless the session opened it itself (`posted`: this operation may have sent its `POST`). The session's own creation
     found again (an earlier attempt's answer was lost) gets the page line its creation would have written (`page_line`,
-    PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - a job of the
-    hub that writes its line follows as its own pull request."""
+    PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - the hub's job
+    `pulls.page_link` (#2319) writes its line."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
@@ -513,7 +523,7 @@ async def page_line(
     text with that line first (`pull_page.put_first`), `PATCH /repos/{r}/pulls/{n} {body}`, unless its first line is
     the line already; without the hub's answer nothing. The pull request exists whatever this write does: a refusal or
     a failure is logged with GitHub's kind (`runner.github page_line ... outcome=refused:<kind>`) and the creation's
-    result stands - a job of the hub that puts a missing line first follows as its own pull request. It decides only
+    result stands - the hub's job `pulls.page_link` (#2319) puts a missing line first. It decides only
     from the text of this operation (the session's, or GitHub's own answer the creation found), reads nothing at GitHub
     and answers GitHub's answer to its write (an object), which the creation returns as its result; None when it wrote
     nothing or GitHub refused it."""

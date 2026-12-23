@@ -1,7 +1,7 @@
 """U-HUB-delivery-ledger-listing (ADR-2032 S1): GitHub's list of a webhook's deliveries as the hub reads it, the gap
-reason of each answer, the sources of the hooks it may list (until O-3 only the webhooks of the Apps it holds the key
-of), and the reader App's list on the networked GitHub double (S1a asks GitHub for no redelivery), counted by S0's
-counter as every request of its client."""
+reason of each answer, the sources of the hooks it may list (only the webhooks of the Apps it holds the key of: the
+owners' webhooks need the permission "Webhooks", which is not set), and the reader App's list on the networked GitHub
+double, counted by S0's counter as every request of its client (the redelivery: `test_redelivery_sources`)."""
 
 from __future__ import annotations
 
@@ -83,6 +83,18 @@ def test_an_attempt_keeps_github_s_fields() -> None:
 def test_an_attempt_not_in_github_s_form_is_left_out(fields: dict[str, Any]) -> None:
     assert listing.attempt_of(item(**fields)) is None
     assert listing.attempt_of("not an object") is None
+
+
+def test_an_attempt_id_beyond_bigint_is_left_out_and_its_page_keeps_the_rest() -> None:
+    """The hub keeps an attempt ID as `bigint`: the largest is kept, the next one is left out like every attempt not
+    in GitHub's form, and the page keeps its other attempts, so one such ID never fails a whole page's comparison
+    (L5 of Review 2 at df355cbd)."""
+    largest = listing.attempt_of(item(id=2**63 - 1))
+    assert largest is not None
+    assert largest.id == 2**63 - 1
+    assert listing.attempt_of(item(id=2**63)) is None
+    page = listing.parse_page(200, json.dumps([item(id=2**63), item(id=6)]).encode(), None)
+    assert [a.id for a in page.attempts] == [6]
 
 
 def test_a_field_that_is_no_name_or_id_is_none() -> None:

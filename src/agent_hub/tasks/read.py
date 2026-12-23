@@ -591,10 +591,12 @@ def get_session(
     *,
     reader: UUID,
     platform: PlatformState | None,
+    admin_on: bool = False,
 ) -> dict[str, Any]:
     """A session with transitions, usage, VM, children and a control that did not arrive (module docstring); the
     caller checked `task:read` for `reader`, who sees the subscriptions of the decision by name only where the pages
-    show them (`agent_hub.models.explain`); `platform`: the verified platform state."""
+    show them (`agent_hub.models.explain`); `platform`: the verified platform state; `admin_on`: the switch
+    `admin_private_accesses` of the request's configuration (ADR-1907, `explain.shown`)."""
     session = rows.session_json(connection, session_id) or {}
     children = connection.execute(
         "SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY created_at, id LIMIT %s",
@@ -616,6 +618,8 @@ def get_session(
                 connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
             ),
             # why it runs on its access: the hub's newest decision (ADR-818 section 8)
-            "decision": explain.decision(connection, session_id, UUID(session["org_id"]), reader, platform),
+            "decision": explain.decision(
+                connection, session_id, UUID(session["org_id"]), reader, platform, admin_on=admin_on
+            ),
         },
     }

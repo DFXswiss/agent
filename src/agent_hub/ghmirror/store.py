@@ -31,8 +31,10 @@ nothing, and a different digest is a tie: the larger digest is kept, so every or
 row, and the object gets the reason `tie` in `hub.gh_sync_reason`, which a newer fact closes (the synchronizer of later
 packages reads such an object once).
 
-The rule holds whatever hook brought a fact: the newest fact by GitHub's time wins, so every order of the deliveries
-ends in the same rows - a transfer, a rename, a deletion through an `app` hook alone and a restore among them.
+The rule holds whatever hook of the owner brought a fact: within the rows of one owner the newest fact by GitHub's
+time wins, so every order of the deliveries ends in the same rows - a rename under the same login, a deletion through
+an `app` hook alone and a restore among them. A transfer or a rename that arrives under another owner's login writes a
+row of that owner beside the former owner's, and the older of the two gets the reason `moved` ("The binding" below).
 
 **The time guard** (`_refusal`): a fact whose `as_of` lies more than `FUTURE_MARGIN` after its delivery's
 `received_at` would block its row against every true fact, so it writes no row and its object gets the reason
@@ -44,14 +46,17 @@ therefore bound to the GitHub owner whose hook spoke for the delivery that wrote
 webhook route stored with the delivery after it checked it against the hook, `hub.github_delivery_raw.owner`), and
 the owner is part of every key: each statement reads and writes only the rows of the delivery's owner, also the
 reasons (`gh_sync_reason.owner`) and the events. A fact one owner's hook sends about another owner's object so lands
-in a row of its own owner and never changes, ends or blocks the other's; the order rules above hold per owner.
+in a row of its own owner and never changes or ends the other's; it marks the other's older repository row only with
+the reason `moved` (below), and the order rules above hold per owner.
 A repository fact a delivery writes as new or newer for its owner while other owners hold rows of the same ID
 (`OTHERS`) marks each row older than it with the reason `moved` (`MOVED`), and its own row when another owner's is as
 new or newer: by GitHub's time only the newest row of a repository ID is current. Such a pair is a transfer, or a hook
 that names a foreign object - the hub cannot tell them apart without a read -, so a marked row is no longer current
-until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is
-unknown writes nothing (`agent_hub.ghmirror.projector`). The rows of S4's tables (`agent_hub.ghmirror.checkstore`) are
-not bound to an owner yet; their reasons are, like every other reason.
+until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). Where more than `MOVED_MAX`
+other owners hold the ID, one step does not read them all, so the reason `moved` without an owner marks every row of
+it until a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`). The
+rows of S4's tables (`agent_hub.ghmirror.checkstore`) are bound the same way, keyed by GitHub's identifier and the
+owner, and a consumer reads a commit's checks for one owner (`agent_hub.ghmirror.ci.head_checks`).
 """
 
 from __future__ import annotations
@@ -121,19 +126,21 @@ WRITE_REPO = (
     " EXCLUDED.fact_digest, seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source ="
     " EXCLUDED.source"
 )
-OTHERS = "SELECT owner, as_of FROM hub.gh_repo WHERE id = %s AND owner <> %s ORDER BY owner LIMIT %s"
-"""The rows other owners hold of a repository a delivery inserts for its owner (module docstring, "The binding"), by
-the primary key (`id`, `owner`); at most `MOVED_MAX`."""
+OTHERS = "SELECT owner, as_of FROM hub.gh_repo WHERE id = %s AND owner <> %s ORDER BY as_of DESC, owner LIMIT %s"
+"""The rows other owners hold of a repository a delivery writes for its owner (module docstring, "The binding"), newest
+first by GitHub's time through the index `gh_repo_newest` (`id`, `as_of` descending, `owner`); at most `MOVED_MAX` + 1,
+so the first row is the newest of them all and a further row tells that more are held than one step decides."""
 MOVED_MAX = 8
-"""Other owners' rows of one repository ID `OTHERS` reads at most: each stands for a hook of its own; a further one is
-not marked (`moved`), which the comparison shows as a difference."""
+"""Other owners' rows of one repository ID one step marks at most (`_moved`): each stands for a hook of its own. When
+more are held, the step marks the `MOVED_MAX` newest of them and opens the reason `moved` without an owner, which holds
+for every owner's row of the ID until a read decides (S3c)."""
 FIND_PULL = "SELECT as_of, fact_digest, false FROM hub.gh_pull WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_PULL = (
     "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
     " head_ref, head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at,"
     " merged_by, merge_sha, auto_merge, declared_class, declared_switches, text_seq, text_digest, fact_digest, seq,"
-    " as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-    " %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
+    " as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    " %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
     " EXCLUDED.repository_id, number = EXCLUDED.number, state = EXCLUDED.state, merged = EXCLUDED.merged, draft ="
     " EXCLUDED.draft, author_id = EXCLUDED.author_id, author_login = EXCLUDED.author_login, head_ref ="
     " EXCLUDED.head_ref, head_sha = EXCLUDED.head_sha, head_repository_id = EXCLUDED.head_repository_id, base_ref ="
@@ -155,9 +162,7 @@ ADD_LABELS = (
     " FROM unnest(%s::bigint[], %s::text[], %s::text[], %s::bytea[]) AS t(id, name, color, digest)"
     " ON CONFLICT (id, owner) DO NOTHING"
 )
-FIND_LABEL = (
-    "SELECT NULL::timestamptz, fact_digest, deleted FROM hub.gh_label WHERE id = %s AND owner = %s FOR UPDATE"
-)
+FIND_LABEL = "SELECT NULL::timestamptz, fact_digest, deleted FROM hub.gh_label WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_LABEL = (
     "INSERT INTO hub.gh_label (id, owner, repository_id, name, color, deleted, fact_digest, seq, written_at, source)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
@@ -208,10 +213,14 @@ REPAIR = (
 """A replay's close of the `failed` and `field_missing` reasons of an object whose replayed delivery applied without
 error (`_Step.repair`): of that delivery and of earlier ones. A reason names the newest delivery that failed for its
 object and cause (`SUPERSEDE`), so a later delivery that still fails keeps its reason open, and the replay opens one for
-a delivery that fails again (`note_reason`). A `moved` reason is neither opened nor closed by a replay, like a `tie`:
-the reasons outlive a rebuild, so it ends in the open reasons the first projection left."""
+a delivery that fails again (`note_reason`). A replayed fact written as new or newer also closes its row's `moved`
+reason up to its delivery (`REPAIRED_MOVED`), and the replay marks the rows `moved` again as the first projection did
+(`_moved`), so a rebuild ends in the `moved` reasons the deliveries give, also where none was held before it."""
 REPAIRED = ("failed", "field_missing")
 """The causes a replayed delivery that applies without error closes for its object (`REPAIR`)."""
+REPAIRED_MOVED = (*REPAIRED, "moved")
+"""The causes a replayed fact written as new or newer closes for its object (`REPAIR`), as `CLOSE` closes a row's
+`moved` reason at a first projection; a skipped fact closes only `REPAIRED`, as a first projection closes nothing."""
 REPLAY_CLOSE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
     " WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL AND seq <= %s RETURNING kind, cause)"
@@ -249,18 +258,20 @@ RECORD = (
     " closed_at, closed_seq, head_sha) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 """The record of a delivery whose object cannot be read, closed as it is recorded; `head_sha` is the commit a
-delivery of S4's events names where its payload names one (`Subject.head_sha`), which it keeps `unknown` for good
-(`agent_hub.ghmirror.ci.UNHELD`), else NULL."""
+delivery of S4's events names where its payload names one (`Subject.head_sha`), which it keeps `unknown` for good for
+its owner, and for every owner where the delivery names none (`agent_hub.ghmirror.ci.UNHELD`), else NULL."""
 MOVED = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at)"
     " SELECT t.id, 'repository', %(object)s, %(object)s, t.owner, 'moved', %(seq)s, %(now)s"
     " FROM unnest(%(ids)s::uuid[], %(owners)s::text[]) AS t(id, owner) WHERE NOT EXISTS (SELECT 1 FROM"
-    " hub.gh_sync_reason s WHERE s.kind = 'repository' AND s.object_id = %(object)s AND s.owner = t.owner"
+    " hub.gh_sync_reason s WHERE s.kind = 'repository' AND s.object_id = %(object)s"
+    " AND (s.owner = t.owner OR (s.owner IS NULL AND t.owner IS NULL))"
     " AND s.cause = 'moved' AND s.closed_at IS NULL) RETURNING kind, cause)" + _MOVE_REASONS.format(sign="", rows="o")
 )
 """The reason `moved` of the rows of a repository (module docstring, "The binding") that lost to a newer row of
 another owner, one per row and only when it has no open one, with the totals' move in the same statement; through
-the partial index `gh_sync_reason_open`."""
+the partial index `gh_sync_reason_open`. An owner NULL is the reason of every owner's row of the ID (`MOVED_MAX`),
+opened once as well."""
 STATEMENTS = (
     FIND_REPO,
     WRITE_REPO,
@@ -290,7 +301,8 @@ STATEMENTS = (
 class Subject:
     """The object a reason names: its kind, GitHub's identifier (None for a delivery), its repository, the owner
     whose row it is (module docstring, "The binding"; None for a delivery that names no owner) and, for a check run, a
-    status or a workflow run whose payload names one, its commit (ADR-2032 S4, `ghmirror.ci.UNHELD`)."""
+    status or a workflow run whose payload names one, its commit, which the reason keeps `unknown` for its owner, or
+    for every owner without one (ADR-2032 S4, `ghmirror.ci.UNHELD`)."""
 
     kind: str
     object_id: int | None = None
@@ -381,8 +393,8 @@ TABLES = {
 CHECK_KINDS = frozenset({"check_run", "status", "workflow_run"})
 """S4's kinds of object. Their deliveries stored while the switch `github_mirror_checks_model` was off have their first
 projection in a rebuild's replay, so a replay leaves the `tie` and `future` reasons of these kinds as a first
-projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open none in a replay, since their first projection
-did."""
+projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open no `tie` or `future` reason in a replay, since
+their first projection did."""
 
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:
@@ -407,11 +419,12 @@ class _Step:
         """The object of a fact this delivery writes, in the rows of its owner (module docstring, "The binding")."""
         return Subject(kind, object_id, repository_id, self.delivery.owner)
 
-    def repair(self, subject: Subject) -> None:
-        """A replay's close of the object's `failed` and `field_missing` reasons up to this delivery (`REPAIR`)."""
+    def repair(self, subject: Subject, causes: tuple[str, ...] = REPAIRED) -> None:
+        """A replay's close of the object's reasons of `causes` up to this delivery (`REPAIR`): `failed` and
+        `field_missing`, and `moved` as well for a fact written as new or newer (`REPAIRED_MOVED`)."""
         seq = self.delivery.seq
         found = (subject.kind, subject.object_id, subject.owner)
-        self.connection.execute(REPAIR, (self.now, seq, *found, list(REPAIRED), seq))
+        self.connection.execute(REPAIR, (self.now, seq, *found, list(causes), seq))
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one. A replay opens one only
@@ -427,12 +440,14 @@ class _Step:
         open ones of the object. A rebuild's replay counts no tie; for S3a's kinds it opens none and closes only the
         reasons a failed first projection left (`repair`) when the object's fact applies as new or newer - or as no
         change (`_guarded`) -, never on a tie: an open `tie` stays open, and so does a `failed` reason a tie's delivery
-        did not cause. For S4's kinds (`CHECK_KINDS`) a replay ends in the reasons a first projection leaves: a tie
-        opens one once, and a fact written as new or newer closes the object's open reasons of its own and earlier
-        deliveries (`REPLAY_CLOSE`), never a later delivery's; over two rebuilds the open reasons stay the same."""
+        did not cause. A fact written as new or newer closes the row's `moved` reason up to its delivery as well
+        (`REPAIRED_MOVED`), which `_moved` then opens again where the row is still not current. For S4's kinds
+        (`CHECK_KINDS`) a replay ends in the reasons a first projection leaves: a tie opens one once, and a fact
+        written as new or newer closes the object's open reasons of its own and earlier deliveries (`REPLAY_CLOSE`),
+        never a later delivery's; over two rebuilds the open reasons stay the same."""
         if not self.record and subject.kind not in CHECK_KINDS:
             if decision in (INSERT, REPLACE):
-                self.repair(subject)
+                self.repair(subject, REPAIRED_MOVED)
             return
         if decision in TIES:
             if self.open_once(subject, "tie") and self.record:
@@ -468,18 +483,22 @@ def _guarded(step: _Step, subject: Subject, decision: str, as_of: datetime | Non
 def _moved(step: _Step, repo: RepoFact) -> None:
     """After a repository's fact written as new or newer for this delivery's owner (module docstring, "The binding"):
     the reason `moved` of each other owner's row of the same ID whose fact is older, and of this row when another
-    owner's is as new or newer (`OTHERS`, `MOVED`); a row with an open one is not marked again. Only a written fact
-    reads the other rows, so a delivery whose repository is unchanged costs no statement; a replay marks nothing (the
-    reasons outlive a rebuild, `REPAIR`)."""
-    if not step.record:
-        return
+    owner's is as new or newer (`OTHERS`, `MOVED`); a row with an open one is not marked again. `OTHERS` reads the
+    other rows newest first, so whether this row is current is decided by the newest of them all; when more than
+    `MOVED_MAX` are held, the rows past the page are not decided one by one, and the reason `moved` without an owner
+    marks every row of the ID instead. Only a written fact reads the other rows, so a delivery whose repository is
+    unchanged costs no statement. A replay marks as the first projection did: it reads the rows the deliveries before
+    it wrote again, and a row with an open reason is not marked twice, so a rebuild ends in the same `moved` reasons,
+    also where none was held before it (`REPAIRED_MOVED`)."""
     owner = step.delivery.owner
-    others = step.connection.execute(OTHERS, (repo.id, owner, MOVED_MAX)).fetchall()
+    others = step.connection.execute(OTHERS, (repo.id, owner, MOVED_MAX + 1)).fetchall()
     if not others:
         return
-    marked = [str(row[0]) for row in others if row[1] < repo.as_of]
-    if len(marked) < len(others):
+    marked: list[str | None] = [str(row[0]) for row in others[:MOVED_MAX] if row[1] < repo.as_of]
+    if others[0][1] >= repo.as_of:  # the newest other row is as new or newer: this one is not current
         marked.append(owner)
+    if len(others) > MOVED_MAX:  # more rows than one step decides: the ID is undecided for every owner
+        marked.append(None)
     params = {
         "object": repo.id,
         "seq": step.delivery.seq,

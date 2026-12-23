@@ -426,6 +426,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the guest's own link to the hub (ML-06, 20261223113814_guest_link): its enrollment and its end happen once and
+        # are kept, the hash of the single-use code never; the newest health report is a moving figure the next one
+        # carries again, so a report calls no trigger function; the hub deletes no row
+        "guest_link": (
+            Kept(
+                DEVICE,
+                ("id",),
+                excluded=("enroll_hash",),
+                watched=("enrolled_at", "ended_at", "end_reason"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
         # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
@@ -599,7 +612,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
-        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223170743_github_mirror_owner): a
+        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223224127_github_mirror_owner): a
         # confirmation or an end overwrites its row once
         "gh_owner_map": (Kept(ORG, ("id",)),),
         # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
@@ -696,6 +709,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
+        # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
+        "ci_start": (Kept(WG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
@@ -1241,7 +1256,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_delivery_gap": (
             "kept",
             "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
-            " 20261222182000_github_delivery_ledger)",
+            " 20261222182000_github_delivery_ledger); asks, asked_at, ask_at and ask_pending are the redelivery's"
+            " cursor, every answer kept in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
+        ),
+        "gh_redelivery": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per redelivery the hub asked GitHub for"
+            " (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
+        ),
+        "gh_redelivery_budget": (
+            "cursor",
+            "one row per identity, replaced by each redelivery: the asks of this hour and the hour before; every ask"
+            " stays in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
         ),
         "github_budget_word": (
             "cursor",

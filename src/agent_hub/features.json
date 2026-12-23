@@ -345,6 +345,14 @@
         "local": false
       }
     },
+    "admin_private_accesses": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
     "pulls_one_page": {
       "environments": {
         "dev": true,
@@ -449,6 +457,14 @@
         "local": true
       }
     },
+    "github_delivery_redelivery": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "github_mirror": {
       "environments": {
         "dev": true,
@@ -529,7 +545,23 @@
         "local": true
       }
     },
+    "ci_start_action": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "github_owner_map": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "guest_hub_link": {
       "environments": {
         "dev": true,
         "stg": false,

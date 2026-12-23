@@ -8,9 +8,16 @@
 | `DELETE /v1/orgs/{org}/github-owners/{owner}` | an admin of the organization or an operator ends it (`owners.end`) |
 
 `{owner}` is the GitHub owner's login, compared in lower case like every login of the hub's GitHub tables. Each route is
-one transaction of at most four statements (the right, the open row by the partial unique index `gh_owner_map_open`,
-its write and the audit row) and makes no request to GitHub; the answer is `{owner, org_id, confirmed}`, and `ended`
-for the end.
+one transaction and makes no request to GitHub. Its statements: the right (`rights.require` reads the member's role,
+`fleet.is_admin` the operator's role; the end reads the operator's role and, for an admin, the member's role as well),
+the open row by the partial unique index `gh_owner_map_open` (`FOR UPDATE`), its one insert or update by the primary
+key, and the audit row, which `agent_hub.audit.chain.append_audit` writes in three statements (the audit lock, the
+chain's head and the insert): at most six for the request and the confirmation, seven for an admin's end. A request
+whose insert lost the race reads the open row once more and writes no audit row (four). A refused right takes two
+for the request (the member's role and whether the organization exists, `rights.require`), one for the confirmation
+(the operator's role) and three for the end (the operator's role, the member's role and whether the organization
+exists). The answer is `{id, owner, org_id, confirmed}`, and `ended` for the end; the
+confirmation names the request it confirms by that `id` in its body.
 """
 
 from __future__ import annotations
@@ -21,7 +28,7 @@ from typing import Annotated, Any, cast
 from uuid import UUID
 
 from fastapi import Path
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -42,6 +49,17 @@ Owner = Annotated[str, Path(pattern=OWNER_PATTERN)]
 
 class EmptyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+"""A UUIDv7 in lower case (`contracts/common.json#/$defs/uuid`)."""
+
+
+class ConfirmRequest(BaseModel):
+    """Body of `POST /v1/platform/github-owners/{owner}/confirm`: the `id` of the request the operator verified."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -73,14 +91,14 @@ async def put_owner(
     "/v1/platform/github-owners/{owner}/confirm", auth="browser", right="platform:operator", feature=GITHUB_OWNER_MAP
 )
 async def post_confirm(
-    owner: Owner, body: EmptyRequest, context: Context, principal: CurrentPrincipal
+    owner: Owner, body: ConfirmRequest, context: Context, principal: CurrentPrincipal
 ) -> dict[str, Any]:
-    user, now, login = _user(principal), context.clock(), owner.lower()
+    user, now, login, request_id = _user(principal), context.clock(), owner.lower(), UUID(body.request_id)
 
     def work(connection: Any) -> dict[str, Any]:
         if not is_admin(connection, user, OPERATOR_ROLES):
             raise HubError("forbidden")
-        return owners.confirm(connection, login, user, now)
+        return owners.confirm(connection, login, request_id, user, now)
 
     return await _in_transaction(context, work)
 

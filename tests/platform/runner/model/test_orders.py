@@ -31,7 +31,21 @@ from ..credentials.continued import continued_audits, continued_request, set_tur
 from ..credentials.kit import BOB
 from ..sessions.kit import ORG, desired, session_id, wire
 from .fallback_kit import AT, HOUR, T0, FKit, fallback_kit, listed, on_file, order, state
-from .kit import ALICE, API_KEY, FLASH, OPUS, TOKEN, api_key_body, model_env, store_record
+from .kit import (
+    ALICE,
+    API_KEY,
+    FLASH,
+    OPENAI_TOKEN,
+    OPUS,
+    SECOND,
+    TOKEN,
+    api_key_body,
+    model_env,
+    own_records,
+    program_fields,
+    store_record,
+    subscription_body,
+)
 from .test_operator import pool_dir, put, token
 
 RECORD = "01930060-0000-7000-8000-000000000060"
@@ -549,7 +563,7 @@ def test_a_failed_check_provisions_nothing_and_reports_the_refusal(
         async def unusable(*_args: object) -> str:
             return access.UNUSABLE
 
-        monkeypatch.setattr(access, "owner_status", unusable)
+        monkeypatch.setattr(access, "owner_opened", unusable)
         assert await refusal(order()) == orders.UNREADABLE
         monkeypatch.undo()
         no_waiting(monkeypatch)
@@ -845,6 +859,7 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert orders.memory(found.context).held == {sid: 5}
         assert await runs_on(found, sid) == own
         # a session the hub sent no order for keeps what it holds, renewed from the same record only
+        # (a hub that obeys orders: `ordered.current` falls back to the order the session's entry names, none here)
         found.set_desired(obeying(listed(1, None)))
         store_record(
             found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"}, version=2
@@ -854,6 +869,15 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert secret(found.credentials()[-1][1]) == token(9)
         assert orders.memory(found.context).held == {sid: 5}
         assert ordered.away(env, "subscription", desired_of(env, await found.stored(sid))) is False
+        # ... and the same towards a hub that sends no orders at all (`orders.obeys` false)
+        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))
+        store_record(
+            found.env, "claude_subscription", {"token": token(10), "email": None, "kind": "setup_token"}, version=3
+        )
+        await cache.refresh_owner(found.context, ALICE)
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == token(10)
+        assert orders.memory(found.context).held == {sid: 5}
 
     case(store_dsn, tmp_path, body)
 
@@ -977,7 +1001,7 @@ def test_this_device_moves_no_session_by_itself(store_dsn: str, tmp_path: Path) 
     async def body(found: FKit) -> None:
         sid = await started(found, 1, on_file("a"))
         # the hub sent no newer order and the file is gone: this device takes no other file (`b` is there) and waits
-        found.set_desired(obeying(listed(1, None)))
+        found.set_desired(obeying(listed(1, None)))  # no order names an access
         directory = found.pool.directory
         assert directory is not None
         (directory / "a.token").unlink()
@@ -986,6 +1010,12 @@ def test_this_device_moves_no_session_by_itself(store_dsn: str, tmp_path: Path) 
         assert found.pool.bindings == {sid: "a"}
         assert len(found.credentials()) == 1
         assert found.log().count(f"operator_entry_kept session_id={sid} file=a") == 1  # told once, not per renewal
+        # the same towards a hub that sends no orders at all (`orders.obeys` false): the installed entry is kept
+        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))
+        await renew(found, sid)
+        assert (found.pool.bindings, len(found.credentials())) == ({sid: "a"}, 1)
+        assert found.log().count(f"operator_entry_kept session_id={sid} file=a") == 1
+        found.set_desired(obeying(listed(1, None)))
         # the file is back with a new token: the same entry is provisioned again
         put(directory, "a", token(5))
         await renew(found, sid)
@@ -1041,6 +1071,696 @@ def test_a_refused_or_withdrawn_order_takes_the_token_away_at_once(
         found.set_desired(obeying(listed(4, on_file("gone", 2), depth=1, parent_session_id=sid)))
         await renew(found, child)
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(child)
+
+    case(store_dsn, tmp_path, body)
+
+
+async def held_holder(found: FKit, sid: str) -> str | None:
+    """The holder of the session's credential as its row keeps it (`runner.session.held_holder`: written once a
+    delivery succeeded and, while empty, also before one)."""
+    async with found.env.pool.connection() as conn:
+        row = await (await conn.execute("SELECT held_holder FROM runner.session WHERE id = %s", (sid,))).fetchone()
+    assert row is not None
+    holder: str | None = row[0]
+    return holder
+
+
+def restart(found: FKit) -> None:
+    """A restart of the daemon: the stamps of the provisionings, kept in its memory only, are gone."""
+    access.provisions(found.context).stamps.clear()
+
+
+def refused_once(found: FKit) -> None:
+    """The guest refuses the next `PUT .../credential` and takes the ones after it."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    refusals = [GuestRefused("put_credential", 409, "credential_refused")]
+
+    def credential(_sid: str) -> None:
+        if refusals:
+            raise refusals.pop()
+
+    found.guest.on_credential = credential
+
+
+def test_after_a_restart_a_refused_delivery_of_another_holder_withdraws_the_access(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Review of #2311 at a22a5fe9: the session's start confirmed the delivery of the pool's entry `a`, kept with the
+    session (`held_holder` `entry:a`, `access.keep_held`). The daemon restarts (its stamps are gone), the hub orders
+    entry `b`, `_ordered_entry` binds it (`operator.bind`, which rewrites `model_key`) and the guest refuses its
+    credential: the holder of the last delivery it took is another one, so the access is withdrawn at once and the
+    withdrawal, which the guest takes, leaves it holding nothing."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        assert await held_holder(found, sid) == "entry:a"
+        restart(found)
+        refused_once(found)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert found.pool.bindings == {sid: "b"}
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert secret(found.credentials()[-1][1]) == "withdrawn"
+        assert sid in access.provisions(found.context).withdrawn
+        assert await held_holder(found, sid) == access.HELD_NONE
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_after_a_restart_a_short_failure_of_the_same_holder_keeps_the_session(store_dsn: str, tmp_path: Path) -> None:
+    """The same restart with the same order: the guest refuses the delivery of entry `a` once, whose holder is the one
+    of the last delivery it took - nothing of another holder is live, so the session stays and the next renewal
+    delivers it."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        restart(found)
+        refused_once(found)
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid}" not in found.log()
+        assert sid not in access.provisions(found.context).withdrawn
+        assert (await found.stored(sid)).state == "working"
+        await renew(found, sid)  # tried again: delivered
+        assert [secret(body) for _sid, body in found.credentials()] == [token(1), token(1), token(1)]
+        assert access.provisions(found.context).stamps[sid].operator is not None
+        assert await held_holder(found, sid) == "entry:a"
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_lost_credential_keeps_the_last_holder_and_a_refused_change_after_it_withdraws(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Review 2 of #2311 at 087f9d6f, finding 2: a `credential_missing` record proves nothing about what the guest
+    holds now (it is reported more than once, and an old record may be handled after a later delivery), so the
+    reprovisioning keeps the holder the session's row names (`entry:a`). Failed deliveries of that holder keep the
+    session; a failed delivery of another holder (`b`) withdraws, as a renewal's does (`gateways._undelivered`)."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_file("a"))
+        found.guest.fail["put_credential"] = GuestRefused("put_credential", 409, "credential_refused")
+        await gateways.reprovision(env, sid)
+        assert await held_holder(found, sid) == "entry:a"
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid}" not in found.log()
+        assert (await found.stored(sid)).state == "working"
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)  # the withdrawal was refused too
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_late_credential_missing_never_hides_the_holder_of_a_refused_change(
+    store_dsn: str, tmp_path: Path, restarted: bool
+) -> None:
+    """Review 2 of #2311 at 087f9d6f, finding 2: the guest holds entry `a` (delivered and confirmed) and the order moved
+    to entry `b`; a `credential_missing` record from before that delivery is handled now, before the next renewal
+    (`gateways.reprovision`, also after a restart of the daemon). The guest refuses `b`: before, the reprovisioning
+    had written that the guest holds nothing and the refusal put that back, so `a` stayed live under the order of `b`.
+    Now the holder `a` stays named, and the refused change withdraws the access."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_file("a"))
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        if restarted:
+            restart(found)
+        refused_once(found)
+        await gateways.reprovision(env, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+        assert secret(found.credentials()[-1][1]) == "withdrawn"
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_change_of_holder_the_guest_took_before_its_record_is_never_named_as_the_former_holder(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    """Review 2 of #2311 at 087f9d6f, finding 1: the guest holds entry `a`; the order moves to `b`, the guest takes
+    `b`, and the store fails before the holder `b` is kept (`restarted`: the daemon stops in that window). The
+    write-ahead (`access.before_delivery`) had made the session's row name no known holder, and the stamp of `a` was
+    dropped before the delivery: the order back to `a`, whose delivery the guest refuses, withdraws the access - never
+    `b` left live under the order of `a`, and no delivery of `a` skipped for a stamp that still named `a`."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        real = access.keep_held
+
+        async def store_fails(env: Any, session_id: str, holder: str | None, kind: str | None = None) -> None:
+            if holder == "entry:b":
+                raise RuntimeError("store")  # the guest took `b`; its record never comes
+            await real(env, session_id, holder, kind)
+
+        monkeypatch.setattr(access, "keep_held", store_fails)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        with pytest.raises(RuntimeError):
+            await renew(found, sid)
+        monkeypatch.setattr(access, "keep_held", real)
+        assert await held_holder(found, sid) is None  # `a` or `b`: not known
+        assert sid not in access.provisions(found.context).stamps
+        if restarted:
+            restart(found)
+        refused_once(found)
+        delivered = len(found.credentials())
+        found.set_desired(obeying(listed(1, on_file("a", 3))))
+        await renew(found, sid)
+        assert len(found.credentials()) > delivered  # `a` was put again, not skipped
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_failure_after_the_guests_hand_off_keeps_the_holder_it_may_have_taken(store_dsn: str, tmp_path: Path) -> None:
+    """Review 2 of #2311 at 087f9d6f, finding 5: the guest hands the credential over before it answers
+    (`agent_guest.control_routes.credential.provision`), so only `404 not_found` and `400 request_invalid` prove it did
+    not take it (`guestlink.errors.credential_not_taken`). The guest holds nothing (a withdrawal it took, after a
+    restart of the daemon); the delivery of `a` ends in a server error after the hand-off: `a` stays the kept holder,
+    and a refused delivery of `b` after it withdraws - before, the error put back "nothing" and `a` stayed live."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_holder = '' WHERE id = %s", (sid,))
+        restart(found)
+        errors = [GuestRefused("put_credential", 409, "credential_refused"), GuestRefused("put_credential", 500, None)]
+
+        def credential(_sid: str) -> None:
+            if errors:
+                raise errors.pop()
+
+        found.guest.on_credential = credential
+        await renew(found, sid)  # the server error after the hand-off
+        assert await held_holder(found, sid) == "entry:a"
+        assert sid not in access.provisions(found.context).withdrawn
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)  # refused
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_only_a_refusal_before_the_hand_off_proves_the_credential_was_not_taken() -> None:
+    """`guestlink.errors.credential_not_taken`: the refusals the credential route gives before it hands the credential
+    over, and nothing else - not another code, not a server error, not a lost answer."""
+    from agent_runner.guestlink.errors import (  # noqa: PLC0415
+        GuestRefused,
+        GuestUnreachable,
+        credential_not_taken,
+    )
+
+    assert credential_not_taken(GuestRefused("put_credential", 404, "not_found"))
+    assert credential_not_taken(GuestRefused("put_credential", 400, "request_invalid"))
+    assert not credential_not_taken(GuestRefused("put_credential", 409, "credential_refused"))
+    assert not credential_not_taken(GuestRefused("put_credential", 500, None))
+    assert not credential_not_taken(GuestRefused("put_credential", 500, "not_found"))
+    assert not credential_not_taken(GuestUnreachable("put_credential"))
+
+
+def test_a_delivery_whose_answer_was_lost_counts_as_taken(store_dsn: str, tmp_path: Path) -> None:
+    """Review of #2311 at 6f9725c4: the reprovisioning's delivery of entry `a` after `credential_missing` arrives but
+    its answer is lost (`GuestUnreachable`). The holder the session's row keeps stays `a` (the guest may hold it), so
+    after a restart, a refused delivery of entry `b` is another holder and the access is withdrawn - the credential of
+    `a` is never left live."""
+    from agent_runner.guestlink.errors import GuestUnreachable  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_file("a"))
+        lost = [GuestUnreachable("put_credential")]
+
+        def answer_lost(_sid: str) -> None:
+            if lost:
+                raise lost.pop()  # the guest took the credential, its answer never came
+
+        found.guest.on_credential = answer_lost
+        await gateways.reprovision(env, sid)
+        assert await held_holder(found, sid) == "entry:a"
+        restart(found)
+        refused_once(found)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_undelivered_change_whose_withdrawal_is_not_confirmed_fails_the_session_and_stops_its_guest(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Over the real store: the gateway holds entry `a`, the order names entry `b`, and the guest refuses every
+    credential - the change of holder is not delivered (`UNDELIVERED`), and the withdrawal is not confirmed either. The
+    session is never paused (its guest may still hold `a`): it ends `failed` and its guest is stopped."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        found.guest.fail["put_credential"] = GuestRefused("put_credential", 409, "credential_refused")
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert secret(found.credentials()[-1][1]) == "withdrawn"  # tried, refused as well
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+        assert await found.pause_row(sid) is None
+        assert f"guest_stop session_id={sid}" in found.log()
+        # the change was written ahead and neither it nor the withdrawal was taken provably: `a` or `b` may be held
+        assert await held_holder(found, sid) is None
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_noted_refusals_of_ended_sessions_are_dropped(store_dsn: str, tmp_path: Path) -> None:
+    """`gateways.refresh_all` drops the state it keeps for sessions that no longer live, the explicit refusals of a
+    put (`Provisions.put_refused`) as well."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        gone = session_id(9)
+        access.provisions(found.context).put_refused.update({sid, gone})
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert gone not in access.provisions(found.context).put_refused
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_unknown_holder_is_withdrawn_on_a_failed_delivery_after_a_restart(store_dsn: str, tmp_path: Path) -> None:
+    """A session provisioned before the holder was kept (`held_holder` NULL, the one-time limit of the roll-out): after
+    a restart a failed delivery cannot tell the holder it would leave, so the access is withdrawn."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_holder = NULL WHERE id = %s", (sid,))
+        restart(found)
+        refused_once(found)
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+async def held_kind(found: FKit, sid: str) -> str | None:
+    """The access kind kept with the holder (`runner.session.held_access`, `access.keep_held`)."""
+    async with found.env.pool.connection() as conn:
+        row = await (await conn.execute("SELECT held_access FROM runner.session WHERE id = %s", (sid,))).fetchone()
+    assert row is not None
+    kind: str | None = row[0]
+    return kind
+
+
+def guest_refusal(status: int, code: str | None) -> Any:
+    """A refusal of the guest's credential route with that status and error code."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    return GuestRefused("put_credential", status, code)
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(404, "not_found"), (400, "request_invalid"), (409, "credential_refused"), (500, None)]
+)
+def test_a_start_installs_its_stamp_only_once_the_guest_took_its_delivery(
+    store_dsn: str, tmp_path: Path, status: int, code: str | None
+) -> None:
+    """Review 2 of #2334 at 0246740c, finding 1, over the real start and store: the stamp a start resolved is proposed
+    only (`access.Provisions.proposed`) and installed once the guest confirmed the delivery. A delivery the guest
+    refuses - before the hand-off (the two actual refusal statuses, `404 not_found` and `400 request_invalid`) or
+    after it - leaves no stamp, installed or proposed, so nothing reads a holder the guest never confirmed; the
+    session's row keeps no known holder (a new row: none before)."""
+
+    async def body(found: FKit) -> None:
+        found.guest.fail["put_credential"] = guest_refusal(status, code)
+        report = await found.start(1, **vars(give(found, 1, on_file("a"))))
+        assert not report.started
+        sid = session_id(1)
+        kept = access.provisions(found.context)
+        assert sid not in kept.stamps
+        assert sid not in kept.proposed
+        assert (await held_holder(found, sid), await held_kind(found, sid)) == (None, None)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_start_whose_proposed_stamp_is_missing_sends_no_credential(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2334 at 0246740c, finding 1: without the proposed stamp there is no holder to write ahead, so the
+    start fails `model_access_unavailable` before it sends anything (`sessions.start.Starter._provision`)."""
+    real = ordered._resolved
+
+    async def lost(env: Any, wanted: Any, given: Order, found: Any) -> Any:
+        resolved = await real(env, wanted, given, found)
+        access.provisions(env.context).proposed.pop(wanted.session_id, None)
+        return resolved
+
+    monkeypatch.setattr(ordered, "_resolved", lost)
+
+    async def body(found: FKit) -> None:
+        report = await found.start(1, **vars(give(found, 1, on_file("a"))))
+        assert not report.started
+        assert found.credentials() == []
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(session_id(1))
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "kept"),
+    [(404, "not_found", "entry:a"), (400, "request_invalid", "entry:a"), (409, "credential_refused", None)],
+)
+def test_only_the_two_refusals_before_the_hand_off_put_the_former_holder_back(
+    store_dsn: str, tmp_path: Path, status: int, code: str, kept: str | None
+) -> None:
+    """Review 2 of #2334 at 0246740c, finding 5, over the real store: the guest holds entry `a`, the order moves to `b`,
+    and the guest refuses every credential. The write-ahead made the holder unknown; a refusal with one of the two
+    statuses the credential route gives before it hands anything over (`guestlink.errors.credential_not_taken`) puts
+    `a` and its kind back (`access.after_refusal`), any other one leaves it unknown. Either way the change is not
+    delivered and the access withdrawn; its refused withdrawal fails the session."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        assert (await held_holder(found, sid), await held_kind(found, sid)) == ("entry:a", "subscription")
+        found.guest.fail["put_credential"] = guest_refusal(status, code)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+        assert await held_holder(found, sid) == kept
+        assert await held_kind(found, sid) == (None if kept is None else "subscription")
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("purged", ["anthropic_api_key", "claude_subscription"])
+def test_a_subagents_switch_of_kind_in_place_that_is_not_confirmed_is_purged_on_both_kinds(
+    store_dsn: str, tmp_path: Path, purged: str
+) -> None:
+    """Review 2 of #2334 at 0246740c, finding 3, over the real store: a subagent on its owner's own subscription is
+    ordered onto the owner's API key, provisioned in place (`gateways._other_kind`): the holder stays `owner:<owner>`,
+    only the kind changes. The guest's answer is lost: it may hold either kind. The row keeps the holder with no known
+    kind (`access.before_delivery`), the stamp of the former kind is dropped, and a purge of either kind of the owner's
+    records withdraws it - before, the stamp of `subscription` stayed and a purge of the API key passed it by."""
+    from agent_runner.guestlink.errors import GuestUnreachable  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        child = await started(found, 2, order(1, "subscription"), depth=1, parent_session_id=parent)
+        assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, "subscription")
+        found.set_desired(obeying(listed(2, order(2, "api_key"), depth=1, parent_session_id=parent)))
+        lost = [GuestUnreachable("put_credential")]
+
+        def answer_lost(_sid: str) -> None:
+            if lost:
+                raise lost.pop()  # the guest took the API key or not: its answer never came
+
+        found.guest.on_credential = answer_lost
+        await renew(found, child)
+        assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, None)
+        assert child not in access.provisions(found.context).stamps
+        assert child not in access.provisions(found.context).withdrawn
+        await gateways.on_purge(found.context, owner, purged)
+        assert child in access.provisions(found.context).withdrawn
+        assert parent not in access.provisions(found.context).withdrawn  # it holds entry `a`, not the owner's record
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("kept", [None, "own"])
+def test_a_binding_made_before_its_delivery_neither_renews_nor_shields_the_session(
+    store_dsn: str, tmp_path: Path, kept: str | None
+) -> None:
+    """Review 2 of #2334 at 0246740c, finding 2, over the real store: the session ran on its owner's own subscription
+    and an order bound it to entry `b` before a delivery whose outcome is not known (`kept` None: the row names no known
+    holder), or that the guest refused before taking it (`own`: the own record put back); then the daemon restarted
+    and the order is gone. Without an order the renewal never infers the entry from the binding (`KEEP` for an unknown
+    holder, nothing delivered), and a purge of the owner's record withdraws the session despite the binding."""
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        sid = await started(found, 1, order(1, "subscription"))
+        assert await held_holder(found, sid) == "owner:" + owner
+        await operator.bind(found.context, found.pool, sid, "b")
+        restart(found)
+        env = found.kit.session_env
+        if kept is None:
+            await access.keep_held(env, sid, None)
+        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))  # no order names an access
+        delivered = len(found.credentials())
+        await renew(found, sid)
+        if kept is None:
+            assert len(found.credentials()) == delivered  # nothing delivered on a guess
+            assert f"bound_holder_unknown session_id={sid}" in found.log()
+        assert all(secret(body) != token(2) for _sid, body in found.credentials()[delivered:])  # never entry `b`
+        await gateways.on_purge(found.context, owner, "claude_subscription")
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_unknown_holder_of_a_bound_session_without_an_order_is_withdrawn_on_an_ended_release_or_revoked_approval(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2349 at 820487b6, over the real store: a bound session without an order whose holder is not known
+    (`held_holder` NULL: every running pool session at the roll-out, and after any delivery whose outcome is not known)
+    keeps what it holds only while its entry stands. An ended release of the further subscription it is bound to
+    (`ENDED`) and a revoked approval of the operator's subscriptions for its organization (None) withdraw it - for
+    either holder the guest may hold. Red before: `target` answered `KEEP` for the unknown holder before
+    `bound_target` ran."""
+
+    async def body(found: FKit) -> None:
+        pool = found.pool
+
+        async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+            return record == RECORD
+
+        monkeypatch.setattr(operator, "_shared_entry", read)
+        other = "01930061-0000-7000-8000-000000000061"
+        row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
+        env = found.kit.session_env
+
+        def allowed_for(org: str) -> None:
+            pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+            pool.uses[SHARED] = Use(ALICE, False, frozenset({org}), 1)
+
+        def holds(sid: str) -> list[str]:
+            return [secret(credential) for session, credential in found.credentials() if session == sid]
+
+        allowed_for(ORG)
+        filed = await started(found, 2, on_file("a"))
+        found.set_desired(obeying(listed(1, on_record()), subscriptions={"api": 6, "shared": [row]}))
+        report = await found.start(1, **vars(desired(1, access=orders.parse(on_record()))))
+        assert report.started
+        await found.state(session_id(1), "working")
+        recorded = session_id(1)
+        assert (holds(recorded), found.pool.bindings[recorded]) == ([SHARED_TOKEN], SHARED)
+        restart(found)
+        for sid in (recorded, filed):
+            await access.keep_held(env, sid, None)
+        # no order (a hub that sends none); the release of the further subscription ended for the organization
+        allowed_for(other)
+        found.set_desired(state(listed(1, None), listed(2, None), subscriptions={**OLD_HUB, "shared": [row]}))
+        await renew(found, recorded)
+        assert holds(recorded) == [SHARED_TOKEN, "withdrawn"]
+        assert f"shared_release_ended session_id={recorded} file={SHARED}" in found.log()
+        assert recorded in access.provisions(found.context).withdrawn
+        # the operator's subscriptions are no longer approved for the organization: the token file's access is revoked
+        found.pool.orgs = frozenset()
+        await renew(found, filed)
+        assert holds(filed) == [token(1), "withdrawn"]
+        assert f"operator_access_revoked session_id={filed}" in found.log()
+        assert filed in access.provisions(found.context).withdrawn
+        assert f"bound_holder_unknown session_id={filed}" not in found.log()
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("purged", [True, False])
+def test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, purged: bool
+) -> None:
+    """Review 2 of #2311 at 087f9d6f, finding 4, and Review 1 of #2349 at 381cede9, over the real store, the real
+    credential cache and the real resume: a second-program session on its owner's own sealed subscription login
+    (`ordered._program_own`, the stamp names the record) is resumed. The resume opens the cached record, proposes its
+    stamp and asks the guest to create the session; while the guest does so, the owner's record is purged with the
+    cache's own purge (`credentials.cache.purge`: row deleted, listeners called - the gateways' purge listener is not
+    subscribed here, the case in which a purge leaves the session without that stamp alone). Under the session's lock
+    the resume reads the cache (`access.record_present`): the record is gone, so nothing is delivered, the session
+    fails `model_access_unavailable`, the new guest session is stopped and no stamp or proposal is left. While the
+    record is still cached the resume delivers it and installs its stamp."""
+
+    async def body(found: FKit) -> None:
+        own_records(found.env, SECOND)
+        fields = program_fields(SECOND)
+        sid = await started(found, 1, order(1, "subscription"), **fields)
+        kept = access.provisions(found.context)
+        stamp = kept.stamps[sid]
+        assert (stamp.owner_id, stamp.record is not None) == (ALICE, True)
+        await found.state(sid, "suspended")
+        found.guest.calls.clear()
+        create = found.guest.create_session
+
+        async def created_while_purged(request: Any) -> Any:
+            answer = await create(request)
+            if purged:
+                assert await cache.purge(found.context, ALICE, "openai_subscription")
+            return answer
+
+        monkeypatch.setattr(found.guest, "create_session", created_while_purged)
+        outcome = await found.deliverer.resumer.resume(await found.stored(sid))
+        names = [name for name, _value in found.guest.calls]
+        assert "create_session" in names
+        assert sid not in kept.proposed
+        if purged:
+            assert outcome == "ended"
+            assert "put_credential" not in names
+            assert (await found.stored(sid)).state == "failed"
+            assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+            stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
+            assert stops
+            assert all(i > names.index("create_session") for i in stops)
+            assert sid not in kept.stamps
+            assert f"resume_record_gone session_id={sid}" in found.log()
+        else:
+            assert outcome == "resumed"
+            delivered = [credential for session, credential in found.credentials() if session == sid]
+            assert len(delivered) == 1
+            assert delivered[0]["auth_value"] == "Bearer " + OPENAI_TOKEN
+            assert kept.stamps[sid] == stamp
+            assert await held_holder(found, sid) == access.holder_of(stamp)
+
+    case(store_dsn, tmp_path, body)
+
+
+OTHER_SECRET = "test-other-record-SECRETMARKER-0123456789abcdef"
+"""The secret of another record of the owner's kind, cached after the purge of the record a resume opened."""
+
+
+async def replaced(found: FKit, kind: str, version: int) -> None:
+    """Another record of the owner's `kind` - a new record ID at `version` - sealed at the hub and cached by this device
+    after the purge of the record a resume opened (`cache._store`, the row a fetch or a new connection writes)."""
+    body = api_key_body(OTHER_SECRET) if kind == "anthropic_api_key" else subscription_body(OTHER_SECRET)
+    store_record(found.env, kind, body, version=version)
+    async with found.env.pool.connection() as conn:
+        await cache._store(conn, ALICE, kind, version, found.env.hub.records[(ALICE, kind)])
+
+
+async def suspended_before_own(found: FKit, former: str) -> tuple[str, dict[str, Any], str, str]:
+    """A main session whose gateway holds another access than its owner's own first-program one - a pool entry
+    (`pool`), nothing (`empty`, `HELD_NONE`) or the own subscription (`kind`) -, suspended, and the hub's order of the
+    own access it resumes onto: `(session ID, order, credential kind of the ordered record, its secret)`."""
+    store_record(found.env, "anthropic_api_key", api_key_body())
+    if former == "pool":
+        sid = await started(found, 1, on_file("a"))
+        wanted, kind, held = order(2), "claude_subscription", TOKEN
+    elif former == "empty":
+        sid = await started(found, 1, order(1))
+        restart(found)
+        await access.keep_held(found.kit.session_env, sid, access.HELD_NONE)
+        wanted, kind, held = order(2), "claude_subscription", TOKEN
+    else:
+        sid = await started(found, 1, order(1))
+        wanted, kind, held = order(2, "api_key"), "anthropic_api_key", API_KEY
+    await found.state(sid, "suspended")
+    found.set_desired(obeying(listed(1, wanted)))
+    found.guest.calls.clear()
+    return sid, wanted, kind, held
+
+
+async def gone_without_delivery(found: FKit, sid: str, outcome: str, names: list[str]) -> None:
+    """A resume whose record was purged (or replaced) while the guest created the session: it ended without any
+    delivery, failed the session `model_access_unavailable`, stopped the new guest session after its creation and left
+    no stamp (`prompts.resume.Resumer._record_gone`)."""
+    assert outcome == "ended"
+    assert "put_credential" not in names  # neither A nor B
+    assert (await found.stored(sid)).state == "failed"
+    assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+    stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
+    assert stops
+    assert all(i > names.index("create_session") for i in stops)
+    assert sid not in access.provisions(found.context).stamps
+    assert f"resume_record_gone session_id={sid}" in found.log()
+
+
+@pytest.mark.parametrize("after", ["kept", "purged", "replaced_same_version", "replaced_newer_version"])
+@pytest.mark.parametrize("former", ["pool", "empty", "kind"])
+def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str, after: str
+) -> None:
+    """Review 2 of #2349 at 24396739, finding 1, and Review 2 of #2365 at ab6e5abf, finding 1, over the real store, the
+    real credential cache and the real resume: a main session is resumed onto its owner's own first-program access
+    while its gateway holds another one - a pool entry (`pool`), nothing after a withdrawal the guest took (`empty`,
+    `HELD_NONE`), or the own subscription before an order of the own API key (`kind`). The purge's listener would skip
+    such a session (its installed holder is not the purged record). While the guest creates the session, the record A
+    the resume opened is purged with the cache's own purge (`credentials.cache.purge`), and for `replaced_*` another
+    record B of the same owner and kind is cached afterwards, at A's version or a newer one: under the session's lock
+    the resume finds A no longer cached (`access.record_present` on `Stamp.opened`), delivers nothing, fails the
+    session `model_access_unavailable`, stops the new guest session and leaves no stamp or proposal. While A is still
+    cached it delivers it and installs its stamp."""
+
+    async def body(found: FKit) -> None:
+        sid, wanted, kind, held = await suspended_before_own(found, former)
+        kept = access.provisions(found.context)
+        create = found.guest.create_session
+
+        async def created_while_purged(request: Any) -> Any:
+            answer = await create(request)
+            async with found.env.pool.connection() as conn:
+                opened = await cache.cached(conn, ALICE, kind)
+            assert opened is not None  # record A, which the resume opened
+            if after != "kept":
+                assert await cache.purge(found.context, ALICE, kind)
+            if after.startswith("replaced"):
+                await replaced(found, kind, opened[0] + 1 if after == "replaced_newer_version" else opened[0])
+            return answer
+
+        monkeypatch.setattr(found.guest, "create_session", created_while_purged)
+        outcome = await found.deliverer.resumer.resume(await found.stored(sid))
+        names = [name for name, _value in found.guest.calls]
+        assert "create_session" in names
+        assert sid not in kept.proposed
+        if after != "kept":
+            await gone_without_delivery(found, sid, outcome, names)
+        else:
+            assert outcome == "resumed"
+            delivered = [credential for session, credential in found.credentials() if session == sid]
+            assert [secret(credential) for credential in delivered] == [held]
+            stamp = kept.stamps[sid]
+            assert (stamp.owner_id, stamp.access, stamp.operator) == (ALICE, wanted["kind"], None)
+            assert await held_holder(found, sid) == access.holder_of(stamp)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_reprovisioning_that_cannot_deliver_for_an_unknown_holder_withdraws(store_dsn: str, tmp_path: Path) -> None:
+    """Review 1 of #2334 at 0246740c: the gateway lost its credential (`credential_missing`), the holder it may have
+    held is not known and nothing can be delivered now (`KEEP`: here the binding of an undelivered order, the same
+    for a further family's own login without an order, `owner_target`). The state would never end by a delivery, so
+    the reprovisioning withdraws the access (`model_access_unavailable`) instead of only deferring."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1, "subscription"))
+        await operator.bind(found.context, found.pool, sid, "b")
+        restart(found)
+        await access.keep_held(found.kit.session_env, sid, None)
+        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))  # no order names an access
+        await gateways.reprovision(found.kit.session_env, sid)
+        assert f"reprovision_deferred session_id={sid}" not in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
 
     case(store_dsn, tmp_path, body)
 

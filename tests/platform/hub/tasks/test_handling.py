@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.handling import settings as handling_settings
 from agent_hub.handling import task as handling_task
 from agent_hub.scheduler import load
 from agent_hub.stream.publish import MemoryPublisher
@@ -23,7 +24,12 @@ from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.sessions.test_device_state import org_desk, state
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
-FABLE, OPUS = "claude-fable-5-2", "claude-opus-5-5"
+FABLE, OPUS = "claude-fable-5-2", handling_settings.DEFAULTS["session_model"]
+"""DFX's orchestrator model and its executor and single-session model (`handling.settings.DEFAULTS`;
+decisions/CLI-355.md decision 9 and its amendments)."""
+OWN_OPUS = "claude-opus-5-6" if OPUS == "claude-opus-5-5" else "claude-opus-5-5"
+"""The other Opus model of the catalog, not DFX's setting: a row that names it is an organization's own choice and
+stays when DFX's setting changes (the amendments to decisions/CLI-355.md decision 9 move it between the two)."""
 DEFAULTS = {"orchestrator_model": FABLE, "executor_model": OPUS, "session_model": OPUS, "default_handling": "session"}
 NO_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
 ANALYSIS = '{"scope": "wg", "since": "2026-11-14T12:00:00.123Z", "until": "2026-11-21T12:00:00.123Z"}'
@@ -388,6 +394,20 @@ def test_a_change_of_the_role_brings_its_model_unless_a_person_chose_one(desk: D
     desk.execute("UPDATE hub.device SET features = '{}'")
     assert _put(writer, body["task_id"], "session").status_code == 200
     assert _stored(desk, body["task_id"]) == ("session", OPUS)
+
+
+def test_an_organization_that_stored_another_opus_model_keeps_it(desk: Desk) -> None:
+    """The amendments to CLI-355 decision 9: DFX's Opus model is the role model only where DFX's setting applies (no
+    row); an organization whose row names the other Opus model chose it, so its new tasks keep it, and a task stored
+    with a role model keeps that one when the default changes."""
+    _announce(desk)
+    _response, before = _create(desk)
+    assert _stored(desk, before["task_id"]) == ("session", OPUS)  # no row: DFX's setting
+    own = {**DEFAULTS, "executor_model": OWN_OPUS, "session_model": OWN_OPUS}
+    assert _setting(desk, desk.scene.admin, own).json()["settings"] == own
+    _response, body = _create(desk)
+    assert _stored(desk, body["task_id"]) == ("session", OWN_OPUS)
+    assert _stored(desk, before["task_id"]) == ("session", OPUS)
 
 
 def test_a_task_that_had_an_agent_never_becomes_a_to_do_again(desk: Desk) -> None:

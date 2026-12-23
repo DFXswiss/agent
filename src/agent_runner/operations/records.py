@@ -368,7 +368,10 @@ RESULT_KEYS = {
         frozenset({"written"}),
     ),
     "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
-    "review.verdict": (frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}), frozenset()),
+    "review.verdict": (
+        frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),
+        frozenset({"review_record"}),
+    ),
 }
 """The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request` and
 of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,

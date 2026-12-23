@@ -131,6 +131,11 @@ _SEED = (
     "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
     " SELECT md5('ms' || g)::uuid, 1, 'working', NULL, %(now)s - interval '10 minutes', %(now)s - interval '10 minutes'"
     " FROM generate_series(0, %(listed)s - 1) g",
+    # ... and the end of that turn, the `idle` transition each one's case names (`turn_at`, `turn_seq` 2): the read of
+    # the reported turn end (`store._TURN_END`) runs on a turn end it finds (#2310, Review 2 of #2194 finding 9)
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT md5('ms' || g)::uuid, 2, 'idle', NULL, %(now)s - interval '2 minutes', %(now)s - interval '2 minutes'"
+    " FROM generate_series(0, %(listed)s - 1) g",
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
     " turn_seq, answers, device_id, at)"
     " SELECT CASE WHEN e = 'found' THEN md5('mc' || g)::uuid ELSE gen_random_uuid() END, md5('mc' || g)::uuid,"
@@ -386,6 +391,9 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
         migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
     ):
         forced.execute("SET plan_cache_mode = force_generic_plan")
+        # the measured read of the reported turn end finds exactly the turn end the measured case names
+        matched = default.execute(store._TURN_END, statements["store._TURN_END"][1]).fetchall()
+        assert len(matched) == 1, matched
         for name, statement in INSERTS.items():
             plan = _plan(forced, statement)
             assert not _SCANNED.search(plan), f"{name}\n{plan}"

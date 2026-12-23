@@ -130,15 +130,15 @@ def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
 
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
     kind = str(order.kind)
-    status = await access.owner_status(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
-    if isinstance(status, str):
-        raise Refused(orders.ABSENT if status == access.MISSING else orders.UNREADABLE)
-    secret, version = status
+    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
+    if isinstance(found, str):
+        raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = provision.owner_credential(
-        kind=kind, secret=secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
+        kind=kind, secret=found.secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
     )
     key = limits.own_key(desired.owner_id) if kind == "subscription" else None
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=version)
+    # the record it opened from: a resume delivers it only while exactly that record is cached (`access.record_present`)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, opened=found.source)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
 
 
@@ -167,7 +167,8 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version)
+    # the record it opened from: another record of the owner at the same version is a new provisioning
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.record)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 
@@ -177,7 +178,10 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
     organization's primary record of the family's subscription kind, opened with the organization's credential key
     this device holds (`cache.opened_header`), only when it is exactly the ordered record (`subscription_id`); else
     `unreadable` - never another record and never the owner's own. Without an organization or a record ID the order is
-    `order_invalid`."""
+    `order_invalid`. For a session of an admin's private organization while the hub's switch `admin_private_accesses`
+    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
+    (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
+    and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
     org = getattr(desired, "org_id", None)
     record = order.subscription_id
     if not org or record is None:
@@ -187,8 +191,27 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
     if context is None:
         raise Refused(orders.ABSENT)
     try:
-        async with cache.opened_header(context, str(org), kind) as (header, opened):
-            if header.get("id") != str(record):
+        holder, (secret, account_id, version) = str(org), await _org_opened(context, str(org), kind, str(record))
+    except Refused as refused:
+        holder, opened = await _served_opened(env, desired, str(org), kind, str(record))
+        if opened is None:
+            raise refused from None
+        secret, account_id, version = opened
+    found = access.Opened(secret, version, account_id)
+    body = access.own_body(env, desired, "subscription", found, family)
+    # the stamp names the organization as the owner and the record: a move between the owner's own record and the
+    # organization's is a new provisioning, whatever their versions, and so is another record of the organization at
+    # the same version (a login moved back and another one moved in before this device renewed)
+    stamp = Stamp(access="subscription", owner_id=holder, version=version, record=str(record))
+    return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
+
+
+async def _org_opened(context: Any, org: str, kind: str, record: str) -> tuple[str, str | None, int]:
+    """`(secret, account, version)` of the organization's record `record` of `kind`, opened with its credential key
+    this device holds (`_program_org`); `Refused` when it is not exactly that record or does not open."""
+    try:
+        async with cache.opened_header(context, org, kind) as (header, opened):
+            if header.get("id") != record:
                 raise Refused(orders.UNREADABLE)
             secret = provision.owner_secret(kind, opened)
             account_id = provision.owner_account(kind, opened)
@@ -197,12 +220,23 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
         raise Refused(orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE) from None
     if secret is None:
         raise Refused(orders.UNREADABLE)
-    found = access.Opened(secret, version, account_id)
-    body = access.own_body(env, desired, "subscription", found, family)
-    # the stamp names the organization as the owner: a move between the owner's own record and the organization's is
-    # a new provisioning, whatever their versions
-    stamp = Stamp(access="subscription", owner_id=str(org), version=version)
-    return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
+    return secret, account_id, version
+
+
+async def _served_opened(
+    env: Any, desired: Desired, org: str, kind: str, record: str
+) -> tuple[str, tuple[str, str | None, int] | None]:
+    """The ordered record of an organization a session of an admin's private organization is served for
+    (`_program_org`, ADR-1907): the first of `hosted.private_served` (this device's verified logs, the hub's switch in
+    the desired state), in the order of their IDs, whose record is exactly the ordered one; `(org, None)` without
+    any."""
+    served = hosted.private_served(env.context, org, getattr(desired, "owner_id", None), getattr(env, "desired", None))
+    for other in sorted(served):
+        try:
+            return other, await _org_opened(env.context, other, kind, record)
+        except Refused:
+            continue
+    return org, None
 
 
 async def outside(env: Any, desired: Desired) -> None:
@@ -443,9 +477,13 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
 
 
 async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -> Resolved:
-    """Keep what was provisioned (`access.Provisions`, the label and the access key of the session) and the order it
-    was provisioned under; a main session whose order waits gets its pause (`_waits`). A provisioning is a new one: a
-    withdrawal of the session's former access (`model.gateways`) no longer applies to it."""
+    """Keep what was resolved (`access.Provisions.proposed`, the label and the access key of the session) and the order
+    it was resolved under; a main session whose order waits gets its pause (`_waits`). The stamp is proposed only: the
+    start or resume publishes it as installed once its guest confirmed the delivery
+    (`sessions.start.Starter._provision`) and drops it on every other outcome, and the stamp of a former guest session
+    no longer says what this one holds - until then the holder the session's row keeps decides (`access.held`). A
+    provisioning is a new one: a withdrawal of the session's former access (`model.gateways`) no longer applies to
+    it."""
     if order.until is not None and desired.depth == 0:
         found = replace(found, wait=Wait(until=order.until, choice=order.choice))
     context = env.context
@@ -453,8 +491,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     if context is None:
         return found
     kept = access.provisions(context)
-    kept.stamps[desired.session_id] = found.stamp
-    orders.provisioned(context, desired.session_id, found.stamp.operator, env.wall())
+    kept.stamps.pop(desired.session_id, None)
+    kept.proposed[desired.session_id] = found.stamp
     kept.withdrawn.discard(desired.session_id)
     if found.stamp.grant is None:
         # through the relay the central executor reports what the provider answered (ADR-538 section 3a step 7)
