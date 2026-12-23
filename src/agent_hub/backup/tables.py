@@ -413,6 +413,9 @@ RULES: tuple[TableRule, ...] = (
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
+    # the placements of those starts on a device (ML-18, migration 20261222222426_work_placement): their own record,
+    # never deleted; after work_start, session and device (foreign keys)
+    TableRule("work_placement", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),

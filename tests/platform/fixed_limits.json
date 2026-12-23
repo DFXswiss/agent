@@ -1896,6 +1896,11 @@
   "src/agent_runner/workvm/records.py": {
    "ENDED_LIMIT": "page"
   },
+  "src/agent_runner/workvm/remote.py": {
+   "LIMIT_MAX": "size",
+   "TIMEOUT_MAX": "time",
+   "limit": "size"
+  },
   "src/agent_runner/workvm/public_ci.py": {
    "MESSAGE_LIMIT": "size"
   },
@@ -3144,10 +3149,11 @@
    "/oneOf/1/properties/vm_switch_at/maxProperties": "answer",
    "/oneOf/1/properties/vm_upgrade_version/maximum": "integer",
    "/oneOf/1/properties/work_cap_scopes/anyOf/0/maxItems": "answer",
-   "/oneOf/1/properties/run_placements/maxItems": "answer"
+   "/oneOf/1/properties/run_placements/maxItems": "answer",
+   "/oneOf/1/properties/work_placements/maxItems": "answer"
   },
   "contracts/api/device-work-start.response.json": {
-   "/oneOf/4/properties/cpus/maximum": "integer"
+   "/oneOf/5/properties/cpus/maximum": "integer"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"

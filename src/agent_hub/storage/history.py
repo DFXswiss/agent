@@ -404,6 +404,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
+        # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
+        # kept; a report that only renews the lease calls no trigger function; the hub deletes no row
+        "work_placement": (
+            Kept((("session", "session_id"),), ("id",), watched=("state",), events="UPDATE", changed=True),
+        ),
         # the minimal VM launcher (ADR-2020, ML-03, 20261222201830_launcher_orders): an order ends once (its state), and
         # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
         # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
