@@ -493,9 +493,10 @@ def build_step(connection: Connection, now: datetime) -> bool:
 
 def step(connection: Connection, now: datetime) -> bool:
     """One step of the job: a fold step, or, when nothing is left to fold, a backfill step. Whether more work waits."""
-    if fold_step(connection, now):
-        return True
-    return build_step(connection, now)
+    more = fold_step(connection, now) or build_step(connection, now)
+    # a step that did not fail: the failed steps in a row are 0 again
+    connection.execute("UPDATE hub.task_count_job SET attempts = 0 WHERE id = 1 AND attempts <> 0")
+    return more
 
 
 def backoff(attempts: int) -> timedelta:

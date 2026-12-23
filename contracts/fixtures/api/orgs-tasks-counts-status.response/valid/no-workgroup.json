@@ -1,7 +1,7 @@
 {
   "job": {
     "rounds": 812,
-    "step_at": "2026-12-23T10:00:01.000000Z",
+    "step_at": "2026-12-23T10:00:01.000Z",
     "attempts": 0,
     "failed_at": null,
     "error": null,

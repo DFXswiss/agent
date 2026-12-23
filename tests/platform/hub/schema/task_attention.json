@@ -1,39 +1,138 @@
 {
   "columns": [
-    ["task_id", "uuid"],
-    ["org_id", "uuid"],
-    ["wg_id", "uuid"],
-    ["owner_id", "uuid"],
-    ["category", "text"],
-    ["reason", "text"],
-    ["ref_kind", "text"],
-    ["ref_id", "uuid"],
-    ["since", "timestamp with time zone"],
-    ["seq", "integer"],
-    ["subagents_total", "integer"],
-    ["subagents_active", "integer"],
-    ["updated_at", "timestamp with time zone"],
-    ["wait_until", "timestamp with time zone"],
-    ["asked_since", "timestamp with time zone"]
+    [
+      "task_id",
+      "uuid"
+    ],
+    [
+      "org_id",
+      "uuid"
+    ],
+    [
+      "wg_id",
+      "uuid"
+    ],
+    [
+      "owner_id",
+      "uuid"
+    ],
+    [
+      "category",
+      "text"
+    ],
+    [
+      "reason",
+      "text"
+    ],
+    [
+      "ref_kind",
+      "text"
+    ],
+    [
+      "ref_id",
+      "uuid"
+    ],
+    [
+      "since",
+      "timestamp with time zone"
+    ],
+    [
+      "seq",
+      "integer"
+    ],
+    [
+      "subagents_total",
+      "integer"
+    ],
+    [
+      "subagents_active",
+      "integer"
+    ],
+    [
+      "updated_at",
+      "timestamp with time zone"
+    ],
+    [
+      "wait_until",
+      "timestamp with time zone"
+    ],
+    [
+      "asked_since",
+      "timestamp with time zone"
+    ],
+    [
+      "count_xid",
+      "bigint"
+    ]
   ],
   "indexes": [
     "(org_id, category, since DESC, task_id DESC)",
     "(wg_id, category, since)",
-    "(owner_id, category, wg_id)"
+    "(owner_id, category, wg_id)",
+    "(count_xid) WHERE (count_xid IS NOT NULL)"
   ],
   "closed": [
-    ["category", ["needs_decision", "blocked", "working", "done"]],
-    ["ref_kind", ["operation", "session", "user"]]
+    [
+      "category",
+      [
+        "needs_decision",
+        "blocked",
+        "working",
+        "done"
+      ]
+    ],
+    [
+      "ref_kind",
+      [
+        "operation",
+        "session",
+        "user"
+      ]
+    ]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "writer": [
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE"
+  ],
   "notes": {
     "columns": [
       "KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection",
       "KOR-50, migration 0025 (ADR-081)",
-      "ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions"
+      "ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions",
+      "count_xid: the transaction that last changed category, reason or since (ADR-108 section 1b, migration 20261223094944_task_counts_kept)"
     ],
     "closed": [
       "ADR-351"
+    ],
+    "indexes": [
+      "(count_xid): the records marked since the watermark of the kept counts (migration 20261223094946_task_counts_kept_index)"
+    ],
+    "triggers": [
+      "the mark of an insert and of a change of category, reason or since; a deleted record marks its task (migration 20261223094944_task_counts_kept)"
     ]
-  }
+  },
+  "triggers": [
+    [
+      "task_attention_count_mark",
+      "O",
+      [
+        "row",
+        "before",
+        "insert",
+        "update"
+      ],
+      "task_attention_count_mark"
+    ],
+    [
+      "task_attention_count_unmark",
+      "O",
+      [
+        "row",
+        "delete"
+      ],
+      "task_attention_count_unmark"
+    ]
+  ]
 }

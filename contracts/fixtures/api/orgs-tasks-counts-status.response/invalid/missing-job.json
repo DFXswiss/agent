@@ -5,8 +5,8 @@
       "state": "ready",
       "generation": 1,
       "built": 100000,
-      "started_at": "2026-12-23T09:58:00.000000Z",
-      "ready_at": "2026-12-23T09:58:40.000000Z",
+      "started_at": "2026-12-23T09:58:00.000Z",
+      "ready_at": "2026-12-23T09:58:40.000Z",
       "checked_at": null,
       "drifts": 0,
       "drift_at": null
