@@ -689,7 +689,9 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance and waits for none (`src/agent_runner/ci/controller.py:2419` to `src/agent_runner/ci/controller.py:2429`, ADR-1929 point 4).
   Within one run of the controller a check that already has a run on the head starts again only when that run ended `error`.
   After a restart a new command starts a heavy check again whatever its earlier end, and a light check only after `error` (`src/agent_runner/ci/controller.py:1877` to `src/agent_runner/ci/controller.py:1891`, `src/agent_runner/ci/controller.py:2515` to `src/agent_runner/ci/controller.py:2518`, ADR-1929 point 6).
-  The heavy checks of a `staging` -> `main` release head start by themselves only while the pull request is no draft or carries `ci` (`src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433`, `src/agent_runner/ci/controller.py:2531`, ADR-1929 point 7); on a draft without `ci` only a command starts them.
+  The heavy checks of a `staging` -> `main` release head start by themselves only while the pull request is no draft or carries `ci` (ADR-1929 point 7).
+  The controller decides it at `src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433` and `src/agent_runner/ci/controller.py:2531`.
+  On a draft without `ci` only a command starts them.
   A command for another head starts nothing.
   The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch` or `release suites`.
   `images/harness/RULES.md:864` to `images/harness/RULES.md:865` names the command and `workflow_dispatch` to sessions.
