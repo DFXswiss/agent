@@ -65,7 +65,7 @@ answers `Waits`:
 
 The sweep places a first child that waits without a device only while the switch is on
 (`agent_hub.scheduler.reschedule`); off, no such child is created, and one left from a time the switch was on is
-ended, never placed (`agent_hub.sessions.child_retry.leftovers`).
+ended, never placed (`agent_hub.scheduler.reschedule.end_leftovers`).
 
 **A child with its own program** (a review subagent of the second program, ADR-1882 decision 4, and its amendment
 "the reviewer never starts on its parent's device" of 2026-12-21): never the parent's device - not in the order, not
@@ -390,9 +390,7 @@ def order(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     return [item for item, _fit in sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))]
 
 
-def usable(
-    connection: Connection, ordered: list[Candidate], parent_device: UUID, *, moving: bool
-) -> list[Candidate]:
+def usable(connection: Connection, ordered: list[Candidate], parent_device: UUID, *, moving: bool) -> list[Candidate]:
     """The ordered candidates that may take the child, in their order: the parent's device, and another device only
     when both runners take a remote child (`capacity.move`, ADR-1284 decision 6: `moving` is the parent's). Protocol
     compatibility only: it orders nothing and prefers nothing."""

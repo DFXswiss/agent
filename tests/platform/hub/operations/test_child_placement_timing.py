@@ -30,15 +30,18 @@ The test runs with the switch `child_anywhere` as the test feature file binds it
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former
 calls, so a run on each can compare the same scene; such a comparison is only as good as the runs that made it.
 Before the paths of a waiting child are measured, the test asserts that they run their waiting branch: on the head
-every registration of `_full_phase` made a first child without a device whose request lives, `child_retry.leftovers`
-finds a full batch of them and the parent's listing names them; on the base, the expectation of `develop`, no child
-waits without a device and none is listed as a child elsewhere.
+every registration of `_full_phase` made a first child without a device whose request lives, for want of room
+(`capacity_exhausted`), `child_retry.leftovers` finds a full batch of them and the parent's listing names them; on the
+base, the expectation of `develop`, no child waits without a device and none is listed as a child elsewhere. The clock
+moves 1 s per registration, so before every registration and every measured step the estate gets a heartbeat and a load
+measurement at the hub's clock (`_fresh`), and the phases assert that every device of the estate, online with a fresh
+score, reaches the filter (`_reaching`). The timing support (`BOUND`, `TRIES`, `DEVICES`, `_slowest`, `HubTime`) is the
+one of `tests/platform/hub/scheduler/test_runner_version_timing.py`.
 """
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -48,18 +51,25 @@ import pytest
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
 from agent_hub.scheduler import load, reschedule
+from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import _TASK_VALUES, _TASKS, V7, HubTime, _copied
+from tests.platform.hub.scheduler.test_runner_version_timing import (
+    _TASK_VALUES,
+    _TASKS,
+    BOUND,
+    DEVICES,
+    TRIES,
+    V7,
+    HubTime,
+    _copied,
+    _slowest,
+)
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
-TRIES = 20
-DEVICES = 300
 SESSIONS = 200_000
 SUBAGENT = "subagent.request"
 _DEVICES = f"""
@@ -96,15 +106,29 @@ FROM d, t, generate_series(1, %(count)s) i
 """.replace("{v7}", V7)
 """The ended main sessions of `TASKS` other tasks spread over the devices (never the parent's task, whose own
 records a production task keeps small)."""
+_FRESH = """
+WITH assigned AS (SELECT device_id FROM hub.wg_device WHERE wg_id = %(wg)s AND unassigned_seq IS NULL)
+, beat AS (
+  UPDATE hub.device_presence SET last_heartbeat_at = %(now)s, disconnected_at = NULL
+  WHERE device_id IN (SELECT device_id FROM assigned))
+UPDATE hub.device SET load_measured_at = %(now)s WHERE id IN (SELECT device_id FROM assigned)
+"""
+"""A heartbeat with a load measurement at the hub's clock for every device of the workgroup, as the hub stores one
+(`last_heartbeat_at`, `load_measured_at`): the clock of a registration loop moves 1 s per call, past the online window
+and the freshness of a score (30 s each) within one phase, so `_fresh` renews both before every measured call."""
 
 
-def _slowest(call: Callable[[], object]) -> list[float]:
-    found = []
-    for _ in range(TRIES):
-        started = time.perf_counter()
-        call()
-        found.append(time.perf_counter() - started)
-    return found
+def _fresh(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """Every device of the estate online with a fresh load score at the hub's clock (`_FRESH`)."""
+    with owner.transaction():
+        owner.execute(_FRESH, {"wg": ops.desk.wg, "now": ops.hub.clock()})
+
+
+def _reaching(found: list[Candidate], now: datetime) -> None:
+    """The candidates the filter of a child judges: every device of the estate online with a fresh load score (the
+    scene's two and `DEVICES` copies), never an estate gone offline or stale by the clock of the registrations."""
+    fresh = [item for item in found if item.online and item.load is not None and item.load.fresh(now)]
+    assert len(fresh) >= DEVICES + 2, (len(fresh), len(found))
 
 
 def _estate(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, str]:
@@ -162,23 +186,27 @@ def _full_phase(
     registration, the sweep's read and filter of a waiting child (`child_retry.waiting`, then
     `child_retry.waiting_candidates`), `child_retry.leftovers`, the parent's `remote_children` (`remote.listing`,
     whose statement reads the reason of a waiting child), its `GET /v1/device/state` (V1) and
-    `PUT /v1/tasks/{task}/placement`."""
+    `PUT /v1/tasks/{task}/placement`. Each step begins with the estate online and its scores fresh (`_fresh`)."""
     with owner.transaction():
         owner.execute(_FULL, {"wg": ops.desk.wg})
+    _fresh(ops, owner)
     _full_placement(ops, task, figures)
-    children = _full_registrations(ops, parent, hub_time=hub_time, figures=figures)
+    children = _full_registrations(ops, owner, parent, hub_time=hub_time, figures=figures)
     head = hasattr(child_retry, "leftovers")
     _made(ops, children, head=head)
+    _fresh(ops, owner)
     _waiting_reads(ops, children, head=head, figures=figures)
+    _fresh(ops, owner)
     _full_requests(ops, task, hub_time=hub_time, figures=figures, monkeypatch=monkeypatch)
 
 
 def _full_placement(ops: Ops, task: str, figures: dict[str, list[float]]) -> None:
     """The placement of a child with no device with room: the head names no device (`Waits`), the base keeps the
-    child on its parent's device."""
+    child on its parent's device. Every device of the estate reaches the filter (`_reaching`)."""
     hub = ops.hub
     now, online = hub.clock(), hub.config.device_online_seconds
     with hub.pool.connection() as connection:
+        _reaching(load.candidates(connection, ops.desk.wg, now, online), now)
         locked = cast(TaskRow, lock_task(connection, task))
         none = placement.device_for(connection, locked, UUID(ops.device.id), now, online)
         # the head names no device (`Waits`); the base keeps the child on its parent's device
@@ -189,14 +217,18 @@ def _full_placement(ops: Ops, task: str, figures: dict[str, list[float]]) -> Non
         connection.rollback()
 
 
-def _full_registrations(ops: Ops, parent: str, *, hub_time: HubTime, figures: dict[str, list[float]]) -> list[str]:
-    """The registrations of a child with no device with room, each one request; the children they made."""
+def _full_registrations(
+    ops: Ops, owner: psycopg.Connection[Any], parent: str, *, hub_time: HubTime, figures: dict[str, list[float]]
+) -> list[str]:
+    """The registrations of a child with no device with room, each one request with the estate fresh at its clock
+    (`_fresh`); the children they made."""
     hub = ops.hub
     registered: list[float] = []
     children: list[str] = []
     for _ in range(TRIES):
         before = len(hub_time.seconds)
         hub.clock.advance(1)
+        _fresh(ops, owner)
         children.append(str(ops.decide(parent, SUBAGENT)[1]["child_session_id"]))
         assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
         registered.append(hub_time.seconds[-1])
@@ -205,26 +237,32 @@ def _full_registrations(ops: Ops, parent: str, *, hub_time: HubTime, figures: di
 
 
 def _made(ops: Ops, children: list[str], *, head: bool) -> None:
-    """What the registrations made, before any path of a waiting child is measured."""
+    """What the registrations made, before any path of a waiting child is measured: with the reason of each child's
+    first transition."""
     made = ops.desk.rows(
-        "SELECT device_id IS NULL, retry_of IS NULL, state FROM hub.session WHERE id = ANY(%s::uuid[])", children
+        "SELECT s.device_id IS NULL, s.retry_of IS NULL, s.state, t.reason FROM hub.session s"
+        " LEFT JOIN hub.session_transition t ON t.session_id = s.id AND t.seq = 1 WHERE s.id = ANY(%s::uuid[])",
+        children,
     )
     assert len(made) == TRIES, made
     if head:
-        # the head with the switch on: every registration made a first child that waits without a device, so the
-        # paths below run their waiting branch, never an empty one
-        assert all(row == (True, True, "requested") for row in made), made
+        # the head with the switch on: every registration made a first child that waits without a device because the
+        # online devices with fresh scores had no room (`capacity_exhausted`), not because none was online or fresh
+        # (`device_offline`, `load_unknown`), so the paths below run their waiting branch, never an empty one
+        assert all(row == (True, True, "requested", "capacity_exhausted") for row in made), made
     else:
         # the base (`develop`): no child waits without a device - each is placed, with no room anywhere on its parent's
         assert not any(row[0] for row in made), made
 
 
 def _waiting_reads(ops: Ops, children: list[str], *, head: bool, figures: dict[str, list[float]]) -> None:
-    """The sweep's read and filter of a waiting child, `child_retry.leftovers` and the parent's listing."""
+    """The sweep's read and filter of a waiting child, `child_retry.leftovers` and the parent's listing; every device of
+    the estate reaches the filter (`_reaching`)."""
     hub = ops.hub
     now, online = hub.clock(), hub.config.device_online_seconds
     with hub.pool.connection() as connection:
         found = load.candidates(connection, ops.desk.wg, now, online)
+        _reaching(found, now)
         if head:
             waiting_child = child_retry.waiting(connection, children[-1])
             assert waiting_child is not None, children[-1]
@@ -240,14 +278,14 @@ def _waiting_reads(ops: Ops, children: list[str], *, head: bool, figures: dict[s
 
         figures["child_retry.waiting + candidates (waiting child)"] = _slowest(candidates)
         if head:
-            # the one statement the sweep adds while the switch is off: one batch of the oldest waiting first children
-            groups, limit = [UUID(ops.desk.wg)], reschedule.LEFTOVERS_PER_PASS
-            batch = child_retry.leftovers(connection, groups, limit)
+            # the one statement the job adds while the switch is off: one batch of the oldest waiting first children
+            start, limit = child_retry.BEGINNING, reschedule.LEFTOVERS_PER_PASS
+            batch = child_retry.leftovers(connection, start, limit)
             # it finds a full batch of the waiting first children above (none is measured on an empty result)
             assert {UUID(child) for child in children} >= {row[0] for row in batch}, batch
             assert len(batch) == min(TRIES, limit), batch
             figures[f"child_retry.leftovers ({len(batch)} of {TRIES} first children waiting)"] = _slowest(
-                lambda: child_retry.leftovers(connection, groups, limit)
+                lambda: child_retry.leftovers(connection, start, limit)
             )
         listed = remote.listing(connection, UUID(ops.device.id), now)
         # the parent's device lists the waiting children on the head (children elsewhere); on the base they are on it
@@ -351,6 +389,7 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
     for _ in range(TRIES):
         before = len(hub_time.seconds)
         hub.clock.advance(1)
+        _fresh(ops, owner)
         ops.decide(parent, SUBAGENT)
         assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
         registered.append(hub_time.seconds[-1])

@@ -115,10 +115,11 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
     # attempts and first children that wait without a device - are the job's and the signal thread's, never this
     # request's (ADR-1191 section 6; a device chosen for the task binds no child, rule E-78 point 6); off, as before,
     # except the first children left from a time it was on: the read of the waiting sessions leaves them out in its SQL
-    # (`reschedule.FIRSTS_OUT`), and only the background sweep ends them (`sweep` False here), so their number adds no
-    # statement and no row to this request.
+    # (`reschedule.FIRSTS_OUT`) and reads its partial index, which holds none of them (`session_waiting_ordinary`; on,
+    # `session_waiting_main`), and only the background job ends them (`reschedule.end_leftovers`), so their number adds
+    # no statement and no row examined to this request.
     # The switch as the app bound it (`load.child_anywhere`), the one the placement and the sweep read
-    reschedule.reschedule(context, [wg], children=not load.child_anywhere(), sweep=False)
+    reschedule.reschedule(context, [wg], children=not load.child_anywhere())
     with context.pool.connection() as connection:
         return {"task": rows.task_json(connection, task_id)}
 

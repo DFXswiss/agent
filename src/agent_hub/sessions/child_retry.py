@@ -61,16 +61,19 @@ Such a child is created only while the hub switch `child_anywhere` is on (`src/a
 does the sweep read every waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
 waiting attempt through `candidates` and `parent_device` with the lookups of before the switch (`fitting` reads the
 bookings and features of all candidates at once, on and off). A first child left
-waiting from a time the switch was on is then never placed and read by no request: the sweep reads at most a batch of
-them per pass, oldest first (`leftovers`, one bounded statement while it is off), and ends each `stopped`, as
-`orphaned` once its request ended, else with the reason `SWITCHED_OFF`.
+waiting from a time the switch was on is then never placed and read by no request: the background job reads at most a
+batch of them per pass from where its last pass stopped, oldest first (`leftovers`, one bounded statement while it is
+off, `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended,
+else with the reason `SWITCHED_OFF`. Whether a request lives is read only after the global audit lock, which every
+writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls between that
+read and the decision.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -388,19 +391,26 @@ WAITING_SQL = (
 """A child's parent's device, whether it is an attempt, whether it took the subagent setting, whether its
 `subagent.request` still lives and its own program (a review child of ADR-1882) - one statement by primary keys
 (`waiting`), run for every waiting session while the hub switch `child_anywhere` is on, and while it is off only for
-a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends."""
+a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends. The sweep runs it after the global
+audit lock (`agent_hub.scheduler.reschedule`), which the writers of an operation's state take before they change it
+(`agent_hub.outbox.handlers_operation.handle`, `agent_hub.operations.jobs`), so the liveness it reads holds until the
+sweep's commit."""
 
 LEFTOVER_SQL = (
-    "SELECT s.id, s.task_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    "SELECT s.id, s.task_id, s.created_at FROM hub.session s"
     " WHERE s.device_id IS NULL AND s.state = 'requested' AND s.parent_session_id IS NOT NULL AND s.retry_of IS NULL"
-    " AND t.state <> 'closed' AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id LIMIT %s"
+    " AND (s.created_at, s.id) > (%s, %s) ORDER BY s.created_at, s.id LIMIT %s"
 )
-"""The oldest first children without a device of the workgroups (`leftovers`), at most the limit: only the hub switch
-`child_anywhere` creates such a child (`agent_hub.operations.placement.Waits`), so while it is off each one is left
-from a time it was on. Read only by the background sweep (`agent_hub.scheduler.reschedule`) while the switch is off,
-in the order of the partial index `session_waiting_first` (`created_at`, `id` of the first children that wait without
-a device, hub migration `20261223212858_session_waiting_first`), which holds nothing else, so the statement stops after
-the limit and reads no other session."""
+"""The next first children without a device after a position (`leftovers`), at most the limit, of every workgroup:
+only the hub switch `child_anywhere` creates such a child (`agent_hub.operations.placement.Waits`), so while it is off
+each one is left from a time it was on. Read only by the background job (`agent_hub.scheduler.reschedule.end_leftovers`)
+while the switch is off, in the order of the partial index `session_waiting_first` (`created_at`, `id` of the first
+children that wait without a device, hub migration `20261223212858_session_waiting_first`), which holds nothing else:
+the position is the index's own condition and nothing filters after it - no workgroup and no task state, which the
+caller's transaction checks per child (`reschedule._turn`) -, so the statement reads at most the limit of entries
+whatever the number of children left and of other sessions."""
+BEGINNING = (datetime(1970, 1, 1, tzinfo=UTC), UUID(int=0))
+"""The position before every first child (`leftovers`): the oldest come first."""
 
 SWITCHED_OFF = "child_anywhere_off"
 """The reason a first child left without a device ends with once the switch `child_anywhere` is off and its request
@@ -409,11 +419,11 @@ no child it did not request itself (`subagent_not_requested`, ADR-1774 gap V5 (a
 parent, and with the switch off nothing places a child after its registration but an attempt."""
 
 
-def leftovers(connection: Connection, wg_ids: list[UUID], limit: int) -> list[tuple[UUID, UUID]]:
-    """The oldest `limit` first children without a device of the workgroups `wg_ids` whose task is not closed, as
-    (session, task), oldest first (`LEFTOVER_SQL`, one statement)."""
-    rows = connection.execute(LEFTOVER_SQL, (wg_ids, limit)).fetchall()
-    return [(UUID(str(row[0])), UUID(str(row[1]))) for row in rows]
+def leftovers(connection: Connection, after: tuple[datetime, UUID], limit: int) -> list[tuple[UUID, UUID, datetime]]:
+    """The next `limit` first children without a device after the position `after` (`created_at`, `id`; `BEGINNING`
+    for the oldest), as (session, task, `created_at`), oldest first (`LEFTOVER_SQL`, one statement)."""
+    rows = connection.execute(LEFTOVER_SQL, (*after, limit)).fetchall()
+    return [(UUID(str(row[0])), UUID(str(row[1])), row[2]) for row in rows]
 
 
 @dataclass(frozen=True)
@@ -443,7 +453,7 @@ class Waiting:
 def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     """The waiting child `session_id` (`Waiting`, one statement, `WAITING_SQL`); None for a session that is no child.
     Called while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, `parent_device`), and while
-    it is off only for a leftover (`leftovers`)."""
+    it is off only for a leftover (`leftovers`); the sweep calls it under the global audit lock (`WAITING_SQL`)."""
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
     if row is None:
         return None
@@ -467,7 +477,8 @@ def place(
 ) -> None:
     """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
     (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
-    device gets `session.start` and the parent's device `reconcile`."""
+    device gets `session.start` and the parent's device `reconcile`. The caller holds the global audit lock since its
+    read of the child (`waiting`), so the parent's device read here again is the one of that read."""
     connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
     effects.hint(device, START_HINT, {"session_id": str(session_id)})

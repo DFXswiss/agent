@@ -10,14 +10,19 @@ is checked against the contracts by the test clients.
 from __future__ import annotations
 
 import json
+import logging
+import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -30,10 +35,13 @@ from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.sessions import child_retry
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_outbox import _waiting as _lock_waits
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item
+from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
 from tests.platform.hub.tasks.support import hints
 
 SUBAGENT = "subagent.request"
@@ -1503,6 +1511,7 @@ def test_with_the_switch_off_the_sweep_still_ends_a_first_child_whose_request_en
     task, operation, child = _first_child_waiting(ops)
     ops.desk.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", operation)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
     read = _read_children(monkeypatch)
     jobs.sweep(ops.hub.app.state.hub)
     assert read == [child]
@@ -1529,6 +1538,7 @@ def test_with_the_switch_off_a_first_child_left_waiting_is_ended_with_its_reason
         _capacity(ops, ops.device, children=5)
         _capacity(ops, ops.scene.other_device, children=3)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
     read = _read_children(monkeypatch)
     jobs.sweep(ops.hub.app.state.hub)
     assert read == [child]
@@ -1564,20 +1574,23 @@ def test_choosing_a_task_device_reruns_the_scheduler_for_waiting_children_only_w
 ) -> None:
     """`PUT /v1/tasks/{task}/placement` re-runs the scheduler for the task's workgroup inside the request: off, for
     every waiting session, the child attempts included, as before the switch, except the first children left from a
-    time it was on (`reschedule.FIRSTS_OUT`, `sweep` False: the background sweep ends them); on, for main sessions only
-    (`agent_hub.scheduler.reschedule.MAINS`)."""
+    time it was on (`reschedule.FIRSTS_OUT`: the background job ends them, `reschedule.end_leftovers`, which no request
+    calls); on, for main sessions only (`agent_hub.scheduler.reschedule.MAINS`)."""
     task, _parent = ops.session()
     monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
-    calls: list[tuple[bool, bool]] = []
+    calls: list[bool] = []
+    ended: list[Any] = []
 
-    def rerun(_context: Any, _wg_ids: Any, *, children: bool = True, sweep: bool = True) -> int:
-        calls.append((children, sweep))
+    def rerun(_context: Any, _wg_ids: Any, *, children: bool = True) -> int:
+        calls.append(children)
         return 0
 
     monkeypatch.setattr(scheduler_reschedule, "reschedule", rerun)
+    monkeypatch.setattr(scheduler_reschedule, "end_leftovers", ended.append)
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text
-    assert calls == [(not anywhere, False)]
+    assert calls == [not anywhere]
+    assert ended == []
 
 
 class _Counted:
@@ -1641,30 +1654,70 @@ def _states(ops: Ops, children: list[str]) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+def _examined(ops: Ops, statement: str, params: tuple[Any, ...]) -> tuple[set[str], int]:
+    """How `statement` reads `hub.session` (`EXPLAIN ANALYZE`, with the scan of the whole table switched off, which the
+    planner takes only for a table as small as a test's): the indexes its scans read and the rows of the table they
+    examine - returned, or removed again by a filter or a recheck, over all loops (as
+    `tests/platform/hub/sessions/test_routing_indexes.py` reads a plan)."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        row = connection.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + statement, params).fetchone()
+    assert row is not None
+    plan = dict(row[0][0]["Plan"])
+    scans = [node for node in _nodes(plan) if node.get("Relation Name") == "session"]
+    indexes: set[str] = set()
+    for scan in scans:
+        indexes |= _own_indexes(scan)
+    returned = sum(int(scan["Actual Rows"]) * int(scan["Actual Loops"]) for scan in scans)
+    return indexes, returned + _reads(plan, "session")[1]
+
+
+def _request_reads(ops: Ops, statements: list[str]) -> list[tuple[set[str], int]]:
+    """`_examined` of the reads of the waiting sessions of the workgroup `reschedule` sent (`statements`), and of the
+    read of the workgroups with waiting sessions (`reschedule.wgs_sql`), at the hub's clock."""
+    now = ops.hub.clock()
+    found = [_examined(ops, statement, (now, [UUID(ops.desk.wg)])) for statement in statements]
+    return [*found, _examined(ops, scheduler_reschedule.wgs_sql(""), (now,))]
+
+
 def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them_in_bounded_passes(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 (Review 2 of #2046, defect 1): with the switch off, the re-run inside `PUT /v1/tasks/{task}/placement`
-    (`children` True, `sweep` False) reads no first child left from a time the switch was on - its one statement
-    leaves them out in its SQL (`reschedule.FIRSTS_OUT`): the same statement returning the same number of rows for
-    one leftover and for three, and every one still waits after it. The background sweep reads at most
-    `LEFTOVERS_PER_PASS` of them per call (here 2, `child_retry.LEFTOVER_SQL` returns 2 rows of 3), oldest first, and
-    ends them `stopped` with `child_retry.SWITCHED_OFF`; the rest at its next pass."""
+    """ADR-1191 (Review 2 of #2046 at b190312a, defect 1, and at a81f3c97, defects 1 and 2): with the switch off, the
+    re-run inside `PUT /v1/tasks/{task}/placement` (`children` True) reads no first child left from a time the switch
+    was on - its one statement leaves them out in its SQL (`reschedule.FIRSTS_OUT`) and reads the partial index
+    `session_waiting_ordinary`, which holds none of them; with the switch on it reads the main sessions alone
+    (`children` False, `MAINS`) from `session_waiting_main`; the job's read of the workgroups with waiting sessions
+    (`reschedule.wgs_sql`) reads `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
+    leftovers as with one (the plan's rows, not the rows returned), and every leftover still waits after them. The job
+    reads at most `LEFTOVERS_PER_PASS` of them per pass (here 2: `child_retry.LEFTOVER_SQL` returns 2 of 3 and its
+    plan examines 2 entries of `session_waiting_first`), oldest first, and ends them `stopped` with
+    `child_retry.SWITCHED_OFF`; the rest at its next pass, which goes on after the last one it handled."""
     parent = _leftover_parent(ops)
     children = _requested(ops, parent, 1, monkeypatch)
     hub, wg = ops.hub.app.state.hub, [UUID(ops.desk.wg)]
     monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
     sent = _counted(monkeypatch)
-    scheduler_reschedule.reschedule(hub, wg, children=True, sweep=False)
+    scheduler_reschedule.reschedule(hub, wg)
+    scheduler_reschedule.reschedule(hub, wg, children=False)
     alone = list(sent)
-    assert len(alone) == 1, alone
+    assert len(alone) == 2, alone
+    statements = [query for query, _rows in alone]
+    examined = _request_reads(ops, statements)
+    indexes = [found for found, _rows in examined]
+    assert indexes == [{"session_waiting_ordinary"}, {"session_waiting_main"}, {"session_waiting_ordinary"}], examined
     monkeypatch.setitem(load._bound, "child_anywhere", True)
     children += _requested(ops, parent, 2, monkeypatch)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
     sent.clear()
-    scheduler_reschedule.reschedule(hub, wg, children=True, sweep=False)
+    scheduler_reschedule.reschedule(hub, wg)
+    scheduler_reschedule.reschedule(hub, wg, children=False)
     assert sent == alone
+    assert _request_reads(ops, statements) == examined
     assert _states(ops, children) == ["requested"] * 3
+    batch = (*child_retry.BEGINNING, 2)
+    assert _examined(ops, child_retry.LEFTOVER_SQL, batch) == ({"session_waiting_first"}, 2)
     monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
     sent.clear()
     jobs.sweep(hub)
@@ -1674,6 +1727,93 @@ def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them
     assert _states(ops, children) == ["stopped"] * 3
     reasons = ops.desk.rows("SELECT state_reason FROM hub.session WHERE id = ANY(%s::uuid[])", children)
     assert {str(row[0]) for row in reasons} == {child_retry.SWITCHED_OFF}
+
+
+def test_with_the_switch_off_a_leftover_that_always_fails_holds_up_no_later_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2046 at a81f3c97, defect 3: the oldest leftover fails in every pass (its read raises); each pass
+    logs it and goes on, and the next pass begins after the last leftover it handled, so the two behind it - one in
+    the first batch, one only in the second (`LEFTOVERS_PER_PASS` 2) - are ended after two passes while it still waits,
+    and the placement of the waiting sessions runs in every pass (`reschedule.end_leftovers` comes first in the job and
+    raises nothing)."""
+    parent = _leftover_parent(ops)
+    children = _requested(ops, parent, 3, monkeypatch)
+    hub = ops.hub.app.state.hub
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    real = child_retry.waiting
+
+    def broken(connection: Any, session_id: Any) -> child_retry.Waiting | None:
+        if str(session_id) == children[0]:
+            raise RuntimeError("a leftover that fails every time")
+        return real(connection, session_id)
+
+    monkeypatch.setattr(child_retry, "waiting", broken)
+    placements: list[int] = []
+    rerun = scheduler_reschedule.reschedule
+
+    def counted(context: Any, wg_ids: Any, *, children: bool = True) -> int:
+        placements.append(len(list(wg_ids)))
+        return rerun(context, wg_ids, children=children)
+
+    monkeypatch.setattr(jobs, "reschedule", counted)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        jobs.sweep(hub)
+        assert _states(ops, children) == ["requested", "stopped", "requested"]
+        jobs.sweep(hub)
+    assert _states(ops, children) == ["requested", "stopped", "stopped"]
+    assert len(placements) == 2
+    failed = [record.getMessage() for record in caplog.records if "leftover_failed" in record.getMessage()]
+    assert failed == [f"reschedule.leftover_failed session={children[0]}"]
+
+
+@pytest.mark.parametrize("anywhere", [True, False], ids=["on", "off"])
+def test_the_sweep_reads_whether_a_request_lives_under_the_lock_of_its_writers(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
+    """Review 2 of #2046 at a81f3c97, defect 4: every writer of an operation's state takes the global audit lock first
+    (`agent_hub.outbox.handlers_operation.handle`, the expiry job `agent_hub.operations.jobs`). While a writer (here the
+    test) holds it, the sweep holds the first child's task and session rows and waits for that lock before it reads
+    whether the child's request lives; the writer ends the request and commits, and the sweep reads the ended request
+    and ends the child `stopped` without a reason - on (`reschedule.reschedule`), never placing it on a device with
+    room; off (`reschedule.end_leftovers`), never with the reason of a live request (`child_retry.SWITCHED_OFF`)."""
+    _task, operation, child = _first_child_waiting(ops)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=5)
+    _capacity(ops, ops.scene.other_device, children=3)
+    scheduler_signals.wait()
+    monkeypatch.delitem(scheduler_signals._context, "hub", raising=False)
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    hub = ops.hub.app.state.hub
+    errors: list[Exception] = []
+
+    def sweep() -> None:
+        try:
+            if anywhere:
+                scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)])
+            else:
+                scheduler_reschedule.end_leftovers(hub)
+        except Exception as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=sweep)
+    with psycopg.connect(migrated_db.writer_url) as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        worker.start()
+        deadline = time.monotonic() + 30
+        while _lock_waits(holder) < 1:
+            assert time.monotonic() < deadline, "the sweep waits for the audit lock"
+            time.sleep(0.05)
+        holder.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", (operation,))
+    worker.join(timeout=60)
+    assert not worker.is_alive()
+    assert errors == []
+    assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
+        ("stopped", None, None)
+    ]
 
 
 @pytest.mark.usefixtures("child_anywhere_off")
