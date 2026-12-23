@@ -16,8 +16,9 @@ Both routes exist only while the switch `placed_test_runs` is on (`agent_hub.fea
 are no route (`404`), as before ADR-1776.
 
 **Timing (ADR-1191).** `report` and `cancel` are short writes: the attempt's row under its primary key and the
-ticket's row, a handful of statements. Their commit does not wait for the disk, except the start that `go: true`
-answers and the end with the run's outcome (`agent_hub.runplace.store`, "No wait for the disk").
+ticket's row, a handful of statements. A report that only renews a lease (`alive`, a repeated `accepted`) commits
+without waiting for the disk; every other report and the cancel wait for it (`agent_hub.runplace.store`, "No wait for
+the disk").
 
 **Audit.** `report` and `cancel` are traced by the attempt's row and its history (`hub.row_history`, the trigger of
 migration `20261219103000_run_placement`); a stream writes `run_stream.connect {phase}` and `run_stream.close

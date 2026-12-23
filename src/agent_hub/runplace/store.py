@@ -45,17 +45,20 @@ ADR-1191: every function issues a fixed, small number of statements over the pri
 the live attempts (`run_placement_live`, `run_placement_target`, `run_placement_source`); nothing loops over a
 stream, a fleet or the history.
 
-**No wait for the disk** (ADR-1191 section 4, V66 of docs/platform/hub-call-inventory/): a report and a cancel commit
-without waiting for the flush of the write-ahead log (`agent_hub.db.flush.later`, as the work start does, V23), except
-the two reports that record what a device did and that no later message brings back: the start that `go: true`
-answers (`_started`), and the end with the run's outcome (`ended`). Those two take the wait back (`flush.now`): the
-target runs the command only on that answer, so a start the hub would forget in a crash of its database could be placed
-and run again, and an end it would forget would lose the result. Every other report and the cancel decide nothing a
-device acts on before the next one: `accepted`, `alive` and a repeated `accepted` renew a lease the next report renews
-again, and a forgotten acceptance answers the next `started` with `go: false`; a refusal, an end of an attempt by its
-lease, its transfer window or its gone source, and the source's cancel end an attempt nothing ran on yet or whose
-source let go, and a forgotten one ends again by its lease. A crash of the database inside the log writer's interval
-(at most 600 ms) loses only such writes, and every later synchronous commit flushes them first.
+**No wait for the disk** (ADR-1191 section 4, V66 of docs/platform/hub-call-inventory/): a report that only renews the
+lease of a live attempt - `alive`, and `accepted` of an attempt already accepted - commits without waiting for the
+flush of the write-ahead log (`agent_hub.db.flush.later`, as the work start does, V23). A crash of the database inside
+the log writer's interval (at most 600 ms) loses at most that renewal; the target renews every thirty seconds and the
+lease lasts `ATTEMPT_LEASE` (90 s), so the next renewal comes long before the lease could lapse, and every later
+synchronous commit flushes the lost one's place first.
+
+Every other report and the cancel wait for the flush, because the device acts on their answer in a way the record must
+keep true: the start that `go: true` answers (a forgotten one could be placed and run again), the end with the run's
+outcome (a forgotten one loses the result), the first `accepted` (the target streams its workspace from then on; a
+forgotten one would leave the attempt `placed` until its lease ends it `lost` with `device_lost`), and every answer
+that ends an attempt - a refusal, a cancel of the source, an end by the transfer window or by the gone source: the
+target stops on it, so a forgotten end would revive an attempt that no longer runs and later record a false loss of the
+device. Those commits can still wait longer than 100 ms on a busy disk (V66).
 """
 
 from __future__ import annotations
@@ -525,7 +528,6 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
     if event not in EVENTS:
         raise HubError("request_invalid")
     served(now)
-    flush.later(connection)  # module docstring, "No wait for the disk": `_started` and `ended` take the wait back
     found = of_target(connection, device, attempt_id)
     if found.state in ENDED:
         if found.state == "ended":  # a repeated `ended` (a target that restarted): the time its result stays open
@@ -546,13 +548,13 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
     if event == "refused":
         return _refused(connection, found, now, reason)
     if event == "alive":
+        flush.later(connection)  # only a renewal of the lease (module docstring, "No wait for the disk")
         _renew(connection, found.id, lease)
         return {"state": found.state, "go": False}
     if event == "started":
         return _started(connection, found, now, lease, token)
     if outcome not in OUTCOMES or found.state != "running":  # ended
         raise HubError("request_invalid")
-    flush.now(connection)  # the run's outcome is on the disk before the target hears it is recorded
     _end(connection, found.id, "ended", None, now=now, outcome=outcome)
     return {"state": "ended", "go": False, "keep_until": format_time(now + RESULT_KEEP)}
 
@@ -644,6 +646,7 @@ def _accepted(connection: Connection, found: Attempt, now: datetime, lease: date
         connection.execute(ACCEPTED, {"now": now, "lease": lease, "id": found.id})
         return {"state": "accepted", "go": False}
     if found.state == "accepted":
+        flush.later(connection)  # only a renewal of the lease (module docstring, "No wait for the disk")
         _renew(connection, found.id, lease)
     return {"state": found.state, "go": False}
 
@@ -667,7 +670,6 @@ def _started(
         _end(connection, found.id, "cancelled", "duplicate", now=now)
         return {"state": "cancelled", "go": False}
     if found.state == "accepted":
-        flush.now(connection)  # the start is on the disk before its `go: true` leaves (module docstring)
         connection.execute(
             "UPDATE hub.run_placement SET state = 'running', started_at = %s, start_nonce = %s, expires_at = %s"
             " WHERE id = %s AND state = 'accepted'",
@@ -679,7 +681,6 @@ def _started(
         )
         return {"state": "running", "go": True}
     if found.state == "running" and found.start_nonce == token:
-        flush.now(connection)  # the repeated `go: true` waits as the first did: the start may still be on its way
         _renew(connection, found.id, lease)
         return {"state": "running", "go": True}  # the first answer was lost: the same start, not a second one
     return {"state": found.state, "go": False}
@@ -703,7 +704,6 @@ def cancel(connection: Connection, device: UUID, *, attempt_id: UUID, reason: st
     ended keeps its state. The target stops once its desired state no longer lists it."""
     if reason not in REASON_CANCEL:
         raise HubError("request_invalid")
-    flush.later(connection)  # module docstring, "No wait for the disk"
     found = of_source(connection, device, attempt_id)
     if found.state in LIVE:
         _end(connection, found.id, "cancelled", reason, now=now)

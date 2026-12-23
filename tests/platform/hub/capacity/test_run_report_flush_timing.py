@@ -1,7 +1,7 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 4, V66 of docs/platform/hub-call-inventory/):
-`POST /v1/device/run-placements/report` and `/cancel` answer within 100 ms at a volume like production's, and every
-report and cancel commits without waiting for the flush of the write-ahead log, except the start that `go: true`
-answers and the end with the run's outcome, which wait for it (`agent_hub.runplace.store`, "No wait for the disk";
+`POST /v1/device/run-placements/report` and `/cancel` answer within 100 ms at a volume like production's; a report that
+only renews a lease (`alive`, a repeated `accepted`) commits without waiting for the flush of the write-ahead log, and
+every other report and the cancel wait for it (`agent_hub.runplace.store`, "No wait for the disk";
 `agent_hub.db.flush`).
 
 A synchronous commit returns only once the log is on the disk, and a disk that other writes keep busy makes that flush
@@ -13,12 +13,14 @@ The estate is the one of `test_run_placement_timing` (the volume of `test_work_s
 ended attempts of placed runs, every device a certified platform device that announced `run.placed`); the reports come
 from an enrolled device of the test that takes the attempts (`reporter`, with the scene's own device the only devices
 that announce `run.placed`), as in that test. Measured, `TRIES` calls each, at the hub (`HubTime`, ADR-1191 section 2):
-`run report accepted`, `run report alive`, `run report started`, `run report ended` (one attempt through its life),
-`run report refused` (an attempt the target refuses) and `run cancel` (the source's cancel of a placed attempt).
+`run report accepted`, `run report accepted, repeated`, `run report alive`, `run report started`, `run report ended`
+(one attempt through its life), `run report refused` (an attempt the target refuses) and `run cancel` (the source's
+cancel of a placed attempt).
 
 Each call also states how its transaction committed: `store.report` and `store.cancel` are wrapped to read the setting
 `synchronous_commit` at their end, inside the request's transaction (one statement more, measured with the call); on
-the code before the repair every call read `on`. The hub's own record of its statements (`agent_hub.http.timing`)
+the code before the repair every call read `on`, and on the code of #2167 before its Review 1 every one but `started`
+and `ended` read `off`. The hub's own record of its statements (`agent_hub.http.timing`)
 gives the slowest `COMMIT` of the routes in each call, which the report prints.
 """
 
@@ -64,8 +66,9 @@ TRIES = 20
 _SETTING = "SELECT pg_catalog.current_setting('synchronous_commit')"
 _COMMIT = timing.command_shape(b"COMMIT")
 _ROUTES = (f"POST {REPORT}", f"POST {CANCEL}")
-WAITS = frozenset({"run report started", "run report ended"})
-"""The calls whose commit waits for the disk (`agent_hub.runplace.store`, "No wait for the disk")."""
+LATER = frozenset({"run report accepted, repeated", "run report alive"})
+"""The calls whose commit does not wait for the disk (`agent_hub.runplace.store`, "No wait for the disk"); every other
+one waits."""
 
 
 def _uuid7() -> str:
@@ -159,7 +162,7 @@ class _Calls:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_the_reports_and_the_cancel_answer_within_100_ms_and_wait_for_the_disk_only_for_a_start_or_an_end(
+def test_the_reports_and_the_cancel_answer_within_100_ms_and_skip_the_wait_only_to_renew_a_lease(
     world: World,
     fleet: Fleet,
     estate: tuple[Desk, list[str], dict[str, str]],
@@ -212,6 +215,7 @@ def test_the_reports_and_the_cancel_answer_within_100_ms_and_wait_for_the_disk_o
     for index in range(TRIES):
         attempt, target = placed(mains[index], 5000 + index)
         calls.measured("run report accepted", target, REPORT, {"placement_id": attempt, "event": "accepted"})
+        calls.measured("run report accepted, repeated", target, REPORT, {"placement_id": attempt, "event": "accepted"})
         calls.measured("run report alive", target, REPORT, {"placement_id": attempt, "event": "alive"})
         calls.measured(
             "run report started", target, REPORT, {"placement_id": attempt, "event": "started", "token": "a" * 32}
@@ -231,6 +235,6 @@ def test_the_reports_and_the_cancel_answer_within_100_ms_and_wait_for_the_disk_o
     assert set(calls.answers["run report ended"]) == {"ended"}, calls.answers
     assert set(calls.answers["run report refused"]) == {"refused"}, calls.answers
     assert set(calls.answers["run cancel"]) == {"cancelled"}, calls.answers
-    expected = {name: {"on" if name in WAITS else "off"} for name in calls.stated}
+    expected = {name: {"off" if name in LATER else "on"} for name in calls.stated}
     assert {name: set(found) for name, found in calls.stated.items()} == expected, calls.stated
     assert all(max(found) < BOUND for found in calls.figures.values()), calls.figures

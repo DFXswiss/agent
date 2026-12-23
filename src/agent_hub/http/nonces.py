@@ -20,9 +20,9 @@ one wait was the request's longest part, and a stall of the disk put single requ
 `COMMIT`s of 157 and 215 ms in a timing run on GitHub's runners). A request whose own transaction commits
 synchronously loses nothing by it: PostgreSQL flushes the log up to that later commit, so the nonce is on the disk
 before that answer leaves. The nonce of every other request - a read, a refused or unchanged write, and a write whose
-transaction itself commits without the wait (`agent_hub.db.flush.later`, such as the work start) - reaches the disk
-with the next flush of the log writer, at most three times `wal_writer_delay` later (600 ms by default). Only a crash
-of the database inside that span forgets it; the
+transaction itself commits without the wait (`agent_hub.db.flush.later`, such as the work start and the report
+`alive` of a placed run) - reaches the disk with the next flush of the log writer, at most three times
+`wal_writer_delay` later (600 ms by default). Only a crash of the database inside that span forgets it; the
 request's time window of 120 s (`agent_hub.auth.gate.TIME_WINDOW_SECONDS`) still bounds a replay of such a request, a
 replay needs the signed request itself, which only the hub and its TLS reverse proxy received, and the write of such a
 request is one that the same crash may lose as well (`agent_hub.db.flush`).
