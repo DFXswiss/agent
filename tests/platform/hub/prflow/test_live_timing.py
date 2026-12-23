@@ -8,7 +8,8 @@ pending read must not walk them), `RUN` of the window that already ran and `PEND
 the pull requests; every intent that ran has its claim and its outcome in `hub.core_pull_intent_run`. Measured, every
 call and never an average: the pending read (its plan uses the index `core_pull_intent_recorded`), the claim check
 `live._RAN`, a claim and an outcome (`live._RUN`), the view the revalidation reads (`store.read_pull`), what was
-recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`) and the workgroup of the merge handoff
+recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
+switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`).
 """
 
@@ -149,6 +150,9 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
 
     assert writer.execute(facts._FACTS, (repo, middle)).fetchone() is not None
     _each_call("facts", lambda: writer.execute(facts._FACTS, (repo, middle)).fetchone())
+    # the same statement with the review columns, read while the switch `records_decide` is on
+    assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
+    _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
 
     # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
     links = writer.execute(

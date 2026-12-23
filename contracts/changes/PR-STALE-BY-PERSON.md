@@ -17,7 +17,7 @@ There is therefore no entry without a person and no reason code.
 
 - `GET /v1/workgroups/{wg}/pr-links` (`api/workgroup-pr-links.response.json`, `objects.json#/$defs/pr_link_row`):
   - every row of the list adds `person_id`, the link's responsible person by the rule above, optional in the row (the single and the device reads do not carry it);
-  - the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `stale_people` `[{person_id, count}]` next to `counts`: per person the number of open links older than 24 hours, the most first, then by `person_id`.
+  - the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `stale_people` `[{person_id, count}]` next to `counts`: per person the number of open links older than 24 hours, the most first, then by `person_id` (since PR-LINK-SAME.md the counted link of each pull request only).
   - That first page is one statement: its rows, `counts` and `stale_people` are read at one moment, so the numbers add up to `counts.stale` exactly and a row's `person_id` agrees with them also while other requests change links.
   - A later page is read at its own, later moment: a link changed in between may show another person or age there than the first page counted.
   - `counts.stale` and `stale_people` come from one statement and always agree with each other.
@@ -31,7 +31,7 @@ There is therefore no entry without a person and no reason code.
 ## Hub
 
 - The person is a column of the reads the list makes anyway, one lookup of the task's primary key and of an agent's per row; no new index and no migration.
-- The first page of a workgroup's open list reads every open link in that one statement and takes the page from its first rows.
+- The first page of a workgroup's open list reads every open link (since PR-LINK-SAME.md every counted one) in that one statement and takes the page from its first rows.
 - `tests/platform/hub/contexts/test_pr_stale_people_timing.py` (marked `timing`) holds every single request to 100 ms with 620 open links, 400 of them older than 24 hours, over 1000 tasks and beside 6000 ended links, with the switch on and off: the first open page, a change of a link's person and a new link.
 
 ## Clients

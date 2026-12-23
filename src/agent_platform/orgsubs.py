@@ -6,10 +6,14 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 `rename`, `note`, `use`, `mailbox`, `remove`) take an organization's subscription by its ID like an own one
 (`agent_platform.subscriptions.owner_keys`).
 
-- `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions`, each row with its label and address opened
-  with the organization's key, the organization's subscription of the second agent program (`program_subscriptions`,
-  ADR-1882 as amended on 2026-12-21: kind, ID and version; its login is `agent-platform program login --org <org>`),
-  and `rotation_due`.
+- `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions?records=sealed` (one request: every record sealed
+  as stored comes with the rows), each row with its label and address opened with the organization's key and its one
+  name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
+  subscription of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-21: kind, ID and
+  version; its login is `agent-platform program login --org <org>`), and `rotation_due`.
+- `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the
+  members - of the caller's own records, or with `--org` of the organization's records for an admin
+  (`subaddresses.store`).
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
@@ -38,7 +42,7 @@ import secrets
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import subscriptions
+from agent_platform import subaddresses, subscriptions
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -282,8 +286,14 @@ def _open(account: Account, record_id: str, org: str | None) -> tuple[int, dict[
 def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions org` (module docstring)."""
     org = uuid_argument(args.org)
-    answer = account.call("GET", f"{_base(org)}/subscriptions")
+    # one request: the rows with every record sealed as stored (`records=sealed`), opened here - never a read per row
+    answer = account.call("GET", f"{_base(org)}/subscriptions?records=sealed")
     rows = rows_of(answer, "subscriptions")
+    sealed = {
+        str(item.get("id")): item.get("record")
+        for item in (answer.get("records") if isinstance(answer.get("records"), list) else [])
+        if isinstance(item, dict)
+    }
     keys = account.org_cred_keys(org)
     shown = []
     for row in rows:
@@ -294,10 +304,10 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             "state": row.get("state"),
             "need": row.get("need"),
         }
-        found = subscriptions.fetch(account, record_id)
         try:
-            if found is None:
+            if record_id not in sealed:
                 raise subscriptions.Unverifiable("not_found")
+            found = {"owner_id": org, "record": sealed[record_id]}
             _header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
             entry.update(name=body.get("name"), email=body.get("email"), own_mailbox="mailbox" in body)
             entry["status"] = "logged_in" if "token" in body else "not_logged_in"
@@ -305,6 +315,10 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body.clear()
         except subscriptions.Unverifiable as error:
             entry["unverifiable"] = error.code
+        # the one name of the row, as the page's list of the organization names it (`recordTitle` of the web); one
+        # removed since the list was read is no longer there
+        gone = entry.get("unverifiable") == "not_found"
+        entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
     # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret
     program = []
@@ -620,3 +634,14 @@ def register(tree: Tree, group: Any) -> None:
         words="schlüssel rotieren organisation admin entfernt rotate key organization admin removed",
     )
     sub.add_argument("--org", required=True)
+    sub = tree.command(
+        group,
+        "addresses",
+        subaddresses.store,
+        "store the e-mail addresses of your subscriptions (or with --org of an organization's) for the members",
+        writes=True,
+        example="agent-platform subscriptions addresses --org <org_id>",
+        words="adresse email speichern mitglieder titel address e-mail store members title",
+        then="agent-platform subscriptions list",
+    )
+    sub.add_argument("--org", help="the organization whose subscriptions you store the addresses of, as its admin")

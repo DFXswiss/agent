@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by the review records of pull request records (contracts/changes/PULL-RECORDS-REVIEW.md; switch pull_records, docs/platform/pull-request-records.md): the records of a pull request and the findings of a record (03-api.md section 4.20).",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/records/{record}/findings",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    }
+  ]
+}

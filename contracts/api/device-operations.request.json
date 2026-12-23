@@ -546,6 +546,97 @@
             }
           ]
         },
+        "review_record": {
+          "type": "object",
+          "description": "for a review.verdict that passed the local checks and whose parameters name a record, only to a hub with limits.api >= 12 (docs/platform/pull-request-records.md, \"How a review is recorded\", check H3f): the clear facts of the review beside the sealed parameters - repo (owner/name), number, head_sha, run, the complete passes, the model number of each lane in lane order and the findings in their order, each with its class, the harm of a merge blocker and the done to-do a task_todo finds not done (reopens); the hub counts the findings per class itself. While the hub's switch pull_records is off it ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "run": {
+              "type": "integer",
+              "enum": [
+                1,
+                2
+              ]
+            },
+            "passes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "models": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "findings": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "class": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  },
+                  "harm": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  },
+                  "reopens": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "class"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "run",
+            "passes",
+            "models",
+            "findings"
+          ],
+          "additionalProperties": false
+        },
+        "pull_page": {
+          "type": "object",
+          "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "additionalProperties": false
+        },
         "handover": {
           "type": "boolean",
           "const": true,
@@ -558,6 +649,30 @@
         "boot_sig": {
           "$ref": "../common.json#/$defs/b64u_64",
           "description": "with handover, exactly then: the device's signature over boot_key, operation_id and session_id (label handover-boot, 04-crypto.md section 4.15f); the hub stores it with the operation and only hands it on, the executor verifies it"
+        },
+        "task_todo": {
+          "type": "object",
+          "description": "for task.todo_list, task.todo_add, task.todo_done and task.todo_drop (pull-request-records.md, switch task_todos), exactly then, and for task.complete to a hub whose device state names limits.api 10 or more: the clear fields the hub answers from (the parameters stay sealed) - after for the list, nothing for an add (the to-do's ID is the operation's ID) or task.complete, todo_id with repo, number and head_sha for a done to-do, todo_id for a drop (denied: only a person drops a to-do)",
+          "properties": {
+            "after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "todo_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
+            },
+            "head_sha": {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [

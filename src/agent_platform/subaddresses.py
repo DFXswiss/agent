@@ -1,203 +1,206 @@
-"""The one name of a subscription in the agent tool, by the rule of the web (owner order of 2026-12-23: "bei all diesen
-abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht erlaubt"; ADR-1892 amendment of
-2026-12-23, section 6b; the web's twin is `web/src/core/subscriptions/addresses.ts` with `subscriptionNames` of
+"""The one name of a subscription in the agent tool, and the command that stores the addresses, by the rule of the web
+(owner order of 2026-12-23: every subscription shows its e-mail address, a placeholder name is not allowed; ADR-1892
+section 6c as amended; the web's twins are `web/src/core/subscriptions/addresses.ts` and `subscriptionNames` of
 `web/src/ui/subscriptions/texts.ts`).
 
 Every subscription is named by its e-mail address, never by its owner's member name and never by a placeholder:
 
 - an own record by the address its opened record names (`subscriptions list` opens it);
-- a subscription of another owner - an organization's, a person's share or own one, one of the operator's pool - by
-  the address sealed for the organization's members as the org-scope event `subscription.address` (`ref` the record
-  ID, body `{email}`), read and opened with the organization's key (`Account.subscription_addresses`). The hub takes
-  the kind only from an author who may open the record (`agent_hub.events.addresses`); a reader checks it once more
-  (`trusted`): the newest such event of a `ref` only from an active admin of the scope's organization for a
-  subscription the organization owns, the owner or an agent of the owner for a person's, a holder of the platform role
-  `operator` by the verified platform log for one of the pool. Whether a subscription is an organization's, a
-  person's or the pool's the reader takes from the hub's `owner_id` (an organization the reader knows, a person, none
-  for the pool), as the grouping of ADR-754 does. Every other author is ignored.
+- the own login of the second program by the address its access token names (`token_address`), read from the opened
+  own record (`orgsubs._own_program`), never from an address stored for the members;
+- a subscription of another owner - an organization's, a person's share, one of the operator's pool - by the address
+  the hub returns with its row (`address`: sealed for one of the reader's organizations,
+  `agent_hub.subscriptions.addresses`), opened with that organization's member key (`Opener`;
+  `agent_runner.crypto.subaddress`). The hub stores an address only from a writer who may open the record, bound to
+  its organization, epoch and record.
 
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
-(`missing`, the English texts of the web's catalog) and carries `address_missing` with the reason - also `outside`
-for one of the pool where the operator is a member of none of the reader's organizations (nobody can store it there:
-an organization's scope has no key a non-member could seal to), and `unloaded` when the organization it would stand
-in could not be read.
+(`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside` - or of the reader -
+`unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file`, `gone`) and carries `address_missing` with the
+reason. The steps name the tool's own command where the page names a visit of “My subscriptions”.
+
+`subscriptions addresses [--org <org_id>]` (`store`) stores the addresses that are due: without `--org` those of the
+caller's own records (`own_addresses` of `GET /v1/me/subscriptions`), opened with the caller's `CK`; with `--org` those
+of the organization's records (`addresses` and `records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`), opened
+with the organization's credential key, for an admin. Each address is sealed with the member key of the organization's
+current epoch and written with one `PUT /v1/subscriptions/{id}/addresses` per record: the one way existing records get
+their addresses once, beside the page.
 """
 
 from __future__ import annotations
 
-import re
+import base64
+import json
 from collections.abc import Iterable
-from dataclasses import dataclass, field
 from typing import Any
 
 from agent_platform.errors import PlatformError
+from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.log.platform import PlatformState
-from agent_runner.crypto.log.state import OrgState
+from agent_runner.crypto.log.state import ORG
+from agent_runner.crypto.subaddress import is_address, open_address, seal_address
 
-OPERATOR = "operator"
-EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
+__all__ = ["is_address"]
+
+COMMAND = "agent-platform subscriptions addresses"
+"""The tool's step that stores the addresses (`store`)."""
+CLAUDE_KIND = "claude_subscription"
+PROGRAM_KIND = "openai_subscription"
+"""The kind of the second program's login (`PROGRAM_KIND` of the web)."""
+PROFILE_CLAIM = "https://api.openai.com/profile"
+"""The claim of the second program's access token that names the account's profile (`PROFILE_CLAIM` of the web)."""
+TOKEN_PART_MAX = 16384
+HUB_MISSING = ("admins", "owner", "admins_login", "owner_login", "outside")
+"""The reasons the hub names for a row without an address (`agent_hub.subscriptions.addresses.MISSING`)."""
 
 MISSING = {
     "admins": (
-        "Address not stored yet (subscription {id}) - an admin of the organization opens “My subscriptions”, which"
-        " stores it for every member."
+        "Address not stored yet (subscription {id}) - an admin of the organization runs `" + COMMAND + " --org {org}`"
+        " or opens “My subscriptions”, which stores it for every member."
     ),
-    "person": (
-        "Address not stored yet (subscription {id}) - the person who owns the subscription opens “My subscriptions”,"
-        " which stores it for the members."
+    "owner": (
+        "Address not stored yet (subscription {id}) - the person who owns the subscription runs `" + COMMAND + "` or"
+        " opens “My subscriptions”, which stores it for the members."
     ),
-    "operators": (
-        "Address not stored yet (subscription {id}) - the operator opens “My subscriptions”, which stores it for the"
-        " members."
+    "admins_login": (
+        "Address cleared by a login with a new account (subscription {id}) - an admin of the organization runs `"
+        + COMMAND
+        + " --org {org}` or opens “My subscriptions”, which stores the new one for every member."
+    ),
+    "owner_login": (
+        "Address cleared by a login with a new account (subscription {id}) - the person who owns the subscription runs"
+        " `" + COMMAND + "` or opens “My subscriptions”, which stores the new one for the members."
     ),
     "outside": (
-        "Address not stored (pool subscription {id}) - its address reaches only organizations with a platform operator"
-        " as a member; an admin of this organization adds a platform operator as a member, then the operator's next"
-        " visit to “My subscriptions” stores it."
+        "Address not stored (pool subscription {id}) - nobody can store it for an organization without a platform"
+        " operator as a member; an admin of this organization adds a platform operator as a member, whose next `"
+        + COMMAND
+        + "` or visit to “My subscriptions” stores it."
     ),
+    "unopened": (
+        "Address cannot be opened (subscription {id}) - run the command again; if it stays, whoever stores it (an admin"
+        " of the organization with `" + COMMAND + " --org {org}` for an organization's subscription, else its owner"
+        " with `" + COMMAND + "`) stores it anew."
+    ),
+    "unloaded": "Address not loaded (subscription {id}) - run the command again.",
     "none": (
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
     "unverifiable": "Address cannot be read: the subscription does not verify (subscription {id}) - log it in again.",
-    "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
     "program": (
         "No address known (subscription {id}) - its ChatGPT login names no address; log it in again under “Model"
         " access”, then it shows its account's address."
     ),
+    "file": (
+        "Token file {label} (subscription {id}) - it has no address; add the subscription under “Add subscription” to"
+        " show its address."
+    ),
+    "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
 }
-"""The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English)."""
-TOOL_MISSING = {"unloaded": "Address not loaded (subscription {id}) - run the command again."}
-"""The tool's own sentence where the web's names a step of the page (its reload)."""
+"""The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English), with
+the tool's command beside the page's step."""
 
 
-def is_address(value: object) -> bool:
-    """An address in the form of `body_subscription_address` (the pattern of the subscription record)."""
-    return isinstance(value, str) and len(value) <= 254 and EMAIL_RE.fullmatch(value) is not None
+def missing(reason: str, record_id: str, *, org: str | None = None, label: str | None = None) -> dict[str, Any]:
+    """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason;
+    `org` names the organization in the step of an admin (`<org_id>` without one), `label` a token file."""
+    text = MISSING[reason].format(id=record_id, org=org or "<org_id>", label=label or record_id)
+    return {"title": text, "address_missing": reason}
 
 
-def writer_of(owner: str | None, orgs: Iterable[str]) -> tuple[str, str | None]:
-    """Who may write the address (module docstring): `("admins", org)` for a subscription of an organization the
-    reader belongs to, `("person", owner)`, or `("operators", None)` for one of the pool whose owner the hub names
-    nobody."""
-    if owner is None:
-        return "operators", None
-    return ("admins", owner) if owner in set(orgs) else ("person", owner)
-
-
-def trusted(author: str, writer: tuple[str, str | None], log: OrgState, platform: PlatformState | None) -> bool:
-    """Whether `author` may write the address for `writer` by the verified log of the scope's organization and the
-    verified platform log; an agent writes as its user (ADR-082)."""
-    kind, who = writer
-    if kind == "admins":
-        return log.is_admin(author)
-    user = log.acting(author)
-    if kind == "person":
-        return user == who
-    return platform is not None and platform.has_role(user, OPERATOR)
-
-
-@dataclass
-class Book:
-    """The addresses of the organizations the reader opens: per organization its events oldest first and its log."""
-
-    orgs: list[str] = field(default_factory=list)
-    events: dict[str, list[tuple[str, str, str]]] = field(default_factory=dict)
-    logs: dict[str, OrgState] = field(default_factory=dict)
-    platform: PlatformState | None = None
-    failed: list[str] = field(default_factory=list)
-    """The reader's organizations whose addresses could not be read (not in `orgs`)."""
-
-    @property
-    def known(self) -> list[str]:
-        """Every organization of the reader, read or not: an owner among them is an organization (`writer_of`)."""
-        return sorted({*self.orgs, *self.failed})
-
-    def operator_reachable(self) -> bool:
-        """Whether a holder of the platform role `operator` is an active member of one of the read organizations by
-        the verified platform log (none read: no); else nobody can store a pool's address for the reader."""
-        platform = self.platform
-        if platform is None:
-            return False
-        return any(
-            log.member(principal) is not None and platform.has_role(principal, OPERATOR)
-            for log in self.logs.values()
-            for principal in log.principals
-        )
-
-    def address(self, ref: str, owner: str | None) -> str | None:
-        """The newest trusted address of `ref` (module docstring): in the organization that owns it, else in every
-        organization the reader opens, sorted - the first one found."""
-        writer = writer_of(owner, self.known)
-        scopes = [writer[1]] if writer[0] == "admins" else self.orgs
-        for org in scopes:
-            log = self.logs.get(str(org))
-            for found_ref, email, author in reversed(self.events.get(str(org), [])):
-                if (
-                    log is not None
-                    and found_ref == ref
-                    and is_address(email)
-                    and trusted(author, writer, log, self.platform)
-                ):
-                    return email
+def token_address(token: object) -> str | None:
+    """The address the access token of the second program's login names (`tokenAddress` of the web): the payload of a
+    JWT, only read - the record holding it was verified and opened before -, its `PROFILE_CLAIM`.`email`, else a plain
+    `email` claim; None for a token that is no JWT or names no address in the form of the record."""
+    if not isinstance(token, str):
         return None
-
-    def own_keys(self, user: str) -> list[str]:
-        """The record IDs whose address `user` sealed (its own records published where a row of them is visible, also
-        its login of the second program, which only the owner's browser opens), sorted."""
-        found = set()
-        for org in self.orgs:
-            log = self.logs.get(org)
-            for ref, email, author in self.events.get(org, []):
-                if log is not None and is_address(email) and log.acting(author) == user:
-                    found.add(ref)
-        return sorted(found)
-
-
-def read_book(account: Any) -> Book:
-    """Reads the addresses of every organization of the reader (one paged read per organization); an organization
-    whose log, keys or events cannot be read is left out - its subscriptions then say their address is missing."""
-    book = Book()
+    parts = token.split(".")
+    if len(parts) != 3 or len(parts[1]) > TOKEN_PART_MAX:
+        return None
     try:
-        book.platform = account.platform()
-    except (PlatformError, CryptoError):
-        book.platform = None
-    for item in account.me().get("orgs", []):
-        org = str(item.get("org_id")) if isinstance(item, dict) else ""
+        payload = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
+        claims = json.loads(payload.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(claims, dict):
+        return None
+    profile = claims.get(PROFILE_CLAIM)
+    email = (
+        profile.get("email") if isinstance(profile, dict) and is_address(profile.get("email")) else claims.get("email")
+    )
+    return email if is_address(email) else None
+
+
+def hub_address(value: object) -> tuple[dict[str, Any] | None, str | None] | None:
+    """The hub's `address` of a row as `(sealed, None)` or `(None, reason)`; None for an answer without one (an older
+    hub) or a malformed one."""
+    if not isinstance(value, dict):
+        return None
+    sealed, reason = value.get("sealed"), value.get("missing")
+    if sealed is None and reason in HUB_MISSING:
+        return None, str(reason)
+    if (
+        reason is None
+        and isinstance(sealed, dict)
+        and isinstance(sealed.get("org_id"), str)
+        and isinstance(sealed.get("epoch"), int)
+        and isinstance(sealed.get("sealed"), str)
+    ):
+        return sealed, None
+    return None
+
+
+class Opener:
+    """Opens the sealed addresses of the reader's organizations with their member keys, each organization's keys read
+    once (`Account.keys`); an organization whose keys cannot be read opens nothing."""
+
+    def __init__(self, account: Any) -> None:
+        self.account = account
+        self.rings: dict[str, dict[Any, bytes] | None] = {}
+
+    def key(self, org: str, epoch: int) -> bytes | None:
+        if org not in self.rings:
+            try:
+                self.rings[org] = self.account.keys(org)
+            except (PlatformError, CryptoError, KeyError):
+                self.rings[org] = None
+        ring = self.rings[org]
+        return None if ring is None else ring.get((ORG, org, epoch))
+
+    def open(self, record_id: str, sealed: dict[str, Any]) -> str | None | bool:
+        """The address, False when it does not open with the key, None without the key."""
+        key = self.key(str(sealed["org_id"]), int(sealed["epoch"]))
+        if key is None:
+            return None
         try:
-            book.events[org] = account.subscription_addresses(org)
-            book.logs[org] = account.org_log(org).state
-        except (PlatformError, CryptoError, KeyError):
-            book.events.pop(org, None)
-            book.failed.append(org)
-            continue
-        book.orgs.append(org)
-    book.orgs.sort()
-    return book
+            return open_address(
+                key,
+                org_id=str(sealed["org_id"]),
+                epoch=int(sealed["epoch"]),
+                record_id=record_id,
+                sealed=sealed["sealed"],
+            )
+        except CryptoError:
+            return False
 
 
-def missing(reason: str, record_id: str) -> dict[str, Any]:
-    """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason."""
-    text = MISSING.get(reason) or TOOL_MISSING[reason]
-    return {"title": text.format(id=record_id), "address_missing": reason}
-
-
-def named(book: Book, record_id: str, owner: str | None) -> dict[str, Any]:
-    """The title of a subscription of another owner known by its ID and owner (module docstring): `{title}` with its
-    address, else `missing` with who stores it - `unloaded` while an organization it would stand in could not be
-    read, `outside` for one of the pool the operator cannot reach."""
-    email = book.address(record_id, owner)
-    if email is not None:
-        return {"title": email, "email": email}
-    kind, org = writer_of(owner, book.known)
-    if (org in book.failed) if kind == "admins" else bool(book.failed):
+def named(opener: Opener, record_id: str, address: object, owner: str | None = None) -> dict[str, Any]:
+    """The title of a subscription of another owner by the hub's `address` of its row (module docstring): `{title,
+    email}` with its address, else `missing` with the reason - the hub's, `unloaded` for an answer without one or a key
+    the reader does not hold, `unopened` for one that does not open; `owner` names the organization in an admin's
+    step."""
+    parsed = hub_address(address)
+    if parsed is None:
         return missing("unloaded", record_id)
-    # a pool's writer is known only by the verified platform log: without it the address is not loaded either
-    if kind == "operators" and book.platform is None:
+    sealed, reason = parsed
+    if sealed is None:
+        return missing(str(reason), record_id, org=owner)
+    email = opener.open(record_id, sealed)
+    if email is None:
         return missing("unloaded", record_id)
-    if kind == "operators" and not book.operator_reachable():
-        return missing("outside", record_id)
-    return missing(kind, record_id)
+    if email is False or not is_address(email):
+        return missing("unopened", record_id, org=owner)
+    return {"title": email, "email": email}
 
 
 def own_title(entry: dict[str, Any]) -> dict[str, Any]:
@@ -207,3 +210,164 @@ def own_title(entry: dict[str, Any]) -> dict[str, Any]:
         return missing("unverifiable", record_id)
     email = entry.get("email")
     return {"title": email} if is_address(email) else missing("none", record_id)
+
+
+def program_title(found: tuple[str, str | None] | str | None, record_id: str) -> dict[str, Any]:
+    """The title of the own login of the second program (`programAddress` of the web) from `own_program`: its token's
+    address, `program` for a token that names none, `unopened` for a login that does not open, `unloaded` for another
+    or no login."""
+    if found == "unopened":
+        return missing("unopened", record_id)
+    if not isinstance(found, tuple) or found[0] != record_id:
+        return missing("unloaded", record_id)
+    return missing("program", record_id) if found[1] is None else {"title": found[1], "email": found[1]}
+
+
+def own_program(account: Any) -> tuple[str, str | None] | str | None:
+    """`(record ID, address)` of the caller's own login of the second program, opened with its `CK`
+    (`orgsubs._own_program`); None without one, `unopened` when it does not open."""
+    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
+
+    try:
+        found = orgsubs._own_program(account)  # noqa: SLF001 - the one opening of the program login
+    except (subscriptions.Unverifiable, PlatformError):
+        return "unopened"
+    if found is None:
+        return None
+    record_id, _version, body = found
+    try:
+        return record_id, token_address(body.get("token"))
+    finally:
+        body.clear()
+
+
+# --- storing the addresses (`subscriptions addresses`) ------------------------------------------------------------
+
+
+def _entries(answer: dict[str, Any], name: str) -> list[dict[str, Any]]:
+    """The address entries `{id, kind, sealed, due}` of an answer (`own_addresses` or `addresses`); none from an older
+    hub, malformed ones `response_invalid`."""
+    rows = answer.get(name, [])
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict)
+        and isinstance(row.get("id"), str)
+        and isinstance(row.get("sealed"), list)
+        and isinstance(row.get("due"), list)
+        for row in rows
+    ):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    return rows
+
+
+def _targets(opener: Opener, entry: dict[str, Any], email: str) -> list[str]:
+    """The organizations whose address of `entry` is to be written: every one the hub names due, and every stored one
+    that does not open to `email` (`addressWrites` of the web)."""
+    orgs = {str(org) for org in entry["due"] if isinstance(org, str)}
+    for sealed in entry["sealed"]:
+        parsed = hub_address({"sealed": sealed, "missing": None})
+        if parsed is not None and parsed[0] is not None and opener.open(entry["id"], parsed[0]) != email:
+            orgs.add(str(sealed["org_id"]))
+    return sorted(orgs)
+
+
+def _sealed(account: Any, opener: Opener, record_id: str, email: str, orgs: Iterable[str]) -> list[dict[str, Any]]:
+    """The address sealed for each organization under its current epoch; one whose current member key the caller does
+    not hold is left out."""
+    found = []
+    for org in orgs:
+        epoch = account.org_log(org).state.epoch(ORG, org)
+        key = opener.key(org, epoch)
+        if key is None:
+            continue
+        sealed = seal_address(key, org_id=org, epoch=epoch, record_id=record_id, email=email)
+        found.append({"org_id": org, "epoch": epoch, "sealed": sealed})
+    return found
+
+
+def _own_emails(account: Any) -> tuple[list[dict[str, Any]], dict[str, str | None]]:
+    """The caller's address entries and the address of each own record opened with its `CK`."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
+
+    entries = _entries(account.call("GET", "/v1/me/subscriptions"), "own_addresses")
+    emails: dict[str, str | None] = {}
+    if any(entry.get("kind") == CLAUDE_KIND for entry in entries):
+        for item in subscriptions.overview(account, named=False)["subscriptions"]:
+            usable = item.get("status") != "unverifiable" and "unverifiable" not in item
+            emails[str(item["id"])] = item.get("email") if usable and is_address(item.get("email")) else None
+    if any(entry.get("kind") == PROGRAM_KIND for entry in entries):
+        program = own_program(account)
+        if isinstance(program, tuple):
+            emails[program[0]] = program[1]
+    return entries, emails
+
+
+def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], dict[str, str | None]]:
+    """The organization's address entries and the address of each of its records, all from one answer and opened with
+    the organization's credential key; a record that does not open is left out."""
+    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
+    from agent_platform.reader import excluded  # noqa: PLC0415
+    from agent_runner.crypto.log.wraps import cred_readers  # noqa: PLC0415
+
+    answer = account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions?records=sealed")
+    entries = _entries(answer, "addresses")
+    keys = account.org_cred_keys(org)
+    emails: dict[str, str | None] = {}
+    for item in answer.get("records", []) if isinstance(answer.get("records"), list) else []:
+        record_id = str(item.get("id")) if isinstance(item, dict) else ""
+        try:
+            _header, body = subscriptions.open_own(
+                account, record_id, {"owner_id": org, "record": item.get("record")}, keys, org=org
+            )
+        except subscriptions.Unverifiable:
+            continue
+        email = body.get("email")
+        body.pop("mailbox", {}).clear()
+        body.clear()
+        emails[record_id] = email if is_address(email) else None
+    log = account.org_log(org)
+    readers = cred_readers([log.state], org, excluded(account, log))
+    for item in orgsubs._program_rows(answer):  # noqa: SLF001 - the one reading of the program rows
+        record = item.get("record")
+        header = record.get("header") if isinstance(record, dict) else None
+        if not isinstance(header, dict) or header.get("owner") != org:
+            continue
+        try:
+            _version, body = orgsubs._opened_org_record(log, readers, keys, record)  # noqa: SLF001
+        except subscriptions.Unverifiable:
+            continue
+        emails[str(header.get("id"))] = token_address(body.get("token"))
+        body.clear()
+    return entries, emails
+
+
+def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
+    """`subscriptions addresses [--org <org_id>]` (module docstring): `written` names each record with the
+    organizations it stored the address in, `skipped` each record whose address it could not store with the reason
+    (`no_address`: its record names none or does not open; `no_key`: the caller holds no current member key of an
+    organization it is due in)."""
+    from agent_platform.eventio import uuid_argument  # noqa: PLC0415
+
+    org = None if args.org is None else uuid_argument(args.org)
+    if org is not None and not account.org_log(org).state.is_admin(account.user_id):
+        raise PlatformError("not_admin")
+    entries, emails = _own_emails(account) if org is None else _org_emails(account, org)
+    opener = Opener(account)
+    written: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for entry in entries:
+        record_id = str(entry["id"])
+        email = emails.get(record_id)
+        if email is None:
+            if entry["due"]:
+                skipped.append({"id": record_id, "reason": "no_address"})
+            continue
+        orgs = _targets(opener, entry, email)
+        if not orgs:
+            continue
+        sealed = _sealed(account, opener, record_id, email, orgs)
+        if len(sealed) < len(orgs):
+            skipped.append({"id": record_id, "reason": "no_key"})
+        if sealed:
+            account.call("PUT", f"/v1/subscriptions/{segment(record_id)}/addresses", {"addresses": sealed})
+            written.append({"id": record_id, "orgs": [item["org_id"] for item in sealed]})
+    return {"org_id": org, "written": written, "skipped": skipped}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/guest-health.response.json",
+  "title": "POST /v1/guest/health response",
+  "description": "ML-06, first part: how often the guest reports, in seconds (the hub's figure)",
+  "type": "object",
+  "properties": {
+    "report_s": {
+      "const": 30
+    }
+  },
+  "required": ["report_s"],
+  "additionalProperties": false
+}

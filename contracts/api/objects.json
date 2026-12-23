@@ -1922,6 +1922,10 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
+              },
+              "address": {
+                "$ref": "#/$defs/subscription_address",
+                "description": "ADR-1892 section 6c: the record's address sealed for the members of the session's organization, or why there is none; absent from an older hub"
               }
             },
             "required": [
@@ -5304,6 +5308,31 @@
       "description": "the sealed body of a pull-request link: b64u without padding of nonce(12) || ciphertext(256) || tag(16) (04-crypto.md section 4.11a, ADR-084 section 1); the hub cannot open it",
       "pattern": "^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$"
     },
+    "pr_link_place": {
+      "type": "object",
+      "description": "the opaque tag of a pull request under one epoch of the workgroup (contracts/changes/PR-LINK-SAME.md)",
+      "properties": {
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "tag": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        }
+      },
+      "required": [
+        "epoch",
+        "tag"
+      ],
+      "additionalProperties": false
+    },
+    "pr_link_aliases": {
+      "type": "array",
+      "description": "the tags of the same pull request under the workgroup's other epochs the device holds (contracts/changes/PR-LINK-SAME.md), at most one per epoch",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/pr_link_place"
+      }
+    },
     "pr_link_row": {
       "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time) or a merge the hub booked from the conflict watch before (with the hub's time of the read until the device reports), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
@@ -6170,6 +6199,9 @@
         "tasks_truncated": {
           "type": "boolean",
           "description": "true when the bound of 100 sessions (MAX_SESSIONS) left some of the caller's sessions out of tasks (ADR-086 section 2); absent from an older hub"
+        },
+        "address": {
+          "$ref": "#/$defs/subscription_address"
         }
       },
       "required": [
@@ -6180,7 +6212,106 @@
         "fable_state"
       ],
       "additionalProperties": false,
-      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them); address - its e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or why there is none (ADR-1892 section 6c; absent from an older hub). The owner only as owner_id of an organization share (ADR-754); no name, no plain address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
+    },
+    "sealed_subscription_address": {
+      "type": "object",
+      "description": "ADR-1892 section 6c, 04-crypto.md section 4.4d: a subscription's e-mail address sealed for the members of org_id under the epoch of its scope key; a reader opens it with that key, the organization, the epoch and the record's ID",
+      "properties": {
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "sealed": {
+          "type": "string",
+          "minLength": 496,
+          "maxLength": 496,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      },
+      "required": [
+        "org_id",
+        "epoch",
+        "sealed"
+      ],
+      "additionalProperties": false
+    },
+    "subscription_address": {
+      "type": "object",
+      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, Limit 2)",
+      "properties": {
+        "sealed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sealed_subscription_address"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "admins",
+                "owner",
+                "admins_login",
+                "owner_login",
+                "outside"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sealed",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "own_subscription_address": {
+      "type": "object",
+      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, its current addresses sealed per organization, which the writer's client opens and compares with the record, and the organizations whose address is missing, cleared by a login or sealed under an older epoch (due)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "claude_subscription",
+            "openai_subscription"
+          ]
+        },
+        "sealed": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/sealed_subscription_address"
+          }
+        },
+        "due": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "sealed",
+        "due"
+      ],
+      "additionalProperties": false
     },
     "subscription_need": {
       "type": "object",
@@ -6709,7 +6840,7 @@
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
     },
     "pr_watch": {
-      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the link has been in a conflict without a break (also across newer conflicts) and when a session of the task was told of it; a pull request with an outcome (merged or closed) shows that outcome as its state; null before the first report",
+      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the link has been in a conflict without a break (also across newer conflicts) and when a session of the task was told of it; for a closed task's link the hub may instead write the state its own reader keeps of the pull request (merged, closed, or checking once reopened; ADR-608 amendment of 2026-12-22, job contexts.pr_watch_outcomes), with the hub's time of that write as checked_at and no conflict; a pull request with an outcome (merged or closed) shows that outcome as its state; null before the first report",
       "anyOf": [
         {
           "type": "object",
@@ -6749,7 +6880,7 @@
             },
             "current": {
               "type": "boolean",
-              "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
+              "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them, or the hub's own write of a closed task's link from its reader (ADR-608 amendment of 2026-12-22), is at most 15 minutes old (counted from checked_at), checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
             },
             "text": {
               "$ref": "#/$defs/pr_text"
@@ -12652,6 +12783,233 @@
         "merge_request"
       ],
       "additionalProperties": false
+    },
+    "pull_record": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "review",
+            "local_ci",
+            "visual_review",
+            "release",
+            "closing",
+            "notice"
+          ]
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "review": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "run": {
+                  "type": "integer",
+                  "enum": [
+                    1,
+                    2
+                  ]
+                },
+                "passes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                "models": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "items": {
+                    "$ref": "../common.json#/$defs/model_id"
+                  }
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "merge_blocker": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "task_todo": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "hint": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "merge_blocker",
+                    "task_todo",
+                    "hint"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "run",
+                "passes",
+                "models",
+                "counts"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "number",
+        "kind",
+        "head_sha",
+        "session_id",
+        "task_id",
+        "at",
+        "review"
+      ],
+      "additionalProperties": false,
+      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review"
+    },
+    "pull_finding": {
+      "type": "object",
+      "properties": {
+        "record_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "class": {
+          "type": "string",
+          "enum": [
+            "merge_blocker",
+            "task_todo",
+            "hint"
+          ]
+        },
+        "harm": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "build",
+                "regression",
+                "security",
+                "data",
+                "money",
+                "rule",
+                "false_rule"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "todo_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "record_id",
+        "position",
+        "class",
+        "harm",
+        "todo_id"
+      ],
+      "additionalProperties": false,
+      "description": "a finding of a review record in an answer (docs/platform/pull-request-records.md, Shapes): harm only for a merge blocker, todo_id the to-do it opened"
+    },
+    "pull_record_counts": {
+      "type": "object",
+      "properties": {
+        "open_blockers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "todos_left": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contained_open_todos": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agreement": {
+          "type": "object",
+          "properties": {
+            "agreed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "differed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "agreed",
+            "differed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "open_blockers",
+        "todos_left",
+        "contained_open_todos",
+        "agreement"
+      ],
+      "additionalProperties": false,
+      "description": "the counts of the records of a pull request (hub.core_pull): merge blockers at the head, to-dos left, open to-dos of the tasks a release contains, and the comparisons of a review record with the review comment of the same head and run that agreed and that differed"
     }
   }
 }

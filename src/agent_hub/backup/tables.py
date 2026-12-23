@@ -458,10 +458,14 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the starts of heavy checks as a platform action (20261223180000_ci_start)
+    TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
+    TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -499,6 +503,10 @@ RULES: tuple[TableRule, ...] = (
     # (D-2020-9) and never leave the hub
     TableRule("launcher_order", DEVICE_ROWS, columns={"boot": "NULL::bytea"}),
     TableRule("launcher_report", DEVICE_ROWS),
+    # the guest's own link to the hub of each work VM of the org's devices (ML-06, migration 20261223113814_guest_link):
+    # never deleted; it holds the hash of a single-use code that expired minutes after the link was made and the
+    # guest's public key, no secret
+    TableRule("guest_link", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -559,6 +567,9 @@ RULES: tuple[TableRule, ...] = (
     # read from the item itself (no subquery per row and file)
     TableRule("subscription_transfer", "org_id = %(org)s"),
     TableRule("subscription_transfer_item", "from_owner = %(org)s OR to_owner = %(org)s"),
+    # the addresses of subscriptions sealed for the org's members (ADR-1892 section 6c): every row names the org whose
+    # key seals it
+    TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
@@ -765,6 +776,9 @@ EXCLUDED: Mapping[str, str] = {
     "gh_label": _MIRROR_EXCLUDED,
     "gh_comment": _MIRROR_EXCLUDED,
     "gh_a38_review": _MIRROR_EXCLUDED,
+    "gh_check_run": _MIRROR_EXCLUDED,
+    "gh_status": _MIRROR_EXCLUDED,
+    "gh_workflow_run": _MIRROR_EXCLUDED,
     "gh_sync_reason": (
         "the projector's reasons for the mirror's objects (ADR-2032 S3a): no org's data; a restored hub's projector"
         " records them again"

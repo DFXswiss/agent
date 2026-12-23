@@ -66,7 +66,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
@@ -265,6 +265,43 @@ def plan(
     if explanation != done.status:
         want("status", attempt=f"{done.status_writes}:{explanation}", description=explanation)
     return _bounded(wanted, budget, explanation)
+
+
+def record_dispatch(
+    view: View,
+    chain: routes.Chain,
+    head_sha: str,
+    assessment: Assessment | None,
+    *,
+    now: datetime,
+    light_seen: bool,
+) -> Intent | None:
+    """The `ci_dispatch` a clean Review 1 record of `head_sha` starts (switch `records_decide`,
+    docs/platform/pull-request-records.md, "What follows a record instead of a comment"): exactly the intent the
+    planner's own transitions (`_transitions`) give for `assessment` with that clean Review 1, with its key and detail,
+    so a pass of `prflow.shadow` that plans it later finds it recorded.
+
+    It plans a dispatch only when all of this holds: the view is open, untied, of exactly `head_sha` and without a
+    conflict; the head is the repository's own (a fork's or an unknown head is not: its workflow files would run with
+    this repository's secrets); its route is ordinary and its branch is no long-lived branch of the chain; no check run
+    of the head was seen (`light_seen`: the light checks run already); there is an assessment of exactly that head
+    (without one the planner plans nothing either); and the planner's transitions want the dispatch - nothing while the
+    assessment holds the pull request or its light checks are anything but `missing`. Otherwise None."""
+    if view.tied or view.state != "open" or view.conflict or view.head_sha != head_sha or view.fork or light_seen:
+        return None
+    if view.fork is None or assessment is None or assessment.head_sha != head_sha:
+        return None
+    step = routes.classify(chain, head_ref=view.head_ref, base=view.base, fork=view.fork)
+    if step.kind != "ordinary" or chain.is_long_lived(view.head_ref):
+        return None
+    found: list[Intent] = []
+
+    def want(kind: IntentKind, head: str = view.head_sha, attempt: str = "", **detail: str) -> None:
+        found.append(Intent(kind, intent_key(view.repo, view.number, head, kind, attempt), head, detail))
+
+    # the planner's transitions with the record's clean Review 1, before any dispatch of the head (`Done()`)
+    _transitions(view, replace(assessment, review1="clean"), step, done=Done(), now=now, want=want)
+    return next((intent for intent in found if intent.kind == "ci_dispatch"), None)
 
 
 def cycle_attempt(view: View) -> str:

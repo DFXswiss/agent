@@ -942,10 +942,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `task operations --task --operation`
   - State: done
 - Action: pr-view
-  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN);
+  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN; the counted link of each pull request only, PR-LINK-SAME);
     every row takes its state from the hub alone, the hub's row of the core repository (ADR-1137, ADR-1316 work package P2: no device is asked), and names a repository the hub does not keep; the live frame `pr_watch` brings a new kept state to the open page;
     a link with an outcome shows the hub's `outcome`, its row is read only on "Check again", contracts/changes/PR-LINKS.md)
-  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
+  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default - of a workgroup the counted link of each pull request, PR-LINK-SAME -, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
 - Action: pr-stale-by-person
   - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/w/:wg/pulls/people`, PR-STALE-BY-PERSON)
@@ -1006,6 +1006,14 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Action: merge-cancel
   - Screen: screens/github-pull (cancel a queued or running request, its requester or an admin, ADR-1660 section 2)
   - Command: `merge cancel --wg`
+  - State: done
+- Action: ci-start
+  - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
+  - Command: `pr ci-start --head --check --wg`
+  - State: done
+- Action: ci-start-view
+  - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
+  - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: merge-grants
   - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
@@ -1390,6 +1398,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Action: task-time
   - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
+  - State: done
+- Action: task-todos
+  - Screen: screens/task (the card "To-dos" of the tab "Details": the hub's count of open to-dos, the first ten with their opened texts, origins and states, "Show all" to the full list `/o/:org/t/:task/todos`;
+    "Add a to-do", "Done" with a pull request and its head, and "Drop" for a writer), screens/github-pull (each task that links the pull request, with the to-dos that pull request left marked);
+    behind the switch `task_todos`; docs/platform/pull-request-records.md; open gap: a person's new to-do needs its text sealed under the workgroup's key first, which the tool does not write yet)
+  - Command: `api GET /v1/tasks/{task}/todos`, `api POST /v1/tasks/{task}/todos/{todo}/done --body -`, `api POST /v1/tasks/{task}/todos/{todo}/drop --body -`
+  - State: done
+- Action: pr-records
+  - Screen: screens/github-pull (the records of the platform of one pull request below its links: the stored decision with its blockers, the reviews of the head with their findings on request, the other records of the head and the earlier heads folded; behind the switch `pull_records`; docs/platform/pull-request-records.md)
+  - Command: `api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `api GET /v1/orgs/{org}/records/{record}/findings`
   - State: done
 - Action: task-dates
   - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
@@ -1789,7 +1807,15 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
-  - Actions: pr-view
+  - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/records/{record}/findings`
+  - Actions: pr-records
+- Route: `GET /v1/tasks/{task}/todos`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/done`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/drop`
+  - Actions: task-todos
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`
@@ -2040,6 +2066,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: merge-request
 - Route: `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel`
   - Actions: merge-cancel
+- Route: `GET /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start-view
+- Route: `POST /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start
 - Route: `GET /v1/workgroups/{wg}/merge-grants`
   - Actions: merge-grants
 - Route: `POST /v1/workgroups/{wg}/merge-grants`

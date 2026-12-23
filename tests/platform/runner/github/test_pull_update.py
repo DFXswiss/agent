@@ -78,6 +78,42 @@ def test_a_task_changes_the_title_and_the_text_of_its_pull_request(store_dsn: st
     with_env(store_dsn, github, body)
 
 
+PAGE_PREFIX = f"https://agent.example.org/github/{REPO}/pull/"
+LINE = f"{PAGE_PREFIX}1"
+
+
+def test_with_the_hubs_page_address_the_text_sent_has_it_first_and_nothing_more_is_read_or_written(
+    store_dsn: str, github: GitHub
+) -> None:
+    """PR-2279 with ADR-2032 pull request B: the line is put first in the text the session sent - no read of the current
+    text, no request more than without it, the PATCH answers the result; an update that sends no text leaves it as it
+    is (the hub's job `pulls.page_link` of #2319 restores a missing line)."""
+    checked = {"pull_page": PAGE_PREFIX}
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "number": 1, "title": "Fix the login", "body": "Closes #17."}
+        result = await execute(env, "github.update_pull_request", params, checked=checked)
+        assert result["title"] == "Fix the login"
+        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}"]  # as without the line (ADR-2032 B)
+        sent = [r["body"] for r in github.double.journal.records() if r["method"] == "PATCH"]
+        assert sent == [{"title": "Fix the login", "body": f"{LINE}\n\nCloses #17."}]
+        assert pull_of(github)["body"] == f"{LINE}\n\nCloses #17."
+        # the session sent the line itself, or twice: it stays first, once
+        await execute(
+            env, "github.update_pull_request", {**params, "body": f"{LINE}\n{LINE}\nCloses #17."}, checked=checked
+        )
+        assert pull_of(github)["body"] == f"{LINE}\n\nCloses #17."
+        # no text sent: the text is not touched, and nothing more is read or written
+        before = len(github.journal())
+        await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "title": "T2"}, checked=checked)
+        assert github.journal()[before:] == [f"GET {PULL}", f"PATCH {PULL}"]
+        assert [r["body"] for r in github.double.journal.records() if r["method"] == "PATCH"][-1] == {"title": "T2"}
+        assert pull_of(github)["body"] == f"{LINE}\n\nCloses #17."
+        never_merges(github)
+
+    with_env(store_dsn, github, body)
+
+
 def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_dsn: str, github: GitHub) -> None:
     async def body(env: Env) -> None:
         drafted = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})

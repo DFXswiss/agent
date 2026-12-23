@@ -1,11 +1,13 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 9, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 12, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "release_bases", "release_heads"}` - the release branches the runner measures a
   `github.merge` and an auto-merge candidate against (`agent_hub.operations.releases`) and the subagent limits of
   this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). The limits are the one source of the runner: its pre-check of
-  `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. A runner that gets no
+  `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. `pull_page_link`
+  (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
+  (`agent_runner.github.pull_page.publish`). A runner that gets no
   section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
@@ -25,9 +27,10 @@ from typing import Any
 
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
+from agent_hub.features import PULL_PAGE_LINK
 from agent_hub.operations import releases, remote
 
-API = 9
+API = 12
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -44,7 +47,14 @@ of `github.merge`, refuses one without it and answers an accepted one with its o
 ADR-1905, `agent_hub.merging.requests.for_task`): the device merges nothing itself; 9: the hub
 takes `ready_target` in a registration of `github.update_pull_request`, decides Ready from its own facts and writes it
 with its own writer, and refuses such a registration without it from a device that announced `ready.hub` (WP-29b of
-ADR-1932, `agent_hub.operations.readying`)."""
+ADR-1932, `agent_hub.operations.readying`); 10: the hub takes `task_todo` in a registration of `task.complete` and
+answers `todo` with the refusal while the task has open to-dos and the switch `task_todos` is on (the second condition
+of a finished task, pull-request-records.md, `agent_hub.records.operations.held`); 11: the hub takes `pull_page` in a
+registration of `github.create_pull_request` and `github.update_pull_request` and answers the address of the pull
+request's page without its number while its switch `pull_page_link` is on (PR-2279, `agent_hub.operations.pullpage`);
+12: the hub takes `review_record` in a registration of `review.verdict` and, while its switch `pull_records` is on,
+stores the review record or refuses it with its reason (docs/platform/pull-request-records.md,
+`agent_hub.operations.review_records`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -55,6 +65,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             **request.config.subagent_limits.published(),
             "release_bases": list(releases.RELEASE_BASES),
             "release_heads": list(releases.RELEASE_HEADS),
+            # PR-2279: the hub's switch of the page line, which the device's text rules take (`pull_page.publish`)
+            "pull_page_link": request.config.features.enabled(PULL_PAGE_LINK),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,

@@ -356,6 +356,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/:repo/pull/:number/all`
   - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796)
   - Right: user (every link: wg:read; actions: wg:write)
+- Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
+  - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub with "Load more", with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
+  - Right: user (the starts: wg:read)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -959,7 +962,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   by") and the facts of the third level.
   It stands in the shell of every full list (`FullListPage` with a body of
   its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions
-  (`#q=`): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
+  (`localSearch`, see C4): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
   it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
   their subscriptions.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
@@ -2596,6 +2599,58 @@ The task list links here
 - **Task menu** (the head's three dots, writers only): "Edit fields" and "Add label" open the form of the card "About this
   task" and the dialog "Labels" on this tab (`?open=fields`, `?open=labels`, which the tab forgets once it opened them),
   "Link a pull request" opens the tab "Pull requests" with its form, and "Close task" while the hub offers it.
+- **To-dos** (`task.details.todos`, [pull request records](../pull-request-records.md) "The to-do list of a task"; only
+  while the hub has the switch `task_todos` on, off nothing is rendered or read): the card "To-dos" in the side column
+  with the task's list (`ui/records/TodoList.tsx`), read from `GET /v1/tasks/{task}/todos` at every visit, by position,
+  each to-do with its text, its origin (a pull request the hub names without its repository by its number, without a
+  link), its state in words, for a done one the pull request that did it, and when it changed.
+  The answer is `{todos, next_after, open_todos}` ([03-api](03-api.md), the to-dos of a task); the summary shows the
+  hub's `open_todos`, from the list and from every write's answer, never a count of the loaded rows.
+  The text is read from the workgroup's events (`kinds=task.todo,operation.params&task=…`) into the event reader and
+  opened there, only from the writer that created the to-do: a person's to-do the event `task.todo` whose `ref` is the
+  to-do and whose author is its `created_by`, a to-do of a session the `operation.params` of the `task.todo_add` of its
+  `session_id`, whose operation is the to-do; of that writer's events the earliest counts, and when they carry
+  different words the to-do has none; one that is not found or does not open reads "This to-do cannot be opened
+  here.".
+  A session's to-do is named by its operation, so the event found is its text; a person's to-do names no event, so its
+  text opens only after the walk over the task's events reached their start (bounded; at the bound or on a failure it
+  stays unopened).
+  The card is the compact overview of the list (calm pages C3): the first ten of the hub's first page, then "Show all
+  {n}" (`todos.overview.show-all`) - or, while the hub has a further page, "Show all to-dos"
+  (`todos.overview.remainder`) - to the task's full list.
+  The full list is the sub-page `/o/:org/t/:task/todos` (`ui/screens/task/todos/TodosScreen.tsx`, calm pages C4), a route
+  of the switch `task_todos` (`TODOS_ROUTE`; off, the address is the not-found page): the shared sub-page shell with the
+  list `task.todos`, the way back to the task, the search over the opened texts, origins and states (`#q=`), the orders
+  "In the order of the list", "Open first" and "Newest change first" (`?sort=`), the windowed list and "Load more", which
+  hands the answer's `next_after` back as `after`.
+  Above its list stand the hub's count of open to-dos, the add form of a writer and a further page whose read failed,
+  with "Read again"; a failed first read is said instead of the list.
+  Each row says the to-do with the cells of the card and the same actions.
+  The task's list is the canonical view of the to-dos; the page of a pull request presents the same compact list of each
+  task that links it with the to-dos that pull request left marked (§5.6b), and both lead to the one full list.
+  The pages and the writes are held together (`ui/records/useTodoPages.ts`): every write counts up a generation, and a
+  page read that a write ended during is read again before it is applied, so neither the count nor a to-do the write
+  added is lost, whichever ends first.
+  The volume gate measures the route and the list on the small task (`e2e/volume/task-watchers.spec.ts`), whose data set
+  holds 120 to-dos with their sealed texts (`todos` of `scripts/hub_test_volume.py`), on the test hub, which runs with
+  every feature on (`scripts/hub_test_server.py`).
+  A writer of the task's workgroup adds a to-do: its text sealed here under the workgroup's key as the event
+  `task.todo` with `ref` = a new ID and stored through the event route (`POST /v1/events`) first, then `POST
+  /v1/tasks/{task}/todos {todo_id}` with that ID.
+  It marks an open one done with a pull request it names, whose head is read from the hub (`POST
+  …/todos/{todo}/done {repo, number, head_sha}`), and drops an open one behind the confirmation of destructive changes
+  (`POST …/todos/{todo}/drop {}`); every write answers `{todo, open_todos}`; a reader sees the list without controls,
+  and the hub decides every right again.
+  A refusal names its reason in words (`409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with
+  `open_todos_limit`).
+  Test IDs: `task.details.todos` (`.info`), `todos` (`data-task`, `data-status`), `todos.loading`, `todos.failed`, `todos.retry`,
+  `todos.summary` (`data-open`), `todos.list`, `todos.row` (`data-todo`, `data-state`, `data-left`), `todos.text`,
+  `todos.sealed`, `todos.left`, `todos.origin`, `todos.origin.pull`, `todos.origin.number`, `todos.state`,
+  `todos.done_by`, `todos.at`, `todos.actions`,
+  `todos.done`, `todos.drop`, `todos.overview` (`.show-all`, `.remainder`), `todos.add` (`.text`, `.submit`, `.error`),
+  `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.note`, `todos.drop.dialog`,
+  `todos.drop.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
+  `.none`, `.empty`, `.failed`, `.more-failed`, `.loading`, `.error`).
 - **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
   created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
   per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
@@ -3348,6 +3403,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
   The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
   When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
+  The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
@@ -3455,9 +3511,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   person's link can be removed ("Unlink"); a device's link stays.
 - **Calm pages** (rule E-70, ADR-796, calm pages WP-6; `ui/screens/pulls/`, `core/pulls/order.ts`).
   The workgroup view is a landing page: the heading with one sentence, "Link a pull request" as one control that opens the form in a dialog (the task chosen with a search over the titles), the workgroup bar, the summary, the first ten rows and "Show all {n}".
-  The summary names the open links of the workgroup, those with a kept conflict, those past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours.
+  The summary names the open pull requests of the workgroup, those with a kept conflict, those past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours.
   The last one says "should be 0" and is in the bad tone while any (contracts/changes/PR-AGE-RESPONSIBLE.md).
-  The figures are the hub's `counts` over every open link (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
+  The figures are the hub's `counts` over every open pull request of the workgroup - its counted link only, one per pull request linked under several key epochs (contracts/changes/PR-LINK-SAME.md) - (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
   The client counts nothing itself (rule E-58): from a hub before `counts` the figures are "–".
   While the hub sends `stale_people` (the feature `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md) and any pull request is older than 24 hours, "By responsible person" stands directly below the figures, closed until asked for (C6; `?people=1` opens it, `ui/screens/pulls/StalePeople.tsx`).
   Opened, it is a compact table of the first ten persons with the number of their open pull requests older than 24 hours, in the hub's order (the most first); the numbers of all persons add up to the figure.
@@ -3578,6 +3634,32 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
 - Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
 - Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
+- While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
+- For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
+- Below it the newest five starts of the workgroup with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
+- That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub with "Load more" (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.
+- Test IDs of the section and its sub-page: `ci.start.section` (`data-wg`), `ci.start.form`, `ci.start.names`, `ci.start.ask`, `ci.start.refusal`, `ci.start.overview` (`.remainder`), `ci.start.list` (`.item`), `ci.start.row`, `ci.start.state` (`data-state`), `ci.starts.all` (`.back`, `.title`, `.rows`), `ci.starts.all.empty`, `ci.starts.off`.
+- The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
+  With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
+  First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
+  Each blocker is said in the words of the merge requests (§5.6, `merge.reason.<code>`; a code without words of its own reads "another reason"), its code on request; the first ten stand on the page, the others folded ("The other {n} blockers").
+  Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
+  Then the tasks, then the other records of the head.
+  Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time ("Load more" hands the answer's `next` back as `before`) up to 200 records, and shows the records of every head but the current one by their clear facts.
+  With `task_todos` on, each task that links the pull request shows its compact to-do list (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request"), whose "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
+  At most ten tasks stand on the page; the others are named by their count with a link to the full list of every link of the pull request (`…/all`, the list `pulls.deeplink`), each with the way to its task.
+  With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
+  An answer without records says "The hub sends no records for this pull request.", a pull request the hub keeps no row of says "The platform keeps no records of this pull request."; the page says nothing an answer does not hold.
+  No answer carries a text: the summary of a review is the sealed parameters of its `review.verdict` (`operation.params` of the reviewing session, found by session, task, repository, number, head and run), read from the workgroup's events into the event reader and opened there; one that is not found or does not open is said in words.
+  The record carries no `operation_id` of the verdict it records, so an accepted verdict cannot be told from a refused one of the same session, head and run.
+  So the page reads the session's events to their start, whatever the store holds, and opens the summary only when they hold exactly one candidate; more than one, or a walk that hit its bound or failed, leaves it unopened ("cannot be opened here").
+  A field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
+  The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
+  The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
+- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.rest`, `.blockers.more`, `.note`).
+- Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
+- Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
+- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`, `.limit`).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.
@@ -6225,6 +6307,8 @@ A **sub-page** is a route below it that a person opens on purpose.
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
+    Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`).
+    It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
 - #: C5
   - Criterion: At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters.

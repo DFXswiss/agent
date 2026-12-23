@@ -180,6 +180,7 @@
       "/o/:org/t/:task/children",
       "/o/:org/t/:task/watchers",
       "/o/:org/t/:task/worklogs",
+      "/o/:org/t/:task/todos",
       "/o/:org/topics",
       "/o/:org/topics/all",
       "/o/:org/topics/:topic",
@@ -197,6 +198,7 @@
       "/offers",
       "/github/:owner/:repo/pull/:number",
       "/github/:owner/:repo/pull/:number/all",
+      "/github/:owner/:repo/pull/:number/ci-starts/:wg",
       "/deploy/:target/:request",
       "/deploy/:target/:request/keys"
     ]
