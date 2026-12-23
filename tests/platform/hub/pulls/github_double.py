@@ -111,6 +111,7 @@ class FakePull:
     rollup: str | None = "SUCCESS"
     contexts: list[dict[str, Any]] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
+    changed_files: int = 1
 
     def listed(self) -> dict[str, Any]:
         return {
@@ -266,6 +267,8 @@ class GitHub:
                 "merged": pull.merged,
                 "mergedAt": pull.merged_at,
                 "closedAt": pull.closed_at,
+                # GitHub answers 0 while it has not computed the new head's diff (merge state `UNKNOWN`)
+                "changedFiles": 0 if pull.mergeable == "UNKNOWN" else pull.changed_files,
                 "mergedBy": actor(pull.merged_by),
             }
         )

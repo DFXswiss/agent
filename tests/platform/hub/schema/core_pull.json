@@ -47,7 +47,9 @@
     ["claimed", "boolean"],
     ["changed_at", "timestamp with time zone"],
     ["review2_model", "text"],
-    ["responsible_task", "uuid"]
+    ["responsible_task", "uuid"],
+    ["changed_files", "integer"],
+    ["changed_files_head", "text"]
   ],
   "indexes": [
     "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
