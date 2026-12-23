@@ -14,8 +14,17 @@ within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list r
 import was asked for within `ledger.IMPORT_SECONDS` and the last pass had a reading of the App's budget; the reasons
 are `not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's
 secret is wrong), `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold),
-`import` and `budget_unknown`. The other signals of section 5.1 (the projector, the lag by event time, the echo of own
-writes) come with later packages and are not part of it.
+`import` and `budget_unknown`. The other signals of section 5.1 (the lag by event time, the echo of own writes) come
+with later packages and are not part of it.
+
+While the switch `github_mirror` is on as well, the answer carries the figures of the mirror's projector and comparison
+as `mirror` (ADR-2032 S3a, `agent_hub.ghmirror.figures.Figures.as_dict`, two more statements: the projector's
+position by key and the running totals of `hub.gh_total`, at most `ghmirror.totals.ROWS_MAX` rows - no row of the
+counted tables is read, whatever they hold): its position, how many stored deliveries it is behind
+and the age of the oldest of them, its outcomes by name (at most `figures.MAX_DELIVERIES`, `deliveries_truncated`),
+its ties by table, the open reasons, the current differences and those counted so far by subject and cause, and the
+state of a rebuild. While `github_mirror` is off the key is absent and no statement of the mirror runs, as the answer
+leaves out every value it does not have (`newest_delivery_at`).
 
 What S1a does not do: it redelivers nothing. An open gap closes `stored` only when its delivery arrives through a
 person's redelivery from GitHub's list (GitHub sends a failed delivery once and does not retry it), else `expired`
@@ -35,7 +44,8 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.deliveryledger import ledger, store
-from agent_hub.features import GITHUB_DELIVERY_LEDGER
+from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_MIRROR
+from agent_hub.ghmirror import figures
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import HubRouter
 from agent_hub.platform.fleet import require_admin
@@ -75,8 +85,8 @@ def gap_item(gap: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-def view(connection: Any, now: datetime) -> dict[str, Any]:
-    """The answer of the route (module docstring)."""
+def view(connection: Any, now: datetime, *, mirror: bool = False) -> dict[str, Any]:
+    """The answer of the route (module docstring); `mirror`: the switch `github_mirror` is on."""
     hooks = store.health(connection)
     gaps, truncated = store.newest_gaps(connection)
     newest = store.newest_delivery(connection)
@@ -88,6 +98,8 @@ def view(connection: Any, now: datetime) -> dict[str, Any]:
     }
     if newest is not None:
         found["newest_delivery_at"] = format_time(newest[1])
+    if mirror:
+        found["mirror"] = figures.measure(connection, now).as_dict()
     return found
 
 
@@ -100,10 +112,11 @@ def view(connection: Any, now: datetime) -> dict[str, Any]:
 )
 async def get_mirror(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user, now = cast(UUID, principal.principal_id), context.clock()
+    mirror = context.config.features.enabled(GITHUB_MIRROR)
 
     def work() -> dict[str, Any]:
         with transaction(context.pool) as connection:
             require_admin(connection, user)
-            return view(connection, now)
+            return view(connection, now, mirror=mirror)
 
     return await asyncio.to_thread(work)

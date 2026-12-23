@@ -26,7 +26,8 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
 from agent_hub.deliveryledger import jobs, ledger, listing, sources, store
-from agent_hub.features import GITHUB_DELIVERY_LEDGER, Switches
+from agent_hub.features import FEATURES, GITHUB_DELIVERY_LEDGER, GITHUB_MIRROR, Switches
+from agent_hub.ghmirror import figures, projector, rebuild
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import NO_CONTRACT, PATH, create, repo, secret_of
@@ -755,6 +756,60 @@ def test_the_route_lists_at_most_50_gaps_newest_first(scene: Scene) -> None:
     body = admin(scene.watch).browser.get("/v1/platform/github-mirror").json()
     assert len(body["gaps"]) == store.MAX_GAPS
     assert body["truncated"] is True
+
+
+def test_the_route_shows_the_mirror_s_figures_while_its_switch_is_on(scene: Scene) -> None:
+    """ADR-2032 S3a: beside the ledger the route answers the mirror's figures (`figures.Figures.as_dict`), the state of
+    a rebuild among them; the test hub has every switch on."""
+    scene.push()
+    scene.push(after="b" * 40)
+    operator = admin(scene.watch)
+    mirror = operator.browser.get("/v1/platform/github-mirror").json()["mirror"]
+    assert mirror == {
+        "position": 0,
+        "behind": scene.stored(),
+        "lag_seconds": 0.0,
+        "deliveries": [],
+        "deliveries_truncated": False,
+        "ties": [],
+        "reasons": [],
+        "differences": [],
+        "differences_found": [],
+        "rebuild": "none",
+    }
+    assert scene.stored() == 2
+    pool = scene.watch.hub.app.state.hub.pool
+    with pool.connection() as connection:
+        rebuild.request(connection, scene.watch.hub.clock())
+    assert operator.browser.get("/v1/platform/github-mirror").json()["mirror"]["rebuild"] == "requested"
+    with pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.gh_position SET seq = 2, rebuild_requested_at = NULL, replay_until = 2 WHERE name = 'projector'"
+        )
+        projector.count(connection, "skipped", "push", scene.watch.hub.clock(), by=2)  # the projector's COUNT
+    mirror = operator.browser.get("/v1/platform/github-mirror").json()["mirror"]
+    assert (mirror["position"], mirror["behind"], mirror["rebuild"]) == (2, 0, "replaying")
+    assert mirror["deliveries"] == [{"outcome": "skipped", "name": "push", "count": 2}]
+
+
+MIRROR_OFF = Switches("local", frozenset(FEATURES) - {GITHUB_MIRROR})
+
+
+@pytest.mark.parametrize("switches", [MIRROR_OFF], ids=["mirror-off"])
+def test_the_route_leaves_the_mirror_out_while_its_switch_is_off(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While `github_mirror` is off the key is absent and no statement of the mirror runs; the ledger answers as
+    before."""
+
+    def refused(connection: Any, now: Any) -> None:
+        raise AssertionError("a statement of the mirror ran while its switch is off")
+
+    monkeypatch.setattr(figures, "measure", refused)
+    scene.push()
+    response = admin(scene.watch).browser.get("/v1/platform/github-mirror")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "mirror" not in body
+    assert body["truncated"] is False
 
 
 def test_the_textfile_lines_show_the_health_and_the_counts(scene: Scene) -> None:
