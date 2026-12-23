@@ -101,12 +101,15 @@ function ResolutionDialog({
   readonly name: ConfigName | undefined;
   /** The position of a new resolution (`nextPosition`). */
   readonly position: number;
-  readonly onClose: () => void;
+  /** Closed without a finished save; `wrote`: the dialog stored a row whose name then failed, so the page reads
+   *  again. */
+  readonly onClose: (wrote: boolean) => void;
   readonly onSaved: (label: string) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
+  const [wrote, setWrote] = useState(false);
   // the ID of a new resolution, chosen once: a save repeated after a lost answer is the same resolution
   const [id] = useState(() => row?.id ?? uuid7(app.tasks.now()));
   const [text, setText] = useState(name?.kind === 'named' ? name.name : '');
@@ -128,6 +131,7 @@ function ResolutionDialog({
       if (!stored) {
         await putResolution(app.tasks, org, id, position);
         setRowStored(true);
+        setWrote(true);
         stored = true;
       }
       await writeConfigName(app.tasks, org, RESOLUTION_KIND, id, checked);
@@ -143,7 +147,7 @@ function ResolutionDialog({
       ? t('workconfig.resolution.dialog.new')
       : t('workconfig.resolution.dialog.edit', { name: nameText(name, t, 'resolutions') });
   return (
-    <Sheet title={title} testId="workconfig.resolution.dialog" busy={busy} onClose={onClose}>
+    <Sheet title={title} testId="workconfig.resolution.dialog" busy={busy} onClose={() => onClose(wrote)}>
       <form
         className="flex min-w-0 flex-col gap-6"
         onSubmit={(event) => {
@@ -199,7 +203,7 @@ function ResolutionDialog({
             type="button"
             className={DIALOG_BUTTON}
             disabled={busy}
-            onClick={onClose}
+            onClick={() => onClose(wrote)}
             data-testid="workconfig.resolution.cancel"
           >
             {t('workconfig.resolution.cancel')}
@@ -313,7 +317,11 @@ function useResolutions(org: string) {
         {...(dialog.row !== undefined && { row: dialog.row })}
         name={dialog.row === undefined ? undefined : names.get(dialog.row.id)}
         position={nextPosition(rows)}
-        onClose={() => setDialog(null)}
+        onClose={(wrote) => {
+          setDialog(null);
+          // a half-done save (the row stored, its name not): the page shows the row to name and the counts again
+          if (wrote) page.reload();
+        }}
         onSaved={(label) => {
           setDialog(null);
           say('done', t('workconfig.resolution.saved', { name: label }));

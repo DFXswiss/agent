@@ -128,12 +128,15 @@ function TypeDialog({
   /** The stored type; absent: a new one. */
   readonly row?: OwnTypeRow;
   readonly name: ConfigName | undefined;
-  readonly onClose: () => void;
+  /** Closed without a finished save; `wrote`: the dialog stored something (a row whose name then failed), so the
+   *  page reads again. */
+  readonly onClose: (wrote: boolean) => void;
   readonly onSaved: (label: string) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
+  const [wrote, setWrote] = useState(false);
   // the ID of a new type, chosen once: a save repeated after a lost answer is the same type
   const [id] = useState(() => row?.id ?? uuid7(app.tasks.now()));
   const known = name?.kind === 'named' ? name.name : '';
@@ -163,11 +166,13 @@ function TypeDialog({
       if (!rowStored) {
         const answer = await putIssueType(app.tasks, org, id, { level: row?.level ?? level, icon, color });
         setStored({ icon: answer.icon, color: answer.color });
+        setWrote(true);
         rowStored = true;
       }
       if (checked !== null && checked !== storedName) {
         await writeConfigName(app.tasks, org, TYPE_KIND, id, checked);
         setStoredName(checked);
+        setWrote(true);
       }
       onSaved(checked ?? nameText(name, t, 'types'));
     } catch (error) {
@@ -180,7 +185,7 @@ function TypeDialog({
       ? t('workconfig.type.dialog.new')
       : t('workconfig.type.dialog.edit', { name: nameText(name, t, 'types') });
   return (
-    <Sheet title={title} testId="workconfig.type.dialog" busy={busy} onClose={onClose}>
+    <Sheet title={title} testId="workconfig.type.dialog" busy={busy} onClose={() => onClose(wrote)}>
       <form
         className="flex min-w-0 flex-col gap-6"
         onSubmit={(event) => {
@@ -313,7 +318,7 @@ function TypeDialog({
             type="button"
             className={DIALOG_BUTTON}
             disabled={busy}
-            onClick={onClose}
+            onClick={() => onClose(wrote)}
             data-testid="workconfig.type.cancel"
           >
             {t('workconfig.type.cancel')}
@@ -393,7 +398,11 @@ function useTypes(org: string) {
         org={org}
         {...(dialog.row !== undefined && { row: dialog.row })}
         name={dialog.row === undefined ? undefined : names.get(dialog.row.id)}
-        onClose={() => setDialog(null)}
+        onClose={(wrote) => {
+          setDialog(null);
+          // a half-done save (the row stored, its name not): the page shows the row to name and the counts again
+          if (wrote) page.reload();
+        }}
         onSaved={(label) => {
           setDialog(null);
           say('done', t('workconfig.type.saved', { name: label }));
