@@ -182,7 +182,7 @@ of version 19 or later; if any is, the way back stops new work on them until the
 
 ```sql
 SELECT id, kind, runner_version, agent_version FROM hub.device
-WHERE state = 'active' AND runner_version >= 18;
+WHERE state = 'active' AND runner_version >= 19;
 ```
 
 Take the way back only when that list is empty, or accept that those devices start no new work until the hub runs a

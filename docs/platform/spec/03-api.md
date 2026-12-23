@@ -3557,7 +3557,7 @@ row a reader does not see.
     A device override is `409 decision_ignored` (pointer `/device_id`; the device lists show its running version)
     while the device's runner is below version 19: such a runner ignores `decisions` and keeps its own former defaults.
     While the minimum runner version is below 19 (it stays 6, ADR-1932; a later release raises it once every device runs
-    18), a platform or kind default takes only the former runner default (`agent_hub.device.decisions.FORMER_DEFAULTS`,
+    19), a platform or kind default takes only the former runner default (`agent_hub.device.decisions.FORMER_DEFAULTS`,
     the seeded values): any other value is `409 decision_ignored` with the pointer `/value`, because the runners below 19
     would keep the former one; setting the former default and withdrawing a kind default stay allowed.
     `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
