@@ -2660,6 +2660,10 @@
   "src/agent_runner/ci/placed.py": {
    "RESULT_MAX": "size",
    "URL_MAX": "size"
+  },
+  "src/agent_hub/tasks/kept.py": {
+   "READ_PENDING_MAX": "answer",
+   "WORKGROUPS_MAX": "answer"
   }
  },
  "slices": {
@@ -2838,6 +2842,9 @@
   },
   "src/agent_runner/ci/placed.py": {
    "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"
+  },
+  "src/agent_hub/tasks/kept.py": {
+   "type(error).__name__[:64]": "size"
   }
  },
  "sql": {
@@ -5347,6 +5354,10 @@
   },
   "contracts/api/device-ci-placements-room-post.request.json": {
    "/properties/cpus/maximum": "integer"
+  },
+  "contracts/api/orgs-tasks-counts-status.response.json": {
+   "/properties/job/properties/marked/maximum": "answer",
+   "/properties/workgroups/maxItems": "answer"
   }
  }
 }
