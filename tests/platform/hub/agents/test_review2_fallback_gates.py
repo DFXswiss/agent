@@ -123,20 +123,24 @@ def test_the_coordinator_counts_it_for_a_task_that_fell_back(monkeypatch: pytest
     rows = [(2, "no_defect", 11, at, FABLE, True), (1, "no_defect", 10, at, None, True)]
     assert set(coordinator_store.reviews_of(rows, ASTRA)) == {1}  # the Review 2 of the base model counts for nothing
     assert set(coordinator_store.reviews_of(rows, ASTRA, FABLE)) == {1, 2}
+    # Review 2 of #2218: a valid Review 2 whose model is not recorded never counts, with or without a fallback
+    unnamed = [(2, "no_defect", 11, at, None, True)]
+    assert set(coordinator_store.reviews_of(unnamed, ASTRA)) == set()
+    assert set(coordinator_store.reviews_of(unnamed, ASTRA, FABLE)) == set()
     calls = _fell_back(monkeypatch, True)
     assert coordinator_store.review2_fallback_of(object(), REPO, BASE, REPO_ID, 7) == FABLE  # type: ignore[arg-type]
-    task = UUID(int=3)
-    state = SimpleNamespace(repo=REPO)
-    pull = (None, None, None, None, BASE)
-    assert writes._fell_back(object(), task, state, pull, FABLE)  # type: ignore[arg-type]
-    assert not writes._fell_back(object(), task, state, pull, "claude-opus-5-5")  # type: ignore[arg-type]
-    assert calls[:2] == [(REPO_ID, 7), [task]]
+    state = SimpleNamespace(repo=REPO, number=7)
+    pull = (None, None, None, None, BASE, None, str(REPO_ID))
+    # pull-request scoped: any task linked to the pull request may have fallen back, not only the writing one
+    assert writes._fell_back(object(), state, pull, FABLE)  # type: ignore[arg-type]
+    assert not writes._fell_back(object(), state, pull, "claude-opus-5-5")  # type: ignore[arg-type]
+    assert calls == [(REPO_ID, 7), (REPO_ID, 7)]
     _fell_back(monkeypatch, False)
     assert coordinator_store.review2_fallback_of(object(), REPO, BASE, REPO_ID, 7) is None  # type: ignore[arg-type]
-    assert not writes._fell_back(object(), task, state, pull, FABLE)  # type: ignore[arg-type]
+    assert not writes._fell_back(object(), state, pull, FABLE)  # type: ignore[arg-type]
     _broken(monkeypatch)
     assert coordinator_store.review2_fallback_of(object(), REPO, BASE, REPO_ID, 7) is None  # type: ignore[arg-type]
-    assert not writes._fell_back(object(), task, state, pull, FABLE)  # type: ignore[arg-type]
+    assert not writes._fell_back(object(), state, pull, FABLE)  # type: ignore[arg-type]
 
 
 def test_the_carry_over_counts_an_older_heads_review_2_of_the_base_model_for_a_task_that_fell_back(
@@ -197,34 +201,52 @@ def test_a_subscription_used_up_by_its_newest_reading_is_too_little_quota(monkey
     assert not review2_fallback.quota_used_up(object(), **named)  # type: ignore[arg-type]
 
 
-def test_the_quota_of_the_organizations_record_comes_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`review_child._used_up` reads the organization's record of the family first (its ID and the organization's
-    family key), else the owner's own; an API key is never used up."""
-    from agent_hub.agents import combinations  # noqa: PLC0415
+@pytest.mark.parametrize(
+    ("org_record", "own", "key", "used_up", "expected"),
+    [
+        # the organization's subscription first, then the owner's own one, as the access walk takes them
+        (True, False, False, set(), ("subscription", None)),
+        (True, True, False, {"org"}, ("subscription", None)),  # a free own subscription keeps the preferred model
+        (True, False, False, {"org"}, (None, "quota")),
+        (True, True, False, {"org", "owner"}, (None, "quota")),
+        (False, True, False, {"owner"}, (None, "quota")),
+        (True, False, True, {"org"}, ("api_key", None)),  # every subscription used up: the owner's API key serves
+        (False, False, True, set(), ("api_key", None)),
+        (False, False, False, set(), (None, "credential")),
+    ],
+)
+def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the parameters of the cases
+    monkeypatch: pytest.MonkeyPatch,
+    org_record: bool,
+    own: bool,
+    key: bool,
+    used_up: set[str],
+    expected: tuple[str | None, str | None],
+) -> None:
+    """Review 2 of #2218: `review_child._access` falls back for `quota` only when no subscription of the family the
+    access walk would take (`access._program_order`: the organization's, then the owner's own) is free and the owner
+    holds no API key of it; a free own subscription keeps the preferred model."""
     from agent_hub.models import access, limits  # noqa: PLC0415
 
     org, owner, record = UUID(int=11), UUID(int=12), UUID(int=13)
     seen: list[Any] = []
 
-    def used_up(connection: Any, **named: Any) -> bool:
+    def quota_used_up(connection: Any, **named: Any) -> bool:
         seen.append((named["owner_ref"], named["keys"]))
-        return True
+        return ("org" if named["owner_ref"] == org else "owner") in used_up
 
-    monkeypatch.setattr(review2_fallback, "quota_used_up", used_up)
-    subscription = combinations.find(CODEX, "openai", combinations.SUBSCRIPTION)
-    api_key = combinations.find(CODEX, "openai", combinations.API_KEY)
-    assert subscription is not None
-    assert api_key is not None
-    named: dict[str, Any] = {"family": "openai", "owner": owner, "model": ASTRA, "now": NOW}
-    monkeypatch.setattr(access, "org_record", lambda *_: record)
-    assert review_child._used_up(object(), subscription, org=org, **named)  # type: ignore[arg-type]
-    monkeypatch.setattr(access, "org_record", lambda *_: None)
-    assert review_child._used_up(object(), subscription, org=org, **named)  # type: ignore[arg-type]
-    assert not review_child._used_up(object(), api_key, org=org, **named)  # type: ignore[arg-type]
-    assert seen == [
-        (org, [str(record), limits.own_key(org, "openai")]),
-        (owner, [limits.own_key(owner, "openai")]),
-    ]
+    def has_record(connection: Any, holder: UUID, kind: str) -> bool:
+        return (kind == "openai_subscription" and own) or (kind == "openai_api_key" and key)
+
+    monkeypatch.setattr(review2_fallback, "quota_used_up", quota_used_up)
+    monkeypatch.setattr(access, "org_record", lambda *_: record if org_record else None)
+    monkeypatch.setattr(access, "has_record", has_record)
+    found, reason = review_child._access(object(), CODEX, owner=owner, org=org, model=ASTRA, now=NOW)  # type: ignore[arg-type]
+    assert (None if found is None else found.kind, reason) == expected
+    if org_record:
+        assert seen[0] == (org, [str(record), limits.own_key(org, "openai")])
+    without_now, _reason = review_child._access(object(), CODEX, owner=owner, org=org, model=ASTRA, now=None)  # type: ignore[arg-type]
+    assert without_now is None or without_now.kind in ("subscription", "api_key")
 
 
 def test_a_preferred_model_of_no_base_has_no_program() -> None:

@@ -147,85 +147,67 @@ def decide(
         return None
     if held is not None and held.program != combinations.CLAUDE_CODE:
         return None
-    found = _held(connection, program, FAMILY_OF[program], owner, org)
-    reason = _reason(connection, found, task_id=task_id, program=program, owner=owner, org=org, model=model, now=now)
+    row = connection.execute(LOGS_READ, (task_id,)).fetchone()
+    if row is not None and row[0]:
+        return Fallback(model=base_model, preferred=model, program=program, reason=review2_fallback.LOGS)
+    found, reason = _access(connection, program, owner=owner, org=org, model=model, now=now)
+    if reason is None and now is not None and review2_fallback.start_failed(connection, task_id, program, now):
+        reason = review2_fallback.START_FAILED
     if reason is not None or found is None:
-        why = review2_fallback.CREDENTIAL if reason is None else reason
-        return Fallback(model=base_model, preferred=model, program=program, reason=why)
+        return Fallback(
+            model=base_model, preferred=model, program=program, reason=reason or review2_fallback.CREDENTIAL
+        )
     return found
 
 
-def _reason(
+def _access(
     connection: Connection,
-    found: Combination | None,
-    *,
-    task_id: UUID,
     program: str,
+    *,
     owner: UUID,
     org: UUID | None,
     model: str,
     now: datetime | None,
-) -> str | None:
-    """Why the preferred model cannot be used for the task (`decide`, `review2_fallback.REASONS` in their order), None
-    while it can; `found` the reviewer's access (`_held`)."""
-    row = connection.execute(LOGS_READ, (task_id,)).fetchone()
-    if row is not None and row[0]:
-        return review2_fallback.LOGS
-    if found is None:
-        return review2_fallback.CREDENTIAL
-    if now is None:
-        return None
-    family = FAMILY_OF[program]
-    if _used_up(connection, found, family=family, owner=owner, org=org, model=model, now=now):
-        return review2_fallback.QUOTA
-    if review2_fallback.start_failed(connection, task_id, program, now):
-        return review2_fallback.START_FAILED
-    return None
-
-
-def _used_up(
-    connection: Connection,
-    found: Combination,
-    *,
-    family: str,
-    owner: UUID,
-    org: UUID | None,
-    model: str,
-    now: datetime,
-) -> bool:
-    """Whether the subscription the reviewer runs on (`_held`: the organization's, else the owner's own) is used up
-    (`review2_fallback.quota_used_up`); an API key never is."""
+) -> tuple[Combination | None, str | None]:
+    """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): in the order of
+    the access walk of a session pinned to the family (`agent_hub.models.access._program_order`) - the organization's
+    subscription of the family (`access.org_record`), else the owner's own subscription, both by the access decision's
+    rule of a used-up subscription (`review2_fallback.quota_used_up`, only with `now`) - and else the owner's API key of
+    the family, which is never used up. `credential` when neither the organization nor the owner holds a record of the
+    family, `quota` when every subscription of it is used up and the owner holds no API key. A record the session
+    cannot open now (the organization's without a relay that serves it, `access.org_relayed`) is the access decision's
+    to judge when the reviewer starts: a reviewer that gets no access before it works fails (`model_quota_exhausted`,
+    ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls back with `start_failed`."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
 
-    if found.kind != combinations.SUBSCRIPTION:
-        return False
-    record = None if org is None else access.org_record(connection, org, found.credential_kind)
-    if record is not None and org is not None:
-        keys = [str(record), limits.own_key(org, family)]
-        return review2_fallback.quota_used_up(connection, owner_ref=org, keys=keys, family=family, model=model, now=now)
-    keys = [limits.own_key(owner, family)]
-    return review2_fallback.quota_used_up(connection, owner_ref=owner, keys=keys, family=family, model=model, now=now)
-
-
-def _held(connection: Connection, program: str, family: str, owner: UUID, org: UUID | None) -> Combination | None:
-    """The combination of the access the reviewer runs on (module docstring): the subscription of the family when the
-    task's organization holds one (ADR-1882 as amended, `access.org_record`) or the owner holds an own one, else the
-    owner's API key of it; None without any of them."""
-    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
-
+    family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
-    if (
-        subscription is not None
-        and org is not None
-        and access.org_record(connection, org, subscription.credential_kind) is not None
+    api_key = combinations.find(program, family, combinations.API_KEY)
+    record = (
+        None
+        if org is None or subscription is None
+        else access.org_record(connection, org, subscription.credential_kind)
+    )
+    own = subscription is not None and access.has_record(connection, owner, subscription.credential_kind)
+    key = api_key is not None and access.has_record(connection, owner, api_key.credential_kind)
+    usable: list[tuple[UUID, list[str]]] = []
+    if record is not None and org is not None:
+        usable.append((org, [str(record), limits.own_key(org, family)]))
+    if own:
+        usable.append((owner, [limits.own_key(owner, family)]))
+    if usable and (
+        now is None
+        or any(
+            not review2_fallback.quota_used_up(
+                connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
+            )
+            for holder, keys in usable
+        )
     ):
-        # the organization's subscription of the family, held like its Claude subscriptions (ADR-1882 as amended)
-        return subscription
-    for kind in (combinations.SUBSCRIPTION, combinations.API_KEY):
-        found = combinations.find(program, family, kind)
-        if found is not None and access.has_record(connection, owner, found.credential_kind):
-            return found
-    return None
+        return subscription, None
+    if key:
+        return api_key, None
+    return None, review2_fallback.QUOTA if usable else review2_fallback.CREDENTIAL
 
 
 SCOPE = frozenset(

@@ -755,18 +755,39 @@ def _report(
         for item, scope in zip(items, scopes, strict=True)
     ]
     asked = _facts_asked(kept, items, scopes)
-    # ADR-1882 amendment of 2026-12-23: the base's model a Review 2 may name for a task that fell back, one statement
-    fell_back = (
-        review2_fallback.of_tasks(connection, [cast(tuple[UUID, UUID, UUID], scopes[index])[2] for index in asked])
-        if asked
-        else {}
-    )
+    fell_back = _fallbacks(connection, asked, items, scopes, repos)
     for index in asked:
         answers[index]["read_reviews"] = True
-        fell = fell_back.get(str(cast(tuple[UUID, UUID, UUID], scopes[index])[2]))
-        if fell is not None:
-            answers[index]["review2_fallback"] = fell["model"]
+        if index in fell_back:
+            answers[index]["review2_fallback"] = fell_back[index]
     return {"items": answers, **({"core_repos": core} if core else {})}
+
+
+def _fallbacks(
+    connection: Connection,
+    asked: Sequence[int],
+    items: Sequence[Item],
+    scopes: Sequence[tuple[UUID, UUID, UUID] | None],
+    repos: Mapping[tuple[UUID, str], UUID | None],
+) -> dict[int, str]:
+    """The model a Review 2 may name beside the decided one for each asked item (ADR-1882 amendment of 2026-12-23):
+    for an item that names a core pull request of the hub's list (`pull`, `repos`), when any task linked to that pull
+    request fell back (`review2_fallback.models_of_pulls`, as every gate reads it); for any other item, when the
+    link's own task fell back (`review2_fallback.of_tasks`). Two statements at most for the whole answer."""
+    pulls: dict[int, tuple[UUID, int]] = {}
+    tasks: dict[int, UUID] = {}
+    for index in asked:
+        item, scope = items[index], cast(tuple[UUID, UUID, UUID], scopes[index])
+        repo_id = None if item.pull is None else repos.get((scope[0], item.pull[0]))
+        if item.pull is not None and repo_id is not None:
+            pulls[index] = (repo_id, item.pull[1])
+        else:
+            tasks[index] = scope[2]
+    by_pull = review2_fallback.models_of_pulls(connection, pulls.values()) if pulls else {}
+    by_task = review2_fallback.of_tasks(connection, tasks.values()) if tasks else {}
+    found = {index: by_pull[pull] for index, pull in pulls.items() if pull in by_pull}
+    found.update({index: by_task[str(task)]["model"] for index, task in tasks.items() if str(task) in by_task})
+    return found
 
 
 def _answer(

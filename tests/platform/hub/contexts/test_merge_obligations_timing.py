@@ -390,6 +390,97 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
     assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
 
 
+FELL_BACK = 20_000
+"""Fallbacks of the workgroup's tasks (ADR-1882 amendment of 2026-12-23), two rows each."""
+
+
+@pytest.mark.timing
+def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """ADR-1882 amendment of 2026-12-23: the report of the first test whose answers ask for the facts
+    (`read_reviews`) and name the fallback model (`review2_fallback`): every task of the report fell back, half of the
+    items name a core pull request linked to another task that fell back (`completion._fallbacks`:
+    `review2_fallback.models_of_pulls` and `of_tasks`), beside `FELL_BACK` fallbacks of the workgroup's other tasks."""
+    scene = checkpoints.scene
+    per_task = completion.MAX_ITEMS // REPORT_TASKS
+    count = BATCHES + 1
+    own = [checkpoints.outbox.session() for _ in range(count * REPORT_TASKS)]
+    seed(checkpoints, owner, [task for task, _session in own])
+    numbers = range(count * completion.MAX_ITEMS)
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT %s, 1, t, k, s, now()"
+        " FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) AS u(t, k, s)",
+        (
+            scene.wg,
+            [tag(number) for number in numbers],
+            [own[number // per_task][0] for number in numbers],
+            [own[number // per_task][1] for number in numbers],
+        ),
+    )
+    [(other,)] = owner.execute(
+        "SELECT id FROM hub.task WHERE wg_id = %s AND id <> ALL(%s::uuid[]) ORDER BY id LIMIT 1",
+        (scene.wg, [task for task, _session in own]),
+    ).fetchall()
+    [(repo,)] = owner.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/repo-1'", (scene.org,)
+    ).fetchall()
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, n, %s, 'title', now() FROM generate_series(1, %s) n",
+        (scene.org, repo, other, count * completion.MAX_ITEMS),
+    )
+    owner.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " SELECT gen_random_uuid(), t.id, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota',"
+        " now() - k * interval '1 minute' FROM (SELECT id FROM hub.task WHERE wg_id = %s ORDER BY id LIMIT %s) t"
+        " CROSS JOIN generate_series(1, 2) k",
+        (scene.wg, FELL_BACK),
+    )
+    owner.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " SELECT gen_random_uuid(), t, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'credential', now()"
+        " FROM unnest(%s::uuid[] || %s::uuid) t",
+        ([task for task, _session in own], other),
+    )
+    owner.execute("ANALYZE hub.review2_fallback, hub.core_pull_task")
+    quiet(migrated_db, *SEEDED, "hub.review2_fallback", "hub.core_pull_task")
+    client = checkpoints.client()
+    pages = [
+        {
+            "items": [
+                {
+                    "session_id": own[number // per_task][1],
+                    "epoch": 1,
+                    "tag": tag(number),
+                    "outcome": "merged",
+                    "at": MERGED_AT,
+                    "reviews": {"review1": "ok", "review2": "missing"},
+                    **({"pull": {"repo": "dfxswiss/repo-1", "number": 1 + number}} if number % 2 == 0 else {}),
+                }
+                for number in range(first, first + completion.MAX_ITEMS)
+            ]
+        }
+        for first in range(0, count * completion.MAX_ITEMS, completion.MAX_ITEMS)
+    ]
+
+    def post(body: dict[str, Any]) -> float:
+        response, took = timed(lambda: client.post("/v1/device/pr-outcomes", json=body, extensions=NOT_CONTRACT))
+        assert response.status_code == 200, response.text
+        return took
+
+    answer = client.post("/v1/device/pr-outcomes", json=pages[-1], extensions=NOT_CONTRACT).json()
+    named = [item for item in answer["items"] if item.get("read_reviews")]
+    assert named
+    assert {item.get("review2_fallback") for item in named} == {"claude-fable-5-2"}
+    fresh = iter(pages[:-1])
+    first = each_time(lambda: post(next(fresh)), BATCHES)
+    repeated = each_time(lambda: post(pages[-1]), AGAIN)
+    print(f"reports of tasks that fell back, ms: first {first}, repeated {repeated}")
+    assert max(first) <= BOUND_MS, f"a first report took {max(first):.1f} ms (every report: {first})"
+    assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
+
+
 @pytest.mark.timing
 def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase

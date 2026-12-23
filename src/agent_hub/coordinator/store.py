@@ -280,7 +280,13 @@ def reviews_of(
         seen.add(run)
         # `fallback`: the base's model, which counts as well for a pull request whose task fell back (ADR-1882
         # amendment of 2026-12-23, `review2_fallback_of`)
-        if run == 2 and model is not None and result != machine.INVALID and named not in (model, fallback):
+        if (
+            run == 2
+            and model is not None
+            and result != machine.INVALID
+            and named != model
+            and (fallback is None or named != fallback)
+        ):
             continue  # the newest Review 2 names another model: none counts
         found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
     return found

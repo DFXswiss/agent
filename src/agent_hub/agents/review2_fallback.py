@@ -12,10 +12,10 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
 
 - `logs_read`: the task has read production logs (ADR-775 section 3: its sessions stay with Anthropic);
 - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
-- `quota`: the subscription the reviewer would run on is used up by the access decision's own rule (`quota_used_up`):
-  a limit the hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model)
-  or its newest reading (`quotas.subscription_state`) - the same facts the access decision reads, so a reviewer the
-  hub starts on the preferred model is never one the access decision would hold;
+- `quota`: every subscription of the family the access walk would take (the organization's, then the owner's own,
+  `agent_hub.agents.review_child._access`) is used up by the access decision's own rule (`quota_used_up`): a limit the
+  hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model) or its newest
+  reading (`quotas.subscription_state`) - and the owner holds no API key of the family;
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
   (`START_FAILED_SQL`);
 - `no_device`: no device takes the reviewer now - none announces the program's runtime and takes a remote child with
@@ -151,24 +151,33 @@ def of_tasks(connection: Connection, tasks: Iterable[UUID | str]) -> dict[str, d
 
 
 FALLBACK_OF_PULLS = (
-    "SELECT DISTINCT ct.repo_id, ct.number FROM hub.core_pull_task ct"
+    "SELECT DISTINCT ON (ct.repo_id, ct.number) ct.repo_id, ct.number, f.model FROM hub.core_pull_task ct"
     " JOIN unnest(%s::uuid[], %s::int[]) AS k(repo_id, number) ON ct.repo_id = k.repo_id AND ct.number = k.number"
-    " WHERE EXISTS (SELECT 1 FROM hub.review2_fallback f WHERE f.task_id = ct.task_id)"
+    " JOIN LATERAL (SELECT r.model, r.created_at FROM hub.review2_fallback r WHERE r.task_id = ct.task_id"
+    " ORDER BY r.created_at DESC, r.id DESC LIMIT 1) f ON true"
+    " ORDER BY ct.repo_id, ct.number, f.created_at DESC"
 )
-"""The pull requests of a set one of whose tasks has a fallback: the links of each over the index `core_pull_task_pull`
-and a probe of `review2_fallback_task` per linked task (ADR-1191)."""
+"""The pull requests of a set one of whose tasks has a fallback, with the model of the newest one: the links of each
+over the index `core_pull_task_pull` and the newest row of each linked task by `review2_fallback_task` (ADR-1191)."""
 
 
-def for_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> frozenset[tuple[UUID, int]]:
-    """The pull requests of `pulls` (`(repo_id, number)`) one of whose tasks has a fallback (module docstring): a
-    Review 2 of the base's `review2_model` counts for them beside the preferred model."""
+def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> dict[tuple[UUID, int], str]:
+    """Per pull request of `pulls` (`(repo_id, number)`) one of whose tasks - any task linked to it, whichever reports
+    or writes for it - has a fallback (module docstring), the model a Review 2 of it may name beside the preferred one:
+    the model of the newest such fallback."""
     wanted = sorted({(UUID(str(repo)), int(number)) for repo, number in pulls})
     if not wanted:
-        return frozenset()
+        return {}
     rows = connection.execute(
         FALLBACK_OF_PULLS, ([repo for repo, _ in wanted], [number for _, number in wanted])
     ).fetchall()
-    return frozenset((UUID(str(row[0])), int(row[1])) for row in rows)
+    return {(UUID(str(row[0])), int(row[1])): str(row[2]) for row in rows}
+
+
+def for_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> frozenset[tuple[UUID, int]]:
+    """The pull requests of `pulls` (`(repo_id, number)`) one of whose tasks has a fallback (`models_of_pulls`): a
+    Review 2 of the base's `review2_model` counts for them beside the preferred model."""
+    return frozenset(models_of_pulls(connection, pulls))
 
 
 def for_pull(connection: Connection, repo_id: UUID, number: int) -> bool:
