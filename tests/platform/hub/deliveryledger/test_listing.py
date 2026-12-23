@@ -9,6 +9,7 @@ import itertools
 import json
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -20,6 +21,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.server import GitHubDouble
 from agent_hub import github_access, github_calls
 from agent_hub.deliveryledger import listing, sources, store
+from agent_hub.dfx_app import provider as provider_module
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError
 from tests.platform.hub import installation
@@ -134,12 +136,6 @@ def test_an_answer_that_is_no_list_fails_with_its_code(status: int, body: bytes,
     assert failed.value.code == code
 
 
-@pytest.mark.parametrize(("status", "outcome"), [(202, "asked"), (404, "gone"), (422, "gone"), (500, "failed")])
-def test_the_outcome_of_a_redelivery(status: int, outcome: str) -> None:
-    assert listing.asked(status) == outcome
-    assert listing.attempts_path(5) == "/app/hook/deliveries/5/attempts"
-
-
 @pytest.mark.parametrize(
     ("status", "reason"),
     [
@@ -168,6 +164,7 @@ def no_provider(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_without_an_app_key_no_hook_is_listed(no_provider: None) -> None:
     assert sources.of(installation.config(org=None)) == []
     assert sources.organization_hooks(installation.config()) == []
+    assert sources.expected(SimpleNamespace(github_app=None)) == frozenset()
 
 
 def test_the_reader_app_s_webhook_is_one_kept_source(no_provider: None) -> None:
@@ -176,6 +173,10 @@ def test_the_reader_app_s_webhook_is_one_kept_source(no_provider: None) -> None:
     assert isinstance(found, github_access.AppHookDeliveries)
     assert (found.hook, found.kind) == ("app:4242", "app")
     assert sources.of(config)[0] is found
+    assert sources.expected(config) == frozenset({"app:4242"})
+    incomplete = SimpleNamespace(github_app=installation.credentials(), core_repos_org=None)
+    assert sources.of(incomplete) == []  # not compared without its organization
+    assert sources.expected(incomplete) == frozenset({"app:4242"})  # but expected
 
 
 def test_the_one_app_of_dfx_agent_is_listed_while_its_provider_is_verified(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,6 +184,7 @@ def test_the_one_app_of_dfx_agent_is_listed_while_its_provider_is_verified(monke
     made = provider(double, installation.key())
     monkeypatch.setattr(shared, "current", lambda: made)
     assert sources.of(installation.config(org=None)) == []  # not verified yet
+    assert "app:6080269" in sources.expected(installation.config(org=None))  # but expected
     made.verify()
     [found] = sources.of(installation.config(org=None))
     assert isinstance(found, sources.ProviderHook)
@@ -205,49 +207,74 @@ def test_an_owner_hook_joins_the_app_hooks_by_its_own_key(no_provider: None, mon
     assert found[1] is org
 
 
-def test_the_provider_lists_and_redelivers_with_the_app_jwt() -> None:
+def test_the_provider_lists_with_the_app_jwt() -> None:
     double = GitHub()
     double.answers[("GET", listing.DELIVERIES_PATH)] = (200, [item()], {"link": '<x?cursor=v1_1>; rel="next"'})
-    double.answers[("POST", listing.attempts_path(7))] = (202, {}, {})
     made = provider(double, installation.key())
     hook = sources.ProviderHook(made)
     status, body, link = hook.page(None)
     assert (status, json.loads(body), link) == (200, [item()], '<x?cursor=v1_1>; rel="next"')
     hook.page("v1_1")
-    assert hook.redeliver(7) == 202
     listed = [call for call in double.calls if call.path.startswith("/app/hook")]
     assert [(call.method, call.path) for call in listed] == [
         ("GET", "/app/hook/deliveries"),
         ("GET", "/app/hook/deliveries"),
-        ("POST", "/app/hook/deliveries/7/attempts"),
     ]
     assert all(call.authorization.startswith("Bearer ey") for call in listed)
 
 
-def test_the_provider_keeps_a_rate_limit_of_the_ledger_to_the_ledger() -> None:
-    """Finding 6 of Review 1: the ledger reads the guard's budget, and a rate limit answer to its own request holds
-    only the ledger - the guard the token mints use stays open and keeps its reading."""
+def test_the_provider_keeps_the_ledger_s_own_reading_apart_from_the_guard() -> None:
+    """Defect 3 of Review 1's second pass: the ledger's budget is its own reading of the App's JWT limit, never the
+    guard's (which every other answer of the provider feeds), and the ledger's answers never feed the guard."""
     double = GitHub()
     now = double.clock[0]
     reset = str(int(now) + 600)
+    made = provider(double, installation.key())
+    hook = sources.ProviderHook(made)
+    made._observe(httpx.Headers({"x-ratelimit-remaining": "500", "x-ratelimit-reset": str(int(now) + 900)}))
+    assert made.guard.remaining == 500  # an installation answer's reading
+    assert hook.budget(now) is None  # is not the ledger's
     double.answers[("GET", listing.DELIVERIES_PATH)] = (
         200,
         [],
-        {"x-ratelimit-remaining": "3000", "x-ratelimit-reset": reset},
+        {"x-ratelimit-remaining": "4000", "x-ratelimit-reset": reset},
     )
+    hook.page(None)
+    assert hook.budget(now) == 4000
+    assert made.guard.remaining == 500  # the ledger's answer did not move the guard
+    made._observe(httpx.Headers({"x-ratelimit-remaining": "400", "x-ratelimit-reset": str(int(now) + 900)}))
+    assert hook.budget(now) == 4000  # nor does another answer move the ledger's reading
+    double.answers[("GET", listing.DELIVERIES_PATH)] = (200, [], {})
+    hook.page(None)
+    assert hook.budget(now) == 4000  # an answer without the headers keeps the reading
+    assert hook.budget(now + 600) is None  # the window of the reading has passed
+    double.answers[("GET", listing.DELIVERIES_PATH)] = (
+        200,
+        [],
+        {"x-ratelimit-remaining": "12a", "x-ratelimit-reset": reset},
+    )
+    hook.page(None)
+    assert hook.budget(now) == 4000  # no number: no reading
+    latin = httpx.Headers([(b"x-ratelimit-remaining", "1\u00b2".encode("latin-1")), (b"x-ratelimit-reset", b"9")])
+    assert provider_module._reading(latin, now) is None  # a digit that is no ASCII digit is no number either
+
+
+def test_the_provider_keeps_a_rate_limit_of_the_ledger_to_the_ledger() -> None:
+    """A rate limit answer to the ledger's own request holds only the ledger - the guard the token mints use stays
+    open and keeps its reading."""
+    double = GitHub()
+    now = double.clock[0]
+    reset = str(int(now) + 600)
     made = provider(double, installation.key())
     hook = sources.ProviderHook(made)
-    assert hook.budget(now) is None  # no reading yet
-    hook.page(None)
-    assert hook.budget(now) == 3000
-    assert hook.budget(now + 600) is None  # the window of the reading has passed
-    double.answers[("POST", listing.attempts_path(3))] = (
+    made._observe(httpx.Headers({"x-ratelimit-remaining": "3000", "x-ratelimit-reset": reset}))
+    double.answers[("GET", listing.DELIVERIES_PATH)] = (
         403,
         {"message": "API rate limit exceeded"},
         {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset},
     )
     with pytest.raises(listing.Failed) as failed:
-        hook.redeliver(3)
+        hook.page(None)
     assert failed.value.code == "rate_limited"
     assert made.guard.admits(now)  # never held for the ledger
     assert made.guard.remaining == 3000  # the ledger's rate limit answer is not the guard's reading
@@ -285,16 +312,58 @@ def test_the_reader_app_keeps_its_own_reading_and_hold() -> None:
     assert reader.budget(clock[0]) == 2700
     assert reader.budget(clock[0] + 600) is None
     answers.append(httpx.Response(429, json={}, headers={"retry-after": "60"}))
-    assert reader.redeliver(1) == 429
+    assert reader.page(None)[0] == 429
     assert reader.budget(clock[0]) == 0
     with pytest.raises(listing.Failed) as failed:
         reader.page(None)
     assert failed.value.code == "throttled"
     assert answers == []
     clock[0] += 61
-    answers.append(httpx.Response(202, json={}))
-    assert reader.redeliver(1) == 202
+    answers.append(httpx.Response(200, json=[]))
+    assert reader.page(None)[0] == 200
     reader.close()
+
+
+def test_a_reader_app_request_is_bounded_in_size_and_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 9 of Review 1's second pass: the reader App's list request lasts at most `HOOK_PAGE_SECONDS`; a body
+    that trickles past `HOOK_BODY_SECONDS` from its headers ends `timeout`, one too large `invalid_answer`, a request
+    that times out `timeout` - counted as `no_answer` by S0's counter."""
+
+    now = [1_800_000_000.0]
+
+    class Trickle(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            now[0] += github_access.HOOK_BODY_SECONDS + 1  # the body's first piece comes after the deadline
+            yield b"[]"
+
+    reader = github_access.AppHookDeliveries(
+        github_access.Installation("org", installation.credentials(), "http://127.0.0.1:9"),
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=Trickle())),
+        clock=lambda: now[0],
+    )
+    with pytest.raises(listing.Failed) as failed:
+        reader.page(None)
+    assert failed.value.code == "timeout"
+    monkeypatch.setattr("agent_hub.pulls.github_app.MAX_BODY_BYTES", 1)
+    with pytest.raises(listing.Failed) as failed:
+        reader.page(None)
+    assert failed.value.code == "invalid_answer"
+    assert github_access.HOOK_PAGE_SECONDS == 50.0
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    waiting = github_access.AppHookDeliveries(
+        github_access.Installation("org", installation.credentials(), "http://127.0.0.1:9"),
+        transport=httpx.MockTransport(slow),
+    )
+    before = github_calls.CALLS.snapshot()
+    with pytest.raises(listing.Failed) as failed:
+        waiting.page(None)
+    assert failed.value.code == "timeout"
+    after = github_calls.CALLS.snapshot()
+    added = {key: count - before.get(key, 0) for key, count in after.items() if count != before.get(key, 0)}
+    assert [key[5] for key in added] == ["no_answer"]
 
 
 def test_a_failure_of_the_provider_is_a_listing_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -304,11 +373,9 @@ def test_a_failure_of_the_provider_is_a_listing_failure(monkeypatch: pytest.Monk
         raise DfxAppError("throttled")
 
     monkeypatch.setattr(hook._provider, "hook_page", refuse)
-    monkeypatch.setattr(hook._provider, "hook_redeliver", refuse)
-    for call in (lambda: hook.page(None), lambda: hook.redeliver(1)):
-        with pytest.raises(listing.Failed) as failed:
-            call()
-        assert failed.value.code == "throttled"
+    with pytest.raises(listing.Failed) as failed:
+        hook.page(None)
+    assert failed.value.code == "throttled"
 
 
 @pytest.fixture
@@ -326,11 +393,8 @@ def double() -> Iterator[GitHubDouble]:
         started.stop()
 
 
-def test_the_reader_app_lists_and_redelivers_on_the_double_and_each_request_is_counted(double: GitHubDouble) -> None:
-    sent: list[bytes] = []
-
+def test_the_reader_app_lists_on_the_double_and_each_request_is_counted(double: GitHubDouble) -> None:
     def failing(url: str, headers: Mapping[str, str], body: bytes) -> int:
-        sent.append(body)
         return 502  # the hub never answers 2XX here: every attempt stays a failure
 
     double.hook_sink = failing
@@ -348,18 +412,11 @@ def test_the_reader_app_lists_and_redelivers_on_the_double_and_each_request_is_c
         page = listing.parse_page(status, body, link)
         assert [a.status_code for a in page.attempts] == [502, 502, 502]
         assert page.next_cursor is None
-        assert reader.redeliver(page.attempts[0].id) == 202
-        assert len(sent) == 4
-        assert reader.redeliver(999) == 404
     finally:
         reader.close()
     after = github_calls.CALLS.snapshot()
     added = {key: count - before.get(key, 0) for key, count in after.items() if count != before.get(key, 0)}
-    assert added == {
-        ("installation", "none", "none", "app", "GET /app/hook/deliveries", "counted", "ok"): 1,
-        ("installation", "none", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "ok"): 1,
-        ("installation", "none", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "not_found"): 1,
-    }
+    assert added == {("installation", "none", "none", "app", "GET /app/hook/deliveries", "counted", "ok"): 1}
 
 
 def test_a_reader_app_request_that_gets_no_answer_is_a_listing_failure() -> None:
@@ -367,7 +424,6 @@ def test_a_reader_app_request_that_gets_no_answer_is_a_listing_failure() -> None
         github_access.Installation("org", installation.credentials(), "http://127.0.0.1:9"),
         transport=httpx.MockTransport(lambda request: (_ for _ in ()).throw(httpx.ConnectError("down"))),
     )
-    for call in (lambda: reader.page("v1_1"), lambda: reader.redeliver(1)):
-        with pytest.raises(listing.Failed) as failed:
-            call()
-        assert failed.value.code == "unreachable"
+    with pytest.raises(listing.Failed) as failed:
+        reader.page("v1_1")
+    assert failed.value.code == "unreachable"

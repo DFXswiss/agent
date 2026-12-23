@@ -523,12 +523,12 @@ class AppHookDeliveries(_AppHttp):
             with self._client.stream(
                 "GET", listing.DELIVERIES_PATH, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
             ) as answer:
-                deadline = time.monotonic() + HOOK_BODY_SECONDS
+                deadline = self._clock() + HOOK_BODY_SECONDS
                 for chunk in answer.iter_bytes():
                     body += chunk
                     if len(body) > MAX_BODY_BYTES:
                         raise listing.Failed("invalid_answer")
-                    if time.monotonic() > deadline:
+                    if self._clock() > deadline:
                         raise listing.Failed("timeout")
                 status, headers = answer.status_code, answer.headers
         except httpx.TimeoutException:

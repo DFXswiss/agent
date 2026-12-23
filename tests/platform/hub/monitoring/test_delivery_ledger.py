@@ -1,13 +1,14 @@
-"""U-HUB-delivery-ledger (ADR-2032 package S1, W3 of ADR-1937): the list of deliveries, redelivery and hook health.
+"""U-HUB-delivery-ledger (ADR-2032 package S1a, W3 of ADR-1937): the list of deliveries compared, and hook health.
 
 The App webhook of the GitHub double (`agent_doubles.github.hookdeliveries`) posts its deliveries to the hub's real
 webhook route in process and lists every attempt as GitHub does; the ledger reads that list through `DoubleSource`
-(the double's own list and redelivery) and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`. Each case of the
-plan's section 5.2 that S1 covers is one test: a delivery that never comes, one refused for its size or its owner, the
-hook that fails every delivery, a wrong secret, a delivery listed late, the hub that was down, the hub that was down
-for more than three days, more than 2 000 missing in one walk. The operator's route, the textfile, the lease, a failed
-list request and the switch are tested here too. Every pass is `ledger.pass_hook` as the job runs it; the hub's clock
-is the test's.
+and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`. Each case of the plan's section 5.2 that S1a covers is one
+test: a delivery that never comes (found and shown, closed once it arrives), one refused for its size or its owner, the
+hook that fails every delivery, a wrong secret, a delivery listed late (inside and beyond the margin, and during a long
+walk), the hub that was down, the hub that was down for more than three days, more than 2 000 missing in one walk. The
+operator's route, the textfile with its expected hooks, the lease, the App's budget, a failed list request and the
+switch are tested here too. Every pass is `ledger.pass_hook` as the job runs it; the hub's clock is the test's, and the
+double's source states its budget reading explicitly (`DoubleSource.left`).
 """
 
 from __future__ import annotations
@@ -33,19 +34,20 @@ from tests.platform.hub.monitoring.test_github_webhooks import NO_CONTRACT, PATH
 APP_ID = 6080269
 HOOK = f"app:{APP_ID}"
 SHA = "a" * 40
+READING = 5000
+"""The App budget the double's source states unless a test states another (`DoubleSource.left`)."""
 
 
 @dataclass
 class DoubleSource:
-    """The double's App webhook as a `listing.Source` (its own list and redelivery, in process)."""
+    """The double's App webhook as a `listing.Source` (its own list, in process)."""
 
     hooks: HookLedger
-    sink: Callable[[str, Mapping[str, str], bytes], int]
     now: Callable[[], int]
     pages: int = 0
     failure: str | None = None
-    left: int | None = None
-    """The App budget `budget` answers (None: unknown)."""
+    left: int | None = READING
+    """The App budget `budget` answers (None: no reading)."""
     refuse_cursor: bool = False
     """While set, GitHub refuses every cursor (`422`)."""
     on_page: Callable[[], None] | None = None
@@ -67,9 +69,6 @@ class DoubleSource:
             link = f'<https://api.github.invalid/app/hook/deliveries?per_page=100&cursor={following}>; rel="next"'
         return 200, json.dumps(items).encode(), link
 
-    def redeliver(self, attempt_id: int) -> int:
-        return self.hooks.redeliver(APP_ID, attempt_id, sink=self.sink, now=self.now())
-
     def budget(self, now: float) -> int | None:
         del now
         return self.left
@@ -88,7 +87,7 @@ class Scene:
 
     def __post_init__(self) -> None:
         self.hooks.configure(APP_ID, "https://hub.invalid" + PATH, self.secret)
-        self.source = DoubleSource(self.hooks, self.sink, self.now)
+        self.source = DoubleSource(self.hooks, self.now)
 
     def now(self) -> int:
         return int(self.watch.hub.clock().timestamp())
@@ -106,6 +105,15 @@ class Scene:
             APP_ID, "push", payload, sink=self.sink, now=self.now(), drop=drop, listed=listed, secret=secret
         )
 
+    def arrive(self, attempt: Any, secret: bytes | None = None) -> int:
+        """The delivery of `attempt` reaches the route after all (GitHub's own retry, a person's redelivery)."""
+        delivery = attempt.delivery
+        if secret is not None:
+            delivery = gh.deliver(
+                "push", json.loads(attempt.delivery.body), secret, delivery_id=attempt.delivery.delivery_id
+            )
+        return self.sink("", delivery.headers, delivery.body)
+
     def run(self) -> bool:
         context = self.watch.hub.app.state.hub
         return ledger.pass_hook(context.pool, self.source, self.watch.hub.clock)
@@ -115,14 +123,10 @@ class Scene:
         return self.run()
 
     def health(self) -> dict[str, Any]:
-        rows = self.watch.desk.rows(
-            "SELECT compared_through, compared_at, walk_cursor, walk_missing, accepted_at, error, import_reason,"
-            " open_failed, open_signature, lease_until FROM hub.gh_hook_health WHERE hook = %s",
-            HOOK,
-        )
         names = (
             "compared_through",
             "compared_at",
+            "swept_through",
             "walk_cursor",
             "walk_missing",
             "accepted_at",
@@ -131,15 +135,18 @@ class Scene:
             "open_failed",
             "open_signature",
             "lease_until",
+            "budget_unknown",
+            "stored_seq",
         )
+        rows = self.watch.desk.rows(f"SELECT {', '.join(names)} FROM hub.gh_hook_health WHERE hook = %s", HOOK)
         return dict(zip(names, rows[0], strict=True)) if rows else {}
 
     def gaps(self) -> list[tuple[Any, ...]]:
-        """`(delivery_id, reason, http_status, asks, closed_by)` of every gap, oldest first."""
+        """`(delivery_id, reason, http_status, closed_by)` of every gap, oldest first."""
         return [
             tuple(row)
             for row in self.watch.desk.rows(
-                "SELECT delivery_id, reason, http_status, asks, closed_by FROM hub.gh_delivery_gap"
+                "SELECT delivery_id, reason, http_status, closed_by FROM hub.gh_delivery_gap"
                 " ORDER BY delivered_at, delivery_id"
             )
         ]
@@ -175,33 +182,65 @@ def test_the_first_pass_compares_every_listed_delivery_and_the_hook_is_healthy(s
     health = scene.health()
     assert health["compared_at"] == scene.watch.hub.clock()
     assert health["compared_through"] is not None
+    assert health["swept_through"] == health["compared_through"]  # a hook's first walk is a sweep
     assert health["walk_cursor"] is None
     assert health["accepted_at"] is not None
     assert health["lease_until"] is None
+    assert health["budget_unknown"] is False
     assert scene.gaps() == []
     assert scene.reasons() == []
     assert scene.source.pages == 1
 
 
-def test_a_delivery_that_never_comes_is_redelivered_and_stored_within_90_seconds(scene: Scene) -> None:
-    """Plan 5.2 "never comes": GitHub tried and failed; the list names it, the redelivery arrives, the gap closes."""
+def test_a_delivery_that_never_comes_is_found_shown_and_closed_once_it_arrives(scene: Scene) -> None:
+    """Plan 5.2 "never comes": GitHub tried and failed; the list names it within the comparison's bound and the gap
+    stays open - S1a asks for nothing - until the delivery arrives (GitHub's own retry, a person's redelivery)."""
     lost = scene.push(drop=True)
     assert scene.stored() == 0
     scene.run()
-    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, 1, None)]
-    assert scene.stored() == 1  # the redelivery the pass asked for arrived at the route
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
     assert scene.reasons() == ["missing"]
     scene.later()
-    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, 1, "stored")]
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]  # nothing is asked: it stays open
+    assert scene.stored() == 0
+    assert scene.arrive(lost) == 200
+    scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
     assert scene.reasons() == []
     assert scene.health()["open_failed"] == 0
-    assert ledger.STATS.redelivery_count == {HOOK: 1}
-    assert ledger.STATS.redelivery_longest[HOOK] <= 90
     assert ledger.STATS.closed == {(HOOK, "stored"): 1}
-    assert ledger.STATS.asked == {(HOOK, "asked"): 1}
 
 
-def test_a_delivery_refused_for_its_size_or_its_owner_is_settled_and_never_asked(scene: Scene) -> None:
+def test_the_cursor_of_the_stored_deliveries_passes_only_settled_ones(scene: Scene) -> None:
+    """A delivery that arrived within `SETTLE_SECONDS` is read again by the next pass: one committed out of the order
+    of its `seq` is never passed over."""
+    scene.push()
+    scene.run()
+    first = scene.health()["stored_seq"]
+    lost = scene.push(drop=True)
+    scene.later()
+    scene.arrive(lost)
+    newest = int(scene.watch.desk.rows("SELECT max(seq) FROM hub.github_delivery_raw")[0][0])
+    scene.later()
+    assert scene.gaps()[0][3] == "stored"
+    assert scene.health()["stored_seq"] == first  # the arrival is younger than `SETTLE_SECONDS`
+    scene.later(ledger.SETTLE_SECONDS)
+    assert scene.health()["stored_seq"] == newest
+
+
+def test_the_closing_reads_the_stored_deliveries_in_batches(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "STORED_BATCH", 2)
+    scene.push()
+    scene.run()
+    lost = [scene.push(drop=True, after=f"{index:040x}") for index in range(1, 6)]
+    scene.later()
+    for attempt in lost:
+        scene.arrive(attempt)
+    scene.later(ledger.SETTLE_SECONDS + 1)
+    assert {row[3] for row in scene.gaps()} == {"stored"}
+
+
+def test_a_delivery_refused_for_its_size_or_its_owner_is_settled(scene: Scene) -> None:
     """Plan 5.2 "is refused for its size", and the refusals of today that keep no hook unhealthy (S1 before S2)."""
     payload = {**gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), "padding": "x" * (2 * 1024 * 1024)}
     large = scene.hooks.send(APP_ID, "push", payload, sink=scene.sink, now=scene.now())
@@ -217,46 +256,35 @@ def test_a_delivery_refused_for_its_size_or_its_owner_is_settled_and_never_asked
     assert (large.status_code, foreign.status_code) == (413, 403)
     scene.run()
     gaps = {row[0]: row for row in scene.gaps()}
-    assert gaps[large.delivery.delivery_id] == (large.delivery.delivery_id, "size", 413, 0, "settled")
-    assert gaps[foreign.delivery.delivery_id] == (foreign.delivery.delivery_id, "owner", 403, 0, "settled")
+    assert gaps[large.delivery.delivery_id] == (large.delivery.delivery_id, "size", 413, "settled")
+    assert gaps[foreign.delivery.delivery_id] == (foreign.delivery.delivery_id, "owner", 403, "settled")
     assert scene.reasons() == []
-    scene.later()
-    assert all(row[3] == 0 for row in scene.gaps())  # never asked
 
 
-def test_a_hook_that_fails_every_delivery_is_unhealthy_and_its_deliveries_are_lost_after_three_asks(
-    scene: Scene,
-) -> None:
-    """Plan 5.2 "the hook is silent", the part the list shows: GitHub sends and fails."""
+def test_a_hook_that_fails_every_delivery_is_unhealthy_until_its_gaps_expire(scene: Scene) -> None:
+    """Plan 5.2 "the hook is silent", the part the list shows: GitHub sends and fails; the gaps close `expired` after
+    GitHub's three days, which the alarm `agent-hub-github-deliveries-lost` names."""
     scene.down = True
     lost = scene.push()
     assert lost.status_code == 0
     scene.run()
     assert scene.reasons() == ["missing"]
-    for _ in range(3):
-        scene.later(ledger.REASK_SECONDS + 1)
-    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, 3, "expired")]
+    scene.later(ledger.WINDOW_SECONDS)
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "expired")]
     assert scene.reasons() == []
     assert ledger.STATS.closed == {(HOOK, "expired"): 1}
 
 
-def test_a_wrong_secret_raises_the_reason_and_the_gaps_are_redelivered_once_it_works_again(scene: Scene) -> None:
-    """Plan 5.2 "the hook has a wrong secret": refused `401`, unhealthy at the next pass, never asked while it fails."""
+def test_a_wrong_secret_raises_the_reason_until_the_delivery_arrives(scene: Scene) -> None:
+    """Plan 5.2 "the hook has a wrong secret": refused `401`, unhealthy at the next pass."""
     refused = scene.push(secret=b"\x01" * 32)
     assert refused.status_code == 401
     scene.run()
-    assert scene.gaps() == [(refused.delivery.delivery_id, "signature", 401, 0, None)]
+    assert scene.gaps() == [(refused.delivery.delivery_id, "signature", 401, None)]
     assert scene.reasons() == ["signature"]
+    assert scene.arrive(refused, scene.secret) == 200  # sent again with the right secret
     scene.later()
-    assert scene.gaps()[0][3] == 0  # not asked: a redelivery would be refused again
-    scene.watch.hub.clock.advance(1)
-    accepted = scene.push()  # the secret is right again (GitHub signs every delivery with the hook's secret)
-    assert accepted.status_code == 200
-    scene.later()
-    assert scene.gaps()[0][3] == 1
-    assert scene.stored() == 2
-    scene.later()
-    assert scene.gaps() == [(refused.delivery.delivery_id, "signature", 401, 1, "stored")]
+    assert scene.gaps() == [(refused.delivery.delivery_id, "signature", 401, "stored")]
     assert scene.reasons() == []
 
 
@@ -280,14 +308,15 @@ def _passes_with_traffic(scene: Scene, seconds: float, start: int) -> None:
 
 
 @pytest.mark.parametrize(
-    ("listed_after", "compared"),
-    [(570, True), (990, False)],  # inside the 600 s margin; beyond the sweep's reach of 930 s
+    ("listed_after", "beyond"),
+    [(570, False), (990, True)],  # inside the 600 s margin; beyond the sweep's reach of 930 s
 )
-def test_a_delivery_listed_late_is_compared_inside_the_margin_and_only_there(
-    scene: Scene, listed_after: int, compared: bool
+def test_a_delivery_listed_late_is_compared_inside_the_margin_and_counted_beyond_it(
+    scene: Scene, listed_after: int, beyond: bool
 ) -> None:
-    """Finding 3 and 4 of Review 1: GitHub lists a delivery `listed_after` seconds after it sent it, while the hook
-    keeps sending; a sweep compares it within `LATE_SECONDS`, and nothing compares it beyond `SWEEP_REACH_SECONDS`."""
+    """GitHub lists a delivery `listed_after` seconds after it sent it, while the hook keeps sending: a sweep compares
+    it within `LATE_SECONDS`; beyond the sweep's reach the walk's last page still holds it below the floor, and its gap
+    counts as `beyond_margin`, the measurement of the margin."""
     scene.push()
     scene.run()
     scene.watch.hub.clock.advance(1)
@@ -296,13 +325,50 @@ def test_a_delivery_listed_late_is_compared_inside_the_margin_and_only_there(
     assert scene.gaps() == []
     scene.hooks.publish(APP_ID)
     _passes_with_traffic(scene, ledger.SWEEP_SECONDS + ledger.PASS_SECONDS, 2000)
-    assert [row[0] for row in scene.gaps()] == ([late.delivery.delivery_id] if compared else [])
+    assert [row[0] for row in scene.gaps()] == [late.delivery.delivery_id]
+    assert ledger.STATS.beyond == ({(HOOK, "failed"): 1} if beyond else {})
     assert ledger.SWEEP_REACH_SECONDS == ledger.LATE_SECONDS + ledger.SWEEP_SECONDS + ledger.PASS_SECONDS
 
 
+@pytest.mark.parametrize("stop", [1500, 100])
+def test_a_delivery_listed_late_during_a_long_walk_is_found_by_the_next_sweep(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, stop: int
+) -> None:
+    """Defect 2 of Review 1's second pass: a hub stop of `stop` deliveries, one a second, 20 a page and one page a
+    pass, so the sweep that walks back over the stop lasts many passes; one delivery sent 75 s before the stop ended and
+    listed 285 s late, after that walk passed its place. The walk after it reaches only `RECENT_SECONDS` below the
+    sweep's newest delivery, and a later sweep only `SWEEP_REACH_SECONDS` below a newest delivery that moved on; the
+    sweep reaches `LATE_SECONDS` below what the last complete sweep covered (`swept_through`) and compares it as an
+    ordinary gap, not below a floor (`beyond_margin`). The slots are an hour here, so the walk after the long one is no
+    sweep. 100 is the short walk's control."""
+    monkeypatch.setattr(listing, "PER_PAGE", 20)
+    monkeypatch.setattr(ledger, "WALK_PAGES", 1)
+    monkeypatch.setattr(ledger, "SWEEP_SECONDS", 3600)
+    scene.push()
+    scene.run()
+    scene.down = True
+    late = None
+    for index in range(stop):
+        scene.watch.hub.clock.advance(1)
+        if index == stop - 75:
+            late = scene.push(drop=True, listed=False, after=f"{index:040x}")
+        else:
+            scene.push(after=f"{index:040x}")
+    scene.down = False
+    assert late is not None
+    for index in range(3 * stop // 20 + 160):
+        scene.watch.hub.clock.advance(ledger.PASS_SECONDS)
+        scene.push(after=f"{100_000 + index:040x}")
+        if index == 6:
+            scene.hooks.publish(APP_ID)  # 75 + 7 x 30 = 285 s after it was sent
+        scene.run()
+    assert late.delivery.delivery_id in {row[0] for row in scene.gaps()}
+    assert ledger.STATS.beyond == {}
+
+
 def test_a_hook_s_first_walk_starts_at_the_newest_stored_delivery(scene: Scene) -> None:
-    """Finding 20 of Review 1: what GitHub lists below the newest stored delivery less `LATE_SECONDS` is not compared
-    by a hook's first walk; with nothing stored, the walk starts at the pass less `LATE_SECONDS`."""
+    """What GitHub lists below the newest stored delivery less `LATE_SECONDS` is not compared by a hook's first walk;
+    with nothing stored, the walk starts at the pass less `LATE_SECONDS`."""
     old = scene.push(drop=True)
     scene.watch.hub.clock.advance(ledger.LATE_SECONDS + 1)
     near = scene.push(drop=True)
@@ -311,6 +377,7 @@ def test_a_hook_s_first_walk_starts_at_the_newest_stored_delivery(scene: Scene) 
     scene.run()
     assert [row[0] for row in scene.gaps()] == [near.delivery.delivery_id]
     assert old.delivery.delivery_id not in {row[0] for row in scene.gaps()}
+    assert ledger.STATS.beyond == {}  # a first walk counts nothing below its floor
 
 
 def test_a_first_walk_without_a_stored_delivery_starts_at_the_pass(scene: Scene) -> None:
@@ -325,7 +392,6 @@ def test_a_first_walk_without_a_stored_delivery_starts_at_the_pass(scene: Scene)
 def test_a_cursor_github_refuses_starts_the_walk_again_from_the_top(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Finding 12 of Review 1."""
     monkeypatch.setattr(ledger, "WALK_PAGES", 1)
     scene.push()
     scene.run()
@@ -342,8 +408,10 @@ def test_a_cursor_github_refuses_starts_the_walk_again_from_the_top(
     assert ledger.STATS.listed[(HOOK, "cursor_refused")] == 1
     assert scene.health()["walk_cursor"] is not None  # the walk from the top keeps its own next cursor
     scene.source.refuse_cursor = False
-    for _ in range(4):
+    for _ in range(6):  # until a walk ends (every delivery sits at one time, so each walk reads every page)
         scene.later()
+        if scene.health()["walk_cursor"] is None:
+            break
     assert scene.health()["walk_cursor"] is None
     assert {attempt.delivery.delivery_id for attempt in lost} <= {row[0] for row in scene.gaps()}
     scene.source.refuse_cursor = True
@@ -356,11 +424,11 @@ def test_a_cursor_github_refuses_starts_the_walk_again_from_the_top(
     assert scene.health()["error"] == "cursor_refused"
 
 
-def test_the_hub_that_was_down_walks_back_and_gets_every_delivery_again(
+def test_the_hub_that_was_down_walks_back_and_finds_every_missed_delivery(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Plan 5.2 "the hub was down": the walk goes back to the last compared delivery over several passes; nothing is
-    compared before it ends, and the rows end as without the stop."""
+    compared before it ends; every missed delivery is a gap, closed as it arrives."""
     monkeypatch.setattr(ledger, "WALK_PAGES", 1)
     scene.push()
     scene.run()
@@ -373,13 +441,19 @@ def test_the_hub_that_was_down_walks_back_and_gets_every_delivery_again(
     assert scene.health()["compared_at"] == compared
     assert scene.health()["walk_cursor"] is not None
     assert "not_compared" in scene.reasons()
-    for _ in range(200):  # `REDELIVER_PER_PASS` a pass: 125 passes ask for the 250
-        if scene.health()["open_failed"] == 0 and scene.health()["walk_cursor"] is None:
-            break
+    for _ in range(6):  # until a walk ends (every delivery sits at one time, so each walk reads every page)
         scene.later()
-    assert scene.stored() == 251
+        if scene.health()["walk_cursor"] is None:
+            break
+    assert scene.health()["walk_cursor"] is None
     assert {row[0] for row in scene.gaps()} == {attempt.delivery.delivery_id for attempt in lost}
-    assert {row[4] for row in scene.gaps()} == {"stored"}
+    assert scene.health()["open_failed"] == 250
+    monkeypatch.setattr(ledger, "WALK_PAGES", 12)  # a walk in one pass again
+    for attempt in lost:
+        scene.arrive(attempt)
+    scene.later(ledger.SETTLE_SECONDS + 1)
+    scene.later()
+    assert {row[3] for row in scene.gaps()} == {"stored"}
     assert scene.health()["import_reason"] is None
     assert scene.reasons() == []
 
@@ -394,13 +468,11 @@ def test_the_hub_down_for_more_than_three_days_asks_for_an_import(scene: Scene) 
     scene.down = False
     scene.run()
     assert scene.health()["import_reason"] == "window"
-    assert scene.gaps() == [(missed.delivery.delivery_id, "failed", 0, 0, "import")]
+    assert scene.gaps() == [(missed.delivery.delivery_id, "failed", 0, "import")]
     assert ledger.STATS.closed == {(HOOK, "import"): 1}
 
 
-def test_more_than_2000_missing_in_one_walk_asks_for_an_import_instead_of_redeliveries(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_more_than_2000_missing_in_one_walk_asks_for_an_import(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan 5.2: "with 2 001 missing, expect an import"."""
     monkeypatch.setattr(ledger, "WALK_PAGES", 30)
     for index in range(ledger.MAX_MISSING + 1):
@@ -409,19 +481,17 @@ def test_more_than_2000_missing_in_one_walk_asks_for_an_import_instead_of_redeli
     health = scene.health()
     assert health["import_reason"] == "missing"
     assert health["open_failed"] == 0
-    assert {row[4] for row in scene.gaps()} == {"import"}
+    assert {row[3] for row in scene.gaps()} == {"import"}
     assert len(scene.gaps()) == ledger.MAX_MISSING + 1
-    assert ledger.STATS.asked == {}
 
 
-def test_exactly_2000_missing_are_redelivered(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_exactly_2000_missing_stay_open_gaps(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ledger, "WALK_PAGES", 30)
     for index in range(ledger.MAX_MISSING):
         scene.push(drop=True, after=f"{index:040x}")
     scene.run()
     assert scene.health()["import_reason"] is None
     assert scene.health()["open_failed"] == ledger.MAX_MISSING
-    assert ledger.STATS.asked == {(HOOK, "asked"): ledger.REDELIVER_PER_PASS}
 
 
 def test_a_failed_list_request_keeps_the_walk_and_names_its_code(scene: Scene) -> None:
@@ -457,7 +527,7 @@ def test_a_hook_another_process_holds_is_skipped(scene: Scene) -> None:
 
 
 def test_a_slow_pass_stops_at_its_deadline_and_keeps_its_walk(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Finding 11 of Review 1: no request after `DEADLINE_SECONDS`, the walk goes on in the next pass."""
+    """No request after `DEADLINE_SECONDS`, the walk goes on in the next pass."""
     monkeypatch.setattr(ledger, "WALK_PAGES", 10)
     scene.push()
     scene.run()
@@ -465,7 +535,6 @@ def test_a_slow_pass_stops_at_its_deadline_and_keeps_its_walk(scene: Scene, monk
     for index in range(1, 451):
         scene.push(after=f"{index:040x}")
     scene.down = False
-    scene.source.redeliver = lambda attempt_id: 202  # type: ignore[method-assign]
     scene.source.on_page = lambda: scene.watch.hub.clock.advance(25)  # GitHub answers each page in 25 s
     pages = scene.source.pages
     scene.later()
@@ -473,10 +542,11 @@ def test_a_slow_pass_stops_at_its_deadline_and_keeps_its_walk(scene: Scene, monk
     health = scene.health()
     assert health["walk_cursor"] is not None
     assert health["lease_until"] is None
-    assert ledger.STATS.asked == {}  # the deadline passed before any ask
     scene.source.on_page = None
-    for _ in range(4):
+    for _ in range(6):  # until a walk ends (every delivery sits at one time, so each walk reads every page)
         scene.later()
+        if scene.health()["walk_cursor"] is None:
+            break
     assert scene.health()["walk_cursor"] is None
 
 
@@ -493,8 +563,8 @@ def test_a_pass_past_its_deadline_before_its_first_request_sends_and_keeps_nothi
 
 
 def test_a_pass_whose_lease_another_process_took_writes_nothing_more(scene: Scene) -> None:
-    """Finding 11 of Review 1: the lease has an owner; a second process that claims the hook after the lease ran out
-    keeps it, and the first pass's later writes do not land."""
+    """The lease has an owner; a second process that claims the hook after the lease ran out keeps it, and the first
+    pass's later writes do not land."""
     scene.push()
     scene.run()
     scene.down = True
@@ -515,106 +585,54 @@ def test_a_pass_whose_lease_another_process_took_writes_nothing_more(scene: Scen
     assert ledger.STATS.opened == {}
 
 
-def test_a_redelivery_github_cannot_send_any_more_closes_the_gap(scene: Scene) -> None:
-    lost = scene.push(drop=True)
-    scene.source.redeliver = lambda attempt_id: 422  # type: ignore[method-assign]
-    scene.run()
-    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, 0, "expired")]
-    assert ledger.STATS.asked == {(HOOK, "gone"): 1}
-
-
-def test_a_redelivery_that_fails_to_send_counts_no_ask_and_is_asked_again(scene: Scene) -> None:
-    """Finding 5 of Review 1: only an ask GitHub answered counts; a failure ends the pass's asks."""
-    scene.down = True
-    lost = [scene.push(after=f"{index:040x}") for index in range(2)]
-    scene.down = False
-    sent: list[int] = []
-
-    def failing(attempt_id: int) -> int:
-        sent.append(attempt_id)
-        raise listing.Failed("unreachable")
-
-    scene.source.redeliver = failing  # type: ignore[method-assign]
-    scene.run()
-    assert {row[3] for row in scene.gaps()} == {0}
-    assert len(sent) == 1  # the second gap was not asked after the failure
-    assert ledger.STATS.asked == {(HOOK, "unreachable"): 1}
-    scene.source.redeliver = lambda attempt_id: 500  # type: ignore[method-assign]
-    scene.later()
-    assert {row[3] for row in scene.gaps()} == {0}  # an answer other than 202, 404 or 422 counts nothing
-    assert ledger.STATS.asked[(HOOK, "failed")] == 2
-    del scene.source.redeliver
-    scene.later()
-    assert sorted(row[3] for row in scene.gaps()) == [1, 1]
-    assert {row[0] for row in scene.gaps()} == {attempt.delivery.delivery_id for attempt in lost}
-
-
-def test_throttled_longer_than_three_reasks_loses_no_delivery(scene: Scene) -> None:
-    """Finding 5 of Review 1: a rate limit for longer than `MAX_ASKS * REASK_SECONDS` uses up no ask."""
-    lost = scene.push(drop=True)
-
-    def throttled(attempt_id: int) -> int:
-        raise listing.Failed("throttled")
-
-    scene.source.redeliver = throttled  # type: ignore[method-assign]
-    scene.run()
-    for _ in range(4):
-        scene.later(ledger.REASK_SECONDS + 1)
-    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, 0, None)]
-    del scene.source.redeliver
-    scene.later()
-    scene.later()
-    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, 1, "stored")]
-
-
-def test_no_redelivery_follows_a_rate_limited_list_request(scene: Scene) -> None:
-    scene.push(drop=True)
-    scene.source.failure = "rate_limited"
-    scene.run()
-    assert ledger.STATS.asked == {}
-    scene.source.failure = None
-    scene.push(drop=True, after="b" * 40)
-    scene.later()
-    assert ledger.STATS.asked == {(HOOK, "asked"): 2}
-
-
 def test_the_ledger_sends_nothing_below_the_budget_floor(scene: Scene) -> None:
-    """Finding 6 of Review 1: the ledger is the lowest-priority user of the App's own limit."""
+    """The ledger is the lowest-priority user of the App's own limit."""
     scene.push(drop=True)
     scene.source.left = ledger.BUDGET_FLOOR - 1
     scene.run()
     assert scene.source.pages == 0
     assert scene.health()["error"] == "throttled"
-    assert ledger.STATS.asked == {}
     scene.source.left = ledger.BUDGET_FLOOR
     scene.later()
     assert scene.source.pages == 1
-    assert ledger.STATS.asked == {(HOOK, "asked"): 1}
-    scene.push(drop=True, after="b" * 40)
-    calls = iter([ledger.BUDGET_FLOOR, ledger.BUDGET_FLOOR - 1])
-    scene.source.budget = lambda now: next(calls)  # type: ignore[method-assign]
-    scene.later(ledger.REASK_SECONDS + 1)
-    assert ledger.STATS.asked[(HOOK, "throttled")] == 1  # the budget fell below the floor before the ask
-    assert ledger.BUDGET_FLOOR == 1000 + 120 * (ledger.WALK_PAGES + ledger.REDELIVER_PER_PASS)
+    assert scene.health()["error"] is None
+    assert ledger.BUDGET_FLOOR == 5 * 200
 
 
-def test_the_reask_waits_reask_seconds(scene: Scene) -> None:
-    """Finding 13 of Review 1: two passes 30 s apart ask once; the next ask follows `REASK_SECONDS` after."""
-    scene.push(drop=True)
-    scene.source.redeliver = lambda attempt_id: 202  # type: ignore[method-assign]  # accepted, never arrives
+def test_without_a_budget_reading_the_ledger_reads_one_page_a_pass_and_says_so(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 4 of Review 1's second pass: no reading, no floor - so no catching up either, and the hook shows it."""
+    monkeypatch.setattr(listing, "PER_PAGE", 20)
+    scene.push()
     scene.run()
-    assert scene.gaps()[0][3] == 1
+    scene.down = True
+    for index in range(1, 61):
+        scene.push(after=f"{index:040x}")
+    scene.down = False
+    scene.source.left = None
+    pages = scene.source.pages
     scene.later()
-    assert scene.gaps()[0][3] == 1
-    scene.later(ledger.REASK_SECONDS - ledger.PASS_SECONDS + 1)
-    assert scene.gaps()[0][3] == 2
+    assert scene.source.pages - pages == 1
+    assert scene.health()["walk_cursor"] is not None
+    assert scene.health()["budget_unknown"] is True
+    assert "budget_unknown" in scene.reasons()
+    scene.source.failure = "unreachable"
+    scene.later()
+    assert scene.health()["budget_unknown"] is True  # also a failed list request records it
+    scene.source.failure = None
+    scene.source.left = READING
+    pages = scene.source.pages
+    scene.later()
+    assert scene.source.pages - pages == 3  # with a reading the walk catches up
+    assert scene.health()["budget_unknown"] is False
+    assert "budget_unknown" not in scene.reasons()
 
 
 def test_the_operator_route_shows_each_hook_and_the_newest_open_gaps(scene: Scene) -> None:
     scene.down = True
     lost = scene.push()
     scene.down = False
-    scene.source.redeliver = lambda attempt_id: 500  # type: ignore[method-assign]
     scene.run()
     operator = admin(scene.watch)
     response = operator.browser.get("/v1/platform/github-mirror")
@@ -631,7 +649,6 @@ def test_the_operator_route_shows_each_hook_and_the_newest_open_gaps(scene: Scen
     [gap] = body["gaps"]
     assert gap["delivery_id"] == lost.delivery.delivery_id
     assert gap["event"] == "push"
-    assert gap["asks"] == 0  # GitHub's 500 counts no ask
     assert gap["http_status"] == 0
     scene.push()
     scene.source.failure = "hook_missing"
@@ -663,7 +680,6 @@ def test_the_route_is_for_platform_admins_only(watch: Watch) -> None:
 
 
 def test_the_route_lists_at_most_50_gaps_newest_first(scene: Scene) -> None:
-    scene.source.redeliver = lambda attempt_id: 500  # type: ignore[method-assign]
     scene.down = True
     for index in range(store.MAX_GAPS + 1):
         scene.push(after=f"{index:040x}")
@@ -683,15 +699,44 @@ def test_the_textfile_lines_show_the_health_and_the_counts(scene: Scene) -> None
     assert f'agent_hub_github_hook_compared_age_seconds{{hook="{HOOK}"}} 0' in lines
     assert f'agent_hub_github_hook_open_gaps{{hook="{HOOK}",reason="failed"}} 1' in lines
     assert f'agent_hub_github_delivery_gaps_total{{hook="{HOOK}",reason="failed"}} 1' in lines
-    assert f'agent_hub_github_redeliveries_total{{hook="{HOOK}",outcome="asked"}} 1' in lines
     assert f'agent_hub_github_delivery_lists_total{{hook="{HOOK}",outcome="ok"}} 1' in lines
+    assert "# TYPE agent_hub_github_delivery_gaps_beyond_margin_total counter" in lines
+    scene.arrive(lost)
     scene.later()
     with scene.watch.hub.app.state.hub.pool.connection() as connection:
         lines = ledger.lines(connection, scene.watch.hub.clock(), frozenset({HOOK}))
     assert f'agent_hub_github_delivery_gaps_closed_total{{hook="{HOOK}",closed_by="stored"}} 1' in lines
-    assert f'agent_hub_github_redelivery_seconds_count{{hook="{HOOK}"}} 1' in lines
-    assert f'agent_hub_github_redelivery_seconds_max{{hook="{HOOK}"}} 0' in lines  # asked and stored in one pass
     assert lost.delivery.delivery_id not in "\n".join(lines)
+
+
+def test_an_expected_hook_that_is_not_compared_is_shown_not_compared(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 8 of Review 1's second pass: an App the hub is configured for whose hook is not compared now (a refused
+    or unverified provider, an incomplete installation setting) shows `not_compared`; a hook that is no longer
+    configured (retired) and every hook while the switch is off show nothing."""
+    scene.push(drop=True)
+    scene.run()
+    clock = scene.watch.hub.clock()
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        compared = ledger.lines(connection, clock, frozenset({HOOK}), frozenset({HOOK}))
+        dropped = ledger.lines(connection, clock, frozenset(), frozenset({HOOK, "app:7"}))
+        retired = ledger.lines(connection, clock, frozenset(), frozenset())
+    assert f'agent_hub_github_hook_unhealthy{{hook="{HOOK}",reason="missing"}} 1' in compared
+    assert f'agent_hub_github_hook_unhealthy{{hook="{HOOK}",reason="not_compared"}} 0' in compared
+    for hook in (HOOK, "app:7"):
+        assert f'agent_hub_github_hook_unhealthy{{hook="{hook}",reason="not_compared"}} 1' in dropped
+        assert f'agent_hub_github_hook_unhealthy{{hook="{hook}",reason="missing"}} 0' in dropped
+    assert not [line for line in retired if line.startswith(("agent_hub_github_hook_", ledger.OPEN_NAME))]
+    assert f"# TYPE {ledger.UNHEALTHY_NAME} gauge" in retired
+    monkeypatch.setattr(sources, "of", lambda config: [scene.source])
+    monkeypatch.setattr(sources, "expected", lambda config: frozenset({HOOK, "app:7"}))
+    on = SimpleNamespace(features=Switches("prd", frozenset({GITHUB_DELIVERY_LEDGER})))
+    off = SimpleNamespace(features=Switches("prd"))
+    assert ledger.current_hooks(on) == frozenset({HOOK})
+    assert ledger.expected_hooks(on) == frozenset({HOOK, "app:7"})
+    assert ledger.current_hooks(off) == frozenset()
+    assert ledger.expected_hooks(off) == frozenset()
 
 
 def test_the_job_runs_only_while_the_switch_is_on(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -716,43 +761,25 @@ def test_the_job_runs_only_while_the_switch_is_on(scene: Scene, monkeypatch: pyt
 
 def test_the_open_counts_follow_every_close(scene: Scene) -> None:
     scene.down = True
-    scene.push()
+    lost = scene.push()
     scene.down = False
     scene.push(after="b" * 40, secret=b"\x01" * 32)
     scene.watch.hub.clock.advance(1)
     scene.run()
     assert (scene.health()["open_failed"], scene.health()["open_signature"]) == (1, 1)
+    scene.arrive(lost)
+    scene.later()
+    assert (scene.health()["open_failed"], scene.health()["open_signature"]) == (0, 1)
     scene.watch.hub.clock.advance(ledger.WINDOW_SECONDS)
     scene.run()
     assert (scene.health()["open_failed"], scene.health()["open_signature"]) == (0, 0)
-    assert sorted(row[1:] for row in scene.gaps()) == [("failed", 0, 1, "stored"), ("signature", 401, 0, "expired")]
-
-
-def test_the_health_lines_show_only_the_hooks_compared_now(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Finding 8 of Review 1: with the switch off, or for the row of a source the hub no longer has, no health line
-    raises an alarm for good."""
-    scene.push(drop=True)
-    scene.source.redeliver = lambda attempt_id: 500  # type: ignore[method-assign]
-    scene.run()
-    with scene.watch.hub.app.state.hub.pool.connection() as connection:
-        shown = ledger.lines(connection, scene.watch.hub.clock(), frozenset({HOOK}))
-        gone = ledger.lines(connection, scene.watch.hub.clock(), frozenset({"app:1"}))
-        off = ledger.lines(connection, scene.watch.hub.clock(), frozenset())
-    assert f'agent_hub_github_hook_unhealthy{{hook="{HOOK}",reason="missing"}} 1' in shown
-    for found in (gone, off):
-        assert not [line for line in found if line.startswith(("agent_hub_github_hook_", ledger.OPEN_NAME))]
-        assert f"# TYPE {ledger.UNHEALTHY_NAME} gauge" in found
-    monkeypatch.setattr(sources, "of", lambda config: [scene.source])
-    on = SimpleNamespace(features=Switches("prd", frozenset({GITHUB_DELIVERY_LEDGER})))
-    assert ledger.current_hooks(on) == frozenset({HOOK})
-    assert ledger.current_hooks(SimpleNamespace(features=Switches("prd"))) == frozenset()
+    assert sorted(row[1:] for row in scene.gaps()) == [("failed", 0, "stored"), ("signature", 401, "expired")]
 
 
 def test_a_wrong_secret_backlog_above_the_bound_asks_for_an_import(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Finding 7 of Review 1: once the secret works again, more than `MAX_MISSING` open `signature` gaps are imported
-    again instead of redelivered."""
+    """Once the secret works again, more than `MAX_MISSING` open `signature` gaps are imported again instead."""
     monkeypatch.setattr(ledger, "MAX_MISSING", 3)
     for index in range(4):
         scene.push(secret=b"\x01" * 32, after=f"{index:040x}")
@@ -763,12 +790,11 @@ def test_a_wrong_secret_backlog_above_the_bound_asks_for_an_import(
     scene.later()
     assert scene.health()["import_reason"] == "missing"
     assert scene.health()["open_signature"] == 0
-    assert {row[4] for row in scene.gaps()} == {"import"}
-    assert ledger.STATS.asked == {}
+    assert {row[3] for row in scene.gaps()} == {"import"}
     assert "import" in scene.reasons()
 
 
-def test_a_wrong_secret_backlog_at_the_bound_is_redelivered(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_wrong_secret_backlog_at_the_bound_stays_open(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ledger, "MAX_MISSING", 3)
     for index in range(3):
         scene.push(secret=b"\x01" * 32, after=f"{index:040x}")
@@ -777,12 +803,12 @@ def test_a_wrong_secret_backlog_at_the_bound_is_redelivered(scene: Scene, monkey
     scene.push()
     scene.later()
     assert scene.health()["import_reason"] is None
-    assert ledger.STATS.asked == {(HOOK, "asked"): ledger.REDELIVER_PER_PASS}
+    assert scene.health()["open_signature"] == 3
 
 
 def test_an_import_shows_for_import_seconds_and_then_clears(scene: Scene) -> None:
-    """Finding 14 of Review 1: the hook is not shown healthy while an import is unconsumed; the reader's reconciliation
-    consumes it until S3, and the walk after `IMPORT_SECONDS` clears the record, so no alarm stays."""
+    """The hook is not shown healthy while an import is unconsumed; the reader's reconciliation consumes it until S3,
+    and the walk after `IMPORT_SECONDS` clears the record, so no alarm stays."""
     scene.push()
     scene.run()
     scene.watch.hub.clock.advance(4 * 86_400)
