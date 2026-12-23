@@ -6,9 +6,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
    (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
-   answer's `sha`: GitHub resolves a commit to its root tree) and the parent's files (a truncated listing is
-   `size_exceeded`; a `sha` that is not the tree the listed entries make, every subtree as listed, is `upstream_error`,
-   `gitobj.listing_root`); the
+   one the listed entries make, every subtree as listed, `gitobj.listing_root`; GitHub names the commit in the answer's
+   `sha`, and one that is neither the commit nor that tree is `upstream_error`) and the parent's files (a truncated
+   listing is `size_exceeded`); the
    length of the parent's object ID is the repository's object format (`gitobj.object_format`: SHA-1 or SHA-256), the
    format every blob and tree SHA of the commit is computed in;
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
