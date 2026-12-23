@@ -534,8 +534,8 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     assert code == 0, shown
     found = shown["subscriptions"]
     label = f"shared-{pooled[-8:]}"
-    # its title: the address sealed for the members, here none - that fact with its ID and who stores it (owner order
-    # of 2026-12-23), never the owner's name
+    # its title: the address sealed for the members, here none - that fact with its ID and why it is missing (owner
+    # order of 2026-12-23), never the owner's name
     title = subaddresses.missing("person", pooled)
     assert found["now"] == {
         "subscription_id": pooled,

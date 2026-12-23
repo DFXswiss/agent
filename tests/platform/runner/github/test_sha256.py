@@ -189,15 +189,15 @@ def test_a_blob_answer_is_checked_in_the_format_of_its_id() -> None:
 
 
 class TreeAnswers:
-    """A client answering a commit with the tree `tree` and that tree's recursive listing with `entries`."""
+    """A client answering the listing of a commit's tree (`GET /git/trees/{commit}?recursive=1`, ADR-2032) with the
+    tree `tree` it resolves to and its `entries`."""
 
     def __init__(self, tree: str, entries: list[dict[str, str]]) -> None:
         self.tree, self.entries = tree, entries
 
     async def request(self, method: str, path: str, **_: Any) -> Any:
-        if "/git/commits/" in path:
-            return SimpleNamespace(data={"tree": {"sha": self.tree}})
-        return SimpleNamespace(data={"tree": self.entries, "truncated": False})
+        assert "/git/trees/" in path  # no read of the commit itself comes before the listing
+        return SimpleNamespace(data={"sha": self.tree, "tree": self.entries, "truncated": False})
 
 
 def test_a_listing_of_another_object_format_is_an_invalid_answer() -> None:

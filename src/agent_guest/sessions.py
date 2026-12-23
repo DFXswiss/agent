@@ -888,7 +888,7 @@ class SessionManager:
             claude_session_id=start.resume,
             created_at=iso_ms(now),
         )
-        self._ready(session, start)
+        self._ready(session, start, data)
 
     def _layout(
         self, base: str, uid: int, start: _Start, data: Mapping[str, Any], staged: contexts.Staged | None
@@ -1065,12 +1065,21 @@ class SessionManager:
             claude_session_id=resume,
             created_at=existing.created_at,
         )
-        self._ready(session, start)
+        self._ready(session, start, data)
 
-    def _ready(self, session: Session, start: _Start) -> None:
+    def _ready(self, session: Session, start: _Start, data: Mapping[str, Any]) -> None:
+        """The accepted start: the session saved and journaled `sandbox_ready`. For a main session the record names the
+        question rule this very start handed (`question_rule`, null for none; guest change `WORK-THROUGH-ACCEPTED`),
+        so the runner checks the session by the start its guest accepted, not by the start it prepared last (#2310)."""
         with self.context.journal.transaction() as db:
             self.context.state.save_session(session, db)
-            body = {"state": "sandbox_ready", "harness_version": start.harness_version, "at": self._at()}
+            body: dict[str, Any] = {
+                "state": "sandbox_ready",
+                "harness_version": start.harness_version,
+                "at": self._at(),
+            }
+            if data["depth"] == 0:
+                body[questions.FIELD] = data.get(questions.FIELD)
             self.context.journal.insert(db, "session.state", body, session.id)
         self._starts[session.id] = start
         self._emit("sandbox_ready", session.id)

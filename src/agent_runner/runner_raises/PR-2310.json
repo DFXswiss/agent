@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version counts no turns, so it reports session.stopped_early without turn and hands an early-stop continuation by the idle state alone, and it records the question rule of the start it prepared last instead of the one its guest accepted"}

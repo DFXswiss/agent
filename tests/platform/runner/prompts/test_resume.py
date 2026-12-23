@@ -516,6 +516,45 @@ def test_a_resume_whose_claim_the_hub_did_not_answer_is_retried_then_fails_witho
     run(rig, body)
 
 
+def test_a_resume_whose_access_is_withdrawn_while_it_creates_the_guest_session_delivers_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #2311 at 02617a2a: the session's login is deleted while its resume waits for the guest's
+    `POST /v1/sessions`, and the withdrawal (`gateways.withdraw`, as the purge of the deleted record makes it) fails
+    the session with `model_access_unavailable` and stops its guest. The resume checks under the session's lock after
+    the create (`Resumer._withdrawn`): it delivers nothing of the deleted access, stops the new guest session and ends
+    (`ended`) without overwriting that cause."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        create = pk.guest.create_session
+
+        async def created_while_withdrawn(request: Any) -> dict[str, Any]:
+            answer = await create(request)
+            await gateways.withdraw(pk.kit.session_env, await pk.session(sid), "credential_deleted")
+            return answer
+
+        monkeypatch.setattr(pk.guest, "create_session", created_while_withdrawn)
+        outcome = await Resumer(pk.kit.session_env).resume(await pk.session(sid))
+        assert outcome == resume.ENDED
+        assert any(f"resume_withdrawn session_id={sid}" in line for line in pk.lines)
+        assert (await pk.session(sid)).state == "failed"
+        async with env.pool.connection() as conn:
+            cur = await conn.execute("SELECT failure_reason FROM runner.session WHERE id = %s", (sid,))
+            assert await cur.fetchone() == (access.UNAVAILABLE,)
+        names = pk.guest.names()
+        delivered = [value[1] for name, value in pk.guest.calls if name == "put_credential"]
+        assert all("withdrawn" in str(body.get("auth_value", "")) for body in delivered)  # the withdrawal's only
+        assert names.count("create_session") == 1
+        stops = [i for i, (name, value) in enumerate(pk.guest.calls) if (name, value) == ("control", (sid, "stop"))]
+        assert stops
+        assert stops[-1] > names.index("create_session")  # the new guest session is stopped as well
+
+    run(rig, body)
+
+
 def test_a_resume_stores_its_access_before_it_creates_the_guest_session(rig: Rig) -> None:
     """Every transition after the claim names the session's new access (ADR-775 section 3): the access is on the row
     when the guest is asked to create the session."""

@@ -534,7 +534,8 @@ async def get_org_subscriptions(
     and which of them wait for an admin's login or check (`owner_requests`, the rule of the tile "Needs a decision",
     `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every active admin reads the same;
     anybody else `404 not_found`. With `records=sealed` also every subscription record sealed as stored (`records`,
-    `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens them in one request."""
+    `orgowned.org_sealed`, ADR-1892 section 6b), all in one answer; no client asks it while the writes of
+    `subscription.address` are stopped."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root = context.config.platform_root_key
     if records not in (None, "sealed"):

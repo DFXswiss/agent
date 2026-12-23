@@ -1,0 +1,16 @@
+{
+  "notices": [
+    {
+      "id": "0193000c-0000-7000-8000-0000000000e1",
+      "kind": "early_stop",
+      "session_id": "0193000c-0000-7000-8000-0000000000a1",
+      "prompt_id": "0193000c-0000-7000-8000-0000000000e2",
+      "text": "You ended your turn with work you name as still open. Do it now.",
+      "line": "the platform continues the work.",
+      "covers": [
+        "0193000c-0000-7000-8000-0000000000e1"
+      ],
+      "turn": 4
+    }
+  ]
+}

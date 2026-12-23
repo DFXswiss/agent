@@ -924,11 +924,10 @@ describe('the page', () => {
     expect(landing.router.state.location.search).toBe('?next=%2Fsubscriptions');
     expect(screen.queryByTestId('subscriptions.page')).toBeNull();
     cleanup();
-    // the search text of the full list goes through the sign-in in the fragment, never in `next`
+    // the order of the full list goes through the sign-in in `next`; a fragment never enters `next`
     const searched = mount(t, ALL, '/subscriptions/all?sort=least-free#q=gamma');
     await waitFor(() => expect(searched.router.state.location.pathname).toBe('/login'));
     expect(searched.router.state.location.search).toBe('?next=%2Fsubscriptions%2Fall%3Fsort%3Dleast-free');
-    expect(searched.router.state.location.hash).toBe('#q=gamma');
   });
 
   it('never tells the hub what the browser could open and reads the course of the chart with the figures', async () => {
@@ -1061,8 +1060,10 @@ describe('the page', () => {
     expect(category('workspace')).toHaveAttribute('data-open', 'no');
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
     fireEvent.change(search, { target: { value: 'gamma' } });
-    // in the fragment of the address, which a browser never sends (D-796-4)
-    expect(`${router.state.location.pathname}${router.state.location.hash}`).toBe('/subscriptions/all#q=gamma');
+    // in the state of the page only, never in the address (review of pull request 2260)
+    expect(`${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`).toBe(
+      '/subscriptions/all',
+    );
     // the levels that hold the lines stand open, so what is found is seen without a click on each
     expect(category('workspace')).toHaveAttribute('data-open', 'yes');
     expect(category('view')).toHaveAttribute('data-open', 'yes');
@@ -1096,11 +1097,10 @@ describe('the page', () => {
     expect(screen.queryAllByTestId('subscriptions.account')).toHaveLength(0);
     expect(totals()).toEqual(before);
     cleanup();
-    // a link with a search opens the same view
+    // a link with a search of older pages takes nothing from the address: the field stays empty
     mount(t, ALL, '/subscriptions/all#q=gamma', 'de');
     await openedSections();
-    expect(screen.getByRole('searchbox', { name: 'Abos suchen' })).toHaveValue('gamma');
-    expect(shownKeys()).toEqual([id(5)]);
+    expect(screen.getByRole('searchbox', { name: 'Abos suchen' })).toHaveValue('');
   });
 
   it('names the use of a subscription shared with several organizations by their number', async () => {
@@ -1593,10 +1593,9 @@ describe('the page', () => {
     expect(within(total).getByRole('button', { name: 'Copy the ID of team-71@example.com' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
-    // the operator's pool without a stored address: exactly that, with its ID and the step that works - never a name;
-    // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
-    // the address (Review 1 of pull request 2260, D3)
-    const missing = `Address not stored (pool subscription ${id(70)}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member, then the operator's next visit to “My subscriptions” stores it.`;
+    // the operator's pool without a stored address: exactly that, with its ID and why - never a name and no promise;
+    // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
+    const missing = `Address not stored (pool subscription ${id(70)}) – the operator is no member of this organization, so its address cannot be stored here.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
@@ -1642,7 +1641,7 @@ describe('the page', () => {
     // its address came from its owner, whom the older hub does not name: only the operator's word would count, and
     // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
     expect(within(account(id(71))).getByTestId('subscriptions.account.title')).toHaveTextContent(
-      `Address not stored (pool subscription ${id(71)}) – its address reaches only organizations with a platform operator`,
+      `Address not stored (pool subscription ${id(71)}) – the operator is no member of this organization, so its address cannot be stored here.`,
     );
   });
 

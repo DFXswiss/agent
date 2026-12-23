@@ -209,7 +209,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, TASK_TODOS, Switches
+from agent_hub.features import OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -593,8 +593,8 @@ def _replay(
     )
     audited = _one(
         connection,
-        "SELECT detail->>'local_check' FROM hub.audit WHERE task_id = %s AND target_kind = 'operation'"
-        " AND target_id = %s ORDER BY seq LIMIT 1",
+        "SELECT detail->>'local_check', detail->>'task_todo', detail->>'task_todo_refused' FROM hub.audit"
+        " WHERE task_id = %s AND target_kind = 'operation' AND target_id = %s ORDER BY seq LIMIT 1",
         (request.task_id, request.operation_id),
     )
     dedupe_given = (None, None) if request.dedupe is None else (request.dedupe.epoch, request.dedupe.tag)
@@ -629,6 +629,7 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
+    _check_kept_todo(request, audited[1], switches)
     # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
     child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
@@ -707,11 +708,7 @@ def _replay(
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
         )
-    if decision[0] == "accepted" and request.task_todo is not None:
-        # a to-do is never written twice: the repetition answers it as it stands (`agent_hub.records.operations`)
-        replayed_todo = _replayed_todo(connection, request, session.task_id, switches)
-        if replayed_todo is not None:
-            body["todo"] = replayed_todo
+    body.update(_replayed_todo_field(connection, request, str(decision[0]), session.task_id, switches, audited[2]))
     # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
     decisions.operation_fields(
         decisions.OperationDecisionRequest(
@@ -923,16 +920,90 @@ def _milestone_work(
     )
 
 
+def _check_kept_todo(request: RegistrationRequest, kept_todo: str | None, switches: Switches) -> None:
+    """`_replay`: an accepted to-do registration kept the digest of its clear field (`todo_ops.fingerprint`) in its
+    audit row; another field, or none, is other content (`409 id_conflict`); a row without it (written before) is
+    checked by the to-do's facts (`todo_ops.replayed`). A field of a form its type cannot have stays the protocol error
+    it is (`replay_refusal`), checked first. Reads nothing."""
+    if kept_todo is None:
+        return
+    if request.task_todo is not None and switches.enabled(TASK_TODOS):
+        malformed = todo_ops.replay_refusal(request.type, request.task_todo)
+        if malformed is not None:
+            raise malformed
+    if kept_todo != todo_ops.fingerprint(request.type, request.task_todo):
+        raise HubError("id_conflict")
+
+
+def _replayed_todo_field(
+    connection: Connection,
+    request: RegistrationRequest,
+    state: str,
+    task_id: UUID,
+    switches: Switches,
+    kept_refused: str | None,
+) -> dict[str, Any]:
+    """`_replay`: `{todo}` of a repeated accepted registration with `task_todo`, else nothing. A to-do is never written
+    twice: the repetition answers it as it stands (`agent_hub.records.operations`), by what this operation's own work
+    did as its audit row kept it (`kept_refused`, the text of `task_todo_refused`; None on a row written before)."""
+    if state != "accepted" or request.task_todo is None:
+        return {}
+    first_refused = None if kept_refused is None else kept_refused == "true"
+    replayed_todo = _replayed_todo(connection, request, task_id, switches, first_refused=first_refused)
+    return {} if replayed_todo is None else {"todo": replayed_todo}
+
+
 def _replayed_todo(
-    connection: Connection, request: RegistrationRequest, task_id: UUID, switches: Switches
+    connection: Connection,
+    request: RegistrationRequest,
+    task_id: UUID,
+    switches: Switches,
+    *,
+    first_refused: bool | None,
 ) -> dict[str, Any] | None:
-    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`)."""
+    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`). Like the
+    type gate (H3), it reads nothing while the switch `task_todos` is off: the types are unknown then, and so is the
+    field of `task.complete`. A field that does not fit the type is refused before any read (`replay_refusal`);
+    `first_refused`: whether this operation's work was refused, as its audit row kept it (`todo_ops.refused`), None on
+    a row written before."""
     field = cast(todo_ops.TaskTodo, request.task_todo)
     kind = request.type
-    if kind not in todo_ops.WORK and not (kind == todo_ops.COMPLETE and switches.enabled(TASK_TODOS)):
+    if not switches.enabled(TASK_TODOS) or (kind not in todo_ops.WORK and kind != todo_ops.COMPLETE):
         return None
+    refused = todo_ops.replay_refusal(kind, field)
+    if refused is not None:
+        raise refused
     task = cast(TaskRow, lock_task(connection, task_id))
-    return todo_ops.replayed(connection, kind, task, field, operation=UUID(request.operation_id))
+    return todo_ops.replayed(
+        connection,
+        kind,
+        task,
+        field,
+        operation=UUID(request.operation_id),
+        session=UUID(request.session_id),
+        first_refused=first_refused,
+    )
+
+
+def _todo_work(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    parent: Parent,
+    person: UUID | None,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """The work of an accepted `task.todo_list`, `task.todo_add` or `task.todo_done` (`todo_ops.perform`), done before
+    the operation's audit row `operation.accepted`, which keeps whether it was refused (`todo_ops.refused`) for a
+    repetition; None for every other type."""
+    field = request.task_todo
+    if field is None or request.type not in todo_ops.WORK:
+        return None
+    session = todo_ops.Session(
+        task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
+    )
+    return todo_ops.perform(connection, request.type, session, field, operation=UUID(request.operation_id), now=now)
 
 
 def _answer_todo(
@@ -940,26 +1011,17 @@ def _answer_todo(
     outcome: Outcome,
     request: RegistrationRequest,
     task: TaskRow,
+    worked: dict[str, Any] | None,
     *,
-    parent: Parent,
-    person: UUID | None,
-    now: datetime,
     switches: Switches,
 ) -> None:
-    """An accepted `task.todo_list`, `task.todo_add` or `task.todo_done` answers its work (`todo`); an accepted
-    `task.complete` with `task_todo` answers the refusal while the task has open to-dos and the switch `task_todos` is
-    on - the type is unknown while it is off, and so is the second condition (`agent_hub.records.operations`)."""
-    field = request.task_todo
-    if field is None:
-        return
-    if request.type in todo_ops.WORK:
-        session = todo_ops.Session(
-            task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
-        )
-        outcome.body["todo"] = todo_ops.perform(
-            connection, request.type, session, field, operation=UUID(request.operation_id), now=now
-        )
-    elif request.type == todo_ops.COMPLETE and switches.enabled(TASK_TODOS):
+    """An accepted `task.todo_list`, `task.todo_add` or `task.todo_done` answers its work (`todo`, `worked` by
+    `_todo_work`); an accepted `task.complete` with `task_todo` answers the refusal while the task has open to-dos and
+    the switch `task_todos` is on - the type is unknown while it is off, and so is the second condition
+    (`agent_hub.records.operations`)."""
+    if worked is not None:
+        outcome.body["todo"] = worked
+    elif request.task_todo is not None and request.type == todo_ops.COMPLETE and switches.enabled(TASK_TODOS):
         held = todo_ops.held(connection, task)
         if held is not None:
             outcome.body["todo"] = held
@@ -1220,7 +1282,13 @@ def _decide(
     # H3b: one live review of a kind per pull request, head and result, also against a registration close before
     # (ADR-1145)
     if not reviews.claim(
-        connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
+        connection,
+        request.type,
+        request.review_once,
+        wg_id=task.wg_id,
+        operation=UUID(request.operation_id),
+        now=now,
+        records=features.enabled(RECORDS_DECIDE),
     ):
         return "rejected", reviews.CODE, None
     return "accepted", None, None
@@ -1365,6 +1433,8 @@ class _Accepted:
     """The decision of H4c, computed once by `register` (ADR-1191)."""
     readied: readying.Decision | None = None
     """The decision of H3e (Ready), computed once by `register` (ADR-1191)."""
+    todo: dict[str, Any] | None = None
+    """The answer of the to-do work `register` did before the operation's audit row (`_todo_work`)."""
 
 
 def _answer_work(
@@ -1403,16 +1473,7 @@ def _answer_work(
         now=now,
     )
     if decided.accepted:
-        _answer_todo(
-            connection,
-            outcome,
-            request,
-            task,
-            parent=decided.parent,
-            person=decided.person,
-            now=now,
-            switches=switches,
-        )
+        _answer_todo(connection, outcome, request, task, decided.todo, switches=switches)
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
@@ -1508,6 +1569,53 @@ def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
     if executor is not None:
         outcome.body["executor_id"] = str(executor)
         outcome.effects.hint(executor, "reconcile", {})
+
+
+def _audit_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    parent: Parent,
+    decided: tuple[str, str | None, UUID | None],
+    *,
+    now: datetime,
+) -> tuple[UUID | None, dict[str, Any] | None]:
+    """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
+    started for (an active member of the org, else nobody, ADR-636); the work of an accepted to-do registration
+    (`_todo_work`), before its audit row, which keeps whether it was refused; the audit row `operation.<state>` of the
+    decision `decided` (state, error code, duplicate), with the digest of an accepted to-do registration's clear field,
+    which a repetition must carry unchanged. The person and the to-do work's answer (None without one)."""
+    state, error_code, duplicate_of = decided
+    ref = OperationRef(
+        id=UUID(request.operation_id),
+        org_id=task.org_id,
+        wg_id=task.wg_id,
+        task_id=task.id,
+        session_id=parent.id,
+        device_id=parent.device_id,
+        type=request.type,
+        github_identity=None if request.github_identity is None else UUID(request.github_identity),
+        triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
+    )
+    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
+    worked = None
+    if state == "accepted":
+        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now)
+    audit_step(
+        connection,
+        ref,
+        state,
+        now,
+        actor_kind=agent_kind(parent.depth),
+        actor_id=parent.id,
+        error_code=error_code,
+        duplicate_of=duplicate_of,
+        local_check=request.local_check,
+        on_behalf_of=person,
+        task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
+        task_todo_refused=todo_ops.refused(worked),
+    )
+    return person, worked
 
 
 def register(
@@ -1618,31 +1726,8 @@ def register(
         now=now,
         online_seconds=online_seconds,
     )
-    ref = OperationRef(
-        id=operation,
-        org_id=task.org_id,
-        wg_id=task.wg_id,
-        task_id=task.id,
-        session_id=parent.id,
-        device_id=device,
-        type=request.type,
-        github_identity=None if request.github_identity is None else UUID(request.github_identity),
-        triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
-    )
-    # the person the audit names and a child is started for: an active member of the org, else nobody (ADR-636)
-    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
-    audit_step(
-        connection,
-        ref,
-        state,
-        now,
-        actor_kind=agent_kind(session.depth),
-        actor_id=parent.id,
-        error_code=error_code,
-        duplicate_of=duplicate_of,
-        local_check=request.local_check,
-        on_behalf_of=person,
-    )
+    # the person the audit names, the work of an accepted to-do registration, then the decision's audit row
+    person, worked = _audit_decision(connection, request, task, parent, (state, error_code, duplicate_of), now=now)
     outcome = Outcome({})
     child = (
         children.create_child(
@@ -1719,6 +1804,7 @@ def register(
             operation=operation,
             dispatched=dispatched,
             readied=readied,
+            todo=worked,
         ),
         now=now,
         switches=switches,
