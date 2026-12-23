@@ -35,11 +35,11 @@ gets an authorize URL whose redirect is ``http://localhost:<port>/callback``; th
 in…", "If the browser didn't open, visit:", the code page's authorize URL (scopes `codes.FULL_SCOPE`, ``login_hint``
 with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in…". A refused code ends it at once with
 `REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does - a missing code,
-a code without its state, a wrong state, or a grant the token endpoint refuses (``invalid_grant``); a technical
-failure of the exchange (whatever the request or a read raises, another error answer or one of another shape, an
-answer that cannot be read or parsed, also one nested too deep, an answer that is no object or holds no valid token,
-an ``expires_in`` that is missing, malformed or too large, a ``refresh_token``, ``scope`` or
-``account.email_address`` that is neither text nor null) ends with `FAILED_PREFIX`
+a code without its state, a wrong state, or a grant the endpoint refuses (``invalid_grant``, any description);
+a technical failure of the exchange (whatever the request or a read raises, an error answer whose ``error`` is not
+``invalid_grant`` (also an error body that is no object or cannot be read), an answer that cannot
+be read or parsed or is no object or holds no valid token, an ``expires_in`` that is missing, malformed or too large,
+a ``refresh_token``, ``scope`` or ``account.email_address`` that is neither text nor null) ends with `FAILED_PREFIX`
 and the double's own reason and exit 1, before the keychain is asked, never with the refusal text or a text of the
 endpoint, and nothing is stored (assumed, see `FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the
 input shows "OAuth error: …" and stays open until then.
@@ -108,8 +108,8 @@ REFUSED = (
 """The full login's answer to a refused code, word for word as the real program shows it before it ends."""
 FAILED_PREFIX = "Couldn't log in: "
 """The start of the full login's answer to a technical failure of the code exchange (the token endpoint not
-reached or any other failure of the request or a read, an answer other than a refused grant, an answer that cannot
-be read or parsed, no valid token, no valid expiry, a malformed field it stores).
+reached or any other failure of the request or a read, an error answer other than a refused grant, an answer that
+cannot be read or parsed or is no object, no valid token, no valid expiry, a malformed field it stores).
 Measured: the real program ends a refused code with `REFUSED` and exit 1, with 2.1.330 and 2.1.355 (CLI-355
 decision 7); it ends a failed keychain lookup, a failure to save the login, with ``Couldn't log in: Couldn't
 save your login …`` and exit 1, with 2.1.330 only (KOR-71).
@@ -131,11 +131,11 @@ class LoginError(Exception):
 
 class ExchangeFailed(LoginError):
     """A technical failure of the code exchange, not a refused code, state or grant: the request or a read failed in
-    any way (`_transport_failure`), the token endpoint answered other than with a refused grant, gave an answer that
-    cannot be read or parsed or is no object, or gave no valid token, no valid expiry or a malformed field the full
-    login stores. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6), with the
-    endpoint's description where it gave one as text; the full login shows `FAILED_PREFIX` and `reason`, the
-    double's own text, which names no text of the endpoint (a description could hold a label the relay reads)."""
+    any way (`_transport_failure`), the token endpoint answered with an error other than a refused grant, gave an
+    answer that cannot be read or parsed or is no object, or gave no valid token, no valid expiry or a malformed field
+    the full login stores. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6): for
+    an error answer the endpoint's description when it is non-empty text, else the status; the full login shows
+    `FAILED_PREFIX` and `reason`, the double's own text, never a text of the endpoint (it could hold a relay label)."""
 
     def __init__(self, message: str, reason: str) -> None:
         super().__init__(message)
@@ -298,9 +298,9 @@ def _transport_failure(exc: Exception) -> ExchangeFailed:
     """The token request failed or its answer could not be read or parsed: a technical failure whose reason names
     only the class of the exception.
 
-    The read sites of the exchange (the request and the read of the answer, its decoding, the read and decoding of
-    an error body) catch `Exception`, which the repository's lint allows (it selects no rule against it): ``OSError``
-    (also a timeout, an SSL error and ``urllib.error.URLError``), ``http.client.HTTPException`` (also
+    The read sites of the exchange (the request, the read and decoding of the answer here, the read and decoding of
+    an error body in `_error_answer`, whose failure gives the status) catch `Exception`, which the lint allows:
+    ``OSError`` (also a timeout, an SSL error and ``urllib.error.URLError``), ``http.client.HTTPException`` (also
     ``IncompleteRead``), ``ValueError`` (also ``UnicodeDecodeError`` and ``JSONDecodeError``), ``RecursionError``,
     ``OverflowError`` and every other ``ArithmeticError``, ``TypeError``, ``AttributeError``, ``LookupError`` and
     whatever an injected `urlopen` raises. ``KeyboardInterrupt``, ``SystemExit`` and ``GeneratorExit`` are no
@@ -312,10 +312,10 @@ def _transport_failure(exc: Exception) -> ExchangeFailed:
 
 
 def _error_answer(exc: urllib.error.HTTPError) -> LoginError:
-    """An error answer of the token endpoint: a refused grant (`REFUSED_GRANT`) is a refused code; any other
-    answer, also one whose body cannot be read or decoded (`_transport_failure`), is not an object, or names its
-    error in another shape, is a technical failure. Its message keeps the endpoint's description, when it is text,
-    for the token setup's ``OAuth error`` row; its reason, for the full login's screen, holds only the status."""
+    """An error answer of the token endpoint: ``invalid_grant`` as ``error`` (`REFUSED_GRANT`) is a refused code,
+    whatever the description; any other error answer is technical, also a body that cannot be read or decoded or is
+    no object. The message (the token setup's ``OAuth error`` row) is the description when it is non-empty text,
+    else the status; a technical failure's reason (the full login's screen) is the status only."""
     try:
         error = json.loads(exc.read())
     except Exception:
