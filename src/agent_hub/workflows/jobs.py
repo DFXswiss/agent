@@ -3,7 +3,7 @@ tasks a change of configuration left to it.
 
 A status that goes hands its tasks over (the container rule of ADR-906 section 12, invariant 1). The request that
 archives a status, or gives a topic another workflow, records the move of the tasks concerned in its own transaction
-and moves none (inventory V-PR2182); this job carries the moves out in small steps, each with its audit rows and
+and moves none (inventory V-PR2190-b); this job carries the moves out in small steps, each with its audit rows and
 frames (`agent_hub.workflows.moves`). What is left to do is read from the stored rows (`hub.topic_move`, an archived
 status with `move_to`, a topic's `mapping`), so a restart of the hub loses nothing. The job is integrity of stored data:
 it runs whatever the feature switch says (ADR-906 section 12, invariant 10). Its moves tell no watcher and run no rule,

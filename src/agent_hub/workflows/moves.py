@@ -1,6 +1,6 @@
 """The tasks a change of configuration moves, after the request (ADR-906 section 1; ADR-1191, rule E-87; inventory
-V-PR2182; the owner's standing rule: every request stays within 100 ms, longer work leaves the request path and its
-state is answered through the Agent API).
+V-PR2190, V-PR2190-b and V-PR2190-c; the owner's standing rule: every request stays within 100 ms, longer work leaves
+the request path and its state is answered through the Agent API).
 
 Two changes give tasks a status that went: the archive of a status (`PUT /v1/orgs/{org}/workflows/{workflow}`), and
 another workflow for a topic (`PUT /v1/orgs/{org}/topics/{topic}/workflow`). Each request stores where the tasks go -
@@ -8,8 +8,8 @@ another workflow for a topic (`PUT /v1/orgs/{org}/topics/{topic}/workflow`). Eac
 transaction, the move of every topic concerned (`record`, one row of `hub.topic_move` per topic, migration
 `20261223082311_topic_move`; the index `task_topic_status` of migration `20261223082312_task_topic_status`): the
 topic's tasks that hold one of the move's `statuses` are to be moved. It moves no task: until 2026-12-23 the request
-moved up to 2,000 tasks itself, about 1.3 s for a topic of 100,000 tasks (V-PR2182). A crash between the request and
-the job loses nothing.
+moved up to 2,000 tasks itself, about 1.3 s for a topic of 100,000 tasks (the violation V-PR2182, which V-PR2190-b
+replaced). A crash between the request and the job loses nothing.
 
 **The job** `workflows.moves` (`run`) moves the tasks in steps. Each task goes to its final status
 (`agent_hub.workflows.store.final_status`): the status a move of every change in one go would have given it, read from
@@ -102,12 +102,13 @@ task rows, the pages of the task table, its indexes and the audit a step touches
 carries. Measured on a work VM of one core (inventory M-PR2190): a step of 200 tasks took 69 to 77 ms in the median and
 up to 125.5 ms; steps of 25 single ones up to 103.2 ms while the disk stalled; steps of 10, with the tables beside the
 tasks seeded, 6 of 23,603 over 100 ms, each statement over it reading 8 to 41 pages its disk gave at 10 to 35 ms each -
-so 5, which halves the pages a statement reads (the owner's decision of 2026-12-23)."""
+so 5, which halves the pages a statement reads (the coordinator's decision of 2026-12-23 under the owner's standing
+rule)."""
 PENDING_MAX = 100
 """The tasks still to move the read counts at most (`answer`): beyond it the answer says that more are left
 (`pending_more`). The count reads the index `task_topic_status` and the rows' pages, one entry per task: every task of a
 topic of 100,000 took the read up to 120.6 ms, and 1,000 of them read 93 uncached pages in 109.7 ms beside the running
-job (inventory M-PR2190) - so 100 (the owner's decision of 2026-12-23)."""
+job (inventory M-PR2190) - so 100 (the coordinator's decision of 2026-12-23 under the owner's standing rule)."""
 ROW_LOCK_WAIT_MS = 50
 """The longest a step waits for a lock after it took the organization's lock of the configuration (`lock_timeout` for
 the rest of its transaction): a task's row another transaction holds, or the audit a request appends to. The step holds

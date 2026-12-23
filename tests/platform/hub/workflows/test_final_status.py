@@ -2,7 +2,7 @@
 go had taken it, whatever changes of the configuration come before the job (`agent_hub.workflows.store.final_status`).
 
 - The three cases of the review: a chain of archives, a topic given another workflow twice, and an archive of a
-  status of a workflow a topic has just left - the request moves no task (inventory V-PR2182) and a step of the job
+  status of a workflow a topic has just left - the request moves no task (inventory V-PR2190-b) and a step of the job
   one (`BATCH = 1`), so every task waits for the job.
 - A seeded property test: random sequences of saves of workflows (archives with successors, archives taken back),
   changes of a topic's workflow with mappings, status changes of tasks and steps of the job, compared after every
@@ -337,7 +337,7 @@ def test_every_sequence_ends_where_a_move_in_one_go_ends(desk: Desk, one: None, 
                 ).fetchall()
                 assert keyed, (seed, _step, action)
                 assert all(old == new for _task, old, new in keyed), (seed, _step, action, keyed)
-            # a task holds a gone status only while a move of its topic that names it runs (inventory V-PR2182)
+            # a task holds a gone status only while a move of its topic that names it runs (inventory V-PR2190-b)
             assert connection.execute(UNANNOUNCED, (desk.org,)).fetchall() == [], (seed, _step, action)
     _drain(desk)
     for task, wanted in model.task.items():

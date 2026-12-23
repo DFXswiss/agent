@@ -435,7 +435,7 @@ class Estate:
                 (moved_topic, org, workflow, writer.id, now),
             ),
             (
-                # a finished move of the topic's tasks after its workflow was given (inventory V-PR2182)
+                # a finished move of the topic's tasks after its workflow was given (inventory V-PR2190-b)
                 "INSERT INTO hub.topic_move (topic_id, org_id, requested_by, requested_at, state, next_at, finished_at)"
                 " VALUES (%s, %s, %s, %s, 'done', %s, %s)",
                 (moved_topic, org, writer.id, now, now, now),

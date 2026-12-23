@@ -549,7 +549,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the follow of a parent's sub-tasks after its move to another topic (V39, 20261222125420_task_follow): a new
         # move, a failed step and the end overwrite it; every overwrite is kept
         "task_follow": (Kept(ORG, ("task_id",)),),
-        # the move of a topic's tasks after a change of its workflow or an archive (V-PR2182,
+        # the move of a topic's tasks after a change of its workflow or an archive (V-PR2190-b,
         # 20261223082311_topic_move): a change, a step, a failed step, the end and a retry overwrite it; every overwrite
         # is kept
         "topic_move": (Kept(ORG, ("topic_id",)),),

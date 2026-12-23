@@ -1,5 +1,5 @@
 """The move of a topic's tasks after a change of its workflow, in the agent tool (ADR-906 section 1; inventory
-V-PR2182): `topic move` and `topic move-retry`.
+V-PR2190-b): `topic move` and `topic move-retry`.
 
 A change of a topic's workflow (`topic workflow`) and the archive of a status (`workflow save`) answer once the change
 is stored; the hub's job moves the tasks to their new statuses after the request. `topic move` (`GET

@@ -20,7 +20,7 @@ UNANNOUNCED = (
     " AND t.status_id = ANY(m.statuses))"
 )
 """The tasks of the organization that hold a status their topic's workflow does not have as a live one without a move
-of their topic that runs or failed and names it (inventory V-PR2182): none, at every moment."""
+of their topic that runs or failed and names it (inventory V-PR2190-b): none, at every moment."""
 
 
 def status(status_id: str, category: str, **extra: Any) -> Json:

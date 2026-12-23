@@ -307,11 +307,17 @@ the contract changes `contracts/changes/WM-02.md`).
   A seeded
   property test compares random sequences of these changes and of single steps of the job with a model that moves
   at once (`tests/platform/hub/workflows/test_final_status.py`).
-- **Amendment of 2026-12-23: the request moves no task** (inventory V-PR2182, pull request #2190; the owner's standing
-  rule: every request stays within 100 ms, longer work leaves the request path and its state is answered through the
-  Agent API, no raised limit, no recorded violation).
+- **Amendment of 2026-12-23: the request moves no task** (pull request #2190, under the owner's standing rule: every
+  request stays within 100 ms, longer work leaves the request path and its state is answered through the Agent API).
   The request's share of 2,000 tasks took a change of a topic's workflow about 1.3 s and an archive of a status about
-  1.5 s at 100,000 tasks of the topic.
+  1.5 s at 100,000 tasks of the topic (the violation V-PR2182).
+  The repair brings both requests to the figures of hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md);
+  at 100,000 tasks on the work VM of one core the cells named in point 6 still went over 100 ms through page reads
+  that were not in the shared buffers.
+  By REVIEW.md that stays open until a volume-gate run on the CI's hardware, which a person starts, measures them
+  within the bound; the pull request is not merged as the repair before that.
+  The steps of 5 tasks, the count capped at 100 and the violations recorded until that run are the coordinator's
+  decisions under the standing rule, not decisions of the owner.
   1. **The request records, the job moves.**
      Both requests store where the tasks go as before (`move_to`, the topic's `mapping`) and record, in their own
      transaction, one running move per topic concerned (`hub.topic_move`, migration `20261223082311_topic_move`): the
@@ -349,9 +355,13 @@ the contract changes `contracts/changes/WM-02.md`).
      workgroup's entries and grow with the topic).
      It is a plain read without a lock, which never waits for the job; `move_state` of the topic's read carries no
      figure.
-     A step of the job commits without waiting for the disk flush (`synchronous_commit` off for that one transaction,
-     ADR-1191 section 4): a crash within the log writer's span forgets the last steps whole, and the job does them
-     again.
+     A step of the job commits as every commit of the hub, waiting for the disk flush: whether a commit may skip it is
+     the owner's decision still open for the read log (ADR-063 section 3), which this job does not take ahead of it.
+     The job is fair: a pass goes in rounds of one step of every due move, and a step that moved tasks puts its move
+     behind the others, so a small move of another organization is not held behind a large one.
+     After it took the organization's lock a step waits for no other lock longer than 50 ms (`lock_timeout`): a task
+     another transaction holds sends the move back for a second, counting no failure, instead of holding every
+     configuration write of the organization for that transaction's length.
   3. **A second change** while the move runs is taken: it adds its statuses to the one move of the topic under the
      next `generation`, and every step moves by the configuration as it is then, which is where a move of both changes
      in one go ends.
@@ -368,15 +378,12 @@ the contract changes `contracts/changes/WM-02.md`).
      task of the move.
   6. **Measured** through the served hub at 5,000 and 100,000 tasks of a topic, every tenth with a session and its rows
      and the audit padded (hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md)): the change, the archive,
-     the move's read and its retry, and every step of the job (5 tasks), each within 100 ms with every statement at
-     5,000 tasks.
-     At 100,000 tasks on the work VM 4 of 31,652 steps of the archive's move (none of the change's 16,001), 2 of their
-     statements and 1 of 5 archive requests went over 100 ms, the statements spending almost all of their time reading
-     pages from its disk; the longest hold of the organization's lock by a step was 116.5 ms.
+     the move's read and its retry, and every step of the job (5 tasks); M-PR2190 names the figures and the cells over
+     100 ms at 100,000 tasks, which spent almost all of their time reading pages from the work VM's disk.
      That is open (priority 1): the archive, the change and the move's read are violations
      ([V-PR2190](../hub-call-inventory/V-PR2190.md), [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md),
      [V-PR2190-c](../hub-call-inventory/V-PR2190-c.md)) until a volume-gate run a person starts on the CI's hardware
-     measures them within the bound (the owner's decision of 2026-12-23).
+     measures them within the bound (REVIEW.md).
 - **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
   again; another successor is refused, because its tasks have theirs already.
 - **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and

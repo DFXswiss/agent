@@ -17,7 +17,7 @@ recommendation). Nothing is deleted: a workflow, a status, a transition and a re
   stores it with the archived status (`move_to`, `archived_by`). In the same transaction the hub archives the live
   transitions from and to the status and records the move of the tasks that hold it in every topic that uses the
   workflow - also the tasks the admin cannot read or write -, which the job `workflows.moves` carries out in small
-  steps after the request (`agent_hub.workflows.moves`, inventory V-PR2182): the request moves no task. Until its step
+  steps after the request (`agent_hub.workflows.moves`, inventory V-PR2190-b): the request moves no task. Until its step
   a task still names the archived status, which takes no new task and which the workflow read answers with
   `archived_at`; its category never changes. Each moved task gets one audit row `task.fields` with `status_id`,
   `from_status_id` and `cause` `status_archived`, with the admin of the change as its actor; the answer names no task

@@ -1,4 +1,4 @@
-"""U-HUB-workflows (ADR-906 section 1; inventory V-PR2182): the move of a topic's tasks after a change of its workflow
+"""U-HUB-workflows (ADR-906 section 1; inventory V-PR2190-b): the move of a topic's tasks after a change of its workflow
 or an archive, its state on the Agent API, its failures and its retry (`agent_hub.workflows.moves`).
 
 - **The read.** `GET /v1/orgs/{org}/topics/{topic}/workflow/move`: null before any move, `running` with the tasks still

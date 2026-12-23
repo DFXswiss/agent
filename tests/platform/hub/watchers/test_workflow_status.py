@@ -178,7 +178,7 @@ def test_a_refused_move_tells_nobody(board: Board) -> None:
 def test_the_moves_of_a_status_that_goes_tell_no_watcher(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
     """A move the hub makes because a status goes (and likewise because a topic gets another workflow) is an
     administrative repoint of up to `BATCH` tasks per step of the job, audited per task: it tells no watcher (ADR-906
-    section 1); the request moves none (inventory V-PR2182)."""
+    section 1); the request moves none (inventory V-PR2190-b)."""
     monkeypatch.setattr(moves, "BATCH", 1)
     monkeypatch.setattr(moves, "PASS_STEPS", 1)
     scene = board.scene

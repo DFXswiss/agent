@@ -1,6 +1,6 @@
 # TOPIC-MOVE – The move of a topic's tasks after a change of configuration
 
-Additive contract changes (ADR-027 section 3) of the repair of the inventory entry V-PR2182 (replaced by `docs/platform/hub-call-inventory/M-PR2190.md`, ADR-1191 rule E-87; ADR-906 section 1).
+Additive contract changes (ADR-027 section 3) of the repair of the inventory entry V-PR2182 (replaced by `docs/platform/hub-call-inventory/V-PR2190-b.md` until a volume-gate run on the CI's hardware measures it within the bound, the figures in `M-PR2190.md`; ADR-1191 rule E-87; ADR-906 section 1).
 By the owner's standing rule (every request stays within 100 ms; longer work leaves the request path and its state is answered through the Agent API) a change of a topic's workflow and the archive of a status record the move of the tasks concerned and answer; the hub's job `workflows.moves` moves the tasks in small steps.
 The routes belong to the feature `work_management` (`contracts/changes/WM-01.md`): while it is off they answer `404 not_found`.
 The moves themselves run in both switch states: they finish a write the hub already answered (ADR-1191 section 6).
@@ -19,7 +19,8 @@ A new refusal reason of `409 conflict`, `move_not_failed`, refuses the retry of 
 ## Schemas
 
 - `api/org-topic-move.request.json`: no parameters.
-- `api/org-topic-move.response.json`: `{topic_id, move}`, `move` null or `{state, requested_at, finished_at, attempts, reason, moved, pending, pending_more}` (`pending` counted up to 100, `pending_more` beyond; `moved`, `pending` and `pending_more` null together for a caller who does not read every workgroup of the organization - invariant 2 of ADR-906: no count tells of a task a person cannot read).
+- `api/org-topic-move.response.json`: `{topic_id, move}`, `move` null or `{state, requested_at, finished_at, attempts, reason, moved, pending, pending_more}` (`pending` counted up to 100, `pending_more` beyond).
+  `moved`, `pending` and `pending_more` are null together for a caller who does not read every workgroup of the organization (invariant 2 of ADR-906: no count tells of a task a person cannot read).
 - `api/org-topic-move-retry.request.json`: the empty body `{}`.
 - `api/org-topic-move-retry.response.json`: the answer of `api/org-topic-move.response.json`, `move` not null.
 - `api/objects.json`: `topic_work` gains the optional `move_state` (`running`, `done`, `failed` or null), answered by `GET /v1/orgs/{org}/topics/{topic}/work`.

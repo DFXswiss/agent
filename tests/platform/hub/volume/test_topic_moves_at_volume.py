@@ -1,4 +1,4 @@
-"""U-HUB-topic-moves-volume (ADR-1191, rule E-87; ADR-906 section 1; inventory V-PR2182, M-PR2190): a change of a
+"""U-HUB-topic-moves-volume (ADR-1191, rule E-87; ADR-906 section 1; inventory V-PR2190-b, M-PR2190): a change of a
 topic's workflow and an archive of a status answer within 100 ms at every size of the topic, and so do the move's read,
 its retry and every step of the job `workflows.moves`, with every statement behind them: the requests record the move
 and move no task (`agent_hub.workflows.moves`).
@@ -35,7 +35,9 @@ time, measured by the hub's own figures (`agent_hub.http.timing`).
 - `retry`: `POST …/workflow/move/retry` of a move that failed after 20 steps of one more change of `A` (written
   `failed` on the test's own connection before each request, its statuses and cursor as the steps left them);
 - `change-beside`: `BESIDE` changes of `A` while the job runs beside them without its pause: a change waits for a
-  running step, which holds the organization's lock of the configuration.
+  running step, which holds the organization's lock of the configuration;
+- `small-beside`: a move of `SMALL` tasks of a second organization, recorded while every task of `A` waits for its
+  move, and the job's passes with its pause until it is done: the passes and the seconds (the job is fair, `moves.run`).
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_MOVES_TASKS`,
 `AGENT_HUB_MOVES_WARM`, `AGENT_HUB_MOVES_CHANGES`, `AGENT_HUB_MOVES_BESIDE` and `AGENT_HUB_MOVES_AUDIT` change the scene
@@ -63,7 +65,7 @@ from agent_hub.http import limits, timing
 from agent_hub.sessions.effects import Effects
 from agent_hub.workflows import moves
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.volume import scene
@@ -88,6 +90,10 @@ SIDE_TURNS = int(os.environ.get("AGENT_HUB_MOVES_TURNS", "3"))
 SIDES = ("task_key", "task_combination", "task_watcher", "row_history", "pr_link", "task_mode")
 """Tables beside the tasks whose row counts the report names besides `scene.counts`."""
 FIRST = 3
+SMALL = 5
+"""The tasks of the small move of another organization measured beside the large one (`_small_beside`)."""
+PAUSE = 0.01
+"""The job's pause after a step in production (`moves.PAUSE_SECONDS`), kept for `_small_beside`."""
 HELD = 5
 CATEGORIES = ("todo", "inProgress", "completed")
 BOUND = 0.1
@@ -259,6 +265,33 @@ def _some_steps(database: HubDatabase, clock: Any, count: int) -> None:
         pool.close()
 
 
+def _small_beside(world: World, clock: Any) -> dict[str, Any]:
+    """A move of `SMALL` tasks of a second organization, recorded while the large move of `A` waits, and the job's
+    passes (`moves.run`, with its pause) until it is done: how many passes and how long, beside the large one."""
+    other = Desk.build(world)
+    old, new = _flow(other), _flow(other)
+    held = next(s for s in old.statuses if not s.get("category_default"))
+    target = next(s for s in new.statuses if s["category"] == held["category"] and not s.get("category_default"))
+    subject = topic(other)
+    assert assign(other, subject, old.id).status_code == 200
+    tasks = [capture(other) for _ in range(SMALL)]
+    for task in tasks:
+        assert fields(other, task, {"topic_id": subject, "status_id": held["status_id"]}).status_code == 200
+    assert assign(other, subject, new.id, {held["status_id"]: target["status_id"]}).status_code == 200
+    context = type("Context", (), {"pool": other.hub.pool, "clock": staticmethod(clock)})()
+    started, passes = time.perf_counter(), 0
+    while other.rows("SELECT state FROM hub.topic_move WHERE topic_id = %s", subject)[0][0] == "running":
+        moves.run(context)
+        passes += 1
+        assert passes <= 10, "the small move waited behind the large one"
+    seconds = time.perf_counter() - started
+    moved = other.rows(
+        "SELECT count(*) FROM hub.task WHERE topic_id = %s AND status_id = %s", subject, target["status_id"]
+    )
+    assert moved[0][0] == SMALL
+    return {"cell": "small-beside", "tasks": SMALL, "passes": passes, "seconds_to_done": round(seconds, 3)}
+
+
 @contextlib.contextmanager
 def _job_beside(database: HubDatabase, clock: Any) -> Iterator[list[int]]:
     """The job without a pause on a pool of its own while the block runs; the counts it moved."""
@@ -283,7 +316,7 @@ def _job_beside(database: HubDatabase, clock: Any) -> Iterator[list[int]]:
 
 
 def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells in order
-    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    desk: Desk, world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     monkeypatch.setattr(moves, "PAUSE_SECONDS", 0.0)
@@ -331,6 +364,12 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
         return client.get(f"/v1/orgs/{org}/topics/{a}/work")
 
     cell("change", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", change, CHANGES)
+    # a small move of another organization beside the large one of A, with the job's own pause between its steps
+    monkeypatch.setattr(moves, "PAUSE_SECONDS", PAUSE)
+    small = _small_beside(world, desk.hub.clock)
+    monkeypatch.setattr(moves, "PAUSE_SECONDS", 0.0)
+    print("moves-small-json: " + json.dumps(small), flush=True)
+    found.append(small)
     cell("move", "GET", "/v1/orgs/{org}/topics/{topic}/workflow/move", read, FIRST + WARM)
     cell("work", "GET", "/v1/orgs/{org}/topics/{topic}/work", work, FIRST + WARM)
     stepped = _steps("steps-change", migrated_db, desk.hub.clock, monkeypatch)
@@ -388,4 +427,4 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     for document in found:
         assert document.get("requests_over", 0) == 0, document
         assert document.get("steps_over", 0) == 0, document
-        assert document["statements_over"] == 0, document
+        assert document.get("statements_over", 0) == 0, document

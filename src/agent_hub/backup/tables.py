@@ -354,8 +354,8 @@ RULES: tuple[TableRule, ...] = (
     # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
     # key); a restored running follow is finished by the job of the restored hub
     TableRule("task_follow", ORG_ROWS),
-    # the move of a topic's tasks after a change of its workflow or an archive (V-PR2182): after the topic's workflow it
-    # names (foreign key); a restored running move is finished by the job of the restored hub
+    # the move of a topic's tasks after a change of its workflow or an archive (V-PR2190-b): after the topic's workflow
+    # it names (foreign key); a restored running move is finished by the job of the restored hub
     TableRule("topic_move", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended

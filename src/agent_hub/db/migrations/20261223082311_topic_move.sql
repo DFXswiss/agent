@@ -1,10 +1,10 @@
--- 20261223082311_topic_move: a change of a topic's workflow or an archive records the move of its tasks, a job carries it out (V-PR2182)
+-- 20261223082311_topic_move: a change of a topic's workflow or an archive records the move of its tasks, a job carries it out (V-PR2190-b)
 -- requires: 20261211180655_workflows
 --
 -- A status that goes hands its tasks over (ADR-906 section 1): the archive of a status, and another workflow for a
 -- topic, move every task that holds a status that went to its final status (`agent_hub.workflows.store.final_status`).
 -- Until now the request moved up to 2,000 tasks itself, each with its audit row and frame: about 1.3 s for a topic of
--- 100,000 tasks (ADR-1191, rule E-87; inventory V-PR2182). By the owner's standing rule (every request stays within
+-- 100,000 tasks (ADR-1191, rule E-87; inventory V-PR2190-b). By the owner's standing rule (every request stays within
 -- 100 ms; longer work leaves the request path and its state is answered through the Agent API) the request records
 -- the move and the hub's job `workflows.moves` carries it out in small steps (`agent_hub.workflows.moves`).
 --

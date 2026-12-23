@@ -1,4 +1,4 @@
-"""The agent tool's `topic move` (ADR-906 section 1; inventory V-PR2182): the move of a topic's tasks after a change
+"""The agent tool's `topic move` (ADR-906 section 1; inventory V-PR2190-b): the move of a topic's tasks after a change
 of its workflow as the hub answers it, the wait while it runs, and every answer of the hub that does not fit refused
 instead of shown; and `topic move-retry`, the retry of a failed move, with the same answer and wait. The account is a
 stand-in that answers the hub's routes (`/v1/config` with the feature, the topic's move)."""

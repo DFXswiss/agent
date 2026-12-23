@@ -118,7 +118,7 @@
       "KOR-77, migration 0044 (ADR-107)",
       "ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,",
       "the open tasks of a due day for the job, the due days in the order a rule reads them",
-      "inventory V-PR2182, migration 20261223082312_task_topic_status (built concurrently): a topic's tasks by status,",
+      "inventory V-PR2190-b, migration 20261223082312_task_topic_status (built concurrently): a topic's tasks by status,",
       "the next tasks of a step of the job workflows.moves and the probe whether a topic's tasks hold a status"
     ],
     "checks": [

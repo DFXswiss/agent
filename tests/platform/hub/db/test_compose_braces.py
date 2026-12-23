@@ -71,7 +71,7 @@ OTHER_BRACES = {
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
-    # the empty list of statuses of a topic's move (V-PR2182, #2190)
+    # the empty list of statuses of a topic's move (V-PR2190-b, #2190)
     "20261223082311_topic_move": "NOT NULL DEFAULT '{}'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""

@@ -1,4 +1,4 @@
-"""U-HUB-workflows (ADR-906 section 1, work package WM-02; inventory V-PR2182): a status that goes - the request records
+"""U-HUB-workflows (ADR-906 section 1, work package WM-02; inventory V-PR2190): a status that goes - the request records
 the move of the topics concerned and moves no task, the job `workflows.moves` moves them in steps of `moves.BATCH` from
 what the rows store (`hub.topic_move`, `move_to` of an archived status, the `mapping` of a topic), with the admin of
 the change as the actor, also while the feature is switched off (`agent_hub.workflows.moves`,

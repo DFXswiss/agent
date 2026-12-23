@@ -2076,7 +2076,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
     A topic the list does not name uses the built-in default workflow
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Right: org:member
-  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03); `move_state` `running|done|failed|null` the state of the move of its tasks below (inventory V-PR2182)
+  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03); `move_state` `running|done|failed|null` the state of the move of its tasks below (inventory V-PR2190-b)
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/workflow`
   - Right: org:admin
   - Body / response: `{workflow_id:uuid|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow.
@@ -2084,7 +2084,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
   - Right: org:member
   - Body / response: → `{topic_id, move}`: `move {state, requested_at, finished_at|null, attempts, reason|null, moved, pending, pending_more}|null`, the move of the topic's tasks a change of its workflow or an archive left to the job (below; `null` when the topic never had one, `404` for an unknown topic).
-    `running`, `done`, or `failed` with `reason` `attempts_exhausted`; `moved` the tasks the job moved since it was last taken up, `pending` the tasks of the topic still to move counted up to 100, `pending_more` true when more are left - numbers, never a task, and only for a caller who reads every workgroup of the organization: for every other member the three are null (ADR-906 §12 invariant 2, no count tells of a task a person cannot read); a plain read that takes no lock, so it never waits for a step of the job
+    `running`, `done`, or `failed` with `reason` `attempts_exhausted`; `moved` the tasks the job moved since it was last taken up, `pending` the tasks of the topic still to move counted up to 100, `pending_more` true when more are left - numbers, never a task
+    - only for a caller who reads every workgroup of the organization: for every other member the three are null (ADR-906 §12 invariant 2, no count tells of a task a person cannot read); a plain read that takes no lock, so it never waits for a step of the job
 - Endpoint: `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`
   - Right: org:admin
   - Body / response: `{}` → `{topic_id, move}`: a `failed` move taken up again for the job under a new generation and the admin who retries (audit `topic.move_retry`); a running or done move is `409 conflict` with `detail.reason` `move_not_failed`, a topic that never had a move `404`
@@ -2153,7 +2154,7 @@ records the move of the tasks that hold it - also the tasks the admin cannot rea
 A topic given another workflow hands
 its tasks over the same way: `mapping`, stored with the topic, names the status that takes over, a status it does not
 name is taken over by the default status of its category.
-**The request moves no task** (inventory V-PR2182): it records one running move per topic concerned, which `GET
+**The request moves no task** (inventory V-PR2190-b): it records one running move per topic concerned, which `GET
 …/topics/{topic}/workflow/move` answers; the hub job `workflows.moves` (every second, steps of at most 5 tasks,
 each its own transaction with a pause after it, the tasks' frames read after its commit) moves the tasks from what the
 rows store, also after a restart and whatever the feature switch says.
