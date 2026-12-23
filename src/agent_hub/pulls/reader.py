@@ -453,6 +453,17 @@ class Reader:
         self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
 
 
+def _review2_of_model(stored: store.Stored, records: bool) -> bool:
+    """Whether the stored runs depend on the policy's Review 2 model. Off (`records` false): the pull request has a
+    Review 2 comment (`Stored.review2_seen`), as before. With `records`: its current head has a Review 2 record, since
+    only those count (`store.recorded_runs`) - the model a read writes is set exactly then (None without one), and a
+    counted one names the head; `review2_seen` counts the records of every head, so after a push without a Review 2 it
+    would stay true while a read writes no model, and order a read in every reconciliation."""
+    if not records:
+        return stored.review2_seen
+    return stored.review2_model is not None or stored.review2_head_sha == stored.head_sha
+
+
 def _differs(
     stored: store.Stored | None,
     listed: Listed,
@@ -471,7 +482,8 @@ def _differs(
     valid Review 2 row with defects whose `blocks_merge` is not written yet (`store.Stored.unflagged`, read once).
     With `records` (the switch `records_decide` for a coordinated repository) `unmodelled` and `unflagged` order no
     read: only a row of a comment lacks them (a record's row has both), and such a row counts for nothing then, while
-    a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation."""
+    a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation; and the model
+    is compared only for a Review 2 record of the current head (`_review2_of_model`)."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
@@ -479,7 +491,7 @@ def _differs(
     if stored is None or stored.state != "open" or healing:
         return True
     # the runs rest on another model of the policy than the current one: count them again under it
-    remodelled = stored.review2_seen and stored.review2_model != model_of(stored.base)
+    remodelled = _review2_of_model(stored, records) and stored.review2_model != model_of(stored.base)
     if remodelled or stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True
     derived = derive.derive(stored.facts(), counting_base, one_review=rules.one_review(stored.author, waiver))

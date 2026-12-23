@@ -578,6 +578,43 @@ def test_with_records_a_row_of_a_comment_orders_no_read_for_its_model_or_flag() 
         assert reader._differs(row, listed(comments=1), base, (), no_model, records=True)
 
 
+def test_with_records_only_a_review_2_of_the_current_head_rests_on_the_policy_model() -> None:
+    """Switch `records_decide` (Review 2 pass 2 of #2296): `review2_count` counts the Review 2 records of every head,
+    while a read of a head without one writes no model (`store.recorded_runs`). Head A had a Review 2 record, head B has
+    none: the unchanged row of B orders no read, also when the policy names a model. A Review 2 record of the current
+    head still orders its read when the policy's model changed; off, the row of B orders its read as before."""
+    base = "develop"
+
+    def model_a(wanted: str) -> str | None:
+        return "model-a"
+
+    def model_b(wanted: str) -> str | None:
+        return "model-b"
+
+    pushed = stored(
+        review2_seen=True,
+        review2_model=None,
+        review2_result=None,
+        review2_head_sha=None,
+        pull_class="waiting",
+        merge_ready=False,
+    )
+    assert not reader._differs(pushed, listed(), base, (), model_a, records=True)
+    assert not reader._differs(pushed, listed(), base, (), no_model, records=True)
+    assert reader._differs(pushed, listed(comments=1), base, (), model_a, records=True)
+    # off: the Review 2 comment of any head rests on the model, as before
+    assert reader._differs(pushed, listed(), base, (), model_a)
+    # a Review 2 record of the current head, counted under model-a
+    current = stored(review2_seen=True, review2_model="model-a")
+    assert not reader._differs(current, listed(), base, (), model_a, records=True)
+    assert reader._differs(current, listed(), base, (), model_b, records=True)
+    assert reader._differs(current, listed(), base, (), no_model, records=True)
+    # one counted while the policy named no model: a model named now reads it again
+    unnamed = stored(review2_seen=True, review2_model=None)
+    assert not reader._differs(unnamed, listed(), base, (), no_model, records=True)
+    assert reader._differs(unnamed, listed(), base, (), model_a, records=True)
+
+
 def no_model(base: str) -> str | None:
     """The policy names no Review 2 model for any base (`reader._differs`' `model_of`)."""
     return None

@@ -29,6 +29,7 @@ from agent_hub.prflow import live, plan
 from agent_hub.prflow import store as intents
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import graphql
+from agent_hub.pulls import reader
 from agent_hub.pulls import records as kept
 from agent_hub.pulls import store as pulls
 from agent_hub.records import store
@@ -507,6 +508,29 @@ def test_on_a_return_to_an_earlier_head_counts_that_heads_records_again(
     with writer.transaction():
         assert kept.write_reviews(writer, scene.repo, NUMBER, NOW + timedelta(minutes=2))
     assert columns(writer, scene)[:4] == (2, "no_defect", HEAD, True)
+
+
+def test_on_a_push_without_a_review_2_the_policy_model_orders_no_read(
+    writer: psycopg.Connection[Any], scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 pass 2 of #2296: head A has a Review 2 record of the policy's model, head B none. The read of B counts
+    A's record (`review2_count` 1) but writes no model, so the stored row of B rests on no model of the policy
+    (`reader._review2_of_model`) and its unchanged row orders no read in every reconciliation; A's row does."""
+    monkeypatch.setattr(pulls, "review2_model", lambda repo, base: "model-one")
+    repo = pulls.Repo(scene.repo, scene.org, NAME, None, "develop", None, "ok", None, None, ())
+    decide(writer, review(scene))
+    decide(writer, one_model(review(scene, run=2, at=NOW + timedelta(minutes=1))))
+    assert columns(writer, scene)[4:8] == (1, "no_defect", HEAD, "model-one")
+    row = pulls.stored_pulls(writer, repo)[NUMBER]
+    assert reader._review2_of_model(row, True)
+    writer.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", (OTHER, scene.repo))
+    with writer.transaction():
+        assert kept.write_reviews(writer, scene.repo, NUMBER, NOW + timedelta(minutes=2))
+    assert columns(writer, scene)[4:8] == (1, None, None, None)
+    row = pulls.stored_pulls(writer, repo)[NUMBER]
+    assert row.review2_seen
+    assert not reader._review2_of_model(row, True)
+    assert reader._review2_of_model(row, False)  # off: as before
 
 
 # ------------------------------------------------------------------------------------------------ the statements

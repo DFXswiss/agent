@@ -561,14 +561,19 @@ work-management-work-packages.md, from ADR-906 section 11 and invariants 10 and 
 is the test hub's own state, and with this mark the `404`, the refused fields and the unchanged old behaviour."""
 
 
+_LIVE_BINDINGS: list[bool] = []
+"""The binding of `records_decide` of each test hub `start_hub` built and that still runs, innermost last."""
+
+
 @pytest.fixture(autouse=True)
 def records_switch_unbound() -> Iterator[None]:
-    """The process switch `records_decide` (`agent_hub.automerge.review_columns.bind`) starts every hub test off, as
-    for code that runs without an app: a test hub built by the test binds its own switches when the app is built. After
-    the test the binding from before it is restored, so no test inherits the binding of a hub an earlier test built
-    and a hub that outlives one test (a module's or session's) keeps its own."""
+    """The process switch `records_decide` (`agent_hub.automerge.review_columns.bind`) starts every hub test as the
+    innermost running test hub bound it - a module's or session's hub that outlives one test keeps its own (`start_hub`,
+    `_LIVE_BINDINGS`) - and off without one, as for code that runs without an app: a test hub built by the test binds
+    its own switches when the app is built. After the test the binding from before it is restored, so no test inherits
+    the binding of a hub an earlier test built."""
     before = review_columns._BOUND[0]
-    review_columns._BOUND[0] = False
+    review_columns._BOUND[0] = _LIVE_BINDINGS[-1] if _LIVE_BINDINGS else False
     yield
     review_columns._BOUND[0] = before
 
@@ -966,9 +971,13 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
-    with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
-        base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
-        yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+    _LIVE_BINDINGS.append(review_columns.records())
+    try:
+        with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
+            base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
+            yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+    finally:
+        _LIVE_BINDINGS.pop()
 
 
 class _Inline:
