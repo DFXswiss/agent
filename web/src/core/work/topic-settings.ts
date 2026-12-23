@@ -19,7 +19,7 @@ import { changeOrgEvent, readKindToStart, refLocked } from '../tasks/org-events'
 import type { TasksContext } from '../tasks/pull';
 import { SendError } from '../tasks/send';
 import { type BuiltInType, isIssueType } from './codes';
-import type { OwnTypeRow } from './config';
+import { type OwnTypeRow, readIssueTypes } from './config';
 import { FORMER_MAX, PREFIX_RE, TOPIC_KEY_KIND, topicKeyBody, TYPE_KIND, WORKFLOW_KIND } from './names';
 
 export { FORMER_MAX, topicKeyBody };
@@ -327,4 +327,60 @@ export function addable(entries: readonly TopicTypeEntry[], own: readonly OwnTyp
 export function withAdded(entries: readonly TopicTypeEntry[], added: TopicTypeEntry): TopicTypeEntry[] | null {
   if (entries.length >= TOPIC_TYPES_MAX || entries.some((item) => sameType(item, added))) return null;
   return [...entries, { ...added, hidden: false }];
+}
+
+/** One action of the page on a topic's list of types, naming its type, never its place in an earlier read. */
+export type TypesAction =
+  | { readonly kind: 'hide' | 'offer' | 'add'; readonly entry: TopicTypeEntry }
+  | { readonly kind: 'move'; readonly entry: TopicTypeEntry; readonly by: -1 | 1 };
+
+/** An action applied to a list: the entries to store with the place (from 1) of the entry it changed; `last` when
+ *  hiding would leave no offered entry the hub counts (`withHidden`); `changed` when the type is no longer in the list
+ *  (or, to add, already is or may no longer be added) or the action no longer applies to it. */
+export type AppliedAction =
+  | { readonly kind: 'apply'; readonly entries: TopicTypeEntry[]; readonly place: number }
+  | { readonly kind: 'last' | 'changed' };
+
+/** `action` applied to `base`, the entries the topic offers now (`baseEntries`), with `own` the organization's own
+ *  types (`AppliedAction`). */
+export function applyAction(
+  base: readonly TopicTypeEntry[],
+  action: TypesAction,
+  own: readonly OwnTypeRow[],
+): AppliedAction {
+  const changed = { kind: 'changed' } as const;
+  const index = base.findIndex((item) => sameType(item, action.entry));
+  const held = index < 0 ? null : base[index]!;
+  if (action.kind === 'add') {
+    const next = addable(base, own).some((item) => sameType(item, action.entry)) ? withAdded(base, action.entry) : null;
+    return next === null ? changed : { kind: 'apply', entries: next, place: next.length };
+  }
+  if (held === null) return changed;
+  if (action.kind === 'move') {
+    const next = withMoved(base, held, action.by);
+    return next === null ? changed : { kind: 'apply', entries: next, place: index + action.by + 1 };
+  }
+  // hiding a hidden entry or offering an offered one no longer applies: someone did it meanwhile
+  if (held.hidden === (action.kind === 'hide')) return changed;
+  const next = withHidden(base, held, action.kind === 'hide', own);
+  return next === null ? { kind: 'last' } : { kind: 'apply', entries: next, place: index + 1 };
+}
+
+/**
+ * Applies `action` to the list `topic` of `org` holds right before the write (the hub keeps no version of the list, so
+ * the page never stores a list built from its earlier read): the list is read again, and for a topic without a list
+ * the organization's issue types too, whose live own types the first list starts from (`defaultEntries`); `own` are
+ * the page's own types for a topic with a list. The caller stores `entries` (`putTopicTypes`). Between this read and
+ * the write another write can still land; only a version of the list on the hub's route closes that window.
+ */
+export async function applyToHeld(
+  context: Pick<TasksContext, 'client' | 'store'>,
+  org: string,
+  topic: string,
+  action: TypesAction,
+  own: readonly OwnTypeRow[],
+): Promise<AppliedAction> {
+  const types = await readTopicTypes(context, org, topic);
+  const owned = types.listed ? own : (await readIssueTypes(context, org)).types;
+  return applyAction(baseEntries(types, owned), action, owned);
 }

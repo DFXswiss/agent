@@ -46,6 +46,7 @@
   "types.moved": "{name} is now at place {place}.",
   "types.added": "{name} is offered now.",
   "types.failed": "The list of types could not be saved: {reason}. The page shows the list the hub holds.",
+  "types.changed": "The list of types changed meanwhile, so this no longer applies to {name}: nothing was saved. The page shows the list the hub holds now.",
   "types.last-offered": "At least one type that is not archived stays offered.",
   "types.add": "Add a type",
   "types.all": "Types of {topic}",

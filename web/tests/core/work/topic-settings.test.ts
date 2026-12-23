@@ -10,6 +10,7 @@ import { epochKey, ORG } from '../../../src/core/log/state';
 import { TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
 import {
   addable,
+  applyAction,
   baseEntries,
   checkedPrefix,
   defaultEntries,
@@ -367,6 +368,39 @@ describe('the list of types of a topic', () => {
     expect(withMoved(list, entry('task'), -1)).toBeNull();
     expect(withMoved(list, entry('story'), 1)).toBeNull();
     expect(withMoved(list, entry('epic'), 1)).toBeNull();
+  });
+
+  it('applies an action by its type to the list as it is now, and refuses one that no longer applies', () => {
+    const list = [entry('task'), entry('bug', null, true), entry('custom', B)];
+    expect(applyAction(list, { kind: 'hide', entry: entry('task') }, owns)).toEqual({ kind: 'last' });
+    expect(applyAction(list, { kind: 'offer', entry: entry('bug', null, true) }, owns)).toEqual({
+      kind: 'apply',
+      entries: [entry('task'), entry('bug'), entry('custom', B)],
+      place: 2,
+    });
+    expect(applyAction(list, { kind: 'move', entry: entry('custom', B), by: -1 }, owns)).toEqual({
+      kind: 'apply',
+      entries: [entry('task'), entry('custom', B), entry('bug', null, true)],
+      place: 2,
+    });
+    expect(applyAction(list, { kind: 'add', entry: entry('custom', A) }, owns)).toEqual({
+      kind: 'apply',
+      entries: [...list, entry('custom', A)],
+      place: 4,
+    });
+    for (const action of [
+      { kind: 'hide', entry: entry('bug') },
+      { kind: 'offer', entry: entry('task', null, true) },
+      { kind: 'hide', entry: entry('epic') },
+      { kind: 'move', entry: entry('task'), by: -1 },
+      { kind: 'add', entry: entry('task') },
+      // an own type archived since is no longer added
+      { kind: 'add', entry: entry('custom', B) },
+    ] as const) {
+      expect(applyAction(list, action, owns)).toEqual({ kind: 'changed' });
+    }
+    const full = Array.from({ length: TOPIC_TYPES_MAX }, (_, index) => entry('custom', `id-${index}`));
+    expect(applyAction(full, { kind: 'add', entry: entry('epic') }, owns)).toEqual({ kind: 'changed' });
   });
 
   it('adds a type the list does not name yet, offered, never beyond the bound or twice', () => {

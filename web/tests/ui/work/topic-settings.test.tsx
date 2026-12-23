@@ -364,8 +364,11 @@ describe('the settings of a topic', () => {
       throw new HubError('request_invalid', 400);
     });
     const answer = { topic: { topic_id: TOPIC, listed: true, types: [], offered: 1, hidden: 0 } };
+    // the read right before the write answers, the page's re-read after it waits
+    let calls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, async () => {
-      await gate;
+      calls += 1;
+      if (calls > 1) await gate;
       return {
         ...answer,
         topic: {

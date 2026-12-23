@@ -46,6 +46,7 @@
   "types.moved": "{name} steht jetzt an Platz {place}.",
   "types.added": "{name} wird jetzt angeboten.",
   "types.failed": "Die Liste der Typen konnte nicht gespeichert werden: {reason}. Die Seite zeigt die Liste, die der Hub hält.",
+  "types.changed": "Die Liste der Typen hat sich inzwischen geändert, darum gilt dies für {name} nicht mehr: Nichts wurde gespeichert. Die Seite zeigt die Liste, die der Hub jetzt hält.",
   "types.last-offered": "Mindestens ein Typ, der nicht archiviert ist, bleibt angeboten.",
   "types.add": "Typ hinzufügen",
   "types.all": "Typen von {topic}",

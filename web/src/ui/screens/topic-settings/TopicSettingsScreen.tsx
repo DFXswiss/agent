@@ -24,6 +24,7 @@ import {
 import { TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND } from '../../../core/work/names';
 import {
   addable,
+  applyToHeld,
   baseEntries,
   checkedPrefix,
   offersLikeNoList,
@@ -37,9 +38,7 @@ import {
   type TopicTypes,
   type TopicWork,
   TOPIC_TYPES_MAX,
-  withAdded,
-  withHidden,
-  withMoved,
+  type TypesAction,
   type WorkflowFacts,
   writeTopicKey,
   putTopicTypes,
@@ -180,16 +179,25 @@ function useTopicSettings(org: string, topic: string) {
     const name = configName(scope, TYPE_KIND, entry.typeId);
     return { label: nameWords(name, t, 'type'), named: name.kind === 'named' };
   };
-  /** Stores `next` as the topic's list and says `done` (or the refusal), then reads the page again. */
-  const store = async (next: readonly TopicTypeEntry[] | null, done: string, focus: boolean) => {
-    if (next === null) {
-      say('failed', t('topicconfig.types.last-offered'));
-      return;
-    }
+  /** The words of what `action` did with the type `name`, now at `place`. */
+  const doneText = (action: TypesAction, name: string, place: number) => {
+    if (action.kind === 'move') return t('topicconfig.types.moved', { name, place });
+    if (action.kind === 'add') return t('topicconfig.types.added', { name });
+    return t(action.kind === 'hide' ? 'topicconfig.types.hidden-done' : 'topicconfig.types.offered', { name });
+  };
+  /** Applies `action` to the list the hub holds right before the write (`applyToHeld`; the page's read is older),
+   *  stores it and says what it did or why it did nothing, then reads the page again; the rows' actions wait from the
+   *  first read until the page's re-read answered (`held`). */
+  const act = async (action: TypesAction, name: string, focus: boolean) => {
     setActing(true);
     try {
-      await putTopicTypes(app.tasks, org, topic, next);
-      say('done', done, focus);
+      const applied = await applyToHeld(app.tasks, org, topic, action, own);
+      if (applied.kind === 'last') say('failed', t('topicconfig.types.last-offered'), focus);
+      else if (applied.kind === 'changed') say('failed', t('topicconfig.types.changed', { name }), focus);
+      else {
+        await putTopicTypes(app.tasks, org, topic, applied.entries);
+        say('done', doneText(action, name, applied.place), focus);
+      }
     } catch (error) {
       say('failed', t('topicconfig.types.failed', { reason: reason(requestErrorCode(error)) }), focus);
     }
@@ -208,44 +216,28 @@ function useTopicSettings(org: string, topic: string) {
               id: 'offer',
               label: t('topicconfig.types.offer'),
               disabled: held,
-              onSelect: () =>
-                void store(withHidden(entries, entry, false, own), t('topicconfig.types.offered', { name: label }), false),
+              onSelect: () => void act({ kind: 'offer', entry }, label, false),
               testId: 'topicconfig.type.offer',
             }
           : {
               id: 'hide',
               label: t('topicconfig.types.hide'),
               disabled: held,
-              onSelect: () =>
-                void store(
-                  withHidden(entries, entry, true, own),
-                  t('topicconfig.types.hidden-done', { name: label }),
-                  false,
-                ),
+              onSelect: () => void act({ kind: 'hide', entry }, label, false),
               testId: 'topicconfig.type.hide',
             },
         {
           id: 'up',
           label: t('topicconfig.types.up'),
           disabled: held || index === 0,
-          onSelect: () =>
-            void store(
-              withMoved(entries, entry, -1),
-              t('topicconfig.types.moved', { name: label, place: index }),
-              true,
-            ),
+          onSelect: () => void act({ kind: 'move', entry, by: -1 }, label, true),
           testId: 'topicconfig.type.up',
         },
         {
           id: 'down',
           label: t('topicconfig.types.down'),
           disabled: held || index === entries.length - 1,
-          onSelect: () =>
-            void store(
-              withMoved(entries, entry, 1),
-              t('topicconfig.types.moved', { name: label, place: index + 2 }),
-              true,
-            ),
+          onSelect: () => void act({ kind: 'move', entry, by: 1 }, label, true),
           testId: 'topicconfig.type.down',
         },
       ];
@@ -253,6 +245,7 @@ function useTopicSettings(org: string, topic: string) {
     });
   // the prefix is one write: a dialog closed without "Save" wrote nothing, so the page keeps its read
   const closed = () => setDialog(null);
+  const candidates = addable(entries, own);
   const saved = (text: string) => {
     setDialog(null);
     say('done', text);
@@ -263,12 +256,13 @@ function useTopicSettings(org: string, topic: string) {
       <KeyDialog org={org} topic={topic} onClose={closed} onSaved={saved} />
     ) : (
       <AddDialog
-        candidates={addable(entries, own)}
+        candidates={candidates}
         labelOf={labelOf}
         onClose={() => setDialog(null)}
         onAdd={(added) => {
           setDialog(null);
-          void store(withAdded(entries, added), t('topicconfig.types.added', { name: labelOf(added).label }), false);
+          // the last type there was to add: "Add a type" goes with the re-read, so the notice takes the focus
+          void act({ kind: 'add', entry: added }, labelOf(added).label, candidates.length === 1);
         }}
       />
     );
