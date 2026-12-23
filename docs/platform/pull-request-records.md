@@ -95,9 +95,11 @@ How the hub's job works (pull request #2319, `agent_hub.pulls.page_link`, behind
 - Right before a write it looks for a newer stored delivery of the same pull request; with one it writes nothing and judges the newer one.
 - The echo of its own write is never noted.
 - A crossing update is not lost: a noted delivery that is no echo, whose text is none of the texts the job wrote for that pull request and whose `updated_at` lies within the window of GitHub's `updated_at` of such a write is written once with the line first, also when it carries the line already, however late the hub notes it.
-- The texts the job wrote live in its memory; after a start of the hub or a switch-on, the App's own stored `edited` delivery of the pull request stands for the job's write, with its text and its `updated_at`, read from the rows the job's bounded statements read anyway.
-  A session's write through the App within the window may be taken for the job's; that costs at most one more write of the same text.
+- The texts the job wrote live in its memory; after a start of the hub or a switch-on, the App's own `edited` delivery of the pull request that the hub stored before that start stands for the job's write, with its text and its `updated_at`, read from the rows the job's bounded statements read anyway.
+  An App delivery stored after the start is a session's write like any other: it replaces an older note, and the job writes nothing over it.
+  A text with the line first waits until the job has read the deliveries stored before it, a bounded number of times.
 - What remains: an update whose `updated_at` lies outside the window stays as GitHub holds it, and so does one after a start whose crossed write's own delivery the hub did not store or no longer sweeps.
+  After a start, a session's write through the App stored before the start may be taken for the job's write, and a person's older note within the window of it is then written over it with the line first.
 
 ### What a record is
 
@@ -452,9 +454,9 @@ Each step is complete in itself and behind its own switch.
   First the runner's write and the rule for pull request texts (pull request #2279).
   Then the hub's job for pull requests opened or edited on GitHub (pull request #2319, `agent_hub.pulls.page_link`), which follows in this step after #2279 was merged.
   It carries the fix its review named: when a noted delivery is not the job's own echo, its text differs from the texts the job wrote for that pull request and its `updated_at` lies within the window of GitHub's `updated_at` of such a write, the job writes that text with the line first (`put_first`) once, and GitHub's answer to that write is the outcome.
-  After a start of the hub the App's own stored delivery of the pull request stands for the job's write.
-  Its tests are "crossing text already carries the line", a crossing update the relay hands on late, a later edit outside the window that costs no write, and a start between the write and the crossing update.
-  What remains is named in "How the hub's job works": an update outside the window, and after a start a write whose delivery the hub did not store or no longer sweeps.
+  After a start of the hub the App's own delivery of the pull request stored before the start stands for the job's write; one stored after it never does.
+  Its tests are "crossing text already carries the line", a crossing update the relay hands on late, a later edit outside the window that costs no write, a start between the write and the crossing update, a session's creation and a session's write after a person's note that cost no write.
+  What remains is named in "How the hub's job works": an update outside the window; after a start a write whose delivery the hub did not store or no longer sweeps; and after a start a session's App write stored before it that is taken for the job's write, over which a person's older note within the window is then written.
   Its figures at production's volume are open ([F-PR2319](hub-call-inventory/F-PR2319.md)), and the switch `pull_page_link` stays off until they are recorded.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.

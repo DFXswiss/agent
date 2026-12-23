@@ -31,16 +31,18 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   whose `updated_at` lies further from the write - a person's later edit with the line first - is judged as before
   and costs no write.
 - **Across a start.** The texts the job wrote live in memory. When it knows none for a pull request - after a start
-  of the hub process or a switch turned on -, the App's own stored `edited` delivery of that pull request (`sender`
-  the App, as the echo check knows it, `Noted.from_app`) stands for the job's write, with its text and its
-  `updated_at` (`Pending.noting`, counted as `adopted`): the sweep reads it from the rows its bounded statement reads
-  anyway, and the check of a newer delivery reads it from the rows of `NEWER` (`Pending.is_echo` with the note it
-  checks), which also runs, for a pull request whose write this process does not know, before a text with the line
-  first is taken as present; such a text waits (`unchecked`) while the sweep after the start has not read the
-  deliveries stored before it (`Pending.swept_to`). So a person's edit that crossed a write before the start is
-  written once afterwards. A
-  session's write through the App within the window may be taken for the job's: at worst one more write of the same
-  text with the line first, which changes nothing.
+  of the hub process or a switch turned on -, the App's own `edited` delivery of that pull request (`sender` the App,
+  as the echo check knows it, `Noted.from_app`) that the hub stored before that start stands for the job's write,
+  with its text and its `updated_at` (`Pending.noting`, counted as `adopted`): only a delivery whose `seq` is at most
+  the newest `seq` the start's `WINDOW` read (`Pending.adopt_until`); every App delivery stored after it is a
+  session's write like any other, replaces an older note and makes it `superseded` (`newer`). The sweep reads such a
+  delivery from the rows its bounded statement reads anyway, and the check of a newer delivery reads it from the
+  rows of `NEWER` (`Pending.is_echo` with the note it checks), which also runs, for a pull request whose write this
+  process does not know, before a text with the line first is taken as present; such a text waits while the sweep
+  after the start has not read the deliveries stored before it (`Pending.swept_to`, `held:sweep`), as a kept note,
+  at most `RETRY_MAX` times. So a person's edit that crossed a write before the start is written once afterwards.
+  What remains: a session's write through the App stored before the start may be taken for the job's write, and a
+  person's older note within the window of it is then written over it with the line first.
 - **Settled first.** A noted delivery is taken only `SETTLE_SECONDS` after it was noted (not after GitHub sent it, so
   a relay that lags hands a burst on without judging it at once), and a later delivery of the same pull request - the
   runner's own second write of a creation, or a person's next edit - replaces it before it is judged, so the job
@@ -99,7 +101,8 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   `refused:not_found` (outside the scope) and `refused:http_<status>` (GitHub refused the write it was sent). Not
   decided yet, the note stays (`kept`, `Pending.keep`) and is judged again after `SETTLE_SECONDS`, then after twice as
   long each time up to `RETRY_SECONDS`, at most `RETRY_MAX` times (then `given_up`, logged): `held:<code>` (nothing
-  reached GitHub, or its rate limit wrote nothing - the provider's rate guard, a token refused while a key rotates),
+  reached GitHub, or its rate limit wrote nothing - the provider's rate guard, a token refused while a key rotates;
+  `held:sweep` while the sweep after a start has not read the deliveries stored before the note, "Across a start"),
   `unclear:<code>` (the request was sent without a usable answer; the same text written again is harmless, and a
   person's edit since is a newer delivery), `no_writer` (the writer went away within the pass) and `failed`;
   `unchecked` stays by `Pending.recheck`; `waiting` counts the notes of a pass that judged nothing. Each pull
@@ -109,7 +112,9 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   remains: an update that crossed the job's write but whose `updated_at` lies further from the `updated_at` of the
   write than `CROSSING_MAX_SECONDS` stays as GitHub holds it, and so does one after a start whose write's own
   delivery the hub did not store, or that the sweep no longer reaches (`SWEEP_WINDOW`); a switch turned off forgets
-  the written texts, and the next switch-on takes them from the stored deliveries as after a start.
+  the written texts, and the next switch-on takes them from the stored deliveries as after a start. After a start, a
+  session's write through the App stored before it may be taken for the job's write, and a person's older note
+  within the window of it is then written over it with the line first ("Across a start").
 
 No Agent API request waits for any of it; the job stores nothing (no table, E-66 holds trivially), and the text of a
 pull request is held in memory only until the job decided it.
@@ -222,6 +227,10 @@ WAITING, HELD, FAILED, GIVEN_UP = "waiting", "held", "failed", "given_up"
 repositories it reaches (`ready`); `held:<code>`: the writer sent nothing to GitHub, or GitHub's rate limit wrote
 nothing (`TextWriter.text`); `FAILED`: the judgement raised; `GIVEN_UP`: a note kept `RETRY_MAX` times
 (`Pending.keep`)."""
+HELD_SWEEP = "held:sweep"
+"""A text with the line first of a pull request whose write this process does not know, while the sweep after a start
+has not read the deliveries stored before it (`Pending.swept_to`, module docstring "Across a start"): kept like every
+`held:<code>`, so it waits at most `RETRY_MAX` judgements, also while the sweep waits for room."""
 RETRY_MAX = 16
 """How often a note the job could not decide is judged at most (`Pending.keep`): with the waits of `RETRY_SECONDS`,
 about two and a half hours."""
@@ -333,6 +342,9 @@ class Pending:
         self.echoes = 0
         self.adopted = 0
         """The `edited` deliveries of the App taken for the job's own write (`noting`)."""
+        self.adopt_until: int | None = None
+        """The newest `seq` the `WINDOW` of the start or switch-on read: only an App delivery stored up to it may be
+        taken for the job's own write (`adoptable`); None before that read, so no delivery is."""
         self.started = False
         """The first sweep after the start of the process was set (`sweep_from`, `WINDOW`)."""
         self.sweep_from: int | None = None
@@ -351,6 +363,7 @@ class Pending:
                 self._written.clear()
                 self._judged.clear()
                 self.started, self.sweep_from, self.sweep_until, self.position = False, None, None, None
+                self.adopt_until = None
 
     def note(
         self, event: str, payload: Mapping[str, Any], seq: int, now: datetime, *, received: datetime | None = None
@@ -366,10 +379,11 @@ class Pending:
         noted or judged with a higher `seq` already; `LEFT_OUT` for the bound). One left out for the bound is counted
         (logged with its arrival `received`) and due for a sweep from its `seq`: a sweep under way goes back to it when
         its `seq` is not past the sweep's position, and reads up to it when it is past the sweep's end
-        (`sweep_until`). An `edited` delivery of the App for a pull request the job wrote nothing for in this process
-        (after a start or a switch-on) is taken for the job's own write (module docstring, "No crossing update lost"):
-        its text and GitHub's `updated_at` are kept as written (`adopted`); while a note of the pull request waits, the
-        delivery is not noted, so it never replaces that note, else it is noted as any other."""
+        (`sweep_until`). An `edited` delivery of the App stored before the start or switch-on, for a pull request the
+        job wrote nothing for in this process, is taken for the job's own write (`_adoptable`, module docstring "Across
+        a start"): its text and GitHub's `updated_at` are kept as written (`adopted`); while a note of the pull request
+        waits, the delivery is not noted, so it never replaces that note, else it is noted as any other. Every other
+        delivery of the App is noted as any other."""
         if not self.on:
             return OFF
         found = noted_of(event, payload, seq, now)
@@ -380,7 +394,7 @@ class Pending:
                 self.echoes += 1
                 return NOT_WANTED
             kept = self._noted.get(found.key)
-            if found.from_app and found.key not in self._written:
+            if self._adoptable(found):
                 self._keep_written(found.key, Written(found.body, found.updated))
                 self.adopted += 1
                 if kept is not None:
@@ -420,18 +434,29 @@ class Pending:
                 return True
         return False
 
+    def _adoptable(self, found: Noted) -> bool:
+        """`found` may be taken for the job's own write (module docstring, "Across a start"): an `edited` delivery of
+        the App for a pull request the job knows no write of in this process, stored at or before the newest `seq` the
+        `WINDOW` of the start or switch-on read (`adopt_until`). An App delivery stored after it is a session's write,
+        never the job's. The caller holds the lock."""
+        return (
+            found.from_app
+            and found.key not in self._written
+            and self.adopt_until is not None
+            and found.seq <= self.adopt_until
+        )
+
     def is_echo(self, found: Noted, against: Noted | None = None) -> bool:
         """`_echo` for a caller without the lock (`newer`). With `against`, the note `newer` checks: an `edited`
-        delivery of the App for a pull request the job wrote nothing for in this process, whose `updated_at` lies within
+        delivery of the App the job may take for its own write (`_adoptable`), whose `updated_at` lies within
         `CROSSING_MAX_SECONDS` of the note's, is taken for the job's own write as `noting` takes it (`adopted`), so the
-        note is judged as an update that may have crossed it."""
+        note is judged as an update that may have crossed it; every other App delivery supersedes the note."""
         with self._lock:
             if self._echo(found):
                 return True
             if (
                 against is None
-                or not found.from_app
-                or found.key in self._written
+                or not self._adoptable(found)
                 or found.updated is None
                 or against.updated is None
                 or abs(found.updated - against.updated) > timedelta(seconds=CROSSING_MAX_SECONDS)
@@ -585,6 +610,8 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
     if starting:
         with transaction(pool) as connection:
             first_seq, top = connection.execute(WINDOW, {"start": now - SWEEP_WINDOW}).fetchone()
+        with pending._lock:
+            pending.adopt_until = 0 if top is None else int(top)  # stored before the start (`Pending._adoptable`)
         if first_seq is not None and top is not None:
             with pending._lock:
                 low, high = int(first_seq), int(top)
@@ -761,8 +788,7 @@ def judge(
         if keeper.wrote_before(noted):
             return PRESENT
         if not keeper.swept_to(noted):  # the App's write stored before the note is not read yet: the sweep reads it
-            keeper.recheck(noted, noted.seq if noted.checked is None else noted.checked)
-            return UNCHECKED
+            return HELD_SWEEP  # a kept note, judged again at most `RETRY_MAX` times (`Pending.keep`)
     later, checked = newer(pool, noted, keeper)
     if later == UNCHECKED:
         keeper.recheck(noted, checked)  # the next pass goes on from the last row read

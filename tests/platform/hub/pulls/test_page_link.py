@@ -1081,9 +1081,10 @@ def test_a_restart_between_the_write_and_the_crossing_update_still_writes_it_onc
     """Review 1 of #2319 at d9cd89e1: the hub process starts again between the job's write and the judgement of the
     update that crossed it, whose text carries the line. The new process knows no written text; the App's stored
     `edited` delivery of the pull request stands for the job's write, with its text and its `updated_at`
-    (`Pending.noting`, `adopted`), so the crossing update is written once. `via`: the start sweep notes the update, or
-    the relay notes it before the sweep - one row a pass - has read the App's delivery; the note then waits
-    (`unchecked`) until the sweep read the rows stored before it, or the check of a newer delivery reads it."""
+    (`Pending.noting`, `adopted`), so the crossing update is written once - an App delivery stored before the start
+    (Review 1 at df353618). `via`: the start sweep notes the update, or the relay notes it before the sweep - one row a
+    pass - has read the App's delivery; the note then waits as a kept note (`held:sweep`) until the sweep read the
+    rows stored before it, or the check of a newer delivery reads it."""
     update = f"{LINE}\n\nEN:\nThe person's text, with the line."
     crossed(writer, pool, update, order)  # the first process: written, the update stored and noted, then it stops
     github = GitHub(f"{LINE}\n\nEN:\nOne." if order == "update" else update)
@@ -1106,6 +1107,74 @@ def test_a_restart_between_the_write_and_the_crossing_update_still_writes_it_onc
     assert outcomes[page_link.WRITTEN] == 1
     assert page_link.PRESENT not in outcomes
     assert restarted.adopted == 1
+    assert restarted.adopt_until == 8  # the newest delivery stored before the start: the App's echo is at most it
+    assert (page_link.HELD_SWEEP in outcomes) is (via == "relay")
+
+
+def started(pool: Pool) -> page_link.Pending:
+    """A process after its start: its first pass read the start's `WINDOW` over an empty table, so every delivery
+    stored from now on is stored after the start (`Pending.adopt_until`)."""
+    pending = page_link.Pending()
+    pending.switch(True)
+    assert run(pool, pending, Writer(), NOW - timedelta(minutes=1)) == {}
+    assert pending.adopt_until == 0
+    return pending
+
+
+def test_a_session_creation_through_the_app_costs_no_write_of_the_job(writer: Connection, pool: Pool) -> None:
+    """Review 1 of #2319 at df353618 (a): a session creates a pull request through the App - its `opened` delivery
+    without the line, then the runner's second write, an `edited` delivery of the App with the line. Stored after the
+    start, the App's write is no write of the job: it replaces the older note, its line is first, nothing is written."""
+    repo(writer)
+    pending, double = started(pool), Writer()
+    opened = payload("opened", "EN:\nOne.", sender=page_link.own_login())
+    second = payload("edited", f"{LINE}\n\nEN:\nOne.", sender=page_link.own_login(), updated=NOW + timedelta(seconds=1))
+    for seq, delivery in ((1, opened), (2, second)):
+        stored(writer, seq, delivery, NOW)
+        assert pending.note("pull_request", delivery, seq, NOW)
+    assert run(pool, pending, double) == {page_link.PRESENT: 1}
+    assert double.texts == []
+    assert pending.adopted == 0
+
+
+def test_a_persons_note_followed_by_a_session_write_through_the_app_is_superseded(
+    writer: Connection, pool: Pool
+) -> None:
+    """Review 1 of #2319 at df353618 (b): a person's note without the line, then a newer write of a session through
+    the App, stored after the start: the App's delivery is a newer delivery, never the job's write - the person's note
+    is `superseded`, nothing is written, and the session's text, with the line first, costs no write either."""
+    repo(writer)
+    pending, double = started(pool), Writer()
+    stored(writer, 1, payload("edited", "EN:\nThe person's text."), NOW)
+    assert pending.note("pull_request", payload("edited", "EN:\nThe person's text."), 1, NOW)
+    session = payload("edited", f"{LINE}\n\nEN:\nA session.", sender=page_link.own_login())
+    stored(writer, 2, session, NOW)  # stored, not relayed yet
+    assert run(pool, pending, double) == {page_link.SUPERSEDED: 1}
+    assert pending.note("pull_request", session, 2, LATER)
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.PRESENT: 1}
+    assert double.texts == []
+    assert pending.adopted == 0
+
+
+def test_a_note_waiting_for_the_sweep_is_given_up_after_its_attempts(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hint of Review 1 at df353618: a text with the line first that waits for the sweep after a start
+    (`Pending.swept_to`) is a kept note (`held:sweep`), judged again at most `RETRY_MAX` times - here the sweep has no
+    room and never reads on, and the note is given up instead of waiting forever; nothing is written."""
+    monkeypatch.setattr(page_link, "RETRY_MAX", 2)
+    repo(writer)
+    pending, double = page_link.Pending(limit=1), Writer()
+    pending.switch(True)
+    pending.started, pending.adopt_until = True, 100
+    pending.sweep_from, pending.sweep_until = 1, 100  # a start sweep under way that has read nothing yet
+    assert pending.note("pull_request", payload("edited", f"{LINE}\n\nEN:\nA person."), 50, NOW)
+    assert pending.room() == 0  # the sweep waits for room
+    assert run(pool, pending, double) == {page_link.HELD_SWEEP: 1}
+    assert len(pending) == 1
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.GIVEN_UP: 1}
+    assert len(pending) == 0
+    assert double.texts == []
 
 
 def test_switched_off_everything_is_as_before(writer: Connection, pool: Pool) -> None:
