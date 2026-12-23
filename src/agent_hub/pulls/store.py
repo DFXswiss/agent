@@ -377,7 +377,9 @@ KEPT_REVIEWS = (
 """The review rows of a pull request, newest first (index `core_review_number`, read backwards): those of the review
 records and those of the comments the reader parsed before the switch `records_decide`, which stay where they are."""
 KEPT_LIMIT = 1000
-"""The most review rows `kept_reviews` reads, as many as the reader reads comments of a pull request."""
+"""The most review rows `kept_reviews` reads in one statement, the newest first: the runs take the newest row of each
+run, so only the counts of a pull request with more review rows than this stop at it (`fixed_limits.json`: an
+answer's bound)."""
 
 
 def kept_reviews(connection: Any, repo_id: UUID, number: int) -> list[tuple[rules.ReviewComment, a38_reviews.Review]]:
