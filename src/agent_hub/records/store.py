@@ -70,7 +70,7 @@ Reads (`PAGE` rows a page, keyset pagination)
   its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
   reads no range for another organization: two statements, an empty answer in one.
 
-Records in addition (switch `pull_records`; the review comment decides, whatever `records_decide` says)
+Records in addition (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
 - `release_recorded`: whether a release record of a type exists at a head, one probe of `pull_record_release` (the
   release record of `agent_hub.operations.release_records`; `insert_record` stores it with `INSERT_RELEASE`, `conflict`

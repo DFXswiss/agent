@@ -41,10 +41,14 @@ An accepted registration with a record writes, after the decision (`record`, in 
 record and its findings (`store.insert_record`, which computes the counts per class and the pull request's merge
 blockers), the comparison with the review comment of the same head and run when the reader keeps one
 (`store.compare_with_comment`; a comment read later is compared by the reader, `store.compare_with_record`), and
-answers `review_record: {accepted: true}`. It writes nothing else, whatever the switch `records_decide` says: no row of
-`hub.core_review` and no review column of `hub.core_pull`, which the review comment alone keeps writing (the reader,
-`agent_hub.pulls.store`). The step in which the record decides is a change of its own; `record` names the place where it
-is called.
+answers `review_record: {accepted: true}`. While the switch `records_decide` is on, the record decides right after it is
+stored, in the same transaction (`store.decide_review`, only in a listed coordinated repository): the row of
+`hub.core_review` with the record as its source, the review columns of `hub.core_pull` from the records of the current
+head and their change rows, and for a clean Review 1 the dispatch of the head's light checks as the flow's intent (only
+while `hub_pr_orchestration` is on and the repository has a release chain); the frame `pulls` of the organization goes
+out after the commit when the review columns changed. The reader then parses no review comment into them
+(`agent_hub.pulls.store.write_pull`). Off, the record writes no row of `hub.core_review` and no review column, which the
+review comment alone keeps writing.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -66,7 +70,9 @@ from pydantic import Field, StringConstraints
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
 from agent_hub.features import PULL_RECORDS, Switches
+from agent_hub.pulls import frames
 from agent_hub.records import lists, store
+from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 TYPE = "review.verdict"
@@ -269,20 +275,28 @@ def field(found: str | None) -> dict[str, Any]:
     return {FIELD: {"refused": found}}
 
 
-def record(connection: Connection, decision: Decision | None) -> None:
+def record(
+    connection: Connection, decision: Decision | None, *, switches: Switches, now: datetime, effects: Effects
+) -> None:
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
-    record, its findings, the counts and the agreement counter only, whatever `records_decide` says."""
+    record, its findings, the counts and the agreement counter, and while `records_decide` is on the record decides
+    (`store.decide_review`): the frame `pulls` of the organization goes out after the commit (`effects`) when the
+    review columns changed."""
     if decision is None or decision.record is None:
         return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
     # opens (`todo_task`) and the findings with their `reopens` here; until then the findings are stored as rows only
     stored = store.insert_record(connection, decision.record)
-    # HOOK (DFXswiss/agent#2296, the record decides): with the switch `records_decide` on, `decide_review` of that
-    # change is called here, with the stored record, in this transaction - it alone writes the row of `hub.core_review`
-    # with the record as its source and the review columns of `hub.core_pull`. This change writes neither.
     found = stored.record
     if found.kind != "review":
-        return  # a release record (`agent_hub.operations.release_records`) has no comment to compare with
+        # a release record (`agent_hub.operations.release_records`) writes its row alone: it decides nothing, changes
+        # no review column and has no comment to compare with
+        return
+    # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
+    # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing
+    decided = store.decide_review(connection, stored, switches=switches, now=now)
+    if decided.changed:
+        effects.org_frame(found.org, frames.FRAME, {"org_id": str(found.org)})
     counts = found.counts or {}
     facts: store.ReviewFacts = (
         counts.get("merge_blocker", 0),
