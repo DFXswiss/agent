@@ -241,7 +241,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   Only the first write creates a reservation; the later ones only extend the run's own.
   A record without this run's reservation - deleted, stored anew without it (by a store after a deletion, or a move), or taken over by another run after it ran out and maybe released already - means the reservation is lost: the run takes no further subscription over and reports every one left `failed` `takeover_lost`, `password_replaced` false, nothing sent for it.
   It is released at the end of the run, also after a refusal or a failure; a release that fails ends at `until`.
-  An assumption: the computers compare an `until` that another computer's clock wrote with their own clock (the tool's `orgkas.live`, the web's store).
+  An assumption: the computers compare an `until` that another computer's clock wrote with their own clock (the tool's `orgkas.live`, the web's store and delete).
   The margin between the renewal at twenty-five minutes and the longest subscription, more than ten minutes, is the difference between the clocks of two admins' computers it tolerates; computers whose clocks differ by more could take a live reservation for one that ran out.
   The hub's own time is not used, because the hub never reads the sealed body and answers no time of its own beside a record; clocks synchronised over the network keep far within the margin.
   No database transaction stays open across the provider's call: each write is one request of the hub's existing route, so no new route and no new timing.
