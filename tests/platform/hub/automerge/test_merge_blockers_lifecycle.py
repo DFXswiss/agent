@@ -10,6 +10,7 @@ blocker let the head pass."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -17,7 +18,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
-from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
 from agent_hub.merging.policy import Pinned
 from agent_hub.records import store
@@ -119,6 +120,17 @@ def test_a_stored_merge_blocker_holds_the_merge_only_with_the_switch_on(scene: S
     with scene.desk.hub.pool.connection() as connection, connection.transaction():
         one = decide.decide_one(connection, repo, support.NUMBER, scene.desk.hub.clock(), classes=True)
     assert one == verdict_on
+    # Review 1 of #2294 (D3): the job's pass takes the switch from its features
+    query = "SELECT blockers FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s"
+    for names, blocked in ((SWITCHED, False), (SWITCHED | {FINDING_CLASSES}, True)):
+        decide._after[0] = decide.FIRST
+        switches = Switches("dev", names | {E93_AGENT_DB_AUTHORITY})
+        context = SimpleNamespace(
+            pool=scene.desk.hub.pool, clock=scene.desk.hub.clock, config=SimpleNamespace(features=switches)
+        )
+        assert decide.sweep(context)
+        [kept] = scene.desk.rows(query, str(repo), support.NUMBER)
+        assert ("merge_blockers" in kept[0]) is blocked
 
 
 @pytest.mark.parametrize("classes", [False, True])

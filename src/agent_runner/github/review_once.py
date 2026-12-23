@@ -47,6 +47,9 @@ refuses (fail closed); the one local refusal is the guard's own, of a review blo
 - `hub_takes_facts(desired)`: the hub takes `review_once` (`limits.api` 3); an older hub refuses the unknown field.
 - `hub_takes_models(desired)`: the hub takes `model` in `review_once` and in each posted review (`limits.api` 7);
   towards an older hub the registration names no `model` (`registration`), exactly as before.
+- `finding_classes(desired)`: the hub's switch `finding_classes` (its device state's `limits.finding_classes`,
+  ADR-2294); `take(desired)` keeps it from every device state and `held()` answers it to the guard's code on this
+  device, which reads the review comments with it (`a38`, `approval_gate`, `review_rule`).
 """
 
 from __future__ import annotations
@@ -108,6 +111,35 @@ def hub_takes_models(desired: Mapping[str, Any] | None) -> bool:
     found = None if desired is None else desired.get("limits")
     value = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_MODEL_API
+
+
+SWITCH = "finding_classes"
+"""The field of the hub's `limits` that is true while the hub's switch `finding_classes` is on (ADR-2294), published
+like `limits.pull_page_link` (`agent_runner.github.pull_page`)."""
+
+
+_SWITCH_HELD: list[bool] = [False]
+"""The switch of the newest device state (`take`): off before the first one, as after a restart."""
+
+
+def finding_classes(desired: Mapping[str, Any] | None) -> bool:
+    """The hub's switch `finding_classes` is on: its device state names `limits.finding_classes` exactly true; absent
+    (an older hub), false or any other value it is off, and the guard's code reads the review comments as before."""
+    found = desired.get("limits") if isinstance(desired, Mapping) else None
+    return isinstance(found, Mapping) and found.get(SWITCH) is True
+
+
+def take(desired: Mapping[str, Any] | None) -> None:
+    """Keep the switch of the device state `desired` (None: no state, nothing changes), called with every device state
+    the runner fetches (`agent_runner.reconcile.state.fetch_state`), as `pull_page.publish`."""
+    if desired is not None:
+        _SWITCH_HELD[0] = finding_classes(desired)
+
+
+def held() -> bool:
+    """The switch `finding_classes` of the newest device state (`take`), for the guard's code of the device (`a38`,
+    `approval_gate`, `review_rule`)."""
+    return _SWITCH_HELD[0]
 
 
 BLOCKERS = "merge_blockers"

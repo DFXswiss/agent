@@ -6744,7 +6744,11 @@ class A38GuardRateLimitTests(unittest.TestCase):
         self.assertEqual(payload["retry_epoch"], _RESET)
         self.assertEqual(payload["results"], [])
         self.assertIn(f"rate limited until {_utc_hm(_RESET)} UTC", stderr.getvalue())
-        opener.open.assert_called_once()
+        # the switch finding_classes of the production hub (ADR-2294), read once per run, then the open pull requests
+        self.assertEqual(opener.open.call_count, 2)
+        switch = opener.open.call_args_list[0].args[0]
+        self.assertIn("/repos/DFXswiss/agent/contents/src/agent_hub/features.json", switch.full_url)
+        self.assertIn("ref=main", switch.full_url)
 
     def test_foreign_rate_limit_class_name_is_not_recognized(self) -> None:
         foreign_base = type("RateLimitError", (RuntimeError,), {})
@@ -7551,6 +7555,43 @@ class A38ChangedFunctionFailClosedTests(unittest.TestCase):
             self._gate(RateLimitError("limited", retry_at=None))
         with self.assertRaises(KeyError):  # not a guard error: the caller's fail-closed handler sees it
             self._gate(KeyError("x"))
+
+
+class A38FindingClassesSwitchTests(unittest.TestCase):
+    """ADR-2294: the guard on GitHub reads the hub's switch finding_classes from the
+    switch file of the production hub; anything but an exact true there is off."""
+
+    @staticmethod
+    def _file(prd: object) -> bytes:
+        environments = {"dev": True, "stg": True, "prd": prd, "local": True}
+        return json.dumps({"features": {"finding_classes": {"environments": environments}}}).encode()
+
+    def test_only_an_exact_true_of_the_production_environment_is_on(self) -> None:
+        self.assertTrue(a38_guard.finding_classes_in(self._file(True)))
+        for value in (False, "true", 1, None):
+            self.assertFalse(a38_guard.finding_classes_in(self._file(value)))
+        for raw in (None, b"", b"{not json", b"[]", b'{"features": []}', b'{"features": {}}'):
+            self.assertFalse(a38_guard.finding_classes_in(raw))
+
+    def test_a_file_that_does_not_read_is_off_and_a_rate_limit_is_raised(self) -> None:
+        api = mock.Mock()
+        api.get_optional.return_value = (200, {"type": "file", "encoding": "base64",
+                                               "content": base64.b64encode(self._file(True)).decode()})
+        self.assertTrue(a38_guard.finding_classes_of(api))
+        path = api.get_optional.call_args.args[0]
+        self.assertEqual(path, "/repos/DFXswiss/agent/contents/src/agent_hub/features.json?ref=main")
+        for answer in ((404, None), (500, {}), (200, [])):
+            api.get_optional.return_value = answer
+            self.assertFalse(a38_guard.finding_classes_of(api))
+        api.get_optional.side_effect = RateLimitError("limited", retry_at=None)
+        with self.assertRaises(RateLimitError):
+            a38_guard.finding_classes_of(api)
+
+    def test_the_value_given_wins_over_the_run_s(self) -> None:
+        with mock.patch.object(a38_guard, "_finding_classes", [True]):
+            self.assertTrue(a38_guard.classes_now(None))
+            self.assertFalse(a38_guard.classes_now(False))
+        self.assertFalse(a38_guard.classes_now(None))
 
 
 if __name__ == "__main__":

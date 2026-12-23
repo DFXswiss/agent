@@ -2274,6 +2274,7 @@ def first_review_on_head_at(
     head: str,
     markdown_only: bool,
     rules_bound: bool,
+    classes: bool = False,
 ) -> str:
     """Creation time of the oldest valid first-run comment that names exactly ``head``.
 
@@ -2283,7 +2284,9 @@ def first_review_on_head_at(
     needs a new Review 1 comment before its next full test run. Each comment
     is judged alone by ``select_review_comment``, so a newer comment never
     hides an older valid one. An empty string means there is none.
+    ``classes`` is the switch finding_classes (ADR-2294).
     """
+    named = {"classes": True} if classes else {}
     found: list[tuple[datetime, str]] = []
     for comment in comments:
         created = comment.get("created_at")
@@ -2299,6 +2302,7 @@ def first_review_on_head_at(
             markdown_only=markdown_only,
             rules_bound=rules_bound,
             covered_at={head: committed_at},
+            **named,
         )
         if chosen is not None:
             found.append((stamp, str(created)))
@@ -2399,8 +2403,13 @@ def evaluate_review_gate(
     one_review_author: bool = False,
     record: dict[str, Any] | None = None,
     rules_base_sha: str = "",
+    classes: bool = False,
 ) -> tuple[bool, list[str]]:
     """Ready needs two review runs. ``one_review_author`` is the only exception.
+
+    ``classes`` is the switch finding_classes of the hub (ADR-2294): on, a
+    second run signals by ``merge_blockers`` in place of ``blocks_merge``;
+    off (the default) the gate reads exactly as before.
 
     ``base_sha`` is the base a covering review head must be after;
     ``rules_base_sha``, when given, is the base whose ``REVIEW.md`` binds the
@@ -2438,6 +2447,7 @@ def evaluate_review_gate(
         return False, ["guard identity unavailable"]
     if not isinstance(guard_id, int):
         return False, ["guard identity unavailable"]
+    named = {"classes": True} if classes else {}
     reasons: list[str] = []
     rules_bound = review_rules_bound(api, repo, rules_base_sha or base_sha)
     if rules_bound is None:
@@ -2467,6 +2477,7 @@ def evaluate_review_gate(
             covered_at=covered,
             ancestry_unavailable=unread,
             stale_heads=stale,
+            **named,
         )
         reasons.extend(selected)
         if record is not None and first_comment is not None:
@@ -2480,6 +2491,7 @@ def evaluate_review_gate(
                 head=head,
                 markdown_only=markdown_only,
                 rules_bound=rules_bound,
+                **named,
             )
         # The completion comment stays the first run. Two reviews are
         # required. One review is enough only when this opener is listed in
@@ -2512,6 +2524,7 @@ def evaluate_review_gate(
                 covered_at=second_covered,
                 ancestry_unavailable=unread,
                 stale_heads=second_stale,
+                **named,
             )
             if record is not None and second_comment is not None:
                 _record_review_comment(record, "second", second_comment)
@@ -2592,8 +2605,13 @@ def check_comment(
     body: str,
     poster_id: int,
     posted_at: str,
+    classes: bool = False,
 ) -> CommentCheck:
     """Whether the guard would count ``body`` as a review comment.
+
+    ``classes`` is the switch finding_classes of the hub (ADR-2294): on, a
+    second run must signal by ``merge_blockers`` and ``blocks_merge`` is
+    refused; off (the default) the check is exactly as before.
 
     The comment is taken as created by ``poster_id`` at ``posted_at`` (ISO
     time, normally now) on pull request ``number``. The check reads what
@@ -2648,6 +2666,7 @@ def check_comment(
         "covered_at": covered,
         "ancestry_unavailable": unread,
         "stale_heads": stale,
+        **({"classes": True} if classes else {}),
     }
     if run == "first":
         _selected, reasons = select_review_comment([comment], **selection)
@@ -2663,5 +2682,6 @@ def check_comment(
         markdown_only=markdown_only,
         rules_bound=rules_bound,
         covered_heads=covered.keys(),
+        classes=classes,
     )
     return CommentCheck(declared or [NO_SECOND_SIGNAL], run, head, facts=facts)

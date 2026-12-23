@@ -1727,6 +1727,54 @@ def fetch_file_at_ref(api: GitHubApi, repo: str, path: str, ref: str) -> bytes |
     return _decode_contents_file(data)
 
 
+FINDING_CLASSES_SOURCE = ("DFXswiss/agent", "src/agent_hub/features.json", "main", "prd")
+"""Where the run reads the switch: the hub's switch file on the branch the
+production hub of agent.dfx.swiss runs, its production environment, so the
+guard reads a review comment as the hub that orders the reviews writes it."""
+_finding_classes: list[bool] = [False]
+"""The switch of this run (``main``); off unless the run read it on."""
+
+
+def finding_classes_in(raw: bytes | None) -> bool:
+    """Whether the switch file ``raw`` turns finding_classes on in the
+    production environment; anything else, also a file that does not parse,
+    is off."""
+    if raw is None:
+        return False
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    features = data.get("features") if isinstance(data, dict) else None
+    entry = features.get("finding_classes") if isinstance(features, dict) else None
+    environments = entry.get("environments") if isinstance(entry, dict) else None
+    if not isinstance(environments, dict):
+        return False
+    return environments.get(FINDING_CLASSES_SOURCE[3]) is True
+
+
+def finding_classes_of(api: GitHubApi) -> bool:
+    """The hub's switch finding_classes as the production hub runs it
+    (``FINDING_CLASSES_SOURCE``). A file that cannot be read is off: the guard
+    then reads every comment exactly as before, and a comment of the switch on
+    does not count until the read succeeds. A rate limit is raised."""
+    repo, path, ref, _environment = FINDING_CLASSES_SOURCE
+    try:
+        raw = fetch_file_at_ref(api, repo, path, ref)
+    except Exception as exc:
+        _reraise_rate_limit(exc)
+        if not _is_guard_error(exc):
+            raise
+        return False
+    return finding_classes_in(raw)
+
+
+def classes_now(classes: bool | None) -> bool:
+    """``classes`` as given (the runner passes its hub's switch), else this
+    run's (``_finding_classes``)."""
+    return _finding_classes[0] if classes is None else classes
+
+
 def fetch_merge_base(api: GitHubApi, repo: str, base_sha: str, head_sha: str) -> str | None:
     """Merge-base commit of the exact base and head SHAs, or None when GitHub has none."""
     if base_sha == head_sha:
@@ -3494,7 +3542,11 @@ def assess_pull(
     runtime_revision: str | None = None,
     runtime_env: Mapping[str, str] | None = None,
     event_actor: tuple[int, str] | None = None,
+    classes: bool | None = None,
 ) -> Assessment:
+    # ``classes``: the hub's switch finding_classes (ADR-2294); None takes
+    # this run's (``classes_now``), off unless the run read it on.
+    review_switch = {"classes": True} if classes_now(classes) else {}
     snap = pull or fetch_pull(api, repo, number)
     # Closed no-op happens before trusted config lookup.
     if snap.state != "open":
@@ -3601,6 +3653,7 @@ def assess_pull(
         one_review_author=one_review_for(trusted.config, snap.author_login),
         record=review_record,
         rules_base_sha=snap.base_sha,
+        **review_switch,
     )
     report_body = author_comment.get("body") if author_comment is not None else None
     order_reason = (
@@ -3808,7 +3861,10 @@ def publish_assessment(
     assessment: Assessment,
     *,
     force: bool = False,
+    classes: bool | None = None,
 ) -> Assessment:
+    # ``classes`` as in ``assess_pull``.
+    review_switch = {"classes": True} if classes_now(classes) else {}
     if assessment.skip_publish:
         return assessment
     if assessment.closed:
@@ -3857,6 +3913,7 @@ def publish_assessment(
                     fresh.author_login,
                 ),
                 record=gate_record,
+                **review_switch,
             )
             _apply_review_record(assessment, gate_record)
             if not gate_ok:
@@ -4003,6 +4060,7 @@ def publish_assessment(
             fresh.author_login,
         ),
         record=fresh_record,
+        **review_switch,
     )
     _apply_review_record(assessment, fresh_record)
     review_changed = fresh_ok != assessment.review_ok or list(fresh_reasons) != list(
@@ -4809,6 +4867,10 @@ def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | N
             return 1
 
         try:
+            # The hub's switch finding_classes (ADR-2294), read once per run of
+            # the guard on GitHub, which builds its own client; a caller that
+            # hands in its client keeps it off (``finding_classes_of``).
+            _finding_classes[0] = api is None and finding_classes_of(client)
             return _run(args, environ, client)
         except RuntimeError as exc:
             if is_rate_limit_error(exc):

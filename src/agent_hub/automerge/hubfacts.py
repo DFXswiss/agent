@@ -1069,7 +1069,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     finished: list[tuple[UUID, int]] = []
     read = AppRead(app, context.clock)
     assessed = merge_inputs.enabled(context.config.features)
-    classes = context.config.features.enabled(FINDING_CLASSES)
+    switches = context.config.features
+    classes = switches is not None and switches.enabled(FINDING_CLASSES)  # ADR-2294; no switches (a test's): off
     kept = 0
     for pull in found:
         org_id = org_of.get(pull.repo_id)
