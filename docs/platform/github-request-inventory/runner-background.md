@@ -113,7 +113,7 @@ No request to GitHub:
 | `ci/repos.py` | configuration only |
 | `central/buildseams.py`, `central/archive.py` | the archive channel between devices |
 | `central/minted.py`, `central/renewals.py`, `central/session.py` | hub routes |
-| `workvm/public_ci.py` | reads the task's operation records and sends nothing |
+| `workvm/full_suite.py` | reads the task's operation records and sends nothing |
 | `vaultuse/web.py` | one HTTPS request to the origin a vault item names, a session operation |
 | `reviews/*` | SQL on the runner store |
 | `relay/*` | the model relay; `relay/secrets.py` only holds the `github_app` record |
@@ -318,7 +318,8 @@ Starts early after an event:
 
 Skips work after an event, through the response cache only:
 
-- `events.apply` ends kept answers: `push` ends everything of the repository but its own answer (`GET /repos/{r}`).
+- `events.apply` ends kept answers: `push` ends everything of the repository.
+- Since 2026-12-23 (#2272) a `push` no longer ends the repository's own answer (`GET /repos/{r}`).
 - `check_run` (`created`, `rerequested`, or `completed` without success), `check_suite`, `workflow_run` and `status` end the checks of their commit.
 - While an owner's hook is live, the fresh windows of the repository and of the checks are `FRESH_LIVE_S` (600 s).
 - No background loop skips a round because no event came: the tick always runs after `TICK_S`.

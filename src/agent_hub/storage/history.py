@@ -723,6 +723,24 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
+        # opened again by `agent_hub.records.store`, never deleted; `pull_record` and `pull_finding` are append-only
+        "task_todo_item": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=(
+                    "state",
+                    "state_at",
+                    "done_repo_id",
+                    "done_number",
+                    "done_head_sha",
+                    "done_session_id",
+                    "done_by",
+                    "dropped_by",
+                ),
+            ),
+        ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -1301,6 +1319,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new grant adds a row"
             " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "review2_fallback": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every fallback of a task's Review 2 to the"
+            " base's model adds a row (ADR-1882 amendment of 2026-12-23, 20261223105019_review2_fallback,"
+            " agents/review2_fallback.py)",
         ),
         "renewal_handover": (
             "kept",
