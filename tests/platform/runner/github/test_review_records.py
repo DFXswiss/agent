@@ -215,6 +215,13 @@ def test_an_answer_outside_the_contract_or_the_request_counts_no_review(
     assert (found.records, found.unread, found.clean(1), found.clean(2)) == (True, review_records.BROKEN, False, False)
 
 
+def test_the_time_is_read_by_the_contracts_own_pattern() -> None:
+    """The runner copies the contract's patterns (it reads no contract at run time); this keeps the copy equal to
+    `contracts/common.json#/$defs/time`."""
+    common = json.loads((FIXTURES.parents[2] / "common.json").read_text(encoding="utf-8"))
+    assert review_records.TIME_RE.pattern == common["$defs"]["time"]["pattern"]
+
+
 def test_a_time_at_the_edges_of_its_ranges_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
     for at in ("2026-01-01T00:00:00.000Z", "2026-12-31T23:59:59.999Z"):
         use(monkeypatch, {HEAD: {**NO_RECORD, "review1": {**CLEAN, "at": at}}}, switch=True)

@@ -28,7 +28,7 @@ from agent_runner.github import approval_gate, review_records, review_rule
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from tests.platform.runner.ci.test_controller import NEW, _by_hand, _controller, _head, _statuses, _tick
+from tests.platform.runner.ci.test_controller import NEW, SHA, _by_hand, _controller, _head, _statuses, _tick
 from tests.platform.runner.github.test_approval_gate import POLICY, FakeClient, comment, round_context, routes_of
 from tests.platform.runner.github.test_approval_gate import pull as gate_pull
 from tests.platform.runner.github.test_approval_gate import run as gate_run
@@ -573,6 +573,33 @@ def test_the_gate_of_a_followed_head_reviewed_by_a_record_waits_for_its_comment_
     clock[0] += control.config.poll_seconds
     asyncio.run(control._gate(repository, pull))
     assert (github.reviews, github.gates) == ([], [(9, "develop")])
+
+
+def test_while_the_switch_stays_off_the_controller_reads_dispatches_and_starts_as_before(tmp_path: Path) -> None:
+    """The runner answers that the comments decide (`records` false, as a runner before the records answers): GitHub's
+    Review 1 comment is read once per poll interval while it is missing and never again once it counted, it releases
+    the held checks, a check queued for room starts on the next tick, and the gate of the reviewed head is dispatched
+    without a read of the comment - the reads, dispatches and starts of the controller before the records. Only the
+    runner's `review` is asked more often; nothing is taken back."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    _by_hand(control, github)
+    link.first[SHA], link.fits[4] = False, False
+    _tick(control)
+    assert (link.ops("check"), github.reviews, github.gates) == ([], [(7, SHA)], [])  # held; GitHub read once
+    github.reviewed.add(SHA)  # the Review 1 comment, posted on another device
+    _tick(control, poll=False)
+    assert (link.ops("check"), github.reviews) == ([], [(7, SHA)])  # GitHub at most once per poll interval
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    assert github.reviews == [(7, SHA), (7, SHA)]
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]  # released; `unit` waits for room
+    link.fits[4] = True
+    _tick(control, poll=False)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
+    asyncio.run(control._gate(control.config.repositories[0], Pull(7, SHA, "develop")))
+    assert (github.reviews, github.gates) == ([(7, SHA), (7, SHA)], [(7, "develop")])  # no read of a counted comment
+    assert _head(control).reviewed_by == BY_COMMENT
+    assert not any(line.startswith(("ci.review_revoked", "ci.review_unread")) for line in logs)
 
 
 @pytest.mark.parametrize(("records", "kept"), [(True, [BY_RELEASE, BY_RECORD]), (False, [BY_RELEASE, BY_COMMENT])])

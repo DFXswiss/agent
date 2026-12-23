@@ -703,10 +703,10 @@ class Head:
     reviewed_at: float | None = None
     """When the controller found the head's Review 1 comment (its clock)."""
     reviewed_by: str | None = None
-    """What counted the head's Review 1 (`BY_RELEASE`, `BY_RECORD`, `BY_COMMENT`), None while nothing did. A Review 1
-    a comment counted is taken back once the runner answers that the review records decide for the repository, one a
-    record counted once it answers that the comments decide (`Controller._revoke`), and a queued check of such a head
-    starts only on a fresh answer that the same side still decides (`Controller._confirm`)."""
+    """What counted the head's Review 1 (`BY_RELEASE`, `BY_RECORD`, `BY_COMMENT`), None while nothing did. One rule
+    for both directions (`Controller._revoke`): a Review 1 of a comment or a record holds only while its source decides
+    for the repository, checked on every answer of the runner, and a queued check of such a head starts only on such
+    a fresh answer (`Controller._confirm`); the release rule's stays."""
     accepted_at: float = 0.0
     """When the controller accepted the head (its clock); within a rank the earlier goes first."""
     checks: tuple[Check, ...] = ()
@@ -2908,8 +2908,8 @@ class Controller:
                 self._judge(head, run, run.awaiting)
                 continue
             if head.held(run):
-                # a held check waits for nothing else: a head's `reviewed` goes back to False only when the review
-                # records came to decide after a comment counted (`_revoke`), and its wait is shown anew once released
+                # a held check waits for nothing else: a head's `reviewed` goes back to False only when another source
+                # than the one that counted it decides now (`_revoke`), and its wait is shown anew once released
                 self._unwait(run)
                 run.want = ("pending", HELD)
                 self.metrics.held += 1
@@ -2971,11 +2971,10 @@ class Controller:
         repository - True, False (the comments decide) or None (the runner did not answer: no earlier answer is
         reused, so nothing that depends on a comment is read, started or released) -, whether it counts the head's
         Review 1 (the hub's clean Review 1 record, or this device's record of the comment), and the runner's wait
-        (`WAIT_RUNNER`) when it did not answer. An answer takes back every Review 1 the other side counted for a head of
-        the repository (`_revoke`): that the records decide, the ones a comment counted; that the comments decide, the
-        ones a record counted (a record counts for nothing after the switch is off,
-        docs/platform/pull-request-records.md, "The one activation"). A hub answer the runner could not read is logged
-        with its reason (`unread`) and counts no review."""
+        (`WAIT_RUNNER`) when it did not answer. Every answer applies the one rule of `_revoke` with the source that
+        decides now, so a Review 1 another source counted is taken back in either direction (a record counts for nothing
+        after the switch is off, docs/platform/pull-request-records.md, "The one activation"). A hub answer the runner
+        could not read is logged with its reason (`unread`) and counts no review."""
         try:
             answer = await self._call("review", repo=repository.repo, sha=sha, number=number)
         except (LinkDown, LinkRefused) as error:
@@ -2986,23 +2985,25 @@ class Controller:
         if unread is not None:
             why = unread if isinstance(unread, str) and UNREAD_CODE.fullmatch(unread) else "unknown"
             self.log(f"ci.review_unread number={number} why={why}")
-        self._revoke(repository, BY_COMMENT if records else BY_RECORD)
+        self._revoke(repository, BY_RECORD if records else BY_COMMENT)
         return records, answer.get("first") is True and unread is None, None
 
-    def _revoke(self, repository: Repository, source: str) -> None:
-        """The other side decides for the repository now: a head whose Review 1 `source` counted (`BY_COMMENT` once
-        the review records decide, `BY_RECORD` once the comments decide again) is held again until the side that
-        decides counts it; its running checks go on. A Review 1 of the release rule (`BY_RELEASE`) stays."""
+    def _revoke(self, repository: Repository, deciding: str) -> None:
+        """The one rule of every Review 1 the controller counted (`Head.reviewed_by`): it holds only while its source is
+        the one that decides for the repository now (`deciding`: `BY_RECORD` while the review records decide,
+        `BY_COMMENT` while the comments decide). A head whose Review 1 another source counted is held again until the
+        deciding one counts it; its running checks go on. A Review 1 of the release rule (`BY_RELEASE`) stays."""
         for head in self.heads.values():
-            if head.repository.key == repository.key and head.reviewed_by == source:
+            source = head.reviewed_by
+            if head.repository.key == repository.key and source in REVOCABLE and source != deciding:
                 head.reviewed, head.reviewed_by = False, None
                 self.log(f"ci.review_revoked number={head.number} by={source}")
 
     async def _confirm(self, head: Head) -> tuple[str, str] | None:
-        """A queued check of a head whose Review 1 a comment or a record counted (`REVOCABLE`) starts only on the
-        runner's fresh answer that the same side still decides (`_review_state`): with the other side deciding the head
-        is held again (`_revoke`), and without an answer its checks wait for the runner in this tick (the returned
-        wait)."""
+        """A queued check of a head whose Review 1 a comment or a record counted (`REVOCABLE`) starts only once the
+        runner's fresh answer (`_review_state`) confirmed that source against the one that decides now (`_revoke`):
+        another source holds the head again, and without an answer its checks wait for the runner in this tick (the
+        returned wait)."""
         _records, _first, wait = await self._review_state(head.repository, head.number, head.sha)
         return wait
 

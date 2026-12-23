@@ -731,6 +731,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   It asks in `_reviewed` for the held checks of a head it follows, in `_confirm` before a queued check of a head whose Review 1 a comment or a record counted starts, and in `_gate` for every head, also one it follows, which covers the gate and the light workflows (`_gate_outcome`, `_light`).
   With `records` true it reads no comment, takes back every Review 1 a comment counted for a head of the repository (`_revoke`: its queued checks are held again, its running ones go on), releases the checks only on the hub's clean Review 1 record and starts neither the gate nor the light workflows, since the hub dispatches them.
   With `records` false it takes back every Review 1 a record counted in the same way, because a record counts for nothing after the switch is off ("The one activation"), so such a head waits for its Review 1 comment before a queued check, the gate or the light workflows start; a Review 1 of the release rule stays.
+  Both directions are one rule (`_revoke`): every Review 1 remembers its source (`Head.reviewed_by`), and each answer of the runner keeps only those whose source decides now, before anything queued or reviewed starts.
+  While the switch stays off the controller reads, dispatches and starts as before; only the runner's `review` is asked more often.
   While the runner does not answer, nothing that depends on a comment is read at GitHub, released or started in that poll, also with the switch off; the next poll asks again, so with the switch off this only delays while the runner is away.
   So the switch may turn on only once the hub's `ci_dispatch` is carried out.
 
