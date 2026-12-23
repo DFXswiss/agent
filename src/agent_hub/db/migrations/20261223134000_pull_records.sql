@@ -75,7 +75,7 @@ CREATE TABLE hub.pull_record (
 
 CREATE UNIQUE INDEX pull_record_review ON hub.pull_record (repo_id, number, head_sha, run) WHERE kind = 'review';
 CREATE INDEX pull_record_head ON hub.pull_record (repo_id, number, head_sha, kind, at, id);
-CREATE INDEX pull_record_pull ON hub.pull_record (repo_id, number, at, id);
+CREATE INDEX pull_record_by_pull ON hub.pull_record (repo_id, number, at, id);
 
 CREATE TABLE hub.task_todo_item (
   id               uuid        PRIMARY KEY,

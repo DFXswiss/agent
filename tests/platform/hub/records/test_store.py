@@ -755,8 +755,8 @@ def test_every_statement_reads_by_key_or_one_index_range(
     expected = {
         store.NEXT_POSITION: "task_todo_item_position",
         store.PULL_COUNTS: "core_pull_repo_id_number_key",
-        store.RECORDS_OF_PULL: "pull_record_pull",
-        store.RECORDS_OF_PULL_BEFORE: "pull_record_pull",
+        store.RECORDS_OF_PULL: "pull_record_by_pull",
+        store.RECORDS_OF_PULL_BEFORE: "pull_record_by_pull",
         store.HEAD_RECORDS: "pull_record_head",
         store.FINDINGS: "pull_finding_pkey",
         store.TODOS_OF_TASK: "task_todo_item_position",

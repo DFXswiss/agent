@@ -146,7 +146,7 @@ RECORDS_OF_PULL_BEFORE: LiteralString = (
     "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
 )
-"""A page of the records of a pull request, newest first (`pull_record_pull`, read backwards)."""
+"""A page of the records of a pull request, newest first (`pull_record_by_pull`, read backwards)."""
 HEAD_RECORDS: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
     " CROSS JOIN LATERAL (SELECT " + RECORD_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
