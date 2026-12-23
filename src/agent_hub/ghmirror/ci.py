@@ -3,11 +3,10 @@
 `head_checks(connection, repository_id, head_sha, now, enabled=...)` answers one `HeadChecks` in six statements, each
 by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file of
 each run's check suite (`RUNS`), its statuses (`STATUSES`), whether a reason that holds names the commit (`UNHELD`),
-its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state once more (`AGAIN`); each list
-newest first. The
-rows are what the hub's readers read of a head today: the check runs with their name, App, suite, status and
-conclusion, the statuses with their context, state and the account that posted them, the workflow runs with their file,
-check suite, status, conclusion and the pull requests they name.
+its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state and the projector's position
+once more (`AGAIN`); each list newest first. The rows are what the hub's readers read of a head today: the check runs
+with their name, App, suite, status and conclusion, the statuses with their context, state and the account that
+posted them, the workflow runs with their file, check suite, status, conclusion and the pull requests they name.
 
 **The state** (`state`) is the pull reader's own rollup (`agent_hub.pulls.derive.counted_results` and `rollup`): every
 status context once at its newest status, and every check run but one a newer run of the same name
@@ -31,8 +30,8 @@ before it completed, a status's its state and none while `pending`. The state is
   the switch on emptied S4's tables;
 - `rebuilding`: a rebuild of the mirror is requested, clears or replays (`agent_hub.ghmirror.rebuild`), before or
   after the rows are read, or one started while they were read (`AGAIN`);
-- `moved`: the projector took a step while the rows were read, so they may mix two states (`AGAIN`); a consumer reads
-  again;
+- `moved`: the projector's position changed visibly between its two reads, so the rows may mix two states (`AGAIN`);
+  a consumer reads again;
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
 - `not_held`: no check run and no status of that commit was delivered;
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
@@ -86,13 +85,15 @@ AGAIN = (
     "SELECT replay_until IS NOT NULL OR clearing OR rebuild_requested_at IS NOT NULL, checks_rebuilds, seq"
     " FROM hub.gh_position WHERE name = 'projector'"
 )
-"""The rebuild state and the projector's position read once more after the rows. Each statement of `head_checks`
-reads its own snapshot, so the rows could mix the states before and after a projector step and give a state no step
-ever had. A rebuild that started between `POSITION` and the rows - and cleared or replayed some of them - shows as a
-rebuild requested, clearing or replaying, or, when it ended meanwhile, as one more started rebuild (`checks_rebuilds`,
-counted by `rebuild.START`): the answer is then `unknown` with the reason `rebuilding`.
-A projector step that committed between the reads moved the position (`seq`): the answer is then `unknown` with the
-reason `moved`.
+"""The rebuild state and the projector's position read once more after the rows. Under READ COMMITTED each statement
+of `head_checks` reads a snapshot of its own, so the rows could mix the states before and after a projector step and
+give a state no step ever had. A rebuild that started between `POSITION` and the rows - and cleared or replayed some of
+them - shows as a rebuild requested, clearing or replaying, or, when it ended meanwhile, as one more started rebuild
+(`checks_rebuilds`, counted by `rebuild.START`): the answer is then `unknown` with the reason `rebuilding`.
+A change of the position (`seq`) visible between the two reads of it means a projector step committed in between,
+which the last read sees under READ COMMITTED: the answer is then `unknown` with the reason `moved`.
+A caller already in a REPEATABLE READ transaction reads all six statements in one snapshot: a step committed meanwhile
+is invisible, `seq` reads the same and the answer is of that one state, without detecting the later commit.
 Every step of the projector outside a rebuild moves `seq` in the transaction that writes its rows. A rebuild's start
 and its clearing batches write without moving `seq`, but they run only after `rebuild.START`, which sets the rebuild
 state and raises `checks_rebuilds` in its own transaction, so `POSITION` or `AGAIN` always shows them as `rebuilding`;
