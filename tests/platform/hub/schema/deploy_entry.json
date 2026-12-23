@@ -17,12 +17,26 @@
   "primary_key": ["target_id", "seq"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "target_id": {"uuid": "new"},
+    "seq": 1,
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "kind": "status",
+    "deployed": "",
+    "entry": "{}",
+    "received_at": {"time": "now"}
+  },
   "notes": {
     "append_only": [
       "every sealed mailbox entry of a deploy target (ADR-849 section 3.4, migration 20261219165955_deploy_mailbox)"
     ],
     "primary_key": [
       "ADR-849 section 3.4: seq counts per target"
+    ],
+    "append_only_sample": [
+      "one entry of a deploy target's sealed mailbox (ADR-849, migration 20261219165955_deploy_mailbox)"
     ]
   }
 }

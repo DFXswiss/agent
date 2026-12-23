@@ -12,5 +12,13 @@
     "error_code"
   ],
   "writer": ["SELECT", "INSERT"],
-  "append_only": true
+  "append_only": true,
+  "append_only_sample": {
+    "operation_id": {"uuid": "new"},
+    "seq": 1,
+    "state": "received",
+    "error_code": null,
+    "at": {"time": "now"},
+    "by_id": null
+  }
 }

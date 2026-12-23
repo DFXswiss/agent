@@ -126,6 +126,25 @@ def test_a_ci_check_keeps_its_size(scene: Moves) -> None:
     assert tickets(scene, session) == [(4, "ci", True, False)]
 
 
+@pytest.mark.parametrize("cpus", LARGER)
+def test_a_larger_placed_test_run_is_refused_with_the_rule(scene: Moves, cpus: int) -> None:
+    """#1776 (ADR-1776): the test VM of `test.run` starts with the kind `run`, placed by the hub; it is a work VM too,
+    so a start above one core ends at once with the same answer, before any placement is judged, and nothing is kept."""
+    from tests.platform.hub.capacity.test_run_placement import operation, run  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    answer = scene.fleet.client(scene.short).post(PATH, json=run(session, operation(scene, session), cpus=cpus)).json()
+    assert answer == work_cap.start_refused(cpus, 1)
+    assert tickets(scene, session) == []
+    assert (
+        scene.desk.rows(
+            "SELECT 1 FROM hub.run_placement p JOIN hub.work_start w ON w.seq = p.work_start WHERE w.session_id = %s",
+            session,
+        )
+        == []
+    )
+
+
 @pytest.mark.parametrize(
     "switches",
     [

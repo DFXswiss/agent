@@ -208,6 +208,11 @@ class QueryFunction:
     per request (`ROW_RE`, asked of every sub-select before it is used). It may answer NULL among its values: the
     writer of the statement leaves a NULL out of the list (`_leaf_sql`), because `NOT IN` over a list that holds one
     is true for no row."""
+    batch: Callable[[Reader, list[tuple[Any, ...]]], tuple[str, list[Any]]] | None = None
+    """Optional for a list function: one sub-select (with its parameters) of the values of several of its calls at
+    once - the union of what `members` answers for each argument tuple -, under the same rules. A group that merges
+    calls of the function into one membership test (`_merged_lists`) then plans one sub-select, not one per call
+    (ADR-1191: forty-nine calls of `linkedTasks` took the database 8 ms to plan as a union)."""
 
     @property
     def is_list(self) -> bool:
@@ -250,6 +255,8 @@ def _check_function(name: object, entry: object) -> None:
         raise RegistryError("query_fields.py FUNCTIONS must map function names to QueryFunction entries")
     if entry.result not in FIELD_KINDS or (entry.value is None) == (entry.members is None):
         raise RegistryError(f"query_fields.py FUNCTIONS: {name} needs a result and either value or members")
+    if entry.batch is not None and entry.members is None:
+        raise RegistryError(f"query_fields.py FUNCTIONS: {name} has a batch but no members")
     if not set(entry.args) <= set(ARGUMENT_KINDS) or not 0 <= entry.optional <= len(entry.args) <= MAX_ARGS:
         raise RegistryError(f"query_fields.py FUNCTIONS: {name} has arguments out of form")
     if (CODE in entry.args) != bool(entry.codes):
@@ -634,11 +641,20 @@ def bounded(connection: Connection, asked: bool) -> Iterator[None]:
     `detail.quota` of the scope `query` (limit and used in milliseconds) - never a failure, and the connection goes
     back to the pool as after any refusal: the setting is local to the transaction, which the refusal rolls back.
     The bound is the database's bound of one statement: each statement of the block has its own time, so a request
-    of several can take a multiple of it, and a statement that waits for a lock is stopped like one that works."""
+    of several can take a multiple of it, and a statement that waits for a lock is stopped like one that works.
+
+    The statements of the block run without JIT compilation (`jit` off, local to the transaction as well): a tree
+    with per-task sub-selects passes `jit_above_cost`, and compiling its expressions took longer than the statement
+    itself (ADR-1191: on the WM-10 scene of 40,001 tasks forty-nine `linkedTasks` beside `situation` took 200-550 ms
+    and inside a nested group 1.3-3.8 s, without JIT 46-60 ms), as `agent_hub.monitoring.capacity._no_jit` found for
+    its reads."""
     if not asked:
         yield
         return
-    connection.execute("SELECT pg_catalog.set_config('statement_timeout', %s, true)", (f"{STATEMENT_TIMEOUT_MS}ms",))
+    connection.execute(
+        "SELECT pg_catalog.set_config('statement_timeout', %s, true), pg_catalog.set_config('jit', 'off', true)",
+        (f"{STATEMENT_TIMEOUT_MS}ms",),
+    )
     try:
         yield
     except psycopg.errors.QueryCanceled:
@@ -763,19 +779,78 @@ def _plain_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
     return f"{entry.sql} {'<>' if leaf.op == NE else leaf.op} %s", values
 
 
+def _members(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
+    """The select of the members of a leaf's list function, without NULL: a NULL among the members is no member
+    (`x NOT IN (…, NULL)` would be true for no row)."""
+    call = cast(Call, leaf.call)
+    members = cast(Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]], call.function.members)
+    return _listed(call.name, *members(reader, _given(call, reader)))
+
+
+def _listed(name: str, sql: str, params: list[Any]) -> tuple[str, list[Any]]:
+    """The select of a list function's sub-select, without NULL; refused when it refers to the task of the row."""
+    if ROW_RE.search(sql) is not None:
+        raise RegistryError(f"query_fields.py FUNCTIONS: the list of {name} refers to the task of the row")
+    return f"SELECT member FROM ({sql}) AS listed(member) WHERE member IS NOT NULL", params
+
+
+def _selects(leaves: list[Leaf], reader: Reader) -> list[tuple[str, list[Any]]]:
+    """The selects of the members of `leaves`, each once: the calls of a function with a batch (`QueryFunction.batch`)
+    as one select of all their distinct arguments, the others one select per call."""
+    found: list[tuple[str, list[Any]]] = []
+    batched: dict[str, tuple[QueryFunction, list[tuple[Any, ...]]]] = {}
+    for leaf in leaves:
+        call = cast(Call, leaf.call)
+        if call.function.batch is None:
+            found.append(_members(leaf, reader))
+            continue
+        given = _given(call, reader)
+        calls = batched.setdefault(call.name, (call.function, []))[1]
+        if given not in calls:
+            calls.append(given)
+    for name, (function, calls) in batched.items():
+        batch = cast(Callable[[Reader, list[tuple[Any, ...]]], tuple[str, list[Any]]], function.batch)
+        found.append(_listed(name, *batch(reader, calls)))
+    unique: list[tuple[str, list[Any]]] = []
+    for select in found:
+        if select not in unique:
+            unique.append(select)
+    return unique
+
+
+def _merged_lists(node: Group, reader: Reader) -> tuple[list[tuple[str, list[Any]]], list[Leaf | Group | Not]]:
+    """The list functions of a group that one membership test can check together - `in` under `or`, `not in` under
+    `and`, of the same field: `x IN (A) OR x IN (B)` is `x IN (A UNION ALL B)` and `x NOT IN (A) AND x NOT IN (B)` is
+    `x NOT IN (A UNION ALL B)` (no member is NULL, `_members`). Each merged test is one hashed sub-select of the
+    statement instead of one per clause (ADR-1191: fifty `linkedTasks` of distinct tasks over 40,000 tasks took up
+    to 193 ms as fifty tests); the calls of a function with a batch are one select of the union (`_selects`). The
+    other children as they are."""
+    wanted = IN if node.op == "or" else NOT_IN
+    merged: dict[str, list[Leaf]] = {}
+    rest: list[Leaf | Group | Not] = []
+    for child in node.children:
+        if isinstance(child, Leaf) and child.call is not None and child.op == wanted:
+            merged.setdefault(child.field.sql, []).append(child)
+        else:
+            rest.append(child)
+    parts: list[tuple[str, list[Any]]] = []
+    for column, leaves in merged.items():
+        if len(leaves) == 1:
+            rest.append(leaves[0])
+            continue
+        unique = _selects(leaves, reader)
+        listed = " UNION ALL ".join(f"({sql})" for sql, _params in unique)
+        test = f"{column} {'IN' if wanted == IN else 'NOT IN'} ({listed})"
+        parts.append((f"COALESCE(({test}), FALSE)", [value for _sql_text, params in unique for value in params]))
+    return parts, rest
+
+
 def _leaf_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
     entry = leaf.field
     if leaf.op in (EMPTY, NOT_EMPTY):
         return _missing_sql(entry, leaf.op)
     if leaf.call is not None:
-        members = cast(Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]], leaf.call.function.members)
-        sql, params = members(reader, _given(leaf.call, reader))
-        if ROW_RE.search(sql) is not None:
-            raise RegistryError(
-                f"query_fields.py FUNCTIONS: the list of {leaf.call.name} refers to the task of the row"
-            )
-        # a NULL among the members is no member: `x NOT IN (…, NULL)` would be true for no row
-        listed = f"SELECT member FROM ({sql}) AS listed(member) WHERE member IS NOT NULL"
+        listed, params = _members(leaf, reader)
         return f"{entry.sql} {'IN' if leaf.op == IN else 'NOT IN'} ({listed})", params
     if entry.kind == CODE:
         return _any_code(entry, accepted_codes(entry, leaf.op, cast(Sequence[str], leaf.operands)))
@@ -796,7 +871,16 @@ def _sql(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
     if isinstance(node, Not):
         sql, params = _sql(node.child, reader)
         return f"NOT {sql}", params
-    parts = [_sql(child, reader) for child in node.children]
+    # `and` and `or` are idempotent: a clause the group already holds (the same SQL with the same values) is checked
+    # once, so a tree of copies costs the database one clause per task, not one per copy (ADR-1191: the counters of a
+    # tree of fifty copies over a large workgroup took up to 1 s)
+    merged, rest = _merged_lists(node, reader)
+    parts: list[tuple[str, list[Any]]] = []
+    for part in [*(_sql(child, reader) for child in rest), *merged]:
+        if part not in parts:
+            parts.append(part)
+    if len(parts) == 1:
+        return parts[0]
     joined = f" {node.op.upper()} ".join(sql for sql, _params in parts)
     return f"({joined})", [value for _sql_text, params in parts for value in params]
 
@@ -812,17 +896,95 @@ def _leaves(node: Leaf | Group | Not) -> list[Leaf]:
 def condition(query: Query | None, reader: Reader) -> tuple[list[str], list[Any]]:
     """The conditions over `hub.task t` (with their parameters) of a query's `where` for the reader; none without.
 
-    A tree that reads a derived value (`QueryField.derived`) is evaluated inside one sub-select per task that joins
-    each derived source once: the clauses then compare columns, so fifty clauses over the situation of a task read
-    its attention record once, not fifty times."""
+    The clauses of a tree that read a derived value (`QueryField.derived`) are evaluated inside a sub-select per task
+    that joins each derived source once: the clauses then compare columns, so fifty clauses over the situation of a
+    task read its attention record once, not fifty times. The other clauses stay outside it (`_hoisted`)."""
     if query is None or query.where is None:
         return [], []
-    sql, params = _sql(query.where, reader)
-    sources = dict(sorted({leaf.field.derived for leaf in _leaves(query.where) if leaf.field.derived is not None}))
-    if sources:
-        joins = " ".join(f"LEFT JOIN LATERAL ({select}) {alias} ON TRUE" for alias, select in sources.items())
-        sql = f"(SELECT {sql} FROM (SELECT 1) one {joins})"
+    sql, params = _hoisted(query.where, reader)
     return [sql], params
+
+
+def _hoisted(node: Leaf | Group | Not, reader: Reader, joined: frozenset[str] = frozenset()) -> tuple[str, list[Any]]:
+    """The condition of `node` with every clause that reads no derived value outside the sub-select per task, at
+    every level of the tree: a list function among them (`linkedTasks`) is then one hashed sub-select of the
+    statement, not one inside the sub-select per task (ADR-1191: an `or` of `linkedTasks` and `situation` over
+    40,000 tasks took 265 ms that way, each alone 10-51 ms - also under `not` or in a nested group).
+
+    Per group the children that read no derived value are one group, written by `_sql`, so its list functions are
+    merged (`_merged_lists`) and its copies checked once; the children that read only derived values are one
+    sub-select that joins each source once; a child that reads both is split again the same way. `not` keeps its
+    child's split. Every part is two-valued (`_sql`), so the parts combine with the group's operator as its children
+    did. A clause over a source the statement joins itself (`joined`, the aliases of `joined_condition`) counts as
+    plain."""
+    if not _reads_derived(node, joined):
+        return _sql(node, reader)
+    if isinstance(node, Leaf) or not _reads_plain(node, joined):
+        return _with_sources(node, reader, joined)
+    if isinstance(node, Not):
+        sql, params = _hoisted(node.child, reader, joined)
+        return f"NOT {sql}", params
+    plain = [child for child in node.children if not _reads_derived(child, joined)]
+    derived = [child for child in node.children if not _reads_plain(child, joined)]
+    mixed = [child for child in node.children if _reads_derived(child, joined) and _reads_plain(child, joined)]
+    found = [
+        *([_sql(Group(node.op, tuple(plain)), reader)] if plain else []),
+        *([_with_sources(Group(node.op, tuple(derived)), reader, joined)] if derived else []),
+        *(_hoisted(child, reader, joined) for child in mixed),
+    ]
+    parts: list[tuple[str, list[Any]]] = []
+    for part in found:
+        if part not in parts:
+            parts.append(part)
+    if len(parts) == 1:
+        return parts[0]
+    combined = f" {node.op.upper()} ".join(sql for sql, _params in parts)
+    return f"({combined})", [value for _sql_text, params in parts for value in params]
+
+
+def _sources(node: Leaf | Group | Not, joined: frozenset[str] = frozenset()) -> dict[str, str]:
+    """The derived sources of the clauses of `node`, each once, but those the statement joins itself (`joined`)."""
+    found = {leaf.field.derived for leaf in _leaves(node) if leaf.field.derived is not None}
+    return dict(sorted(source for source in found if source[0] not in joined))
+
+
+def _reads_derived(node: Leaf | Group | Not, joined: frozenset[str] = frozenset()) -> bool:
+    return bool(_sources(node, joined))
+
+
+def _reads_plain(node: Leaf | Group | Not, joined: frozenset[str] = frozenset()) -> bool:
+    return any(leaf.field.derived is None or leaf.field.derived[0] in joined for leaf in _leaves(node))
+
+
+def _with_sources(
+    node: Leaf | Group | Not, reader: Reader, joined: frozenset[str] = frozenset()
+) -> tuple[str, list[Any]]:
+    """The condition of `node` inside one sub-select per task that joins each derived source of its clauses once
+    (those the statement joins itself it reads from the statement)."""
+    sql, params = _sql(node, reader)
+    joins = " ".join(
+        f"LEFT JOIN LATERAL ({select}) {alias} ON TRUE" for alias, select in _sources(node, joined).items()
+    )
+    return f"(SELECT {sql} FROM (SELECT 1) one {joins})", params
+
+
+def joined_condition(
+    query: Query | None, reader: Reader, provided: Mapping[str, str]
+) -> tuple[list[str], list[Any], list[str]]:
+    """The condition of a query's `where` as `condition` answers it, for a statement that holds some derived sources
+    in its own joins: `provided` maps the alias of such a source to a select over the statement's columns. Its clauses
+    compare the statement's columns like a plain clause, and the joins (`CROSS JOIN LATERAL (...) alias`, without
+    parameters, one per provided source the tree reads) follow the statement's own joins; every other derived source is
+    read by a sub-select per task as `condition` does. The counters join the attention record of each task anyway, so
+    `situation` and `overview` cost them no sub-select per task (ADR-1191: on the WM-10 scene of 40,001 tasks fifty
+    `situation` clauses took 26 ms with the sub-select and 10.5 ms from the statement's own join). None without a
+    `where`."""
+    if query is None or query.where is None:
+        return [], [], []
+    joined = frozenset(provided)
+    sql, params = _hoisted(query.where, reader, joined)
+    used = {leaf.field.derived[0] for leaf in _leaves(query.where) if leaf.field.derived is not None} & joined
+    return [sql], params, [f"CROSS JOIN LATERAL ({provided[alias]}) {alias}" for alias in sorted(used)]
 
 
 # --- the order of the list by hub fields ---

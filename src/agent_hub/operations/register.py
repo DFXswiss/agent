@@ -72,6 +72,13 @@ registration runs in one transaction:
      merge request of the person the session acts for, the task owner, under that person's grant
      (`agent_hub.merging.requests.for_task`), and answers it as `merge_request` (step 5) - the hub's executor alone
      merges, after it revalidated everything at exactly the pinned head;
+   - H3e Ready (WP-29b of ADR-1932, ADR-1939, `agent_hub.operations.readying`): a `github.update_pull_request` without
+     `ready_target` is `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other
+     device it is decided as before (an older runner still decides Ready itself, so hub and runners may be released in
+     any order); one whose target wants a draft out of draft is `rejected` with `rights_denied` and its reason
+     (`ready_target: {refused}`) unless the pull request is a link of the session's own task and the hub's own facts of
+     exactly its head allow Ready; an accepted one records the hub's `ready` intent, which the hub's writer carries out
+     (`agent_hub.prflow.ready`), and answers `ready_target: {accepted: true}`. Decided once with H4c, after H4b;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -142,9 +149,10 @@ registration runs in one transaction:
    device whose runner announced `vm.cpus` (the parser of an older runner refuses unknown fields of this answer): the
    child starts before the next device state lists it, and the runner never guesses a size for it.
 
-5a. A `test.run` runs on the session's device: the hub hands no run to another device and takes no copy of a
-   workspace (ADR-631, addendum of 2026-12-12); a registration that names `workspace_copy` (a runner before it) is
-   refused `400 request_invalid` like any unknown field.
+5a. While the switch `placed_test_runs` is on, a `test.run`'s VM is placed by the hub itself (ADR-1776: the work start
+   of kind `run`, the session's own device by the same path; off, the runner runs it as before); the hub takes no
+   copy of a workspace (ADR-631, addendum of 2026-12-12), and a registration that names `workspace_copy` (a runner
+   before it) is refused `400 request_invalid` like any unknown field.
 
 5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
    (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in
@@ -201,7 +209,18 @@ from agent_hub.merging import requests as merge_requests
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, dispatch, labels, limits, placement, releases, remote, reviews
+from agent_hub.operations import (
+    children,
+    dedupe,
+    dispatch,
+    labels,
+    limits,
+    placement,
+    readying,
+    releases,
+    remote,
+    reviews,
+)
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -293,6 +312,9 @@ class RegistrationRequest(Strict):
     dispatch_pull: dispatch.DispatchFacts | None = None
     """For a `github.workflow_dispatch` that passed the local checks: the link tags of the open pull requests of its
     branch (ADR-1259 section 3, H4c)."""
+    ready_target: readying.ReadyFacts | None = None
+    """For a `github.update_pull_request` that passed the local checks, only from a runner of WP-29b: whether it takes
+    a draft out of draft and, if so, the pull request and head in plaintext (`agent_hub.operations.readying`, H3e)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -322,6 +344,10 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
             raise HubError("request_invalid", detail={"pointers": ["/mac_booking"]})
+        if self.ready_target is not None and (
+            self.local_check != "passed" or self.type != readying.TYPE or not self.ready_target.complete()
+        ):
+            raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
         if any(part is not None for part in handed) and (None in handed or self.local_check != "passed"):
             raise HubError("request_invalid", detail={"pointers": ["/handover"]})
@@ -629,6 +655,18 @@ def _replay(
         lambda facts: dispatch.matched(connection, facts, wg_id=session.wg_id, task_id=session.task_id) is not None,
     )
     body.update(dispatch.refused_field(refused))
+    if decision[0] == "accepted":
+        body.update(readying.answer(request.type, request.ready_target))
+    readied = readying.replayed_reason(
+        connection,
+        request.type,
+        request.ready_target,
+        (str(decision[0]), decision[1]),
+        org=session.org_id,
+        wg_id=session.wg_id,
+        task_id=session.task_id,
+    )
+    body.update(readying.refused_field(readied))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -892,6 +930,7 @@ def _review_decision(
         profile=request.child_profile,
         model=None if request.child_model is None else str(request.child_model),
         features=features,
+        org=task.org_id,
     )
     if kept is not None:
         kept[request.operation_id] = found
@@ -943,8 +982,10 @@ def _decide(
     subagent_limits: SubagentLimits,
     features: Switches,
     dispatched: dispatch.Decision | None = None,
+    readied: readying.Decision | None = None,
 ) -> tuple[str, str | None, dedupe.Held | None]:
-    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c."""
+    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `readied` the
+    one of H3e (Ready, `agent_hub.operations.readying`)."""
     refused = _refusal(
         connection,
         request,
@@ -961,6 +1002,8 @@ def _decide(
         refused = _combination_refusal(connection, request, task)
     if refused is None:
         refused = _dispatch_refusal(dispatched)
+    if refused is None:
+        refused = readying.refusal(readied)
     if refused is not None:
         return refused[0], refused[1], None
     held = None
@@ -1096,6 +1139,8 @@ class _Accepted:
     operation: UUID
     dispatched: dispatch.Decision | None = None
     """The decision of H4c, computed once by `register` (ADR-1191)."""
+    readied: readying.Decision | None = None
+    """The decision of H3e (Ready), computed once by `register` (ADR-1191)."""
 
 
 def _answer_work(
@@ -1135,12 +1180,35 @@ def _answer_work(
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
         outcome.body.update(_merge_answer(connection, request, task, now=now))
+        # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
+        if readying.record(connection, decided.readied, decided.operation, now):
+            outcome.body.update(readying.answer(request.type, request.ready_target))
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
         )
         if ordered is not None:
             outcome.body["mac_booking"] = ordered
+
+
+def _ready_decision(
+    connection: Connection, request: RegistrationRequest, task: TaskRow, features: frozenset[str]
+) -> readying.Decision | None:
+    """H3e (WP-29b of ADR-1932, ADR-1191): Ready decided once from the hub's own facts, reused for the refusal and the
+    answer; only for a registration that passed the local checks (a local rejection names no target). Whether the
+    device announced `ready.hub` comes from the one read of the device's features of the registration (`features`,
+    `features_of`, ADR-1191 section 6), no statement of its own."""
+    if request.local_check != "passed":
+        return None
+    return readying.decide(
+        connection,
+        request.type,
+        request.ready_target,
+        org=task.org_id,
+        wg_id=task.wg_id,
+        task_id=task.id,
+        announced=lambda: readying.FEATURE in features,
+    )
 
 
 MERGE_ANSWER = "merge_request"
@@ -1262,6 +1330,8 @@ def register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
+    announced_now = features_of(connection, device)  # one statement for every feature flag (H3e and the answer)
+    readied = _ready_decision(connection, request, task, announced_now)
     state, error_code, held = _decide(
         connection,
         request,
@@ -1272,6 +1342,7 @@ def register(
         subagent_limits=subagent_limits,
         features=switches,
         dispatched=dispatched,
+        readied=readied,
     )
     duplicate_of = None if held is None else held.operation_id
     state, error_code, booking = _mac_decision(
@@ -1349,7 +1420,6 @@ def register(
         if device_of_child is not None and state == "accepted"
         else None
     )
-    announced_now = features_of(connection, device)  # one statement for every feature flag of the answer
     knows = compat.KNOWS_CODE in announced_now
     outcome.body = _answer(
         connection,
@@ -1368,7 +1438,7 @@ def register(
     outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
     _announce_executor(outcome, executor)
     if (state, error_code) == ("rejected", dispatch.CODE):
-        outcome.body.update(dispatch.refused_field(dispatched))
+        outcome.body.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
     _answer_work(
         connection,
         outcome,
@@ -1381,6 +1451,7 @@ def register(
             booking=booking,
             operation=operation,
             dispatched=dispatched,
+            readied=readied,
         ),
         now=now,
         switches=switches,

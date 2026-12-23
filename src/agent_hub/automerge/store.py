@@ -45,8 +45,17 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
 - **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
   merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
   clean, no red check but the verdicts on A38, and every other condition holds but those only its checks or GitHub's
-  ready state can bring (`conditions.ready_wanted`) - the hub orders the device once per head (`readied`) to mark it
-  ready for review with the merge account (`ready`, the head key), audits `readied` and tells the task. A pull request
+  ready state can bring (`conditions.ready_wanted`) - the hub marks it ready for review itself once per head
+  (`readied`): it records its own `ready` intent of the mode `hub`, which its writer carries out (`_readied`,
+  `agent_hub.prflow.ready`, WP-29b of ADR-1932; no device is ordered, the answer's `ready` stays null), audits
+  `readied` and tells the task. Where the hub cannot write for the organization now, a runner that did not announce
+  `ready.hub` gets the order with the head key as before (it judges it with its own rule), and one that announced it
+  keeps the head readied and has the task told once per head that a person marks it ready (`not_ready`,
+  `WRITER_UNAVAILABLE`); otherwise, when the hub cannot record it (no open draft at that head, a refusal of the hub's
+  Ready rule, the bound of `readying.MAX_ATTEMPTS` per head reached) it forgets the Ready and wants it again on the next
+  report. A hub Ready that ended without the write is told (`not_ready`) and wanted again, the one that reaches the
+  bound told with the reason `stopped`; a readied head without any hub Ready (an older hub's device order, or no writer
+  then) is wanted again once the hub can write (`_ready_failed`). A pull request
   no longer a draft then gets its light checks started as above (`dispatch`), and is merged once they pass.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
   the hub took the merge, `refused` and `stopped` with the refusal's code, `readied` when it had a draft marked ready,
@@ -175,7 +184,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import psycopg
@@ -204,6 +213,9 @@ from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
 from agent_hub.orgs import rights
+
+if TYPE_CHECKING:
+    from agent_hub.operations import readying
 
 Connection = psycopg.Connection[Any]
 Key = tuple[str, int, str]
@@ -712,7 +724,11 @@ READIED = "readied"
 """The event of an order to mark a finished draft ready for review (module docstring, "Ready")."""
 UNCLEAR = "upstream_error"
 """The code of an `outdated` outcome after a merge call without a clear answer (`_outcome`): counted like a refusal."""
-TELL_ORDER = (MERGED, STOPPED, "refused", READIED, WAITING_EVENT)
+NOT_READY = "not_ready"
+"""The event of a hub Ready of the head that ended without the write (WP-29b, Review 2 of #1939,
+`readying.failed`): the task is told (the device's text `automerge.TELL_TEXTS["not_ready"]`, which runners before
+WP-29b know as their own notice) and the Ready is wanted again (`_ready_failed`)."""
+TELL_ORDER = (MERGED, STOPPED, "refused", READIED, NOT_READY, WAITING_EVENT)
 """The events the task is told of, the first of a decision in this order (`_tell`)."""
 
 
@@ -752,6 +768,9 @@ class Decision:
     """The head key the light checks are to be started for now (module docstring, "Finished")."""
     ready: str | None = None
     """The head key whose draft is to be marked ready for review now (module docstring, "Ready")."""
+    ready_by_device: bool = False
+    """The Ready of `ready` goes to the device as an order, as before WP-29b: the hub cannot write for the organization
+    and the device did not announce `ready.hub` (`_readied`)."""
     waiting: str | None = None
     """The waiting reason of the report's head the task is to be told of now (`_told`, and not told for this head
     yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
@@ -951,7 +970,7 @@ def _tell(decision: Decision, attempted: tuple[str | None, str | None]) -> dict[
     # an outcome is taken only from a state row that holds or ordered its attempt, and the schema keeps both keys with
     # every attempt (`auto_merge_state_attempt`), so the head of an outcome is always known (`_merged`)
     state = cast(State, decision.state)
-    head, sha = (state.head_key, state.head_sha) if name in (WAITING_EVENT, READIED) else attempted
+    head, sha = (state.head_key, state.head_sha) if name in (WAITING_EVENT, READIED, NOT_READY) else attempted
     # the head in the clear, which the device writes into the notice (ADR-1316 P5: it reads no head of its own)
     told: dict[str, Any] = {"event": name, "reason": reason, "code": code, "head_key": head, "head_sha": sha}
     if name == WAITING_EVENT and reason in READ_REASONS:
@@ -1093,6 +1112,12 @@ class Prefetched:
     """The most hand-overs this round tries (`_hand_over`): None for a device's report, whose bound is
     `HAND_OVERS_PER_REPORT`; the hub's own bound per pass for its decision of finished links
     (`agent_hub.automerge.hubdecide.HAND_OVERS_PER_PASS`)."""
+    hub_ready: dict[UUID | None, bool] = field(default_factory=dict)
+    """Whether the reporting device announced `ready.hub` (`_knows_hub_ready`), read at most once per report: a report
+    that tells `not_ready` for many links probes the device once, not once per link (ADR-1191, #1939)."""
+    looks: readying.Looks | None = None
+    """The Ready reads of the report's links whose state marks a head readied (`readying.Looks`, registered by
+    `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191, #1939)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1137,14 +1162,35 @@ def prefetch(
     statement per report instead of four per link); the executor's requests follow in one more only for a report with
     a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
+    kept = hubfacts.kept_many(connection, wanted, now)
+    locked = _locked_many(connection, wanted)
     return Prefetched(
-        hubfacts.kept_many(connection, wanted, now),
+        kept,
         reads.rows(connection, wanted),
         keys=tuple(wanted),
         links=links(connection, wanted),
-        locked=_locked_many(connection, wanted),
+        locked=locked,
         fresh=fresh,
+        looks=_looks(kept, locked),
     )
+
+
+def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]) -> readying.Looks:
+    """The heads the report's links mark readied, registered for the report's Ready reads (`readying.Looks`, ADR-1191,
+    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`; no statement of its own."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    looks = readying.Looks()
+    for key, state in locked.items():
+        found = kept.get(key)
+        if state is None or found is None or state.readied is None or state.head_sha is None:
+            continue
+        pull = (UUID(str(found.repo_id)), int(found.number), state.head_sha)
+        if state.readied == state.head_key:
+            looks.heads.append(pull)
+        else:
+            looks.marks.append((*pull, state.readied))
+    return looks
 
 
 _STATE_COLUMNS = (
@@ -1676,12 +1722,21 @@ def decide(
         current = decision.state
         if current is None or current.state != MERGING:
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
+            kept, looks = prefetched.kept.get(key), prefetched.looks
+            _reverted(connection, decision, kept, now, looks)
+            _ready_failed(connection, decision, kept, now, device=scope.device, looks=looks)
+            _readied(connection, decision, before, kept, now, device=scope.device, looks=looks)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
         # a detail goes only with a reason without facts (module docstring, "Without facts")
         decision.state = replace(decision.state, detail=None)
         link = replace(link, state=decision.state)
     tell = _tell(decision, attempted) if link.task_open else None  # a closed task is told nothing
+    if tell is not None and tell["event"] == NOT_READY and not _knows_hub_ready(connection, scope.device, prefetched):
+        # a runner before WP-29b words `not_ready` as its own failed call with the merge account (ask an admin for
+        # `Pull requests: write`, "does not try again"), which is wrong for the hub's Ready: such a device is told
+        # nothing of it, the event stays audited (Review 1 of #1939)
+        tell = None
     if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
         tell["guard_source"] = facts.guard_source
@@ -1707,10 +1762,189 @@ def decide(
         "dispatch": None
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "head_sha": head_sha, "workflow": DISPATCH_WORKFLOW},
-        "ready": None if decision.ready is None else {"head_key": decision.ready, "head_sha": head_sha},
+        # WP-29b of ADR-1932: the hub writes Ready itself (`_readied`); only where it cannot write for the organization
+        # a runner without `ready.hub` gets the order it got before
+        "ready": {"head_key": decision.ready, "head_sha": head_sha}
+        if decision.ready is not None and decision.ready_by_device
+        else None,
         "tell": tell,
     }
     return answer, [event[0] for event in decision.events]
+
+
+def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Prefetched) -> bool:
+    """The watching device announced `ready.hub` (WP-29b), so it words the hub's `not_ready` tells (one probe of the
+    device's primary key, only for such a tell, and at most once per report: `Prefetched.hub_ready`)."""
+    from agent_hub.device.features import READY_HUB, announced  # noqa: PLC0415 - kept local like `readying`
+
+    if device not in prefetched.hub_ready:
+        prefetched.hub_ready[device] = announced(connection, device, READY_HUB)
+    return prefetched.hub_ready[device]
+
+
+READY_CODES = {"stale": "merge_outdated"}
+"""The code a `not_ready` tell names by the outcome of the hub's Ready (`readying.failed`): `merge_outdated` when the
+pull request or the hub's facts no longer allowed it, `upstream_error` for every other (`refused:<code>`, `failed`,
+`expired`), as the contract's codes of a tell go."""
+
+
+READY_STOPPED = STOPPED
+"""The reason of the `not_ready` tell after `readying.MAX_ATTEMPTS` hub Ready intents of one head ended without the
+write: auto-merge wants no further one for the head, a person marks it ready (`_ready_failed`)."""
+WRITER_UNAVAILABLE = "ready_writer_unavailable"
+"""The reason of the `not_ready` tell of a finished draft whose watching device announced `ready.hub` while the hub
+has no writer for the organization: told once per head, a person marks it ready, and the hub writes it itself once it
+can (`_readied`, `readying.ORPHANED`)."""
+READY_HELD = "draft_hold"
+"""The reason of the `not_ready` tell of a finished draft a person's draft hold keeps a draft (ADR-1905: only a
+person's Ready ends it; the hub reads the hold without bots and apps, `readying.HELD`): told once per head."""
+
+
+READY_REVERTED = "ready_reverted"
+"""The reason of the `not_ready` tell of a pull request the hub set back to draft because its Ready reached a newer head
+than the one it decided (`readying.revert`, ADR-1298): told once; the new head needs its own reviews."""
+
+
+def _reverted(
+    connection: Connection,
+    decision: Decision,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    looks: readying.Looks | None = None,
+) -> None:
+    """The compensation of a Ready that reached a newer head (`readying.revert`, Review 1 of #1939 and of 8340779): only
+    for a link whose state marks another head readied than its current one. The mark stays while the answer is `OPEN`
+    (it cannot be told yet, also while the compensation waits for its write; `revert` bounds it by
+    `store.LIVE_WINDOW`) and is dropped on a conclusive one, so the task is told once (`NOT_READY` with
+    `READY_REVERTED`, audited) when the compensation - recorded by the job from GitHub's answer or by this fallback -
+    was written back to draft (`done`); one that ended without its write is told nothing."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    state = decision.state
+    if state is None or kept is None or state.readied is None or state.readied == state.head_key:
+        return
+    if state.head_sha is None:
+        return
+    found = readying.revert(
+        connection, kept.repo_id, kept.number, state.head_sha, readied=state.readied, now=now, looks=looks
+    )
+    if found == readying.OPEN:
+        return
+    decision.state = replace(state, readied=None)
+    if found == readying.REVERTED:
+        decision.events.append((NOT_READY, None, READY_REVERTED, None))
+
+
+def _ready_failed(
+    connection: Connection,
+    decision: Decision,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    *,
+    device: UUID | None,
+    looks: readying.Looks | None = None,
+) -> None:
+    """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
+    `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
+
+    - a hub Ready ended without the write (its outcome, `expired`, or a claim without an outcome, `unsettled`): the task
+      is told (`NOT_READY`, audited) and the mark is dropped, so the decision wants the Ready again and the hub records
+      a new attempt (`readying.ordered`) - after `readying.MAX_ATTEMPTS` of the head it records none any more, and the
+      tell of the last one names `READY_STOPPED`, once, because the mark is never set again for that head by
+      auto-merge;
+    - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
+      write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
+      had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` - a
+      runner before WP-29b carried out the older hub's order itself and stays untouched -, once recorded the rule
+      above bounds it.
+
+    Read with the report's other marked heads (`looks`: `NEWEST`, `SHOWN` and the counts after a failure, one
+    statement each for the whole report), and one probe of the device's primary key for an orphaned head, only while
+    the state marks the head readied. A hub's own decision without a device (`hubdecide`) wants no orphaned head again:
+    no device announced `ready.hub` for it."""
+    from agent_hub.device.features import READY_HUB, announced  # noqa: PLC0415 - kept local like `readying`
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    state = decision.state
+    if state is None or kept is None or state.readied is None or state.readied != state.head_key:
+        return
+    if state.head_sha is None or decision.ready is not None:
+        return
+    found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now, looks=looks)
+    if found is None:
+        return
+    if found == readying.ORPHANED:
+        if not announced(connection, device, READY_HUB):
+            # a runner before WP-29b carried out the older hub's order itself (and told its own failure): untouched,
+            # nothing is wanted again for that head (Review 2 of #1939, item 3)
+            return
+        decision.ready = state.head_key
+        decision.events.append((READIED, None, state.reason, None))
+        return
+    attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
+    exhausted = attempted >= readying.MAX_ATTEMPTS
+    decision.state = replace(state, readied=None)
+    reason = READY_STOPPED if exhausted else None
+    decision.events.append((NOT_READY, None, reason, READY_CODES.get(found, "upstream_error")))
+
+
+def _readied(
+    connection: Connection,
+    decision: Decision,
+    before: State | None,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    *,
+    device: UUID | None,
+    looks: readying.Looks | None = None,
+) -> None:
+    """The Ready the decision wants (module docstring, "Ready") is written by the hub itself (WP-29b of ADR-1932): its
+    `ready` intent of the mode `hub` for exactly the head (`agent_hub.operations.readying.ordered`, carried out by
+    `agent_hub.prflow.ready`), and no device is ordered. Where the hub cannot write for the organization now and the
+    reporting device did not announce `ready.hub` - a runner without the raise file `ADR-1939.json` of this change,
+    which still judges Ready with its own rule - the decision keeps the device's order as before WP-29b
+    (`Decision.ready_by_device`). Otherwise, when nothing is recorded - no kept facts of the link, no open draft at
+    that head in the reader's row, a refusal of the hub's
+    Ready rule or no writer for a runner of WP-29b - the decision forgets the Ready (its `readied` head and its event),
+    so the next report wants it again."""
+    from agent_hub.device.features import READY_HUB, announced  # noqa: PLC0415 - kept local like `readying`
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    if decision.ready is None:
+        return
+    state = cast(State, decision.state)
+    head_sha = state.head_sha
+    outcome = readying.NOT_NOW
+    if kept is not None and head_sha is not None:
+        outcome = readying.ordered(connection, kept.repo_id, kept.number, head_sha, head_key=decision.ready, now=now)
+    if outcome == readying.RECORDED:
+        if looks is not None:
+            # the new intent changes what a later link of the same pull request reads in this report
+            looks.forget(cast(hubfacts.Kept, kept).repo_id, cast(hubfacts.Kept, kept).number)
+        return
+    if outcome == readying.NO_WRITER and not announced(connection, device, READY_HUB):
+        decision.ready_by_device = True  # an older runner, untouched: its order and its own rule, as before WP-29b
+        return
+    if outcome == readying.NO_WRITER:
+        # a runner of WP-29b writes no Ready and the hub cannot write for the organization now: the mark stays, so the
+        # task is told once per head that a person marks it ready (`WRITER_UNAVAILABLE`); once the hub can write, the
+        # head without a hub Ready is wanted again (`readying.ORPHANED`, `_ready_failed`)
+        decision.events = [event for event in decision.events if event[0] != READIED]
+        decision.events.append((NOT_READY, None, WRITER_UNAVAILABLE, None))
+        decision.ready = None
+        return
+    if outcome == readying.HELD:
+        # a person's draft hold stands (ADR-1905: only a person's Ready ends it; bots and apps hold nothing): the mark
+        # stays and the task is told once per head that a person marks it ready (`READY_HELD`), never a silent stall;
+        # a head marked before (wanted again as orphaned) is told nothing more
+        decision.events = [event for event in decision.events if event[0] != READIED]
+        if before is None or before.readied != state.head_key:
+            decision.events.append((NOT_READY, None, READY_HELD, None))
+        decision.ready = None
+        return
+    decision.state = replace(state, readied=None if before is None else before.readied)
+    decision.events = [event for event in decision.events if event[0] != READIED]
+    decision.ready = None
 
 
 # ---------------------------------------------------------------------------------------------- the person's records

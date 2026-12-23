@@ -8,5 +8,12 @@
   ],
   "primary_key": ["hub_key_id", "seq"],
   "writer": ["SELECT", "INSERT"],
-  "append_only": true
+  "append_only": true,
+  "append_only_sample": {
+    "hub_key_id": "hub-test",
+    "seq": 1,
+    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "published_at": {"time": "now"},
+    "signature": {"bytes": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}
+  }
 }

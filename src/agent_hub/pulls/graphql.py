@@ -7,7 +7,8 @@ Two queries, each asking `rateLimit { remaining resetAt }` (the guard of `github
   decision), and on the first page the repository's facts (GitHub's ID, `private`, default branch, open issues), the
   head and CI of each listed branch (variables `branch0`, `branch1`, ...) and, when asked, `.github/pr-guard.json` of
   the default branch;
-- `PULL_QUERY`: one pull request by number with every field the reader keeps, a page of 100 of its comments (with
+- `PULL_QUERY`: one pull request by number with every field the reader keeps (among them `changedFiles`, the count of
+  files of its diff against the merge base, ADR-1417 addendum of 2026-12-22), a page of 100 of its comments (with
   their bodies, which the reader parses for A38 reviews and does not keep) and a page of 100 check runs and commit
   statuses of its head; the reader asks the next page of either while GitHub has one, and only of a list that has
   one (`withComments`, `withContexts`): GitHub leaves the other list out of that answer, and `parse_pull` is told
@@ -77,7 +78,7 @@ PULL_QUERY = (
     pullRequest(number: $number) {"""
     + _LIST_FIELDS
     + """
-      baseRefOid merged mergedAt closedAt
+      id baseRefOid merged mergedAt closedAt changedFiles
       mergedBy { __typename login }
       allComments: comments(first: 100, after: $comments) @include(if: $withComments) {
         pageInfo { hasNextPage endCursor }
@@ -534,6 +535,23 @@ class Pull:
     comments_cursor: str | None
     checks: tuple[Check, ...]
     checks_cursor: str | None
+    changed_files: int | None = None
+    """GitHub's `changedFiles`: the number of files of the diff from the merge base with the base branch to
+    `head_sha`, of the same answer (`hub.core_pull.changed_files`); `parse_pull` always sets it, None only for a pull
+    request built without it, which the coordinator reads as unknown (`coordinator.machine.Facts.unchanged`)."""
+    node_id: str | None = None
+    """GitHub's node ID of the pull request (`id`), kept in `hub.core_pull.node_id` for the hub's own Ready write
+    (`agent_hub.prflow.ready`, WP-29b): the writer reads no node ID of its own (E-93). None when GitHub's answer names
+    none in GitHub's form (an older answer, a test's)."""
+
+
+NODE_ID_RE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
+"""The form of a node ID as GitHub answers it (the CHECK of `hub.core_pull.node_id`)."""
+
+
+def _node_id(node: Any) -> str | None:
+    found = node.get("id") if isinstance(node, Mapping) else None
+    return found if isinstance(found, str) and NODE_ID_RE.fullmatch(found) else None
 
 
 def _state(node: Any) -> str:
@@ -616,6 +634,8 @@ def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pu
         comments_cursor=comments_cursor,
         checks=checks,
         checks_cursor=checks_cursor,
+        changed_files=_count(node, "changedFiles"),
+        node_id=_node_id(node),
     )
 
 
