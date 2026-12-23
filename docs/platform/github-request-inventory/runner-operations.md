@@ -180,8 +180,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-023 | src/agent_runner/github/repos.py | _lists | REST | `GET /user/installations/{id}/repositories` (paginated) | Same | Per installation and page of 100. | read, `github.list_repositories`, core | Repositories listed to the session. | The current listing. |
 | R-024 | src/agent_runner/github/repos.py | _lists | REST | `GET /user/repos` (paginated) | Same, when the App endpoints refuse the token | Per page of 100. | read, `github.list_repositories`, core | Repositories of a token that is no App token. | The current listing. |
 | R-025 | src/agent_runner/github/ops.py | app_installation_lists | REST | `GET /installation/repositories` (paginated) | `github.list_repositories` of a company App | Per installation and page of 100. | read, `github.list_repositories`, core, gate `installation:<id>` | Repositories of each installation. | The current listing. |
-| R-026 | src/agent_runner/github/pullquery.py | _ask | GraphQL | Query `BriefPull`, note 5 | Brief `github.get_pull_request` the hub did not answer | Once, plus up to 2 more after `REREAD_DELAYS`. | read, `github.get_pull_request`, graphql | Result header, `mergeable`, `checks.state`. | Seconds; sessions decide on head and checks. |
-| R-027 | src/agent_runner/github/pulls.py | read_pull | REST | `GET /repos/{r}/pulls/{n}` | Full `github.get_pull_request` or REST fallback; background helper | 1 to 3 reads (`REREAD_DELAYS`); ETag only. | caller's lane, core | Title, body, state, draft, head, base, `mergeable`. | Seconds. |
+| R-026 | src/agent_runner/github/pullquery.py | _ask | GraphQL | Query `BriefPull`, note 5 | Brief `github.get_pull_request` the hub did not answer | Once per operation (ADR-2032). | read, `github.get_pull_request`, graphql | Result header, `mergeable`, `checks.state`. | Seconds; sessions decide on head and checks. |
+| R-027 | src/agent_runner/github/pulls.py | read_pull | REST | `GET /repos/{r}/pulls/{n}` | Full `github.get_pull_request` or REST fallback; background helper | Once per operation; the watch 1 to 3 (`REREAD_DELAYS`); ETag only. | caller's lane, core | Title, body, state, draft, head, base, `mergeable`. | Seconds. |
 | R-028 | src/agent_runner/github/pulls.py | get_pull_request | REST | `GET /repos/{r}/pulls/{n}/files` (paginated) | Full `github.get_pull_request` | Per page of 100; ETag only. | read, `github.get_pull_request`, core | File list and patches of the answer. | The current head's diff. |
 | R-029 | src/agent_runner/github/pulls.py | get_pull_request | REST | `GET /repos/{r}/issues/{n}/comments` (paginated) | Full `github.get_pull_request` | Per page of 100; ETag only. | read, `github.get_pull_request`, core | Comments of the answer. | Seconds; reviews are read right after posting. |
 | R-030 | src/agent_runner/github/merge.py | checks_of | REST | `GET /repos/{r}/commits/{ref}/check-runs` (paginated) | get_checks, brief get_pull_request fallback, merge pre-check | Per page of 100, up to 10; fresh for a full SHA. | caller's lane, core | The one `state` and the list of check runs. | Never older than the last check event. |
@@ -351,7 +351,7 @@ Notes:
 | `KEEPER_MIN_S` | github/events.py | 15 s | The gap before an early tick of `github_pr_watch` an event asked for. |
 | `DRAIN_CHECK_S` | github/events.py | 30 s | The longest single wait step of get_checks. |
 | `MAX_PAGES` | github/events.py | 20 | Feed pages per pull. |
-| `REREAD_DELAYS` | github/pulls.py | 1 s, 2 s | The repeated reads of a pull request while `mergeable` is null. |
+| `REREAD_DELAYS` | github/pulls.py | 1 s, 2 s | The watch's repeated reads of a pull request while `mergeable` is null. |
 | `CHECKS_SHOWN`, `REVIEWS_SHOWN` | github/merge.py | 1000, 100 | Up to 10 pages of check runs per read. |
 | `LOCK_WAIT_S`, `LOCK_POLL_S` | github/merge.py | 120 s, 0.5 s | The merge lock (the store only, no GitHub request). |
 | `TOKEN_MARGIN_S` | github/app.py | 300 s | Renewal of an installation token before its expiry. |
@@ -436,12 +436,12 @@ Counts that depend on data are per page or per item, as the code says.
   - Identity and token: R-001 or R-002, and R-007 per installation.
 - `github.get_pull_request`, brief
   - Pre-check: P.
-  - Executor: none when the hub answers; else R-026 one to three times; as the REST fallback R-027 one to three times, R-030 and R-031.
+  - Executor: none when the hub answers; else R-026 once; as the REST fallback R-027 once, R-030 and R-031.
   - Fact reads: all of them.
   - Content reads: none.
 - `github.get_pull_request`, full
   - Pre-check: P.
-  - Executor: R-027 one to three times, R-028 per 100 files, R-029 per 100 comments.
+  - Executor: R-027 once, R-028 per 100 files, R-029 per 100 comments.
   - Fact reads: R-027, R-029.
   - Content reads: R-028 (patches).
 - `github.list_pull_requests`
@@ -888,8 +888,8 @@ The lines below count the requests beyond that prelude.
 The reads the hub keeps by key or by event are the hub's, once per key or event for every session together, and are not counted per execution below.
 
 - `github.list_repositories`: an App's lists end (R-006, R-025); a person's token keeps its 1 read and 1 per installation.
-- `github.get_pull_request`, brief: no request remains; the query and its repeats while `mergeable` is unknown end (R-026, R-027, R-030, R-031).
-- `github.get_pull_request`, full: the pages of files with patches remain (R-028); R-027 with its repeats and R-029 end.
+- `github.get_pull_request`, brief: no request remains; the query ends (R-026, R-027, R-030, R-031).
+- `github.get_pull_request`, full: the pages of files with patches remain (R-028); R-027 and R-029 end.
 - `github.list_pull_requests`: no request remains; R-074 ends.
 - `github.list_issues`: no request remains; R-068 ends.
 - `github.get_issue`: no request remains; R-069 and R-070 end.

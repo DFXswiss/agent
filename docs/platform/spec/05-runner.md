@@ -5041,11 +5041,13 @@ Pipeline for every `request_operation`:
     `agent a38 run` takes that checkout in the test VM of `test.run` (`docs/a38.md`).
     No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle
 - Type: `github.get_pull_request`
-  - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses, asked again after 1 s and 2 s while `mergeable` is unknown;
+  - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses;
     REST is the fallback - for the whole read when the query cannot answer or the `graphql` budget is used up (no wait for it, ADR-1052 section 6), for the checks alone (as `github.get_checks`) when the query cannot name their state as REST does.
-    REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
+    REST reads `GET /repos/{r}/pulls/{n}` (KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
     the full answer is cut to 48 KiB, what a session reads in one answer: the body first, down to one character, continued by `body_offset`/`body_next_offset` (not `truncated`), then the newest comments (the last one cut instead of left out, to at least one character), the last files, the title, then patches while they fit;
-    with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` without the second reads for `mergeable` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`; each cut keeps the longest prefix or head whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body cut to at least one character and `truncated`)
+    with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`; each cut keeps the longest prefix or head whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body cut to at least one character and `truncated`)
+    Every answer asks GitHub for the pull request once, with the query or with `GET /repos/{r}/pulls/{n}` (ADR-2032).
+    An open pull request whose `mergeable` GitHub still computes is answered with `mergeable` `null` and its `mergeable_state`, never read again in the same operation; `null` means unknown, never "no conflict", and a session reads it again with a later operation.
     Before all of this a brief read asks the hub (ADR-1417 addendum of 2026-12-21, `github.hubpull`): `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<the operation's session>`.
     For `kept` true the answer is the hub's state with `hub_read_at` and no request to GitHub; a guest without `HUB-PULL-STATE` gets it without `hub_read_at`.
     For `kept` false, and for `404` of a hub of before the route, the brief read goes to GitHub as described above.
