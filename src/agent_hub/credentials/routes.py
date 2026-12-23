@@ -112,7 +112,7 @@ from agent_hub.requests.store import authorizes_write
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import accounts, addresses
 from agent_hub.telegram import store as telegram
 
 router = HubRouter()
@@ -459,6 +459,10 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
+        if body.request_id is not None and kind in addresses.KINDS:
+            # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
+            # the stored addresses of the record end with its write; a renewal is the same account and keeps them
+            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
             model_retry.after_credential(connection, owner_id, kind, written, effects)

@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import hmac
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -285,9 +285,18 @@ def _prefix(key_id: str, platform: bool) -> bytes:
     return _part(key_id.encode("ascii")) + _part(b"1" if platform else b"0")
 
 
-def current(connection: Connection, org: UUID, platform: PlatformState | None) -> Prepared:
-    """The releases and verdicts judged in the request, as the decision judged them before ADR-1963: without the key."""
-    releases = released_in(connection, [str(org)], platform)
+def current(
+    connection: Connection,
+    org: UUID,
+    platform: PlatformState | None,
+    *,
+    admin: Sequence[UUID] = (),
+) -> Prepared:
+    """The releases and verdicts judged in the request, as the decision judged them before ADR-1963: without the key,
+    and for an admin's private organization `org` served for the organizations `admin` as well (ADR-1907), whose
+    candidates have no prepared list yet; `released_in` with `private` then holds the volume bound itself."""
+    orgs = [str(org), *(str(other) for other in admin)]
+    releases = released_in(connection, orgs, platform, private=str(org) if admin else None)
     ids = [release.id for release in releases]
     verdicts = verdict_rule.of_records(connection, [(release.id, release.owner) for release in releases], platform)
     stale = _needs(connection, ids)

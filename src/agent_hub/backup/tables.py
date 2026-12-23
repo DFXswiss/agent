@@ -567,6 +567,9 @@ RULES: tuple[TableRule, ...] = (
     # read from the item itself (no subquery per row and file)
     TableRule("subscription_transfer", "org_id = %(org)s"),
     TableRule("subscription_transfer_item", "from_owner = %(org)s OR to_owner = %(org)s"),
+    # the addresses of subscriptions sealed for the org's members (ADR-1892 section 6c): every row names the org whose
+    # key seals it
+    TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
@@ -760,6 +763,14 @@ EXCLUDED: Mapping[str, str] = {
         "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
         " github_delivery_raw, which no export carries either"
     ),
+    "gh_redelivery": (
+        "the redeliveries the hub asked GitHub for (ADR-2032 S1c): no org's data, like gh_delivery_gap; a restored"
+        " hub asks again what is due on its gaps"
+    ),
+    "gh_redelivery_budget": (
+        "the redeliveries of the current and the last hour per GitHub identity (ADR-2032 S1c): no org's data; a"
+        " restored hub counts from zero, within GitHub's own limits, which its bounds stay far below"
+    ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
@@ -891,7 +902,7 @@ EXCLUDED: Mapping[str, str] = {
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
-    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event"}
+    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event", "gh_redelivery"}
 )
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""

@@ -344,6 +344,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
         "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
+        "subscription_address": (
+            "record",
+            "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
+            " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+        ),
         "hosted_orchestrator": (
             "latest",
             "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
@@ -878,6 +883,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one row per listed GitHub delivery the hub did not hold, closed once and never deleted (ADR-2032 S1,"
             " E-66): it grows with the deliveries GitHub could not deliver and the refusals of the webhook route",
+        ),
+        "gh_redelivery": (
+            "record",
+            "one row per redelivery the hub asked GitHub for, never deleted (ADR-2032 S1c, E-66): 240 in the estimated"
+            " rolling hour per App (agent_hub.deliveryledger.redelivery.PER_HOUR), up to 360 in a real 60 minutes at a"
+            " run every 30 seconds and always fewer than 480",
+        ),
+        "gh_redelivery_budget": (
+            "latest",
+            "one row per identity GitHub counts the hub's redeliveries against (ADR-2032 S1c): the Apps whose webhooks"
+            " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

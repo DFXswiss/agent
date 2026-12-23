@@ -61,7 +61,9 @@ registration runs in one transaction:
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
      kind and head with the same result (`defects`, for Review 2 also `blocks_merge`; a Review 2 of another known
      model is no repetition, an unknown model on either side is one, ADR-1145 as amended 2026-12-19) - before
-     anything is forwarded to a device;
+     anything is forwarded to a device; while the switch `records_decide` is on, a review of a pull request whose review
+     the record decides is `rejected` with `params_invalid` (`reviews.ended`, docs/platform/pull-request-records.md,
+     "When the comments end"): the record of `review.verdict` takes its place;
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
@@ -219,7 +221,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, RECORDS_DECIDE, TASK_TODOS, Switches
+from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -818,11 +820,14 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     )
 
 
-def _type_refusal(connection: Connection, request: RegistrationRequest, device: UUID, features: Switches) -> str | None:
+def _type_refusal(
+    connection: Connection, request: RegistrationRequest, device: UUID, features: Switches, *, wg_id: UUID
+) -> str | None:
     """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
     `label_forbidden` or `runner_outdated` (`labels.refusal`), `review_duplicate` or `params_invalid`
-    (`reviews.refusal`; the latter only for a `device` that announced `review.once`), `merge_release_base` or
-    `runner_outdated` (`releases.refusal`), None when all pass."""
+    (`reviews.refusal`; the latter only for a `device` that announced `review.once`; and `reviews.ended` of a review
+    comment the record replaces while `records_decide` is on), `merge_release_base` or `runner_outdated`
+    (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
@@ -830,8 +835,14 @@ def _type_refusal(connection: Connection, request: RegistrationRequest, device: 
     refused = labels.refusal(request.type, request.label_ci)
     if refused is None and request.type in reviews.REVIEW_TYPES:
         refused = reviews.refusal(
-            request.type, request.review_once, announced=announced(connection, device, REVIEW_ONCE)
+            request.type,
+            request.review_once,
+            announced=announced(connection, device, REVIEW_ONCE),
+            classes=features.enabled(FINDING_CLASSES),  # ADR-2294: the shape of the merge signal
         )
+        facts, records = request.review_once, features.enabled(RECORDS_DECIDE)
+        if refused is None and reviews.ended(connection, request.type, facts, wg_id=wg_id, records=records):
+            refused = reviews.ENDED_CODE
     return refused or releases.refusal(request.type, request.merge_release, request.merge_target)
 
 
@@ -857,7 +868,7 @@ def _refusal(
     # like a first-program review subagent - no scope of its own
     if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
-    refused_type = _type_refusal(connection, request, parent.device_id, features)
+    refused_type = _type_refusal(connection, request, parent.device_id, features, wg_id=task.wg_id)
     if refused_type is not None:
         return "rejected", refused_type
     exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
@@ -1562,9 +1573,9 @@ def _answer_work(
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
-        # H3f: the review record, its findings and its comparison with the review comment of the head (the answer's
-        # field is `review_records.field` of the decision's outcome)
-        review_records.record(connection, decided.recorded)
+        # H3f: the review record, its findings, its comparison with the review comment of the head and, with
+        # `records_decide`, its review row and columns (the answer's field is `review_records.field` of the outcome)
+        review_records.record(connection, decided.recorded, switches=switches, now=now, effects=outcome.effects)
         # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
         outcome.body.update(
             pullpage.answer(

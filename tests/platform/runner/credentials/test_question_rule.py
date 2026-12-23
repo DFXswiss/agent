@@ -486,6 +486,7 @@ def test_the_amender_is_registered_also_for_a_resumed_session() -> None:
     assert found["rules.questions"].on_resume
     assert [item.name for item in session_request.AMENDERS] == [
         "rules.personal",
+        "rules.switches",
         "rules.questions",
         "rules.early_stop",
         "rules.moved_target",

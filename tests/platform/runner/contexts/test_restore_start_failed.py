@@ -22,16 +22,18 @@ from agent_runner.contexts import restore as restore_module
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.restore import NOTE_MAX, RESTORE_FAILED_LINE, Restored, fit_note, refused_object
 from agent_runner.guestlink.errors import GuestError, GuestRefused, checked_pointers
+from agent_runner.model import access
 from agent_runner.sessions import events, failure
 from agent_runner.sessions import start as starting
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.service import SessionService
 from agent_runner.sessions.start import Starter, without_speaker
 from agent_runner.startguard import reconcile
+from tests.platform.runner import decided
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from ..sessions.kit import TASK, deciding, desired, session_id, wire
+from ..sessions.kit import OWN_ORDERS, TASK, deciding, desired, order_wire, session_id, wire
 from .kit import CKit, archive, ckit, context_json
 from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, name_context, start
@@ -40,6 +42,8 @@ FLASH = "deepseek/deepseek-v4.1-flash-1017"
 """A model the packaged catalog allows only for DFX access."""
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
 LINE = "agent.dfx.swiss instruction from: an unnamed member (member x)."
+WITHOUT_RULE = {name: value for name, value in decided.PLATFORM.items() if name != "model_guest_changes"}
+"""The test device's decisions without the hub's rule of the models' guest changes (an older hub)."""
 
 
 def refuse_restores_of(ck: CKit, object_id: str) -> None:
@@ -621,6 +625,50 @@ def test_a_restored_start_set_up_again_on_a_golden_without_its_model_leaves_the_
         assert third == [object_id]
         async with env.pool.connection() as conn:
             assert await store.restore_failures(conn, TASK, object_id) == 1
+
+    run(rig, body)
+
+
+def test_a_restored_start_set_up_again_without_the_hubs_rule_of_the_models_ends_with_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Second review of #2229, L2: a start of the first program on its owner's API key restored a checkpoint, and
+    when the runner sets it up again the device holds the hub's decisions without `model_guest_changes` - a real
+    missing decision, read by the real `known_model`. The start set up again ends with that failure and its details
+    (`agent_start_failed`, `step: model`, `decision_missing`), never as `capacity_exhausted`, and the checkpoint is
+    neither marked nor named to the hub: the next start restores it."""
+
+    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+        return access.Opened("test-own-key-not-real", 1)
+
+    monkeypatch.setattr(access, "owner_opened", opened)
+    on_key = {"model_access_pref": "api_key", "access": order_wire(OWN_ORDERS["api_key"])}
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        name_reporting(ck, 2, object_id, **on_key)
+        report = await Starter(ck.pk.kit.session_env).start(desired(2, model_access_pref="api_key"))
+        assert report.started, ck.lines
+        assert creates(ck, 2)[0]["restore"]["object_id"] == object_id  # its agent has not run: `agent_starting`
+        decided.install(base=WITHOUT_RULE)
+        service = SessionService(ck.pk.kit.session_env)
+        await reconcile._start_again(env.context, service, await ck.pk.kit.stored(session_id(2)))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert (await ck.pk.kit.transitions(session_id(2)))[-1] == ("failed", "agent_start_failed")
+        [failed] = [item for item in await ck.pk.kit.of_kind("session_transition") if item["state"] == "failed"]
+        assert "restored_object" not in failed
+        expected = f"start_restart_failed session_id={session_id(2)} code=agent_start_failed"
+        assert any(expected in line for line in ck.lines), ck.lines
+        details = (await status_events(ck, 2))[-1]["details"]
+        assert (details["step"], details["decision_missing"]) == ("model", "model_guest_changes")
+        async with env.pool.connection() as conn:
+            assert await store.restore_failures(conn, TASK, object_id) == 0
+            assert await store.unstarted_restore(conn, session_id(2)) == object_id
+        # with the hub's rule held again the next start restores the same checkpoint
+        decided.install()
+        name_reporting(ck, 3, object_id)
+        assert (await start(ck, 3))["restore"]["object_id"] == object_id
 
     run(rig, body)
 
