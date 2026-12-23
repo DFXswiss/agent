@@ -1,4 +1,5 @@
 -- 20261223082312_task_topic_status: the index of a topic's tasks by status, built concurrently, for the moves of V-PR2190-b
+-- requires: 20261223082311_topic_move
 -- transaction: none
 --
 -- The job `workflows.moves` takes the next tasks of a topic that hold one status in the order of their IDs, and a
