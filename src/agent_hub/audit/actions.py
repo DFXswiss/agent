@@ -89,10 +89,14 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
         "read.org.pull_open_list",  # ADR-1516 section 5
+        "read.org.pull_open_all",  # ADR-1516 section 10
         "read.org.pull_overview",  # ADR-1516
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
+        "read.platform.github_capacity",  # ADR-1914
+        "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
+        "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
         "read.github_identity",
@@ -137,6 +141,8 @@ AUDIT_ACTIONS = frozenset(
         "workgroup.merge_constraints",  # ADR-1316 D-7, amendment of 2026-12-19
         "org.merge_manager",  # ADR-1660, owner decision of 2026-12-18
         "org.merge_manager_end",  # ADR-1660, owner decision of 2026-12-18
+        "auth.step_confirmation",  # ADR-1750 gap G1, decision of 2026-12-19
+        "read.me.step_confirmations",  # ADR-1750 gap G1, decision of 2026-12-19
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -187,6 +193,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.issue_types",
         "read.org.topic.types",
         "read.org.topic.key",
+        "read.task.follow",
         "board.put",
         "board.archive",
         "board.unarchive",
@@ -314,6 +321,7 @@ AUDIT_ACTIONS = frozenset(
         "device.resume",
         "device.retire",
         "device.vm_class",
+        "device.launcher_order",  # ADR-2020 section 4, ML-03
         "device_request.answered",
         "device_request.delivered",
         "device_request.expired",
@@ -388,9 +396,11 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
+        "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",
@@ -441,6 +451,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.audit",
         "read.org.audit.verify",
         "read.org.billing",
+        "read.org.access",
         "read.org.market_prices",
         "read.org.usage.hours",
         "read.org.costs",
@@ -490,6 +501,8 @@ AUDIT_ACTIONS = frozenset(
         "vnc.close",
         "terminal.connect",
         "terminal.close",
+        "run_stream.connect",
+        "run_stream.close",
         "read.stream.terminal",
         "read.task",
         "read.task.charges",

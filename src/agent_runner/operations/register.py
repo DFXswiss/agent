@@ -61,13 +61,20 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
   `mac.request` or `mac.release`, which the pipeline keeps with the checks (`MAC_BOOKING`) for the executor.
 - `dispatch_pull` (ADR-1259 section 3, rule E-76): for a `github.workflow_dispatch` that passed the local checks, the
-  workgroup's current epoch, the link tags of the open pull requests of its branch and the fact `workflow` (the file
-  on the head against the default branch: `same`, `changed`, `new`) and, for a light check of the CI gate, the fact
+  workgroup's current epoch, the link tags of the open pull requests of its branch and the fact `workflow` (whether
+  the file on the head is one the default branch held as its own state, ADR-1259 amendment of 2026-12-21: `same`,
+  `changed`, `new`) and, for a light check of the CI gate, the fact
   `light` (ADR-1478) that its pre-check read
   (`github.dispatch_facts.registration`), only towards a hub with `limits.api` 4 or more (`dispatch_facts`,
   `dispatch_facts.hub_takes_facts`). The hub decides from its own links of the task whether the branch belongs to one
   of them and whether the workflow may run, and answers the tag it matched (`dispatch_pull`, `Decision.dispatch_pull`),
   which the pipeline keeps with the checks for the executor, or the reason of its refusal (`Decision.dispatch_refused`).
+- `ready_target` (WP-29b of ADR-1932): for a `github.update_pull_request` that passed the local checks, whether it
+  takes a draft out of draft and, if so, the repository, the number, the head its pre-check read and the link tag
+  (`github.ready_target.registration`), only towards a hub with `limits.api` 9 or more (`ready_targets`,
+  `ready_target.hub_takes`). The hub decides Ready from its own facts and writes it itself; it answers
+  `{accepted: true}` (`Decision.ready_target`, kept with the checks: the executor writes nothing) or the reason of its
+  refusal (`Decision.ready_refused`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -99,7 +106,7 @@ from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import dispatch_facts as dispatch_pull
-from agent_runner.github import identity, label_ci, merge_release, review_once
+from agent_runner.github import identity, label_ci, merge_release, ready_target, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
@@ -195,6 +202,12 @@ class Decision:
     dispatch_refused: str | None = None
     """A refusal of `github.workflow_dispatch` by check H4c: the hub's reason (`dispatch_pull: {refused}`), whose
     sentence the session reads (`github.dispatch_facts.sentence`)."""
+    ready_target: bool = False
+    """`github.update_pull_request` (WP-29b of ADR-1932): the hub accepted the Ready its registration asked for and
+    marks the draft ready itself; the executor writes nothing (`github.ready_target.carried_out`)."""
+    ready_refused: str | None = None
+    """A refusal of the Ready by check H3e: the hub's reason (`ready_target: {refused}`), whose sentence the session
+    reads (`github.ready_target.message`)."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
@@ -291,6 +304,7 @@ async def build(
     github_api_url: str | None = None,
     dispatch_facts: bool = False,
     merge_targets: bool = False,
+    ready_targets: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
@@ -300,7 +314,8 @@ async def build(
     with which a `github.merge` names `merge_release`; `github_api_url`: the runner's configured GitHub API, whose host
     the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
     `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`); `merge_targets`: the hub takes `merge_target` and asks
-    its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905)."""
+    its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905); `ready_targets`:
+    the hub takes `ready_target` (`github.ready_target.hub_takes`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -382,6 +397,7 @@ async def build(
         body.update(
             milestone_fields(op.type, params, workgroup_key=key, epoch=epoch)
             | dispatch_fields(op.type, params, noted, workgroup_key=key, epoch=epoch, enabled=dispatch_facts)
+            | ready_field(op.type, noted, workgroup_key=key, epoch=epoch, enabled=ready_targets)
         )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
@@ -540,6 +556,18 @@ def dispatch_fields(
     return {dispatch_pull.DATA: facts}
 
 
+def ready_field(
+    op_type: str, noted: Mapping[str, Any], *, workgroup_key: bytes, epoch: int, enabled: bool
+) -> dict[str, Any]:
+    """`ready_target` of a checked `github.update_pull_request` towards a hub that takes it (`enabled`; WP-29b of
+    ADR-1932; empty otherwise and for every other type): the target its pre-check named (`noted`), with the pull
+    request's link tag under the workgroup's current key (`github.ready_target.registration`)."""
+    if not enabled or op_type != ready_target.TYPE:
+        return {}
+    found = ready_target.registration(noted.get(ready_target.DATA), workgroup_key=workgroup_key, epoch=epoch)
+    return {} if found is None else {ready_target.DATA: found}
+
+
 def _uuid(value: object) -> str:
     if not isinstance(value, str) or not UUID_RE.fullmatch(value):
         raise ValueError("uuid")
@@ -564,6 +592,7 @@ DECISION_FIELDS = frozenset(
         merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
+        ready_target.DATA,
         OUTDATED,
     }
 )
@@ -638,6 +667,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             merge_request=None if merged is None else dict(merged),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
+            ready_target=ready_target.parse(data.get(ready_target.DATA)),
         )
     if state == "duplicate":
         original = data.get("original")
@@ -653,14 +683,20 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, OUTDATED}
+    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, ready_target.DATA, OUTDATED}
     if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
     needs = parse_outdated(data.get(OUTDATED))
     if needs is not None and code != OUTDATED:
         raise ValueError("decision")  # the contract: the field only with the code
-    return Decision(str(state), error_code=known_code(code), dispatch_refused=refused, outdated_needs=needs)
+    return Decision(
+        str(state),
+        error_code=known_code(code),
+        dispatch_refused=refused,
+        outdated_needs=needs,
+        ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
+    )
 
 
 class Registrar:

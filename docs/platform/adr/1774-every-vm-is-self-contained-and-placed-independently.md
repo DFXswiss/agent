@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-12-19, owner decision); sets the target of rule [E-92](../KONZEPT.md#e-92) and turns every place where a VM depends on sharing a device with another VM into an implementation gap (section 5).
 It changes no code, no runtime behaviour, no permission, no secret and no security control by itself; the implementation follows in separate pull requests.
+Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the guest of each VM speaks to the hub itself and the launcher on macOS carries no data (D-2020-7), which closes the host path between the runner and a guest.
+ADR-2020 D-2020-13 decides the workspace transfer that section 3 leaves open (the session's calls and changed files through a relay of the hub that stores nothing, end to end encrypted), and the packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) close the gaps V1 to V6, first after ML-01 (D-2020-14).
+The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22 ("es muss vollständig egal sein auf welchem gerät die vm läuft"): the texts section 5 and the consequences call built state are open deviations of E-78, never rules.
 
 - [KONZEPT](../KONZEPT.md): [E-92](../KONZEPT.md#e-92), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-71](../KONZEPT.md#e-71), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-90](../KONZEPT.md#e-90)
 - Deviates from DESIGN.md: no
@@ -101,6 +104,11 @@ None is implemented by this ADR.
   This is the missing independent placement that pull request #4234 met.
 - V4, the browser VM of the platform browser starts on the device of its session.
 - V5, a subagent stays on its parent's device while that device is as little occupied as the best other (ADR-1452), and a child bound to its parent (a test workgroup's shared VM) stays there; the preference is allowed only as the result of the order, the binding is a gap.
+  Pull request #1845, which closed V5 partly, was reverted by #2036 until its acceptance of section 6 has passed; it comes back with #2046.
+  (d) A review subagent of its own program (ADR-1882 decision 4) never goes to its parent's device, also when the order would choose it, and is denied where only that device could take it: a deviation from section 1 points 2 and 3.
+  Its reason ([ADR-1882, amendment "the reviewer never starts on its parent's device"](1882-review-2-prefers-the-accepted-second-program-model.md)): the parent's runner starts a child it keeps from the registration answer, which names no program, so it would start the task's program on the child's model.
+  Closing it needs the registration answer to name the child's program under a runner feature, announced like `capacity.move`, and the runner to start the child with it; the hub then drops the exception.
+  The owner decides the deviation.
 - V6, a platform check of `.agent/ci.json` runs in CI VMs of its controller's device, and a CI check with its head archive waits for that controller (ADR-1452, 13-work-vm.md §2; already a row of E-78 in part D).
 - V7, a central image build has a hub placement, but the build's executor and its credentials come from one device's secrets socket (ADR-538 §4c point 11).
   Pull request #1847 closes only the refusal path of the build's VM (section 1 point 4): a device that refuses the VM before it exists reports `refused` with its placement, and the hub gives just that VM to another eligible device instead of ending the build `failed` (`contracts/changes/ADR-1774-central-build-refused-vm.md`).

@@ -39,6 +39,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 
 - The owner of a `claude_subscription` record is a user (`owner_kind = user`, as today) or an organization (`owner_kind = org`, `owner_id` the organization).
 - The check `credential_org_check` of `hub.credential` admits `claude_subscription` next to `github` for an organization's record.
+  *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"): the migration `20261221215857_org_program_subscription` widens it further to at most one primary `openai_subscription` record of the organization; the rule "never primary" below holds for its `claude_subscription` records.*
 - An organization's subscription is never primary and has the same body, the same API objects and the same mirrors (`hub.subscription_use`, `hub.subscription_quota`, the usage and history rows keyed by the record ID) as a user's further subscription.
 - The record keeps its ID when it moves to the organization, so every reading, limit, usage row and history entry of it stays attached.
 - `hub.subscription_transfer` keeps a transfer job: the organization, the starting admin, the direction (`to_org` or `to_user`), its filter as text, its state and times.
@@ -83,6 +84,9 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - A non-admin member, a former admin and anybody else get `404 not_found` for the record (its existence does not leak), as for another user's record today.
 - A device request (`claude.login`) for an organization's subscription is signed by the admin and accepted by a device only while its verified log names the signer an active admin of the owning organization.
   The hub admits, lists, delivers and keeps such a request by one rule (`_serves` of `agent_hub.requests.store`): the device holds the organization's key while the sender is an active admin - never the sender's own `CK`, so an admin without own access to the device's workgroup is served like any other.
+  The device choice follows the same rule (amendment of 2026-12-22): `GET /v1/me/devices` with a subscription purpose and `org` names for an active admin of `org` the devices that hold its key now (`eligibility.org_key_holders`), with `can`, presence and the runner-version rule as for every row.
+  So an admin the organization admitted without its consent (ADR-060, no own `CK` there) or without own workgroup access finds the device the hub prefers; the tool keeps its own check of the device against the verified log (`devicereq.org_device_keys`).
+  The admin's own `CK` eligibility and every other purpose stay as they were.
 - The routes of this ADR declare the right `org:admin` and check it with `rights.ORG_ADMIN` (`rights.can`, `rights.require`), the existing check, `404 not_found` otherwise.
 - Sessions of the organization use the subscription by its sealed `use`, as before; the release rule of ADR-788 takes an organization as owner when the use names that organization.
 - **Dashboard**: the figure "Action needed" and the case "subscriptions waiting for login or check" (`owner_requests`, the attention list) show an organization's subscription to every active admin of it.
@@ -132,6 +136,20 @@ This replaces the election above and the sentence of section 2 that the organiza
 - Persons' subscriptions: once a central executor takes the measurement, no other device measures or renews them either (ADR-538, amendment of 2026-12-21); their `CK` sealed for the platform key leaves the runner devices only with ADR-538 P5 and P6, which are not built (central-executor.md section 13.11).
 - The deviation above (a device the log no longer names a reader stays a candidate) is narrowed to central executors.
 - The activation in production is central-executor.md section 13; its gate 3 names the code (election, key rule, release rule).
+
+### 6a. Amended 2026-12-22: the whole path of an admin's login
+
+After the device choice (section 3) an admitted admin still could not take a waiting subscription to measured; the path is fixed end to end, for every active admin alike, with or without own consent or workgroup access.
+
+- The web lists it: "My subscriptions" shows an active admin, per organization, exactly the subscriptions `owner_requests` of `GET /v1/orgs/{org}/subscriptions` names (the rule of the tile "Needs a decision", `summary.org_owner_keys`), with name and address opened with the organization's key (`web/src/core/subscriptions/orgs.ts`).
+- The web logs it in: "Log in now" sends `claude.login` naming the organization (`owner`, `org_id`) to a device the hub names for the organization's key and its verified log confirms, and every follow-up - the code, the click into the check for humans, the relay - names it as well (`web/src/core/requests/client.ts`).
+- The device takes the admin's click: a login of an organization's subscription acts for the organization, so its requester is never its owner; the device now takes the click, the consents and the screen of an active admin's own identity (`Incoming.person`, runner version 9), never those of an agent.
+- The screen: an admin's `vnc.open` of such a login names the organization, the hub admits, keeps and tunnels it by the device rule of the organization's key (`store.ORG_SCREEN_KINDS`, `store.serves`), and the tool sends it so (`vnc --login`); the web has no VNC client.
+- The relay and every later step of the tool: `GET /v1/device-requests/{id}` names the request's organization (`org_id`), so `claude login --request --code`, `subscriptions check` and `vnc --login` reach the device of its key without `--org`.
+- Write-back, measurement and the counts worked already: the device writes the new login under the organization's key while answering the admin's request, the measuring central executor's next reading clears the need, and the list, the tile and `GET /v1/health/subscriptions` go down (`test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured`).
+- The own mailbox: the tool set it already (`subscriptions mailbox --id`), and the web now sets, removes and checks it under the organization's key as well.
+- `rotation_due` refuses nothing by itself: a login, a write-back and a renewal need a central executor that holds the current epoch of the organization's key and reads it by the verified log, whatever former holders remain.
+  Only while no such executor holds it does no device serve the organization's login; the web then names no device and the rotation (`agent-platform subscriptions org-rotate`), which the owner's gate of central-executor.md section 13 decides.
 
 ### 7. Performance
 

@@ -339,7 +339,7 @@ REFERENCES: dict[str, tuple[str, ...]] = {
         *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
     ),
     "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork"),
-    "github.create_branch": ("branch", "sha", "fork"),  # `keeper.MOVED`: a fork's pull request moved into the repo
+    "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
     "github.checkout": ("commit_sha", "repo"),
     "github.comment": ("a38",),
@@ -349,7 +349,7 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "review.verdict": ("profile",),
 }
 """The keys of a result kept in plaintext in `result` because rows are found by them in SQL (`reviews.store`,
-`workvm.full_suite`, `contexts.store`, `github.keeper` with `MOVED`, `github.watch`, `ci.area`, ...) or read from the
+`workvm.full_suite`, `contexts.store`, `github.watch` with `MOVED`, `ci.area`, ...) or read from the
 plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
 flags such as `up_to_date`, the A38 check's `{run, head}` - references, never content. Of `head` only `ref` and `sha`
 (`references`). Every other type keeps `{}`. A key read in SQL that is not listed here fails
@@ -368,12 +368,14 @@ RESULT_KEYS = {
         frozenset({"written"}),
     ),
     "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
+    "review.verdict": (frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}), frozenset()),
 }
-"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES` and of `github.create_pull_request`
-(`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`, `result_github_create_pull_request`; all
-`additionalProperties: false`). No other type's result has these shapes, so the signed result itself shows its type: a
-type named for it by someone else (the hub, `results.task_commits`, `results.task_pulls`) never makes another result -
-a checkout's `commit_sha` - a commit or a pull request of the task."""
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request` and
+of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,
+`result_github_create_pull_request`, `result_review_verdict`; all `additionalProperties: false`). No other type's result
+has these shapes, so the signed result itself shows its type: a type named for it by someone else (the hub,
+`results.task_commits`, `results.task_pulls`, `results.task_verdicts`) never makes another result - a checkout's
+`commit_sha` - a commit, a pull request or a verdict of the task."""
 
 
 def shaped(op_type: str, result: Mapping[str, Any]) -> bool:

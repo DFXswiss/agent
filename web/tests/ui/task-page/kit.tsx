@@ -1,6 +1,7 @@
 // Shared set-up of the tests of the task page in two columns (WM-08): the world of the shared parts (`work/world.tsx`)
 // with a task in the store, its sealed title, the organization's sealed names, a person's name, and a held answer of
 // the hub that a test lets go.
+import { fireEvent, within } from '@testing-library/react';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { names, putSealed, sealed } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
@@ -25,6 +26,15 @@ export function stored(t: WorkWorld, fields: Record<string, unknown> = {}, title
   titled(t, row.task_id, title);
   return row;
 }
+
+/** Chooses `action` (`correct` or `void`) of a work log's row menu (`RowMenu`, WM-17) inside `row`. */
+export function chooseLogAction(row: HTMLElement, action: 'correct' | 'void'): void {
+  fireEvent.click(within(row).getByTestId('task.time.log.menu.more'));
+  fireEvent.click(within(row).getByTestId(`task.time.log.${action}`));
+}
+
+/** The menu button of a work log's row. */
+export const logMenu = (row: HTMLElement): HTMLElement => within(row).getByTestId('task.time.log.menu.more');
 
 /** The organization's sealed names (key prefix SEC of `TOPIC`, an own type, a status) and the people's names. */
 export function named(t: WorkWorld): void {

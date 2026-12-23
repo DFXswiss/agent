@@ -12,7 +12,7 @@ from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.access import device_view
 from agent_hub.device.state import StateRequest
-from agent_hub.sessions import prompts, review2, test_rule, work_cap
+from agent_hub.sessions import prompts, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.device_state import provide
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -66,6 +66,8 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "vm_class": "M6",
             # the program the task is pinned to (ADR-1027 owner decision 6): the runner names it to the guest
             "agent_program": "claude-code",
+            # the hub's order to rest at the unit's lifetime between turns instead of failing (task 01a29fc0)
+            "rest_at_limit": True,
             # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access -
             # of the access kind the task is pinned to (its workgroup's default, ADR-1027), and no other is tried
             "access": {
@@ -226,6 +228,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "work_max_cpus": work_cap.work_max_cpus(desk.hub.config.features),
             "work_cap_scopes": work_cap.work_cap_scopes(desk.hub.config.features),
             "report_vm_purpose": True,
+            "run_vm_lifetime": run_lifetime.policy(desk.hub.config.features),
             # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
             "review2_models": review2.models(),
             "sessions": [],
@@ -380,6 +383,10 @@ def test_the_main_session_of_a_hosted_orchestrator_says_a_suspend_keeps_it(world
     found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
     assert found[main]["orchestrator_kept"] is True
     assert "orchestrator_kept" not in found[other_main]
+    # the hub's order to rest at the unit's lifetime (task 01a29fc0): every main session with a lifetime, not the
+    # orchestrator's, which has none
+    assert "rest_at_limit" not in found[main]
+    assert found[other_main]["rest_at_limit"] is True
 
 
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:

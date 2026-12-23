@@ -140,6 +140,9 @@ AUTO_MERGE_REASONS = (
     "approvals",
     "named_checks",
     "quiet_time",
+    "executor_unavailable",
+    "out_of_scope",
+    "constraints_unjudged",
     "refused",
     "outdated",
     "stopped",
@@ -230,16 +233,24 @@ def _watch(value: object) -> dict[str, Any] | None:
     return dict(value)
 
 
-def _untold(value: object) -> dict[str, str] | None:
+def _untold(value: object) -> dict[str, Any] | None:
     """The hub's `untold` of a link (ADR-608, amendment of 2026-12-12): since when and why no session of the task was
     told of its current conflict, or no report read it, past the bound, and what `since` is (`basis`: `conflict`,
-    `read` or `linked`); None when the hub names none or it has not the contract's shape. The reason and the basis are
-    the hub's, shown as they are (KONZEPT E-58)."""
-    if not isinstance(value, dict) or set(value) != {"since", "basis", "reason"}:
+    `read` or `linked`), with the hub's `read` of the reason `reader` (why its reader does not keep the repository
+    current: GitHub's code, status and message, the points remaining and when it reads again, ADR-1316 P3); None when
+    the hub names none or it has not the contract's shape. The reason, the basis and the cause are the hub's, shown as
+    they are (KONZEPT E-58)."""
+    required = {"since", "basis", "reason"}
+    if not isinstance(value, dict) or not required <= set(value) <= required | {"read"}:
         return None
     if not all(isinstance(value[key], str) for key in ("since", "basis", "reason")):
         return None
-    return {"since": value["since"], "basis": value["basis"], "reason": value["reason"]}
+    shown: dict[str, Any] = {"since": value["since"], "basis": value["basis"], "reason": value["reason"]}
+    if "read" in value:
+        if not isinstance(value["read"], dict):
+            return None
+        shown["read"] = dict(value["read"])
+    return shown
 
 
 OBLIGATION_STATES = ("review", "fix", "met")

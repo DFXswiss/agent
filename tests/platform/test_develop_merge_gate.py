@@ -33,6 +33,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.platform import dispatch_status
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_GATE = "platform-release-gate.yml"
@@ -226,7 +228,9 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     log = work / "log"
     log.write_text("", encoding="utf-8")
     for step in steps:
-        if "run" not in step:
+        # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
+        # (tests/platform/test_dispatch_status.py)
+        if "run" not in step or step["run"] == dispatch_status.STATUS_RUN:
             continue
         env = {"PATH": "/usr/bin:/bin", "LOG": str(log), **_env(step, event, ref)}
         script = STUBS + str(step["run"])
@@ -257,9 +261,21 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     tmp_path: Path, branch: str, event: str, ref: str
 ) -> None:
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
-    assert {"platform-lint", "platform-types", "platform-static-web", "platform-web-check"} <= pushed
-    assert {"scripts/light_consistency.py web", "scripts/light_consistency.py ui"} <= pushed
-    assert pushed - _checks_of(event, ref, tmp_path) == set()
+    assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
+    # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
+    # and the release build check of the web client left the push run; the release suites run them on the release head
+    # (tests/platform/test_release_gate.py).
+    moved = {
+        "platform-static-web",
+        "scripts/light_consistency.py web",
+        "scripts/light_consistency.py ui",
+        "platform-web-check",
+    }
+    assert pushed & moved == set()
+    dispatched = _checks_of(event, ref, tmp_path)
+    assert pushed - dispatched == set()
+    # a feature pull request keeps them in the job `check`
+    assert moved <= dispatched
 
 
 def test_the_model_sees_a_check_that_only_a_push_runs(tmp_path: Path) -> None:

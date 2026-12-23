@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["ts", "timestamp with time zone"],
+    ["kind", "text"],
+    ["core_seconds", "numeric"]
+  ],
+  "primary_key": ["wg_id", "ts", "kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the same sums per workgroup, UTC hour and kind (20261215132200_runner_usage_hour)"
+    ],
+    "primary_key": [
+      "migration 20261215132200_runner_usage_hour"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)"
+    ]
+  }
+}

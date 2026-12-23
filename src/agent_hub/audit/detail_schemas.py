@@ -244,6 +244,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -268,6 +269,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "auth.session_renew": {
         "properties": {"key_id": [{"type": "string", "pattern": "^session\\.[0-9a-f]{32}$"}]},
         "required": ["key_id"],
+    },
+    "auth.step_confirmation": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["requested", "used", "confirmed", "declined"]}],
+            "method": [{"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]}],
+            "route": [{"type": "string", "pattern": "^/v1/[ -~]{1,252}$"}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["step", "method", "route", "agent"],
     },
     "billing.export": {
         "properties": {
@@ -649,6 +661,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["device_kind"],
     },
+    "device.launcher_order": {
+        "properties": {
+            "order_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["start", "stop", "delete"]}],
+            "event": [{"type": "string", "enum": ["queued", "done", "failed", "expired"]}],
+            "fault": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "deadline",
+                        "signature",
+                        "schema",
+                        "order_unknown",
+                        "order_expired",
+                        "budget",
+                        "image_fetch",
+                        "image_digest",
+                        "exists",
+                        "not_found",
+                        "disk",
+                        "limactl",
+                    ],
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["order_id", "kind", "event", "fault"],
+    },
     "device.pause": {"properties": {}, "required": []},
     "device.resume": {
         "properties": {
@@ -930,7 +972,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["workgroups", "added", "removed"],
     },
-    "github.installation": {
+    "github.head_read_installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -938,7 +980,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["app_id", "installation_id", "account_id"],
     },
-    "github.head_read_installation": {
+    "github.installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -953,6 +995,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["identity_id"],
+    },
+    "github.quota_wait": {
+        "properties": {
+            "source": [{"type": "string", "enum": ["budget", "hub", "session"]}],
+            "lane": [{"type": "string", "enum": ["write", "read", "background", "operation"]}],
+            "identity": [
+                {"type": "string", "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"},
+                {"type": "null"},
+            ],
+            "resource": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}, {"type": "null"}],
+            "held": [{"type": "integer", "minimum": 1, "maximum": 1000000000}],
+            "seconds": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+        },
+        "required": ["source", "lane", "identity", "resource", "held", "seconds"],
     },
     "github_hook.create": {
         "properties": {
@@ -2612,6 +2668,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -2767,7 +2824,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "event": [
                 {
                     "type": "string",
-                    "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched", "readied"],
+                    "enum": [
+                        "ordered",
+                        "merged",
+                        "refused",
+                        "outdated",
+                        "stopped",
+                        "waiting",
+                        "dispatched",
+                        "readied",
+                        "not_ready",
+                    ],
                 }
             ],
             "attempt": [
@@ -2807,11 +2874,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "executor_unavailable",
+                        "out_of_scope",
+                        "constraints_unjudged",
                         "refused",
                         "outdated",
                         "stopped",
                     ],
                 },
+                {"type": "string", "enum": ["ready_writer_unavailable", "ready_reverted"]},
                 {"type": "null"},
             ],
             "code": [
@@ -2916,6 +2987,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "unplaced",
                         "device_away",
                         "session_ended",
+                        "reader",
+                        "untied",
                         "unreported",
                         "untold",
                         "unread",
@@ -3045,12 +3118,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
+    "read.device.launcher_orders": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
     "read.device.model_credential": {"properties": {}, "required": []},
@@ -3102,6 +3177,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
+    "read.me.step_confirmations": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
     "read.me.subscriptions.usage.hours": {"properties": {}, "required": []},
@@ -3121,6 +3197,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitors": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
+    "read.org.access": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},
     "read.org.attention.summary": {"properties": {}, "required": []},
     "read.org.audit": {"properties": {}, "required": []},
@@ -3153,6 +3230,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
+    "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
     "read.org.pull_open_history": {"properties": {}, "required": []},
     "read.org.pull_open_list": {"properties": {}, "required": []},
@@ -3189,6 +3267,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.github_budgets": {"properties": {}, "required": []},
+    "read.platform.github_capacity": {"properties": {}, "required": []},
+    "read.platform.github_capacity_breakdown": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
@@ -3420,6 +3500,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
+    "read.task.follow": {"properties": {}, "required": []},
     "read.task.glance": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
@@ -4402,6 +4483,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_read_yet",
                         "undelivered",
                         "session_ended",
+                        "checks_pending",
+                        "checks_held",
+                        "light_missing",
+                        "auto_fix",
+                        "conflict_list",
+                        "rerun_pending",
+                        "turn_open",
+                        "no_change_yet",
                     ],
                 }
             ],
@@ -4438,10 +4527,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "closing",
                         "ask",
+                        "write_back",
                     ],
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "number": [{"type": "integer", "minimum": 1}],
         },
         "required": ["mode", "step"],
     },
@@ -4908,6 +4999,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "requested": [{"type": "boolean"}],
         },
         "required": ["vm_id", "device_id", "requested"],
+    },
+    "run_stream.close": {
+        "properties": {
+            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["source_left", "target_left", "flow", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["phase", "reason", "seconds", "bytes"],
+    },
+    "run_stream.connect": {
+        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
+        "required": ["phase"],
     },
     "vnc.close": {
         "properties": {

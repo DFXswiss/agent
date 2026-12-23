@@ -58,7 +58,20 @@ sent.
 `agent_hub.http.readlog` stores it in its own transaction, committed before the answer leaves, while the lock is
 held; its repeats are counted in its window and their `audit.repeat` row names it as `first_wait` like a read's. The
 check of the table admits such a row only with exactly that method and route, and a pass appends one only when it
-still names them (`_accepted`). Every other route's write log rows are appended as before.
+still names them (`_accepted`). The five routes of a placed CI check (ML-20, `CI_PLACEMENT_ROUTES`, migration
+`20261222210500_audit_wait_ci_placement`, whose check keeps everything the launcher's check admits) take the same way
+for their write log rows; they write no row of their own (their record is `hub.ci_placement`). Every other route's
+write log rows are appended as before.
+
+The orders of the minimal VM launcher take this way too (ADR-2020 section 4, ML-03; the check of the table widened in
+migration `20261222201830_launcher_orders`, the index in `20261222201831_audit_wait_open_target`): every row
+`device.launcher_order` (the actions of `TARGETED`) - queued by a producer, ended by
+`POST /v1/device/launcher/orders/{id}/result` or expired by the job `launcher.expire` - is written with
+`record_targeted` in its writer's transaction, and the write log's first rows of the result and the report route
+(`LAUNCHER_ROUTES`) wait like those of `ROUTES`. Their order is per order, not per organization (the rows name none): a
+row is stored, never appended at once, while a row of the same action and the same target (the order's ID) still
+waits here, so the steps of one order reach the chain in the order of their commits (the partial index
+`audit_read_wait_open_target`).
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
@@ -107,10 +120,22 @@ ROUTE = ("PUT", "/v1/orgs/{org}/pull-overview")
 write log rows wait here (`deferrable_write`, module docstring)."""
 HEAD_READ_ROUTE = ("PUT", "/v1/github-identities/{id}/head-read-installation")
 """The route of `github.head_read_installation` (ADR-1778 section 9), which takes the same way as `ROUTE`."""
-ROUTES = (ROUTE, HEAD_READ_ROUTE)
-"""Exactly the write routes whose own row (`ORDERED`) and write log rows wait here, method and route template each."""
+TARGETED = ("device.launcher_order",)
+"""The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03)."""
+LAUNCHER_ROUTES = (("POST", "/v1/device/launcher/orders/{id}/result"), ("POST", "/v1/device/launcher/report"))
+"""The routes of the minimal VM launcher whose write log rows wait here (ADR-2020 section 4, ML-03)."""
+CI_PLACEMENT_ROUTES = tuple(
+    ("POST", "/v1/device/ci-placements" + suffix) for suffix in ("", "/room", "/poll", "/cancel", "/report")
+)
+"""The five routes of a placed CI check (ML-20, `agent_hub.ciplace.routes`, migration
+`20261222210500_audit_wait_ci_placement`): no row of their own, only their write log rows wait here."""
+ROUTES = (ROUTE, HEAD_READ_ROUTE, *LAUNCHER_ROUTES, *CI_PLACEMENT_ROUTES)
+"""Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
+and `TARGETED`; the routes of a placed CI check write none)."""
 _ACTIONS = sorted(
-    action for action in AUDIT_ACTIONS if action.startswith("read.") or action in (REPEAT_ACTION, *ORDERED, *WRITE_LOG)
+    action
+    for action in AUDIT_ACTIONS
+    if action.startswith("read.") or action in (REPEAT_ACTION, *ORDERED, *TARGETED, *WRITE_LOG)
 )
 """The actions this release knows of the rows that wait here: the only ones its passes read."""
 _skipped: set[int] = set()
@@ -204,6 +229,34 @@ def record(connection: Connection, row: AuditRow) -> int | None:
     if not earlier[0] and try_append_audits(connection, [prepared]) is not None:
         return None
     return store(connection, prepared)
+
+
+_EARLIER_TARGETS: LiteralString = (
+    "SELECT DISTINCT target_id FROM hub.audit_read_wait WHERE chained_seq IS NULL AND action = %s"
+    " AND target_id = ANY(%s)"
+)
+"""The targets of `TARGETED` rows that still wait (the partial index `audit_read_wait_open_target`, so the statement
+reads no other waiting row however many wait)."""
+
+
+def record_targeted(connection: Connection, rows: Sequence[AuditRow]) -> list[int]:
+    """The rows of one action of `TARGETED` in the writer's transaction (module docstring): the rows whose target has no
+    waiting row of that action are appended in one append when the audit lock is free; every other row, and all of them
+    while the lock is held, are stored to wait, in their order. The waiting `id`s; empty when all were appended. No
+    statement here waits for the lock."""
+    if not rows:
+        return []
+    actions = {row.action for row in rows}
+    if len(actions) != 1 or not actions <= set(TARGETED):
+        raise ValueError(f"record_targeted writes the rows of one action of {TARGETED}, not {sorted(actions)}")
+    prepared = [prepare(row) for row in rows]  # in the writer's context: its acting agent (`chain.ACTING_AGENT`)
+    targets = [row.target_id for row in prepared]
+    waiting = {found for (found,) in connection.execute(_EARLIER_TARGETS, (prepared[0].action, targets)).fetchall()}
+    now = [row for row in prepared if row.target_id not in waiting]
+    later = [row for row in prepared if row.target_id in waiting]
+    if now and try_append_audits(connection, now) is None:
+        later = prepared  # the lock is held: every row waits, in its order
+    return [store(connection, row) for row in later]
 
 
 def _waiting_repeat(row: AuditRow, first_wait: int | None) -> AuditRow:

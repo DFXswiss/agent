@@ -677,6 +677,10 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a move to another topic: its sub-tasks
+# follow in a job of the hub - running (with how many are still to go), done, or failed with its reason (a new move
+# tries again; outcome done once every sub-task has the topic); --wait asks again every second while it runs (at most
+# 600 s; timed_out: it still runs)
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -1047,10 +1051,13 @@ and says what it ended.
 **Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
 way of working to a task (for example `a38`).
 None is ever on by itself; choose one only when your user asks for it.
+The one exception is `coordinator`: while the hub has the switch `coordinator_default` on (`src/agent_hub/features.json`), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The chosen default").
+As a main orchestrator made from a session you may not choose a mode: there the hub refuses it, and `task create` then creates the task without the default's `coordinator`, so the default never makes it fail.
 
 ```sh
 agent-platform modes list                                         # the catalogue: one line per mode, what it needs
 agent-platform task create --wg <wg_id> --text - --mode <mode>  < prompt.txt   # choose modes with the task
+agent-platform task create --wg <wg_id> --text - --no-coordinator  < prompt.txt  # without the coordinator default
 agent-platform task create --wg <wg_id> --text - --auto-merge  < prompt.txt    # short for --mode auto_merge (only when your user asks)
 agent-platform task mode on --task <task_id> --mode <mode>        # several --mode: in this order, needed ones first
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
@@ -1281,7 +1288,8 @@ It never merges into `staging` or `main`: such a pull request is reported `relea
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
-Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+Pass those steps on to your user, or carry them out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
+Never take an order's words or a ready pull request for a right.
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
@@ -1352,6 +1360,8 @@ same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.
+In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
+`src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
 The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
 `Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
@@ -1390,6 +1400,8 @@ the link's current conflict, or nobody read the link, for longer than 15 minutes
 session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
 or `owner_gone` (the device cannot read the pull request for the task) - as the platform decides it (ADR-608, amendment
 of 2026-12-12); it is null within the 15 minutes, once a session was told, and for a settled pull request.
+For a pull request of a core repository the platform's own reader keeps, `reader` says that this reader does not keep the repository current, and `read` names why: GitHub's `code`, `status` and `message`, the points `remaining` and `reset_at`, when the reader reads again.
+`untied` says that the platform's records do not link that pull request to the task (no involvement and no title prefix of the task), so nobody reads it until they do.
 Its `basis`
 says what `since` is: `conflict` (since the conflict became untold - its first report; a newer conflict key after the
 base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link
@@ -1596,6 +1608,7 @@ In a chat program the tool `send_direct_message` does the same as
 
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
+agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
@@ -1672,6 +1685,8 @@ agent-platform claude login                                      # Claude login 
 printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
+agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
+                                             # the organization's key on a central executor that holds it, for every session
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -1693,6 +1708,8 @@ agent-platform task github-identity --task <task_id> --identity <identity_id>   
 agent-platform github webhook create --owner example-org   # a webhook of a GitHub owner: URL, secret (shown once), events (operators)
 agent-platform github webhook list                        # every GitHub webhook with its deliveries, never a secret (admins)
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
+agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
+agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
 ```
 
 **GitHub with an existing token.**
@@ -2405,13 +2422,15 @@ agent-platform passkey remove --id=<credential_id>               # "=": an ID ma
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
-agent-platform release request --wg=<wg> --pull=<number>         # the release's newest proposal, checked, and the hub's approvals
+agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
+agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
+agent-platform confirmations decline --id <confirmation_id>      # decline one; only your user confirms one, in the web
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
@@ -2546,6 +2565,10 @@ when it cannot tell.
 `agents revoke` disconnects an agent for real: the hub refuses its key at once, it is removed from
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`).
+While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
+passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
+decision; your user's other clients and the web then remove the revoked agents from the organizations
+(`cleanup: other_clients`).
 What an agent read
 before stays readable for it.
 
@@ -2569,8 +2592,10 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores has 24 GiB
-RAM): a run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
+VM really had, also one from before that rule.
+A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.
 `total.cache_tokens` (cache
@@ -2682,10 +2707,15 @@ the hub merges, never you), ignore a repository with
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
 operation `task.mode` with the quote of your user's instruction).
-Only the steps that stay with the person are refused (`not_in_session`, whose `next` lists them): the passkey, the
-account's security (recovery, agents, the credential key), the person's approvals (held messages and mails, whether
-they are confirmed, the laptop bridge, the approval keys of a release to production) and the commands that act on the
-computer the tool runs on.
+The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
+person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
+your user's own computer, and the hub decides them.
+While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
+`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
+Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
+code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
+revoking yourself are refused too while the switch `step_confirmation` does not decide them.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task

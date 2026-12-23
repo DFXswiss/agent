@@ -9,19 +9,26 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 
 from agent_hub.credentials import eligibility, records
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import wrap as wrap_format
-from agent_hub.crypto.encoding import b64u_decode, canonical
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.health import subscriptions as health_subscriptions
+from agent_hub.orgs.logs import platform_state
+from agent_hub.requests import purposes
 from agent_hub.requests import store as requests_store
+from agent_hub.subscriptions import routes as subscription_routes
 from agent_hub.subscriptions import store
 from agent_hub.usage import polling
+from agent_hub.vnc import routes as vnc_routes
 from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
@@ -36,6 +43,8 @@ MAILBOX = {
     "email": "seat@example.com",
 }
 Json = dict[str, Any]
+NOT_CONTRACT = {"contract": False}
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def _studio(desk: Any) -> Studio:
@@ -554,6 +563,236 @@ def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: An
         assert requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root) == []
 
 
+LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.parallel"]
+
+
+def _login_devices(caller: Actor, org: str, purpose: str = "subscription_login") -> Json:
+    answer = caller.browser.get("/v1/me/devices", params={"purpose": purpose, "org": org})
+    assert answer.status_code == 200, answer.text
+    return dict(answer.json())
+
+
+def _without_own_access(studio: Studio, user: Actor) -> None:
+    """The user's own access to the organization's workgroups ends (it reads them by inheritance only, ADR-058)."""
+    studio.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL", user.id)
+    with studio.hub.pool.connection() as connection:
+        own = {item.org_id for item in eligibility.eligible_devices(connection, user.id)}
+    assert UUID(studio.org) not in own
+
+
+def test_an_admitted_admin_and_an_admin_without_own_access_get_the_devices_of_the_key(desk: Any) -> None:
+    """ADR-1892: for a login of the organization's subscription (`GET /v1/me/devices?purpose=subscription_login&org=`)
+    every active admin gets the devices that hold the organization's key - an admin the organization admitted without
+    its consent (no own `CK` in it, ADR-060) and the scene's admin without own access to the workgroups -, and
+    the login request to the preferred device is admitted. Their own `CK` eligibility stays as it was (the plain list
+    names no device of the organization for the admitted admin), a former admin and another purpose get nothing, and a
+    device that holds no wrap of the current epoch is no row."""
+    studio = _studio(desk)
+    scene, device = studio.scene, studio.scene.device
+    admitted = studio.promote(scene.writer)
+    _first_key(studio, admitted)
+    record_id = _created(studio)
+    studio.execute(  # admitted, never accepted (ADR-060): the projection of an `admit` entry
+        "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    studio.execute("UPDATE hub.device SET features = %s WHERE id = %s", LOGIN_FEATURES, device.id)
+    _online(studio, device)
+    _without_own_access(studio, scene.admin)
+    with studio.hub.pool.connection() as connection:
+        assert UUID(studio.org) not in {item.org_id for item in eligibility.eligible_devices(connection, admitted.id)}
+    for admin in (admitted, scene.admin):
+        found = _login_devices(admin, studio.org)
+        assert found["preferred"] == device.id
+        assert {row["device_id"] for row in found["devices"]} == {device.id, scene.other_device.id}
+        assert {row["org_id"] for row in found["devices"]} == {studio.org}
+        [row] = [row for row in found["devices"] if row["device_id"] == device.id]
+        assert (row["online"], row["can"], row["wg_ids"]) == (True, purposes.can(LOGIN_FEATURES), [scene.wg])
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+        sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+        assert sent.status_code == 200, sent.text
+    # no widening of the admitted admin's own `CK`, and the company account's purposes keep it
+    plain = admitted.browser.get("/v1/me/devices").json()["devices"]
+    assert [row for row in plain if row["org_id"] == studio.org] == []
+    assert _login_devices(admitted, studio.org, "request") == {"devices": [], "preferred": None}
+    # a device without a wrap of the current epoch is no row (`ORG_KEY_HOLDER`)
+    studio.execute(
+        "DELETE FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s",
+        studio.org,
+        scene.other_device.id,
+    )
+    assert [row["device_id"] for row in _login_devices(admitted, studio.org)["devices"]] == [device.id]
+    # a former admin gets nothing for the organization
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    assert _login_devices(admitted, studio.org) == {"devices": [], "preferred": None}
+
+
+def _quota(studio: Studio, device: Actor, record_id: str, need: Json | None, seq: int) -> None:
+    """The measuring device's reading of the organization's subscription (`quota` with `subscription_id`), with the
+    subscription's `need` (None: it can be measured)."""
+    studio.hub.clock.advance(1)
+    body: Json = {
+        "owner_id": studio.org,
+        "subscription_id": record_id,
+        "windows": [{"window": "seven_day", "used_percent": 10.0, "resets_at": None, "severity": None}],
+        "fetched_at": format_time(studio.hub.clock()),
+    }
+    if need is not None:
+        body["need"] = need
+    pushed = studio.desk.client(device).post(
+        "/v1/device/outbox", json={"items": [{"origin_seq": seq, "item_kind": "quota", "body": body}]}
+    )
+    assert pushed.status_code == 200, pushed.text
+    assert pushed.json()["results"][0]["status"] == "ok", pushed.text
+
+
+def _waiting(studio: Studio, admin: Actor) -> tuple[list[str], int, int]:
+    """What waits for an admin: the organization's list (`owner_requests`), the tile's count of the admin and the
+    count of the subscription health check of the organization (`scope_waiting`)."""
+    listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
+    tile = admin.browser.get("/v1/me/attention/summary").json()["subscription_requests"]
+    with studio.hub.pool.connection() as connection:
+        platform = platform_state(connection, root_public())
+        health = len(health_subscriptions.scope_waiting(connection, UUID(studio.org), studio.hub.clock(), platform))
+    assert listed["owner_requests"]["count"] == len(listed["owner_requests"]["subscriptions"])
+    return listed["owner_requests"]["subscriptions"], tile, health
+
+
+def _admitted_scene(studio: Studio) -> tuple[Actor, str, str]:
+    """An admin the organization admitted without its consent and without own access to its workgroups, the
+    organization's subscription with its own mailbox and one without, both released to its sessions, its online login
+    device, and a key whose rotation is due (a former holder still holds the current epoch)."""
+    scene, device = studio.scene, studio.scene.device
+    admitted = studio.promote(scene.writer)
+    _first_key(studio, admitted)
+    record_id = _created(studio)
+    without = uuid7()  # a second subscription, without its own mailbox (blocker `mailbox_missing`)
+    bare = {key: value for key, value in _body().items() if key != "mailbox"}
+    response = _put(scene.admin, _org_record(studio, without, 1, scene.admin, bare), 0, org=studio.org)
+    assert response.status_code == 200, response.text
+    studio.execute(  # released to the organization's sessions, so the health check of the organization counts it
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " SELECT id, owner_id, false, %s::jsonb, now() FROM hub.credential WHERE id = ANY(%s::uuid[])",
+        json.dumps([studio.org]),
+        [record_id, without],
+    )
+    studio.execute(
+        "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    _without_own_access(studio, admitted)
+    studio.execute(
+        "UPDATE hub.device SET features = %s, owner_org = %s WHERE id = %s", LOGIN_FEATURES, studio.org, device.id
+    )
+    _online(studio, device)
+    # a former holder of the current epoch makes the rotation due: it blocks nothing below
+    studio.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " SELECT scope, scope_id, epoch, %s, wrap, wrapped_by, sig, created_at FROM hub.key_wrap"
+        " WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s",
+        scene.reader.id,
+        studio.org,
+        scene.admin.id,
+    )
+    assert admitted.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["rotation_due"] is True
+    return admitted, record_id, without
+
+
+def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured(desk: Any) -> None:
+    """ADR-1892 end to end, for an admin the organization admitted without its consent and without own access to its
+    workgroups: the subscription that waits for a check for humans is listed to the admin (`owner_requests`, the
+    tile, the health check), the admin finds the device of the organization's key, sends the login, its click into
+    the check and its screen take-over to that device (each naming the organization), the device writes the new login
+    back under the organization's key while answering it, the measuring device's next reading clears the need, and
+    every count goes down; the admin sets the own mailbox of another subscription like the owner. A key that waits
+    for its rotation blocks none of it."""
+    studio = _studio(desk)
+    scene, device = studio.scene, studio.scene.device
+    admitted, record_id, without = _admitted_scene(studio)
+
+    # 1. the measuring device reports a check for humans: it waits for the admin (the list, the tile, the health check)
+    _quota(studio, device, record_id, {"cause": "token_expired", "blocker": "human_check"}, 1)
+    _quota(studio, device, without, {"cause": "token_expired", "blocker": "mailbox_missing"}, 2)
+    asking, tile, health = _waiting(studio, admitted)
+    assert sorted(asking) == sorted([record_id, without])
+    assert (tile, health) == (2, 2)
+    rows = {
+        row["id"]: row for row in admitted.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["subscriptions"]
+    }
+    assert rows[record_id]["need"]["blocker"] == "human_check"
+
+    # 2. the device of the organization's key for the login with the own mailbox, and the login naming the organization
+    found = _login_devices(admitted, studio.org, "subscription_parallel")
+    assert found["preferred"] == device.id
+    body = {"mode": "automatic", "subscription_id": record_id, "extended": True, "owner": studio.org}
+    root = desk.request(admitted, device, "claude.login", body=body)
+    sent = admitted.browser.post(
+        "/v1/device-requests", json={"envelope": root, "org_id": studio.org, "slot": record_id}
+    )
+    assert sent.status_code == 200, sent.text
+    request_id = root["header"]["id"]
+    view = admitted.browser.get(f"/v1/device-requests/{request_id}").json()
+    assert (view["org_id"], view["device_id"]) == (studio.org, device.id)
+
+    # 3. the device takes it; the admin's click into the check and the screen take-over reach the same device
+    assert desk.client(device).get(f"/v1/device/requests/{request_id}").status_code == 200
+    click = desk.request(
+        admitted, device, "claude.login", follows=request_id, body={"click": {"x": 0.5, "y": 0.5}, "owner": studio.org}
+    )
+    clicked = admitted.browser.post("/v1/device-requests", json={"envelope": click, "org_id": studio.org})
+    assert clicked.status_code == 200, clicked.text
+    screen = desk.request(admitted, device, "vnc.open", body={"kind": "login", "id": request_id, "owner": studio.org})
+    opened = admitted.browser.post(
+        "/v1/device-requests", json={"envelope": screen, "org_id": studio.org, "slot": request_id}
+    )
+    assert opened.status_code == 200, opened.text
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        row = vnc_routes.device_row(
+            connection, UUID(device.id), UUID(screen["header"]["id"]), studio.hub.clock(), root_public()
+        )
+        assert row.user_id == UUID(admitted.id)
+    # 4. the relay instead: the admin's code goes to the same device
+    code = desk.request(admitted, device, "claude.login", follows=request_id, body={"code": "abc", "owner": studio.org})
+    assert (
+        admitted.browser.post("/v1/device-requests", json={"envelope": code, "org_id": studio.org}).status_code == 200
+    )
+
+    # 5. the device writes the new login back under the organization's key while answering the admin's request
+    logged = _org_record(studio, record_id, 2, device, _body(token="fresh-token"))
+    answer = {"owner_id": studio.org, "record": logged, "expected_version": 1, "request_id": request_id}
+    written = desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=answer)
+    assert (written.status_code, written.json()) == (200, {"version": 2})
+    assert _opened(studio, admitted, admitted.browser.get(f"/v1/subscriptions/{record_id}").json(), device)[
+        "token"
+    ] == ("fresh-token")
+    # the measuring device reads it again: the need clears and every count goes down by one
+    _quota(studio, device, record_id, None, 3)
+    asking, tile, health = _waiting(studio, admitted)
+    assert (asking, tile, health) == ([without], 1, 1)
+
+    # 6. the admin sets the own mailbox of the other subscription like the owner
+    boxed = _org_record(studio, without, 2, admitted, _body())
+    assert _put(admitted, boxed, 1).json() == {"version": 2}
+    assert (
+        _opened(studio, scene.admin, scene.admin.browser.get(f"/v1/subscriptions/{without}").json(), admitted)[
+            "mailbox"
+        ]
+        == MAILBOX
+    )
+
+
+@switched_off
+def test_switched_off_an_admin_keeps_the_devices_of_its_own_ck(desk: Any) -> None:
+    """With the switch `org_subscriptions` off no request names an organization's subscription: the scene's admin
+    (no own access to the workgroup) gets no device of the organization for a login."""
+    studio = _studio(desk)
+    studio.created_company()  # the organization's key of epoch 1 with its device wraps
+    studio.execute("UPDATE hub.device SET features = %s WHERE id = %s", LOGIN_FEATURES, studio.scene.device.id)
+    _online(studio, studio.scene.device)
+    _without_own_access(studio, studio.scene.admin)
+    assert _login_devices(studio.scene.admin, studio.org) == {"devices": [], "preferred": None}
+
+
 def test_a_transfer_item_the_client_cannot_move_ends_failed(desk: Any) -> None:
     studio = _studio(desk)
     admin = studio.scene.admin
@@ -598,6 +837,132 @@ def test_the_rotation_takes_every_reader_and_every_record(desk: Any) -> None:
     assert studio.rows("SELECT version, epoch FROM hub.credential WHERE id = %s", record_id) == [(2, 2)]
     (_, actor, _device, _kind, _target, detail) = studio.audit("credential.rotate")[-1]
     assert (str(actor), detail) == (scene.admin.id, {"epoch": 2, "records": 1, "owner_kind": "org"})
+
+
+def _rotation_state(studio: Studio) -> tuple[Any, ...]:
+    """The organization's epochs, wraps and records and its rotation audit rows: a refused rotation changes none."""
+    return (
+        studio.rows("SELECT epoch FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s ORDER BY 1", studio.org),
+        studio.rows(
+            "SELECT recipient_id::text, epoch FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s ORDER BY 1, 2",
+            studio.org,
+        ),
+        studio.rows(
+            "SELECT id::text, kind, version, epoch, header_text FROM hub.credential WHERE owner_id = %s ORDER BY 1",
+            studio.org,
+        ),
+        studio.audit("credential.rotate"),
+    )
+
+
+def _resealed(studio: Studio, record_id: str, *, kind: str = KIND, version: int = 2) -> Json:
+    """The organization's record `record_id` sealed under epoch 2 by the scene's admin."""
+    return studio.desk.record(
+        studio.org_actor,
+        kind,
+        record_id=record_id,
+        version=version,
+        epoch=2,
+        author=studio.scene.admin,
+        key=studio.org_key(2),
+        body=_body(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "body"),
+    [
+        ("epoch_skip", 409, {"error": "version_conflict", "detail": {"expected": 2}}),
+        ("wrap_of_another_scope", 400, {"error": "request_invalid", "detail": {"pointers": ["/wraps/1"]}}),
+        ("wrap_of_another_scope_id", 400, {"error": "request_invalid", "detail": {"pointers": ["/wraps/1"]}}),
+        ("wrap_of_another_epoch", 400, {"error": "request_invalid", "detail": {"pointers": ["/wraps/1"]}}),
+        ("unknown_kind", 400, {"error": "header_invalid"}),
+        ("no_header", 400, {"error": "header_invalid"}),
+        ("unknown_id", 409, {"error": "version_conflict"}),
+        ("other_kind", 409, {"error": "version_conflict"}),
+        ("stale_version", 409, {"error": "version_conflict"}),
+        ("skipped_version", 409, {"error": "version_conflict"}),
+    ],
+)
+def test_a_refused_part_of_the_organizations_rotation_changes_nothing(
+    desk: Any, case: str, status: int, body: Json
+) -> None:
+    """`rotate_org` refuses every malformed part before it writes: an epoch that is not the current one + 1, a wrap of
+    another scope, scope ID or epoch (its pointer), a record whose header names no credential kind, and a record of an
+    unknown ID, of another kind than the stored one or with a version other than the stored one + 1."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    before = _rotation_state(studio)
+    epoch = 2
+    wraps = [studio.wrap(scene.admin, 2, recipient) for recipient in (scene.device, scene.other_device, scene.admin)]
+    sealed = [_resealed(studio, record_id)]
+    if case == "epoch_skip":
+        epoch = 3
+    elif case == "wrap_of_another_scope":
+        wraps[1] = {**wraps[1], "scope": "wg"}
+    elif case == "wrap_of_another_scope_id":
+        wraps[1] = studio.wrap(scene.admin, 2, scene.other_device, scope_id=scene.admin.id)
+    elif case == "wrap_of_another_epoch":
+        wraps[1] = studio.wrap(scene.admin, 3, scene.other_device)
+    elif case == "unknown_kind":
+        sealed[0] = {**sealed[0], "header": {**sealed[0]["header"], "kind": "ssh"}}
+    elif case == "no_header":
+        sealed[0] = {"ct": sealed[0]["ct"], "sig": sealed[0]["sig"]}
+    elif case == "unknown_id":
+        sealed[0] = _resealed(studio, uuid7())
+    elif case == "other_kind":
+        sealed[0] = _resealed(studio, record_id, kind="mailbox")
+    elif case == "stale_version":
+        sealed[0] = _resealed(studio, record_id, version=1)
+    else:
+        sealed[0] = _resealed(studio, record_id, version=3)
+    answer = scene.admin.browser.post(
+        f"/v1/orgs/{studio.org}/credentials/rotate",
+        json={"epoch": epoch, "wraps": wraps, "records": sealed},
+        extensions=NOT_CONTRACT,
+    )
+    assert (answer.status_code, answer.json()) == (status, body)
+    assert _rotation_state(studio) == before
+
+
+ROTATION_RECORDS = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_PRIMARY_KINDS)
+"""Every record an organization can hold: its subscriptions, its `github` records and one primary record per kind of
+`records.ORG_PRIMARY_KINDS`, which every rotation must carry."""
+
+
+def test_the_organizations_rotation_takes_every_record_the_organization_can_hold(desk: Any) -> None:
+    """`RotateBody.records` and the contract admit `ROTATION_RECORDS` records (validation lets them through to
+    `rotate_org`, which refuses the repeated record as `version_conflict`); one more is `request_invalid` at
+    `/records`, and nothing changes."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    before = _rotation_state(studio)
+    wraps = [studio.wrap(scene.admin, 2, recipient) for recipient in (scene.device, scene.other_device, scene.admin)]
+    sealed = _resealed(studio, record_id)
+    url = f"/v1/orgs/{studio.org}/credentials/rotate"
+    at_bound = scene.admin.browser.post(url, json={"epoch": 2, "wraps": wraps, "records": [sealed] * ROTATION_RECORDS})
+    assert (at_bound.status_code, at_bound.json()) == (409, {"error": "version_conflict"})
+    beyond = scene.admin.browser.post(
+        url,
+        json={"epoch": 2, "wraps": wraps, "records": [sealed] * (ROTATION_RECORDS + 1)},
+        extensions=NOT_CONTRACT,
+    )
+    assert (beyond.status_code, beyond.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/records"]}},
+    )
+    assert _rotation_state(studio) == before
+
+
+def test_the_contract_bounds_the_organizations_rotation_like_the_hub() -> None:
+    contract = json.loads((ROOT / "contracts" / "api" / "org-credentials-rotate.request.json").read_text("utf-8"))
+    bound = subscription_routes.RotateBody.model_fields["records"].metadata
+    assert contract["properties"]["records"]["maxItems"] == ROTATION_RECORDS
+    assert [item.max_length for item in bound if hasattr(item, "max_length")] == [ROTATION_RECORDS]
 
 
 @switched_off

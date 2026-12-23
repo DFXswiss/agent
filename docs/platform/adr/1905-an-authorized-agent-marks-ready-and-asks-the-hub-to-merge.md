@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-21, the owner's decision of the same day).
 Supersedes the session refusal of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) ("sessions never merge") and point 1 of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) (`guard_owns_ready`).
 It also supersedes the refusal of sessions in [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 2 and [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) section 2.
+Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready rule of section 1 is the hub's (`agent_hub.operations.readying`), and the hub's own writer marks the draft ready; the rule itself, the draft hold and the accounts that hold nothing stay as this ADR decides them.
 It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) points 2 to 6 or [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93)
@@ -25,10 +26,11 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 
 ### 1. Ready
 
-- The Ready rule (`agent_runner.github.ready_rule`) asks only for the reviews of exactly the head (ADR-1298 point 2): a valid Review 1 and a Review 2 without defects, of the base's model where the policy names one.
+- The Ready rule (the hub's since ADR-1939, `agent_hub.operations.readying`; before it `agent_runner.github.ready_rule`) asks only for the reviews of exactly the head (ADR-1298 point 2): a valid Review 1 and a Review 2 without defects, of the base's model where the policy names one.
 - `guard_owns_ready` and `guard_unreadable` are withdrawn; `lifecycle.auto_ready` stays a valid setting that lets a repository's own guard mark ready as well, and refuses nobody.
 - An authorized session marks a finished draft ready with `github.update_pull_request` and `draft` false; a new pull request is still always a draft, and a draft without both reviews of its head stays one.
-- A person's draft hold holds before anything is sent: the Ready rule reads the issue timeline first and refuses `draft_hold` while a person's `convert_to_draft` is newer than the newest Ready of a person (`draft_hold_unavailable` when the timeline does not read).
+- A person's draft hold holds before anything is sent: the Ready rule reads the issue timeline first (since ADR-1939 the hub's kept fact `ready_hold`, the runner naming the account the operation acts as)
+  and refuses `draft_hold` while a person's `convert_to_draft` is newer than the newest Ready of a person (`draft_hold_unavailable` when the timeline does not read; since ADR-1939 the hub answers `facts_unavailable` for it).
   The platform's own draft events hold nothing: those of a bot or app and those of the user account the operation acts as, so a session that set its own pull request back to draft can take it out again.
   Only a person's Ready ends such a hold for the platform; the merge assessment refuses a held head as before.
 
@@ -50,7 +52,8 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 
 ### 3. What stays, unchanged
 
-- Authorization: the person's write rights in the workgroup and a merge grant of exactly the repository and base, set by a merge manager; an agent never grants, appoints or freezes (`mode_needs_instruction` stays on those writes), so no agent grants itself a right.
+- Authorization: the person's write rights in the workgroup and a merge grant of exactly the repository and base, set by a merge manager; an agent acting as a session never grants, appoints or freezes (`mode_needs_instruction` stays on those writes).
+  A locally connected agent and the hosted orchestrator may grant for their person ("Amendment (2026-12-22)" below).
 - No blanket auto-merge: the hub's own path stays ADR-695 with the classes of ADR-1276 and the merge orders of ADR-1433; an agent's request is a single pinned act and needs no class.
 - The rights profile of a session (H2b): a profile without the class `merge` (for example `review`) is denied `github.merge`.
 - Releases: a release is never a `github.merge` (H3c, and `release_pull` on the hub's own record); `staging` and `main` keep their release route (ADR-1660 section 1, ADR-1821).
@@ -70,7 +73,8 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 ## Consequences
 
 - A finished pull request like #1893 is marked ready and merged without a person's click, a manual merge or a separate approval because the requester is an agent.
-- What a person decided before stays a person's: grants, managers, the freeze, holds, the opt-out, releases.
+- What a person decided before stays a person's: the freeze, holds, the opt-out, releases.
+  For grants and managers "Amendment (2026-12-22)" below holds.
 - A runner and a hub of this release go together: the runner sends `merge_target` only to a hub of `limits.api` 8, and the hub refuses a merge without it.
 - A guest of an older golden gets the merge request as a failed answer that names it (`without_merge_request`); the hub still carries it out.
 
@@ -79,3 +83,17 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 - **A new hub route for sessions**: a second door beside the merge requests, which ADR-1660 section 3 excludes; the operation asks the same request.
 - **Letting the device merge for the session**: a second merge writer beside the executor, excluded by ADR-1660 section 7 and E-93.
 - **Keeping `guard_owns_ready` for repositories with a running guard**: the guard marks ready on the same condition, so the refusal protected nothing and left drafts stuck where the guard does not run.
+
+## Amendment (2026-12-22): an agent may set a merge grant for its person
+
+The hub refused the merge of the finished DFXswiss/agent#2004 with `no_grant`: its task owner held a grant for `main` and none for `develop`, and the organization had no live merge manager.
+The locally connected agent of the owner, an admin, could have set both at the hub, but CONTRIBUTING.md kept merge grants for a person.
+The owner's words, verbatim: "diese merge verweigerung darf nicht nochmals passieren, fix das!", then on that rule: "diese regel jetzt entfernen, programmiere selbst!".
+
+- The rule that only a person sets a merge grant is withdrawn.
+- On its person's word a locally connected agent or the hosted orchestrator sets and revokes a merge grant into a base that is no release base, and appoints and ends the merge manager this needs.
+- It has exactly its person's rights: the hub still asks for an admin to appoint a manager and for a live merge manager to set a grant, and audits each step.
+- An agent acting as a platform session stays refused (`mode_needs_instruction`): it works on content of others, and one grant of its person covers all its tasks.
+- A grant into a release base, the freeze and the release route stay a person's.
+- No code changes: the hub refuses only sessions on these routes (`modes.choice.session_agent`), and the agent tool has the commands (`merge manager-set`, `merge grant-set`, `merge manager-end`).
+  The hub does not tell a person from their local agent there, so the limit to a base that is no release base binds the agent by this text and not by a check.

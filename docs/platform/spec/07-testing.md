@@ -312,10 +312,11 @@ and the agent tool.
 - ID: E2E-48
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
-  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of one); the session checks out a repository through the platform, gets a work VM, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request; a follow-up prompt starts a web service in the same VM and reads its page with the VM's browser;
-    a VM with more cores than the device's `WORKVM_MAX_CPUS` is requested (`limit_exceeded`), and a request without `cpus` or with a size that is not in the table of the device's class (M6: 1, 2, 4, 8, 12) is refused (`vm_size_invalid`, ADR-1085); the task is closed
-  - Asserted outcomes: Pool entry assigned (start time measured, cold start of the pool entry measured); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; `limit_exceeded` named in the answer; one VM per task;
-    after closing the task the VM row is `deleted` with `task_closed` (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
+  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs); the session checks out a repository through the platform, requests a work VM without a size, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request.
+    A follow-up prompt starts a web service in the same VM, reads its page with the VM's browser and requests a work VM of 4 cores, which is offered nowhere (a work VM has exactly 1 core, KONZEPT E-97, ADR-2054); the task is closed.
+  - Asserted outcomes: The work VM has 1 core and 2048 MiB and no size name, cloned on demand (its start time recorded); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; one VM per task.
+    The request of 4 cores is refused with `vm_size_invalid` and the sentence `work_vm.message` of the catalogue, and the answer names that refusal.
+    After closing the task the VM row is `deleted` with `task_closed` and 1 core (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
     Deviation from the egress rule: connections of a work VM's host agent are recorded, not refused (a work VM has internet by design, ADR-059); the scenario itself needs none.
     The device capacity queue and a task VM used by a later session are covered by the runner's tests
 - ID: E2E-49
@@ -933,7 +934,7 @@ All jobs run on GitHub-hosted runners (this repository is public: its tests run 
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
 tests of every test file on one shard, the files dealt out by their measured seconds in
-`tests/platform/shard_seconds.json`, the longest first to the shard with the fewest seconds, and with
+`tests/platform/shard_seconds/` (one file per test file), the longest first to the shard with the fewest seconds, and with
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
@@ -994,15 +995,16 @@ The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its ot
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 For a feature PR `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`).
-On a release branch push `platform-static` runs those commands, while `platform-pr-check` runs the platform consistency tests and web release build checks.
-The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds.json` so the slow repository scans can start early.
+A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the JSON, Markdown and platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
+The release head gets those commands in the jobs `web`, `vitest` and `e2e static` of `platform-web.yml`, which the release suites call on `staging` and the release gate requires before `main`.
+The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds/` so the slow repository scans can start early.
 The order changes no test selection, including the individual node IDs in the light list.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
 The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 360 measured worker-seconds of
-`tests/platform/shard_seconds.json`, at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
+`tests/platform/shard_seconds/`, at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
 worker-second on 14 December, 504 s with the longest setup seen, 7 % below the 9 minutes).
 `plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
 shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
@@ -1020,20 +1022,19 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-pr-check.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
-  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks, with web consistency, UI and E2E static checks delegated to `static` on pushes within the default CI budget of `CONTRIBUTING.md`.
+  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks; a push skips the web consistency, UI and E2E static checks and the release build checks, and sets up no Node, since the release suites run them on the release head (ADR-1998).
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...`; the first step accepts no other branch ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), [ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
-  - Jobs: `static` runs `make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install.
-    On develop, staging and main the same command also runs `platform-static-web` after `npm ci --prefix web` and the web and UI tests.
+  - Jobs: `static` runs `make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install, on every event the same ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)).
     The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
     every test but those marked `linux`, `live` or `timing`, uploads `.coverage.*`;
-    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds.json` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
+    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts
@@ -1044,7 +1045,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`
 - Workflow: `platform-release-suites.yml` (`release suites`)
   - Trigger: manual only, by a person on `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9 as amended 2026-12-19; on any other branch its suites are skipped)
-  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), so their jobs show in the Checks of the release pull request `staging` -> `main`,
+  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), each granting `statuses: write`,
+    so the suites post commit statuses `... (workflow_dispatch)` that the release pull request `staging` -> `main` shows ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md)),
+    one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`,
     and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9)
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited, ready)
@@ -1053,8 +1056,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state the check has no run (a missing required check blocks; it does not pass), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
 - Workflow: `platform-web.yml`
   - Trigger: manual on any branch (ADR-889); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
-  - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of two jobs side by side, each 9 minutes at most, so the runners' spread in speed fits into each (in one job run 50208265573 was cancelled at 9 minutes, about 35 % slower in every step):
-    `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core)
+  - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of three jobs side by side, each 9 minutes at most, so the runners' spread in speed fits into each (in one job run 50208265573 was cancelled at 9 minutes, about 35 % slower in every step):
+    `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core); `e2e static`: Python 3.12 and Node 24, `npm ci --prefix web`, `make platform-static-e2e-js platform-static-e2e-py` ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)).
+    On the release head these jobs hold the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client (`npm run build:check` in `web`) that no push runs, and the release gate requires all three.
 - Workflow: `platform-web-e2e.yml`
   - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; the release gate counts the suite only when every one of them ran and passed (`REQUIRED_JOBS` of `platform-release-gate.yml`)
@@ -1080,8 +1084,10 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - The GitHub checks above are the test evidence of a pull request; a work VM of the platform never runs them
   instead (ADR-552).
   `make platform-ci` (+ `make platform-ci-linux`) stays for a person's own machine.
-- The attack suite (ATK-01..ATK-40) and PERF-01 are mandatory for every Claude Code version bump and every change
+- PERF-01 is mandatory for every Claude Code version bump and every change
   of the golden image, managed settings, harness, sandbox code or gateway.
+  The attack suite (ATK-01..ATK-40) is not (ADR-008, amendment of 2026-12-22): for such a change it runs only when a person orders it.
+  A further agent program still needs its own acceptance run, for the program and for every upgrade of it (ADR-021, `images/atk-gate.json`); a change that keeps that program's pin needs none.
 
 ## 9. Test data and doubles
 

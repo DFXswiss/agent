@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["business", "boolean"],
+    ["confirm", "boolean"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the owner's settings of the writing mail operations (migration 20261211171931_mailbox_write, ADR-904 stage S2a;",
+      "a held mail.send is in the one hold, vault_send)"
+    ]
+  }
+}

@@ -311,6 +311,8 @@ class Repo:
         self.dispatch_status = 204
         self.dispatched: list[tuple[str, Any]] = []
         self.asked: list[str] = []
+        self.queries: list[str] = []
+        """The query of every request, in the order of `asked`."""
         self.comments: list[Any] = [review_comment(NEW)]
         self.head = NEW
         """The pull request's head as `GET /pulls/9` answers it."""
@@ -320,17 +322,17 @@ class Repo:
     def __call__(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911 - one answer per route
         path, query = request.url.path, request.url.params
         self.asked.append(path)
+        self.queries.append(request.url.query.decode())
         prefix = f"/repos/{REPO}"
         if path.endswith("/access_tokens"):
             return httpx.Response(201, json={"token": "t", "expires_at": "2099-01-15T09:00:00Z"})
-        if path == prefix:
-            return httpx.Response(200, json={"default_branch": "main"})
         if path == f"{prefix}/issues/9/comments":
             return httpx.Response(200, json=self.comments)
         if path == f"{prefix}/pulls/9":
             return httpx.Response(200, json={"user": {"id": AUTHOR}, "head": {"sha": self.head}})
         if path.startswith(f"{prefix}/contents/"):
-            text = self.files.get((path[len(f"{prefix}/contents/") :], query.get("ref", "")))
+            # without `ref` GitHub reads the default branch, `main` in this double
+            text = self.files.get((path[len(f"{prefix}/contents/") :], query.get("ref", "main")))
             if text is None:
                 return httpx.Response(404, json={"message": "Not Found"})
             return httpx.Response(200, json=contents(text))
@@ -363,6 +365,21 @@ def test_the_trusted_file_of_the_default_branch_names_the_light_workflows() -> N
     repo = Repo()
     found = run(app(repo).light_workflows(config().repositories[0]))
     assert found == ("pr.yml", "lint.yml")
+
+
+def test_the_light_workflows_cost_one_request_without_a_read_of_the_repository() -> None:
+    """Row B-067 of docs/platform/github-request-inventory/runner-background.md: the trusted file is read without
+    `ref`, so GitHub reads it at the tip of the default branch and no `GET /repos/{repo}` names that branch first - one
+    request instead of two, and the one left is conditional (`304` while the file is unchanged, not counted). The
+    repository's own answer changes with every push to any branch, so before this its read was counted on almost every
+    poll. The answer is the same: the file of the default branch."""
+    repo = Repo()
+    repo.files[(".github/pr-guard.json", "other")] = json.dumps(WITHOUT_KEY)  # never read: not the default branch
+    found = run(app(repo).light_workflows(config().repositories[0]))
+    assert found == ("pr.yml", "lint.yml")
+    asked = zip(repo.asked, repo.queries, strict=True)
+    reads = [(path, query) for path, query in asked if not path.endswith("/access_tokens")]
+    assert reads == [(f"/repos/{REPO}/contents/.github/pr-guard.json", "")]  # before: `/repos/{REPO}`, then `?ref=main`
 
 
 WITHOUT_KEY: dict[str, Any] = {

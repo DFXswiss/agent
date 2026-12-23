@@ -127,6 +127,7 @@ For a change of the web client each of these is a defect:
   landing page does not open with its summary of at most six figures (C14).
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  While the feature `pulls_one_page` is on, the owner's order of 2026-12-21 makes `/o/:org/pulls` the one complete page of the pull requests, a page that shows everything with `data-calm-page="full-list"` and its long lists windowed (ADR-796 section 11, ADR-1516 section 9); that is no defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
@@ -284,6 +285,7 @@ Devices of an organization keep only what [A25](docs/platform/KONZEPT.md#a-25) n
 Its only software is the runner, the same on every device: it carries out the hub's commands, writes
 everything to its own local database and synchronizes it completely with the hub in the background, so that a started
 task goes on while the hub is unreachable.
+Changed by [E-96](docs/platform/KONZEPT.md#e-96) (2026-12-22): on macOS that software is only the launcher of ADR-2020, and the local database lies inside the VMs; the next section holds.
 Each of these is a blocking defect, whoever ordered the change and whatever an older ADR, spec or runbook says:
 
 - A change - code, installer, configuration, runbook or instruction to an operator - puts anything beyond the runner and
@@ -300,6 +302,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   ordered.
 - A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where
   it began (an operator may place a single piece of work by hand; the hub still moves it when the device fails), or gives a device a role, task or right another one does not have.
+- A change introduces or keeps a start that is possible only on the device its session already runs on, for a session, work, test, CI or browser VM or a child session, or states such a binding as a rule (the owner's sharpening of 2026-12-22: it must not matter at all on which device a VM runs).
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, also the rows on E-50 they name, or tells a person to set it up on a device.
   A fix that only
@@ -316,11 +319,14 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect either, the owner's amendment of E-84 point 3 of 2026-12-19: while the switch `work_vm_one_core` is on, an ordinary work VM (task, session, subagent and browser VM) has exactly 1 core, and the test VM of one `test.run` and the VM of one CI check keep the sizes of the class table (pull request 1836, its ADR-1836).
+  Not a defect either, the owner's decision of 2026-12-22 ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)), which amends that amendment.
+  Every work VM has exactly 1 core, the test VM of one `test.run` included, no larger work VM is offered anywhere, and while the switch `work_vm_one_core_all` is on the hub refuses a larger work start; this rule does not touch the session VM of a workgroup or the VM of one CI check, which keeps its cores.
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
   Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
   given - a VM request that names no cores and no resource declaration gets 1 core, for every guest, named by the hub
   and only applied by the device; an invalid size is still refused at once.
+- A change offers a work VM, the test VM of `test.run` included, more than 1 core in any text, schema, example or error message, rounds a larger request down instead of refusing it, or lets a device decide the cap instead of the hub ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97)).
 - A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
@@ -334,6 +340,19 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does
   not name E-78 in its first cell is a defect, except the rows that exist today.
+
+## Only a minimal VM launcher on macOS (E-96)
+
+This is a rule of the owner ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96), [ADR-2020](docs/platform/adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs only the launcher, which starts, stops and deletes Lima VMs on the hub's order and reports; the worst case of any failure is one blocked VM, never a blockage of macOS.
+Each of these is a blocking defect, whoever ordered the change:
+
+- A change - code, installer, runbook or instruction to an operator - puts anything else of the platform on the macOS of a runner device: a daemon, a periodic job, a database, an account, a sudo rule, a wrapper or a script, also as part of today's runner.
+- A change gives the launcher a function outside the closed list of ADR-2020 section 3, or a decision of its own.
+- A change weakens or drops a hard limit of ADR-2020 section 6 or its test: it adds a lookup of a user or a group, a process start beyond the budget, a call without a time limit, a local database, an account per VM, a sudo call or a listening socket.
+- A change adds to today's runner on macOS a new lookup of a user or a group, a new process started as another account, or a new periodic process.
+- A change records an exception to E-96 or weakens its text; only the owner changes the rule.
+
+Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
 ## A device decides nothing (E-76)
 
@@ -454,7 +473,10 @@ Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZ
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
 Each of these is a defect of a change:
 
-- The change makes the hub need something of the runner of its own release that an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and `agent_hub.device.runner_version.MINIMUM` together.
+- The change gives the runner something an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` by one raise file in `runner_raises/` of both packages with its reason and kind (ADR-1299, amendment of 2026-12-22).
+  A new number in `agent_hub.device.runner_version.RAISES` comes only from the freeze of a pull request that raises `MINIMUM`.
+- The change raises `agent_hub.device.runner_version.MINIMUM` for anything but VM operation - running, stopping, sizing or connecting a Lima VM ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)); a business rule the runner would need belongs on the hub instead.
+- The change gives the runner a new order of VM operation that an older runner would carry out wrong (the case of `work_max_cpus`, ADR-1836) without raising `MINIMUM` to that runner version, recorded with the kind `vm` in `RAISES`.
 - The change adds a path that gives a device work (a session, a VM, a child, a move, a handed operation or request) without the candidates of `agent_hub.scheduler.load` or another check of the minimum.
 - The change places work on a device below the minimum as a fallback or last resort, or stops running work there because of the rule.
 - The change keeps the minimum anywhere else - in a setting of a device or an environment, behind a feature switch, or as a second number - or lets the runner decide with it (E-76).

@@ -199,11 +199,22 @@ def test_a_re_placement_that_restores_a_checkpoint_is_refused_with_restore(
     assert combinations.limit("antigravity-cli", depth=0, profile=False, continues=True) == "restore"
 
 
+def _task_row(keys: Keys, task: str) -> Any:
+    """The task row fields `_combination_refusal` reads for the ADR-1882 review decision: id, owner, organization."""
+    ((owner, org),) = keys.rows("SELECT owner_id, org_id FROM hub.task WHERE id = %s", task)
+    return SimpleNamespace(id=task, owner_id=owner, org_id=org)
+
+
+def _subagent_request(model: str | None) -> Any:
+    """A `subagent.request` registration without a rights profile (no review subagent of ADR-1882)."""
+    return SimpleNamespace(type="subagent.request", child_model=model, child_profile=None, operation_id=None)
+
+
 def test_a_subagent_request_is_rejected_before_any_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     task, _session = _limited(keys, monkeypatch)
-    request = SimpleNamespace(type="subagent.request", child_model=None)
+    request = _subagent_request(None)
     with keys.hub.pool.connection() as connection:
-        refused = register._combination_refusal(connection, request, SimpleNamespace(id=task))  # type: ignore[arg-type]
+        refused = register._combination_refusal(connection, request, _task_row(keys, task))
     assert refused == ("rejected", "combination_unavailable")
     assert combinations.limit("antigravity-cli", depth=1, profile=True, continues=True) == "subagents"
 
@@ -228,11 +239,10 @@ def test_a_subagent_request_of_the_second_program_reaches_its_model_check(
     """A `subagent.request` of a task pinned to the second program is no `combination_unavailable` any more: the child
     is a session of the same program at depth + 1, and only a model outside the combination is refused."""
     task, _session = _limited(keys, monkeypatch, CODEX_KEY)
-    row: Any = SimpleNamespace(id=task)
+    row = _task_row(keys, task)
     with keys.hub.pool.connection() as connection:
         for model, refused in ((None, None), ("gpt-5.2-codex", None), (FIRST_MODEL, ("rejected", "params_invalid"))):
-            request: Any = SimpleNamespace(type="subagent.request", child_model=model)
-            assert register._combination_refusal(connection, request, row) == refused
+            assert register._combination_refusal(connection, _subagent_request(model), row) == refused
 
 
 @pytest.mark.parametrize(

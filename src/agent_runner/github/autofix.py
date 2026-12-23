@@ -6,7 +6,7 @@ fix it, the text, when an order is handed again and how long a person's prompt w
 device reads nothing of GitHub for it and judges nothing: it fetches the hub's orders for its sessions, hands the hub's
 text unchanged as priority 1 and reports what happened.
 
-- **Fetch** (`run_once`, on the hint `fix_order_now` and for a lost hint with the branch keeper's tick, `run`):
+- **Fetch** (`run_once`, on the hint `fix_order_now` and for a lost hint with the conflict watch's tick, `run`):
   `GET /v1/device/fix-orders` answers `{orders: [...]}`, each `{id, task_id, session_id, priority, prompt_id, text,
   chat, rehand_after_s, hold_s}` (`order_of`): `chat` is `{repo, number, head_sha, base_ref, base_sha}` for the chat
   event, `rehand_after_s` the seconds after which an order an idle or suspended session left untaken (the guest
@@ -43,7 +43,7 @@ from typing import Any
 
 from agent_runner.billing import pause as credit
 from agent_runner.errors import RunnerError
-from agent_runner.github import events, fix_instruction, keeper
+from agent_runner.github import events, fix_instruction
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.rules import branch_valid
 from agent_runner.prompts import speaker
@@ -403,12 +403,12 @@ async def hint(context: Any, _hint: Mapping[str, object]) -> None:
 
 
 async def run(context: Any) -> None:
-    """The daemon task `github_fix_orders`: a fetch with every hint `fix_order_now`, and for a lost hint with the branch
-    keeper's tick (`keeper.TICK_S`); nothing while the device is not enrolled (no deliverer). A failing fetch is logged
-    and the loop goes on."""
+    """The daemon task `github_fix_orders`: a fetch with every hint `fix_order_now`, and for a lost hint with the
+    conflict watch's tick (`events.TICK_S`); nothing while the device is not enrolled (no deliverer). A failing fetch is
+    logged and the loop goes on."""
     wake = _wake(context)
     while not context.stopping.is_set():
-        await events.until(context, wake, keeper.TICK_S)
+        await events.until(context, wake, events.TICK_S)
         wake.clear()
         try:
             deliverer = deliverer_for(context)

@@ -39,6 +39,40 @@ export const linkId = (wg: string, epoch: number, tag: string): string => `${wg}
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
 /** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
 export const obligationsKey = (wg: string): string => `${wg} obligation`;
+/** The workgroup's open list (or with `obligations` its list of open obligations) of one responsible person, as the
+ *  hub filters it (the query `person`, contracts/changes/PULLS-ONE-PAGE.md): a list of its own, never a part of the
+ *  whole list's IDs or figures. */
+export const personListKey = (wg: string, person: string, obligations = false): string =>
+  `${wg} ${obligations ? 'obligation' : 'open'} person ${person}`;
+/** The workgroup's open list (or its list of open obligations) as the hub filters it by the page's filters at the top:
+ *  the responsible person (null: every person) and the age (null: every age, the query `age` of the feature
+ *  `pulls_age_filter`, ADR-1516 section 11). Without an age it is `personListKey`; with one a list of its own as well. */
+export const filteredListKey = (
+  wg: string,
+  person: string | null,
+  age: string | null,
+  obligations = false,
+): string | null => {
+  if (age === null) return person === null ? null : personListKey(wg, person, obligations);
+  return `${wg} ${obligations ? 'obligation' : 'open'} age ${age} person ${person ?? ''}`;
+};
+/** Whether `key` is a list of `wg` the page's filters at the top keep (`filteredListKey`, the open or the obligations
+ *  list). */
+export const isPersonListOf = (key: string, wg: string, obligations = false): boolean =>
+  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} person `) ||
+  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} age `);
+/** The person and the age of a list `filteredListKey` made, null for any other key. */
+export function filtersOf(
+  key: string,
+  wg: string,
+  obligations = false,
+): { readonly person: string | null; readonly age: string | null } | null {
+  const kind = `${wg} ${obligations ? 'obligation' : 'open'} `;
+  if (key.startsWith(`${kind}person `)) return { person: key.slice(`${kind}person `.length), age: null };
+  const found = key.startsWith(`${kind}age `) ? /^(\S+) person (.*)$/.exec(key.slice(`${kind}age `.length)) : null;
+  if (found === null) return null;
+  return { age: found[1]!, person: found[2] === '' ? null : found[2]! };
+}
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
@@ -70,15 +104,29 @@ export function listFailed(store: Store, key: string, code: string): void {
 export interface ListFigures {
   readonly counts: PullCounts | null;
   readonly stalePeople: readonly StalePerson[] | null;
+  /** The open pull requests per person (`open_people`, PULLS-ONE-PAGE); absent from a hub without it. */
+  readonly openPeople?: readonly StalePerson[] | null;
 }
 
 const NO_FIGURES: ListFigures = { counts: null, stalePeople: null };
 
 /** The figures of `figures` as the fields of a list: each only when the hub sent it. */
-const figureFields = ({ counts, stalePeople }: ListFigures) => ({
+const figureFields = ({ counts, stalePeople, openPeople = null }: ListFigures) => ({
   ...(counts !== null && { counts }),
   ...(stalePeople !== null && { stalePeople }),
+  ...(openPeople !== null && { openPeople }),
 });
+
+/** The list that holds only the figures of a workgroup's whole open list, for every person (the one page "Pull
+ *  Requests" reads them for its filter of the responsible person, whoever is chosen; PULLS-ONE-PAGE). */
+export const figuresKey = (wg: string, age: string | null = null): string =>
+  age === null ? `${wg} figures` : `${wg} figures ${age}`;
+
+/** The age of a list of figures (`figuresKey`) of `wg`: null for the figures of every age, undefined for another key. */
+export function figuresAgeOf(key: string, wg: string): string | null | undefined {
+  if (key === figuresKey(wg)) return null;
+  return key.startsWith(`${figuresKey(wg)} `) ? key.slice(figuresKey(wg).length + 1) : undefined;
+}
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
@@ -101,7 +149,13 @@ export function listPage(
     const known = linkList(state, key);
     const before = first ? [] : known.ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
-    const kept = first ? figures : { counts: known.counts ?? null, stalePeople: known.stalePeople ?? null };
+    const kept = first
+      ? figures
+      : {
+          counts: known.counts ?? null,
+          stalePeople: known.stalePeople ?? null,
+          openPeople: known.openPeople ?? null,
+        };
     return {
       ...state,
       links,
@@ -137,17 +191,19 @@ export function setListCounts(store: Store, key: string, figures: ListFigures): 
   store.update('pulls', (state) => {
     const list = state.lists[key];
     if (list === undefined) return state;
-    const { counts: _counts, stalePeople: _people, ...rest } = list;
+    const { counts: _counts, stalePeople: _people, openPeople: _open, ...rest } = list;
     return { ...state, lists: { ...state.lists, [key]: { ...rest, ...figureFields(figures) } } };
   });
 }
 
-/** A new link enters every loaded list it belongs to (the workgroup's and its task's) at the top. */
+/** A new link enters every loaded list it belongs to (the workgroup's, its task's and, when the hub named its person,
+ *  that person's open list) at the top. */
 export function addLink(store: Store, link: PullLink): void {
   const id = idOf(link);
   store.update('pulls', (state) => {
     const lists = { ...state.lists };
-    for (const key of [listKey(link.wg, null), listKey(link.wg, link.taskId)]) {
+    const own = link.personId === undefined ? [] : [personListKey(link.wg, link.personId)];
+    for (const key of [listKey(link.wg, null), listKey(link.wg, link.taskId), ...own]) {
       const list = state.lists[key];
       if (list !== undefined) lists[key] = { ...list, ids: [id, ...list.ids.filter((other) => other !== id)] };
     }

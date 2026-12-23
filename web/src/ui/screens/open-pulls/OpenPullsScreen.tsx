@@ -40,7 +40,7 @@
 // `useFreshReload`, never a clock of its own. An answer for another org, of an older read or after the page closed is
 // dropped.
 import '../../../core/i18n/lazy/repos';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
@@ -68,32 +68,40 @@ import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
 import { usePeople } from '../tasks/tickets';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { personName } from '../../names/names';
+import { AGE_KEY } from '../../../core/pulls/age';
+import { useAgeChoice } from './age';
 
 /** The key of the address that holds the chosen responsible person (ADR-1516 section 6): a user ID, `mine`, or absent
  *  for "All" - the one key of the chart (`OpenPullHistory`) and the counts. */
 export { PERSON_KEY };
 const PERSON_KEYS = [PERSON_KEY];
 
-/** `path` with the chosen person's query, so a link keeps the choice ('' adds nothing). */
-export const withPerson = (path: string, person: string): string =>
-  person === '' ? path : `${path}?${new URLSearchParams({ [PERSON_KEY]: person }).toString()}`;
+/** `path` with the chosen person's query and the chosen age (ADR-1516 section 11), so a link keeps the choices ('' adds
+ *  nothing). */
+export function withPerson(path: string, person: string, age = ''): string {
+  const query = new URLSearchParams();
+  if (person !== '') query.set(PERSON_KEY, person);
+  if (age !== '') query.set(AGE_KEY, age);
+  return query.size === 0 ? path : `${path}?${query.toString()}`;
+}
 
 /** The address of the landing page of `org`: the one entry "Pull Requests" (owner decision of 2026-12-19). */
-export const openPullsPath = (org: string, person = ''): string =>
-  withPerson(`/o/${encodeURIComponent(org)}/pulls`, person);
+export const openPullsPath = (org: string, person = '', age = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls`, person, age);
 
 /** The address of the sub-page of every repository of the setting. */
-export const allReposPath = (org: string, person = ''): string =>
-  withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person);
+export const allReposPath = (org: string, person = '', age = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person, age);
 
 /** The address of the open pull requests of one repository of the setting (`owner/name` as the hub answers it); an
  *  identifier without an owner has no page. */
-export function repoPullsPath(org: string, repo: string, person = ''): string | null {
+export function repoPullsPath(org: string, repo: string, person = '', age = ''): string | null {
   const { owner, name } = splitRepo(repo);
   if (owner === '') return null;
   return withPerson(
     `/o/${encodeURIComponent(org)}/pulls/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
     person,
+    age,
   );
 }
 
@@ -133,24 +141,48 @@ export function usePersonFilter(org: string): FilterDef {
 }
 
 /** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), and what the chosen
- *  filter counts in one sentence. */
-function PersonBar({ org }: { readonly org: string }) {
+ *  filter counts in one sentence (`hint`, by default the one of this page, while a person is chosen; with `children`,
+ *  the one page's choices with their numbers, the sentence stands always, below them). */
+export function PersonBar({
+  org,
+  hint,
+  aside,
+  children,
+}: {
+  readonly org: string;
+  readonly hint?: string;
+  /** A second filter of the page beside the bar in the same row (the age filter of the one page, ADR-1516 section
+   *  11), wrapping below it on a narrow screen. */
+  readonly aside?: ReactNode;
+  readonly children?: ReactNode;
+}) {
   const { t } = useI18n();
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   const { values, set, write } = useUrlFilters(PERSON_KEYS);
+  const bar = (
+    <FilterBar
+      filters={filters}
+      values={values}
+      onChange={set}
+      onReset={() => write({ [PERSON_KEY]: null })}
+      testId="open-pulls.filter"
+    />
+  );
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="open-pulls.person">
-      <FilterBar
-        filters={filters}
-        values={values}
-        onChange={set}
-        onReset={() => write({ [PERSON_KEY]: null })}
-        testId="open-pulls.filter"
-      />
-      {values[PERSON_KEY] !== '' && (
+      {aside === undefined ? (
+        bar
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-end gap-4" data-testid="open-pulls.filters">
+          {bar}
+          {aside}
+        </div>
+      )}
+      {children}
+      {(children !== undefined || values[PERSON_KEY] !== '') && (
         <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
-          {t('repos.open.person.hint')}
+          {hint ?? t('repos.open.person.hint')}
         </p>
       )}
     </div>
@@ -190,8 +222,8 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. */
-export function useOpenCounts(org: string, person: string | null = null): OpenCountsRead {
-  return useOrgRead(org, person ?? '', (tasks) => loadOpenCounts(tasks, org, person));
+export function useOpenCounts(org: string, person: string | null = null, age: string | null = null): OpenCountsRead {
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''}`, (tasks) => loadOpenCounts(tasks, org, person, age));
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -295,7 +327,7 @@ function Count({ open }: { readonly open: number | null }) {
 
 /** The heading: the organization's name as the verified directory in the store already names it, then "Open PRs";
  *  without a name "Open PRs" alone. The page fetches no profile for it. Beside it the (i) with what the page counts. */
-function Heading({ org }: { readonly org: string }) {
+export function Heading({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const select = useMemo(() => selectDirectory(org), [org]);
@@ -314,7 +346,7 @@ function Heading({ org }: { readonly org: string }) {
 
 /** "Agent API · HH:MM:SS · every 20 s": the time of the newest answer of the Agent API and the fallback; nothing before
  *  the first answer. */
-function ReadAt({ at }: { readonly at: number | null }) {
+export function ReadAt({ at }: { readonly at: number | null }) {
   const { t, locale } = useI18n();
   if (at === null) return null;
   return (
@@ -335,12 +367,12 @@ function ReadAt({ at }: { readonly at: number | null }) {
 }
 
 /** The state of the read: "Reading…", or the failure with its reason and "Reload". */
-function Read({ read }: { readonly read: OpenCountsRead }) {
+export function Read({ read }: { readonly read: OpenCountsRead }) {
   return <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="open-pulls" />;
 }
 
 /** The sentence of a setting without a repository. */
-function Empty() {
+export function Empty() {
   const { t } = useI18n();
   return (
     <p className="text-sm text-gray-600" data-testid="open-pulls.empty">
@@ -366,7 +398,8 @@ const REPO_LINK =
 function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: string; readonly testId: string }) {
   const { t } = useI18n();
   const { choice } = usePersonChoice();
-  const to = repoPullsPath(org, repo, choice);
+  const { choice: age } = useAgeChoice();
+  const to = repoPullsPath(org, repo, choice, age);
   const { name } = splitRepo(repo);
   if (to === null) {
     return (
@@ -392,7 +425,7 @@ function PhoneLabel({ text }: { readonly text: string }) {
  *  at the end, in tabular figures), in the setting's order and without sorting. On a phone the repository is the first
  *  line and the second line holds the organization at its start and the count at its end (the place of kind
  *  `status`, which pushes the cells after it to the end). */
-function useColumns(org: string): Column<OpenCount>[] {
+export function useColumns(org: string): Column<OpenCount>[] {
   const { t } = useI18n();
   const owner = t('repos.open.column.owner');
   const open = t('repos.open.column.open');

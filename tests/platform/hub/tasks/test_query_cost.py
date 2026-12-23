@@ -33,6 +33,7 @@ import pytest
 from agent_hub.http import limits
 from agent_hub.tasks import query
 from agent_hub.tasks.query import Reader
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks import query_cost_scene as large
@@ -102,15 +103,49 @@ def _field_trees() -> list[tuple[str, dict[str, Any]]]:
     return found
 
 
+def _lists_beside_derived(
+    asked: Callable[..., Any], scene: large.Large, by_handle: dict[str, Any], without: int
+) -> None:
+    """A list function next to a derived field under `not` and in nested groups, and distinct list functions next to
+    one: the lists stay one hashed sub-select of the statement, never one inside the sub-select per task (ADR-1191:
+    such trees took 265 ms and, in a nested group, up to 3.8 s). `without` is the count of `situation empty`."""
+    empty, todo = _leaf("situation", "empty"), _leaf("status", "=", value="todo")
+    either = {"or": [by_handle, empty]}
+    anyone = asked("linkedTasks or situation", {"where": either})["total"]
+    assert max(large.LINKS, without) < anyone <= large.LINKS + without
+    assert asked("not (linkedTasks or situation)", {"where": {"not": either}})["total"] == scene.tasks + 1 - anyone
+    nested = asked("(linkedTasks or situation) and status", {"where": {"and": [either, todo]}})["total"]
+    assert 0 < nested < anyone
+    # the task with the links and 48 of its linked tasks: as many distinct lists as fit beside the derived clause;
+    # each of the 48 is linked to the task with the links, which has no situation, so they add no task
+    refs = large.values_of("task", query.MAX_LEAVES - 1)
+    distinct = [_leaf("task", "in", list={"fn": "linkedTasks", "args": [ref]}) for ref in refs]
+    spread = {"or": [*distinct, empty]}
+    assert asked("49 distinct linkedTasks or situation", {"where": spread})["total"] == anyone
+    spread_out = {"and": [*({**leaf, "op": "not_in"} for leaf in distinct), _leaf("situation", "not_empty")]}
+    assert (
+        asked("49 distinct linkedTasks not in and situation", {"where": spread_out})["total"]
+        == scene.tasks + 1 - anyone
+    )
+    nested_spread = {"not": {"and": [{"or": [*distinct[1:], empty]}, todo]}}
+    assert asked("not ((48 distinct linkedTasks or situation) and status)", {"where": nested_spread})["total"] > 0
+    either_side = {"or": [todo, _leaf("overview", "=", value="waiting")]}
+    both = {"and": [{"or": [*distinct[2:], empty]}, either_side]}
+    assert asked("(47 distinct linkedTasks or situation) and (status or overview)", {"where": both})["total"] > 0
+
+
 @pytest.fixture
 def seeded(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> tuple[Desk, large.Large]:
-    """The large workgroup, and no rate limit for the requests of one test."""
+    """The large workgroup, and no rate limit for the requests of one test. The seed's bulk inserts are the test's own
+    SQL, run as marked fixture setup (`tests/platform/hub/statement_budget.py`): reported with the test, not hub
+    work."""
     monkeypatch.setattr(limits.RateLimiter, "hit", lambda _self, _kind, _identity: None)
     writer = desk.scene.writer
     events = [desk.scene.wg_event(writer, "task.meta", task=SOURCE, scope_id=desk.wg, wg=desk.wg)]
     created = writer.browser.post("/v1/tasks", json={"task_id": SOURCE, "wg_id": desk.wg, "events": events})
     assert created.status_code == 200, created.text
-    return desk, large.seed(desk, SOURCE)
+    with statement_budget.fixture_setup("seeded"):
+        return desk, large.seed(desk, SOURCE)
 
 
 def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
@@ -149,6 +184,7 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     assert 0 < without < scene.tasks
     mixed = [by_handle, _leaf("situation", "empty"), _leaf("overview", "=", value="waiting"), {**by_id, "op": "not_in"}]
     assert asked("linkedTasks and situation x48", {"where": {"or": mixed * 12}})["total"] == scene.tasks + 1
+    _lists_beside_derived(asked, scene, by_handle, without)
     # every field with every operator
     trees = _field_trees()
     assert len(trees) > 250

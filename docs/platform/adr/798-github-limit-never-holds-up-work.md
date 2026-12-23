@@ -7,6 +7,7 @@ for the keeper's merge commit and `github.rebase` (§2), GraphQL batch reads of 
 Amended by [ADR-1051](1051-github-budget-shared-across-the-executors.md) (2026-12-12): §3's scheduler goes by one view
 across the central executors with floors the hub decides (writes never wait and are sent once at a closed gate; every
 request of a writing type is a write; the executor's own floors are 40 % and 15 % while it holds no view).
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, with its merge commit and its rounds; the background type `keeper` (§3) counts the reads of the conflict watch and the moved-target check, and the watch skips a link for a round where the keeper skipped its round.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62); addendum 1 also [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -185,6 +186,7 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
   answer that was on its way during the write is stale).
   The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask (`UNFRESH_KINDS`).
+  Status of 2026-12-21 (WP-29a, RG-04): no device carries out an auto-merge attempt any more, so `auto_merge_attempt` is gone and `UNFRESH_KINDS` holds only `github.merge`.
   A
   session waiting for CI sees a check at most a minute late; the brief `github.get_pull_request` reads the checks the
   same way.
@@ -458,6 +460,7 @@ request from a fork do not name it.
 Without live webhooks (an owner without a hook, or the feed silent for three
 minutes) the windows of section 4 apply unchanged.
 The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask, as before.
+Since WP-29a (2026-12-21, RG-04) only those of `github.merge`: no device carries out an auto-merge attempt any more.
 
 The branch keeper's reads use the same cache, and a `push` or `pull_request` event starts its next round early (at
 least 15 s after the last one), so a moved base is merged sooner.
@@ -484,6 +487,7 @@ The harness tells agents to wait this way.
 The wait costs one read at its start and one after each event that changed the commit's checks; an event only says
 that something changed - the executor reads the checks themselves, so a forged or partial event never makes a session
 believe CI is green.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.2 proposes that the stored delivery carries the checks' state and a wait costs no read of its own; one read of all waited heads every 60 seconds is its proposed fallback (open decision O-9), and only a delivery whose signature verified is stored, so a forged event still reaches nobody.
 
 ### A1.6 Monitoring
 

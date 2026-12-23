@@ -26,11 +26,18 @@ function composer(overrides: Partial<Composer> = {}): Composer {
     },
     handlers: { onDrop: vi.fn(), onDragOver: vi.fn(), onPaste: vi.fn() },
     disabled: false,
+    tooMany: null,
     failure: null,
     working: false,
     alive: true,
     send: vi.fn(async () => undefined),
     control: vi.fn(async () => undefined),
+    work: false,
+    mentions: null,
+    earlier: [],
+    folded: [],
+    tellAgain: vi.fn(),
+    tellFolded: vi.fn(),
     ...overrides,
   };
 }

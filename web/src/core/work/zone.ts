@@ -44,10 +44,27 @@ export function zoneRefused(error: unknown): boolean {
   return Array.isArray(pointers) && pointers.length === 1 && pointers[0] === '/tz';
 }
 
+/** The zones the hub refused at `/tz` in this page (`markRefused`): it answered for the UTC day instead. */
+const REFUSED = new Set<string>();
+
+/** Remembers that the hub refused `zone` and answered the read again for the UTC day (WM-11). */
+export function markRefused(zone: string): void {
+  REFUSED.add(zone);
+}
+
+/**
+ * The zone the hub's answers to a read named with `zone` are for: `zone`, or `UTC` once the hub refused it. The part
+ * of a query the browser evaluates takes this one, so one query has one day (ADR-906 section 6, WM-11).
+ */
+export function servedZone(zone: string): string {
+  return REFUSED.has(zone) ? 'UTC' : zone;
+}
+
 /**
  * A read that brings readers: `read(tz)` with the reader's zone while the hub has work management on (`readerZone`),
- * else `read(null)` as before; a zone the hub does not list (`zoneRefused`) is read again without it, for the UTC day.
- * The caller makes the request itself, so the module that reads the hub stays the one that names it.
+ * else `read(null)` as before; a zone the hub does not list (`zoneRefused`) is read again without it, for the UTC day,
+ * and remembered (`markRefused`). The caller makes the request itself, so the module that reads the hub stays the one
+ * that names it.
  */
 export async function readWithZone(state: StoreState, read: (tz: string | null) => Promise<unknown>): Promise<unknown> {
   const zone = readerZone(state);
@@ -55,6 +72,7 @@ export async function readWithZone(state: StoreState, read: (tz: string | null) 
     return await read(zone);
   } catch (error) {
     if (zone === null || !zoneRefused(error)) throw error;
+    markRefused(zone);
     return read(null);
   }
 }

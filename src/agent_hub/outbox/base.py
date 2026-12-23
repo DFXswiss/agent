@@ -93,6 +93,10 @@ class ItemContext:
     """Work the item leaves for after the commit of its push that writes again, in a transaction of its own: each
     call gets the hub context of the route (its pool and configuration). For a write that must lock task rows after
     the push took the lock of the audit chain (module docstring) - it cannot be made inside the push."""
+    measuring: list[UUID] | None = None
+    """The central executors that take the measurement (`agent_hub.central.store.measuring`), read once per item by
+    the first handler of its chain that needs them (`agent_hub.usage.binding.measuring`); None until then. The usage
+    area's and the models area's handler of a `quota` item judge it with the same list (rule E-87: read once)."""
 
     @property
     def connection(self) -> Connection:
@@ -131,6 +135,12 @@ def session_on_device(item: ItemContext, session_id: str | UUID) -> tuple[UUID, 
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[4] != item.device:
-        raise HubError("forbidden")
+    on_device(item, row[4])
     return row[0], row[1], row[2], row[3]
+
+
+def on_device(item: ItemContext, device: UUID | None) -> None:
+    """The rule of `session_on_device` over the session's device as read: another device's session, or one without a
+    device, is `403 forbidden`."""
+    if device != item.device:
+        raise HubError("forbidden")

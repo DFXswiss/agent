@@ -145,6 +145,36 @@ describe('composer', () => {
     expect(JSON.stringify(first!.body)).toBe(JSON.stringify(second!.body));
   });
 
+  it('uploads none again for a new request after a change or after a failure that cannot pass', async () => {
+    // the paths 5 and 6 of contracts/changes/COORDINATOR-DEFAULT.md: a new request (a new task ID) names the files
+    // already uploaded to the same workgroup, never a second upload
+    for (const [failure, change] of [
+      ['unavailable', true],
+      ['forbidden', false],
+    ] as const) {
+      const t = await taskWorld();
+      const objects = hub(t);
+      const router = await composer(t);
+      let posts = 0;
+      t.client.on('POST /v1/tasks', (body) => {
+        posts += 1;
+        if (posts === 1) throw new HubError(failure, failure === 'forbidden' ? 403 : 503);
+        return created(t, body);
+      });
+      fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Look' } });
+      await choose('composer.attach.input', [file('a.txt', [1, 2, 3])]);
+      fireEvent.click(screen.getByTestId('composer.send'));
+      await waitFor(() => expect(screen.getByTestId('composer.error')).toHaveAttribute('data-code', failure));
+      if (change) fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Look again' } });
+      fireEvent.click(screen.getByTestId('composer.send'));
+      await waitFor(() => expect(router.router.state.location.pathname).toMatch(/\/t\//));
+      expect(objects).toHaveLength(1);
+      const [first, second] = t.client.of('POST /v1/tasks').map((call) => call.body as { task_id: string });
+      expect(second!.task_id).not.toBe(first!.task_id);
+      cleanup();
+    }
+  });
+
   it('ignores files while the prompt is being sent', async () => {
     const t = await taskWorld();
     await composer(t);

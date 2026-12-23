@@ -15,7 +15,10 @@ develop.
   (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
   `web/` and skips `node_modules` only after reading its tree.
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
-- `ui`: both selected jsdom tests on web changes and combined heads. On pushes, `static` runs `web` and `ui`.
+- `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
+  against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
+  `ui` on a dispatch and in the merge queue; a push runs neither (ADR-1998), and the release head gets both in the job
+  `vitest` of platform-web.yml, which runs every Vitest file.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
@@ -27,10 +30,16 @@ same, or some tests fail for the setup alone (`unfit`): `test_hygiene` and `rele
 `git ls-files`, `release/test_components` resolves the platform modules inside this checkout's `src`, and
 `test_skeleton` runs the console scripts through `PATH`. So `platform` first checks these three and, when one differs,
 names it with its remedy and ends with 2 before any test runs; it changes no test and skips none.
+
+Before its tests `platform` runs the guard of the runner raises, `scripts/runner_raises.py` (`raise_guard`, ADR-1299
+amendment of 2026-12-22): only in GitHub Actions (`GITHUB_ACTIONS` "true") with `--fetch`, which fetches develop's
+history without file contents into the job's shallow checkout, so every pull request and release head is checked;
+elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -40,6 +49,7 @@ import sysconfig
 import tomllib
 from importlib.util import find_spec
 from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / "tests" / "platform" / "light-consistency.json"
@@ -49,6 +59,9 @@ WEB = ROOT / "web"
 PYTEST_WORKERS = "4"
 UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 """A fixed pair. Both tests import the shared router and harness, so any web change can affect either one."""
+RAISE_GUARD = ("scripts/runner_raises.py",)
+"""The guard of the runner raises that `platform` runs before its tests (`raise_guard`); in GitHub Actions with
+`--fetch`, never on a laptop or in a work VM, whose clone it would turn into a partial one."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
 """The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
 
@@ -124,13 +137,26 @@ def unfit(root: Path) -> list[str]:
     return problems
 
 
+def _shard_seconds(table: Path) -> dict[str, float]:
+    """The measured seconds per test file of the shard table `table`, read by `scripts/pytest_shard.py` (`scripts/` is
+    no package and not on mypy's path)."""
+    spec = importlib.util.spec_from_file_location(
+        "light_consistency_pytest_shard", Path(__file__).with_name("pytest_shard.py")
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return cast(dict[str, float], module.load_seconds(table))
+
+
 def command(suite: str, tests: list[str]) -> list[str]:
     """The command that runs exactly `tests` of `suite`."""
     if suite == "platform":
         # Start the longest files on separate workers. The default node-count batches left the slow
         # repository scans near the end of the run (49.7 s for the last progress line of 50542480146).
         # Use the existing shard measurements only for ordering. Keep every path and node ID intact.
-        seconds: dict[str, float] = json.loads((LIST.parent / "shard_seconds.json").read_text("utf-8"))["files"]
+        seconds = _shard_seconds(LIST.parent / "shard_seconds")
         ordered = sorted(tests, key=lambda test: -seconds[file_of(test).removeprefix("tests/platform/")])
         return [
             sys.executable,
@@ -214,9 +240,26 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
         return 2
+    guarded = raise_guard() if suite == "platform" else 0
     run = command(suite, tests)
     print("+ " + " ".join(run), flush=True)
-    return subprocess.run(run, cwd=base(suite), check=False).returncode
+    return subprocess.run(run, cwd=base(suite), check=False).returncode or guarded
+
+
+def raise_guard() -> int:
+    """The runner raises against the base and develop's history (`scripts/runner_raises.py`, ADR-1299 amendment of
+    2026-12-22). In GitHub Actions it fetches develop's history first (`--fetch`): the checkout of the job is shallow;
+    elsewhere it checks the clone as it is and fetches nothing. Its findings and a malformed raise (exit 1) fail the run
+    everywhere; a run outside GitHub Actions without git history (exit 2) says so and goes on with the tests, while in
+    the job that is a failure too."""
+    actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    done = subprocess.run(
+        [sys.executable, "-I", *RAISE_GUARD, *(["--fetch"] if actions else [])], cwd=ROOT, check=False
+    )
+    if done.returncode == 2 and not actions:
+        print("runner raises not checked: no git history of origin/develop here", file=sys.stderr)
+        return 0
+    return done.returncode
 
 
 if __name__ == "__main__":

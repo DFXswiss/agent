@@ -1,5 +1,8 @@
-# Release pushes share the two light runners. This job runs Python lint and types with two mypy workers,
-# web consistency and UI tests, and the web and E2E static checks (platform-static-web).
+# Only light checks run automatically (owner decision of 2026-12-22, ADR-1998): every run of this job, a push to
+# develop, staging or main as well as a dispatch, runs the same Python lint and types with two mypy workers and nothing
+# else. The web and E2E static checks and the web consistency and UI tests left the push run: a feature pull request
+# gets them in the job `check` of platform-pr-check.yml, the release head on staging in platform-web.yml of the release
+# suites, which the release gate requires before main (jobs `web`, `vitest` and `e2e static`).
 # Platform static gate of every push to develop, staging and main (develop and staging are the heads of the release
 # pull requests) and of every pull request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
@@ -75,6 +78,13 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
+    # statuses: the commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
+    permissions:
+      contents: read
+      statuses: write
+    # Within the default CI budget of CONTRIBUTING.md, 10 runner-minutes per push (tests/platform/test_ci_budget.py):
+    # 3 on develop, staging and main, 2 on a feature dispatch and in the merge queue, 9 only for a manual `extended`
+    # dispatch. Every run does the same work, about 1.5 minutes (ADR-1998).
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && 3 || 2 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
@@ -113,6 +123,41 @@ jobs:
               exit 1
               ;;
           esac
+      # A dispatched run reports itself as a commit status (ADR-2111): GitHub lists no check run of a workflow_dispatch
+      # run in a pull request's checks. Second, right after the fail-closed head check; the last step posts the result.
+      - name: Report the dispatched run as a commit status
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-static / static (workflow_dispatch)
+          RESULT: pending
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -123,20 +168,41 @@ jobs:
           cache-dependency-path: pyproject.toml
       # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: web/.nvmrc
-      # Run the web and E2E static checks alongside Python on a release head, including a manual retry.
-      # On a feature PR the required job check runs them, so the two jobs of a dispatch cover what a push runs.
+      # The same light checks on every event (ADR-1998): no web or E2E part, so no setup-node and no `npm ci`.
       - name: Static checks for this branch
+        run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint
+      # The result of a dispatched run as its commit status (ADR-2111): the one step after a failure, pinned whole by
+      # tests/platform/test_ci_start_rule.py; it runs no code of the head, and a failed post fails the job.
+      - name: Report the result of the dispatched run as a commit status
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-static / static (workflow_dispatch)
+          RESULT: ${{ job.status }}
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
         run: |
-          targets=(platform-types platform-lint)
-          case "$GITHUB_REF" in
-            refs/heads/develop|refs/heads/staging|refs/heads/main)
-              npm ci --prefix web
-              python3 -I scripts/light_consistency.py web
-              python3 -I scripts/light_consistency.py ui
-              targets+=(platform-static-web)
-              ;;
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
           esac
-          make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "${targets[@]}"
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1

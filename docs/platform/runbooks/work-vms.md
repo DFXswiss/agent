@@ -9,6 +9,11 @@ This runbook covers setting them up, operating them, handling
 faults and removing them.
 Devices are named by role only.
 
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): the slot accounts, their group, sudo rule and `limactl` wrapper, the remount of their volume and the root watcher of the packet filter run on macOS today.
+They go with the work packages of [runner-host-inventory.md](../runner-host-inventory.md).
+On macOS only the launcher of ADR-2020 stays, as one account without sudo; the boundary of the VMs without slot accounts is open decision O-2020-2.
+Install them on no further device beyond what this runbook installs today, and never extend them.
+
 ## Known limit of the per-account filter
 
 Known limit of the per-account filter (rehearsal of 2026-11-24, decisions #34/#35): pf matches a slot by the
@@ -322,7 +327,10 @@ its content moves to a volume without one, with supported commands only (`agent_
   `task.queue_wait` names each request or why the task stays): while a device is short - its capacity warning is on and a work start waits longer than 60 s there
   (`03-api.md` §4.6.2) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
   VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents there;
-  test runs and CI checks stay on their device (ADR-631, addendum of 2026-12-12).
+  a test run's VM the hub places by itself on the least loaded eligible device while the feature switch
+  `placed_test_runs` is on (ADR-1776; it ships off in `dev`, `stg` and `prd`, and while it is off a test run stays on its
+  session's device, an open deviation of E-78 that ML-19 of `runner-host-inventory.md` names), and CI checks stay on
+  their device (ADR-631, addendum of 2026-12-12).
   On the short device this shows as sessions ending `stopped` with `device_short` and their work
   VMs deleted with `session_ended`, a waiting request ending `device_short` (log `runner.workvm withdrawn task_id=…
   requests=… starts=…`), audit rows `task.moved`, and the note "Moved to … because … had no room" on

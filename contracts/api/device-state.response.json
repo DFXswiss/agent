@@ -136,6 +136,43 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "run_vm_lifetime": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "limit_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5400,
+                  "description": "the bound from the VM's allocation; this hub names 5400"
+                },
+                "finalize_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the most time the output tail and the memory timeline of the ended job take"
+                },
+                "teardown_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the time kept before the deadline for the deletion of the VM"
+                }
+              },
+              "required": [
+                "limit_seconds",
+                "finalize_seconds",
+                "teardown_seconds"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not), and its two windows before the deadline; the runner ends setup and job by the deadline minus both windows on its own monotonic clock, bounds the collection of the output to finalize_seconds and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read refuses the run or check visibly (decision_missing run_vm_lifetime), never a bound of the device's own"
+        },
         "warm_pool": {
           "type": "boolean",
           "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
@@ -150,7 +187,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836 (the switch work_vm_one_core): the most cores an ordinary work VM has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser; the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; the test VMs of test.run and the CI VMs keep their sizes; null while the switch is off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
+          "description": "ADR-1836 (the switch work_vm_one_core) and ADR-2054 (the switch work_vm_one_core_all, owner decision of 2026-12-22, KONZEPT E-97): the most cores a work VM of the scopes of work_cap_scopes has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser, and with work_vm_one_core_all also the test VM of test.run (scope run); the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; this rule does not touch the CI VMs, which keep their cores; null while both switches are off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
         },
         "work_cap_scopes": {
           "anyOf": [
@@ -167,7 +204,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836: the scopes of the work VMs work_max_cpus holds for (task, session, browser); the runner applies the cap to exactly these and has no list of its own; null while the switch work_vm_one_core is off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
+          "description": "ADR-1836 and ADR-2054: the scopes of the work VMs work_max_cpus holds for (task, session, browser; with the switch work_vm_one_core_all also run, the test VM of test.run); the runner applies the cap to exactly these and has no list of its own; null while both switches are off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
         },
         "report_vm_purpose": {
           "type": "boolean",
@@ -179,7 +216,7 @@
           "maxProperties": 64,
           "propertyNames": {"pattern": "^[A-Za-z0-9._/-]{1,255}$"},
           "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
-          "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives work takes the decision (ADR-1932 section 2), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
+          "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives gate work takes the decision (ADR-1932 section 2 as amended on 2026-12-22), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
@@ -384,6 +421,10 @@
               "orchestrator_kept": {
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
+              },
+              "rest_at_limit": {
+                "const": true,
+                "description": "the hub's order for a main session whose unit has a lifetime (task 01a29fc0): when RuntimeMaxSec ends its unit while it rests between turns, the session ends suspended, as after the idle suspend, not failed; the runner passes it to the guest as limits.rest_at_limit; absent means it fails as before"
               },
               "agent_program": {
                 "type": "string",
@@ -1703,6 +1744,78 @@
           "minItems": 0,
           "maxItems": 10000
         },
+        "ci_placements": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "ML-20 (agent_hub.ciplace, only for a runner that announced ci.placed_check, while the feature ci_check_anywhere is on or, with it off, while checks placed on the device have not ended): the CI checks the hub placed on this device from another device's controller that have not ended - ID, workgroup, key epoch, the ticket the order is bound to, cores, state, the controller's cancel and the order sealed under the workgroup key (04-crypto.md section 4.11e); absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "ticket": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "cpus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "running"
+                ]
+              },
+              "cancel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "superseded",
+                      "closed",
+                      "stopped"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "order_sealed": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": [
+              "id",
+              "wg_id",
+              "epoch",
+              "ticket",
+              "cpus",
+              "state",
+              "cancel",
+              "order_sealed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ci_place": {
+          "type": "boolean",
+          "description": "ML-20 (agent_hub.ciplace): sent with ci_placements and only with it; true only while the feature ci_check_anywhere is on, so the controller's device asks POST /v1/device/ci-placements/room and hands a check to the hub only then; false while the feature is off and ci_placements is sent only for the placements on the device that have not ended"
+        },
         "ci_retry": {
           "type": "object",
           "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",
@@ -2689,6 +2802,64 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "run_placements": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "Rule E-92, ADR-1776: the live attempts of placed test runs the hub placed on this device, sent to every device whose runner announced run.placed, also empty (its presence is the hub's word that it places the device's test runs). The device carries each out (the sealed order, the workspace and the result travel as run.* frames on the device socket GET /v1/device/ws) and stops one the list no longer names. Never a command, a workspace or a credential. Absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "operation_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "source": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "accepted",
+                  "running"
+                ]
+              },
+              "expires_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "placement_id",
+              "operation_id",
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "source",
+              "cpus",
+              "state",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

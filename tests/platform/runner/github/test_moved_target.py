@@ -20,7 +20,7 @@ import pytest
 from agent_runner import registry
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, keeper, moved_target, ops, pulls, tasks, watch
+from agent_runner.github import app, moved_target, ops, pulls, stand_in, watch
 from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.client import JournalRecord
@@ -36,8 +36,8 @@ from ..operations.kit import TASK, WG
 from .run10_kit import R10, run10
 from .test_fork import READER, reader_world
 from .test_fork import advance as fork_advance
-from .test_keeper import Deliverer, PromptGuest, fork_pull, opened, state
 from .test_merge_base import APP, advance, world
+from .watch_kit import Deliverer, PromptGuest, fork_pull, opened, state
 
 EXCUSE = "The change is merged with develop. develop has moved again, merged, not tested."
 SEQ = [5000]
@@ -45,7 +45,7 @@ SEQ = [5000]
 
 @dataclass
 class Guest(PromptGuest):
-    """The keeper's prompt guest that can be unreachable or refuse a prompt with an error code."""
+    """The watch kit's prompt guest that can be unreachable or refuse a prompt with an error code."""
 
     unreachable: bool = False
     refuse: str | None = None
@@ -123,8 +123,8 @@ def alerts(outbox: list[tuple[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def pull_request(sid: str) -> list[keeper.Candidate]:
-    return [keeper.Candidate(sid, "octo-org/hello", 1)]
+def pull_request(sid: str) -> list[moved_target.Candidate]:
+    return [moved_target.Candidate(sid, "octo-org/hello", 1)]
 
 
 def draft_world() -> dict[str, Any]:
@@ -435,6 +435,14 @@ def test_the_excuse_is_found(text: str) -> None:
         "Summary: develop moved three times during this task, so the keeper stayed quiet as designed until a conflict"
         " appeared.",
         "",
+        # tests or reviews not run yet, with no moved target branch anywhere (2026-12-21 07:36Z, task 01a2977e: the
+        # first of these sentences was answered because `_DEFER` matched alone inside `CAUSES`)
+        "The pull request's own GitHub checks have not run yet: they wait for Review 1.",
+        "The light checks have not run yet; the hub starts them with Review 1.",
+        "The heavy suites are not run yet, since a person starts them by hand.",
+        "The change is untested on GitHub so far because its checks start after Review 1.",
+        "The heavy suite is deferred by the repository's rule until a person starts it.",
+        "Nothing was reviewed yet, since the hub orders Review 1 next.",
     ],
 )
 def test_legitimate_ends_are_no_excuse(text: str) -> None:
@@ -484,7 +492,7 @@ def test_what_github_says_of_the_sessions_pull_requests(monkeypatch: pytest.Monk
     client: Any = None
 
     def ask(*numbers: int) -> tuple[str, str]:
-        return asyncio.run(moved_target.conflicted(client, [keeper.Candidate("s", "o/r", n) for n in numbers]))
+        return asyncio.run(moved_target.conflicted(client, [moved_target.Candidate("s", "o/r", n) for n in numbers]))
 
     assert ask() == (moved_target.NONE, "")
     assert ask(1) == (moved_target.NONE, "")  # closed or merged: nothing to work on
@@ -504,12 +512,12 @@ def test_what_github_says_of_the_sessions_pull_requests(monkeypatch: pytest.Monk
 
 def test_the_platform_line_passes_the_contract() -> None:
     assert speaker.check(speaker.PLATFORM_RULE) == moved_target.LINE
-    assert speaker.check(speaker.PLATFORM_BRANCH) == keeper.LINE
+    assert speaker.check(speaker.PLATFORM_BRANCH) == watch.LINE
     assert "moved" not in speaker.PLATFORM_BRANCH  # a movement alone is never news for a session
 
 
 def test_the_check_also_covers_pull_requests_from_a_fork() -> None:
-    assert moved_target.CANDIDATES != keeper.CANDIDATES
+    assert "'github.create_pull_request'" in moved_target.CANDIDATES
     assert "'fork'" not in moved_target.CANDIDATES
 
 
@@ -718,6 +726,58 @@ def test_a_subagent_at_work_or_its_finished_work_is_legitimate(
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
+async def mode_on(r: R10, mode: str, turns: dict[str, Any] | None = None) -> None:
+    """The working mode `mode` on for the task with the hub's turn rules `turns`, as the hub's section `task_modes`
+    stores it (`modes.state.store`)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at, turns)"
+            " VALUES (%s, %s, 1, %s, 'web', now(), %s)",
+            (TASK, mode, "01930005-0000-7000-8000-0000000000c1", None if turns is None else json.dumps(turns)),
+        )
+
+
+HUB_TURNS = {"answer_turn_end": False, "quiet_operations": ["subagent.stop"], "wake_on_stopped_child": False}
+"""The turn rules the hub sends with the coordinator mode (`agent_hub.coordinator.turns`)."""
+
+
+def test_a_task_the_hub_gives_its_turns_is_counted_but_not_answered(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """When the hub's turn rules of a mode on for the task say so (`answer_turn_end` false, the coordinator mode,
+    ADR-1417), the case is still counted and reported (ADR-497), but the check starts no turn that would only hold the
+    hub's next job back (task 01a2977e, 2026-12-21 07:36Z); a mode without them, or with `answer_turn_end` true,
+    changes nothing."""
+    github = start_github(world=draft_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await session_with_pull(r)
+        await turn_ends(r, sid, EXCUSE)
+        env = r.ok.kit.session_env
+        await mode_on(r, "test")
+        await mode_on(r, "monitor", {**HUB_TURNS, "answer_turn_end": True})
+        assert await moved_target.unanswered(env, sid) is False
+        await mode_on(r, "coordinator", HUB_TURNS)
+        assert await moved_target.unanswered(env, sid) is True
+        assert await moved_target.legitimate(env, sid) is False  # no excuse of the session's own
+        context = r.ok.kit.session_env.context
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) == "unanswered"
+        assert counters.device_values(context, 0)["agent_runner_device_target_moved_idle_total"] == 1  # counted
+        assert moved_target.counts(context).answered == 0
+        [alert] = alerts(await r.ok.outbox())  # and reported
+        assert (alert["action"], alert["session_id"], alert["detail"]["value"]) == ("runner.alert", sid, 1)
+        assert any(f"moved_target unanswered session_id={sid}" in line for line in r.ok.lines)
+        assert files.prompts == []  # but not answered
+        stored_case = await stored(r, sid)
+        assert stored_case is not None
+        assert stored_case.final  # settled: the next tick asks nothing again
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
 def test_a_settled_turn_end_reads_no_drafts(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -817,9 +877,9 @@ def test_a_real_conflict_being_resolved_is_left_alone(store_dsn: str, start_gith
 
 
 async def read_only_check(
-    monkeypatch: pytest.MonkeyPatch, deliverer: Any, sid: str, items: list[keeper.Candidate]
+    monkeypatch: pytest.MonkeyPatch, deliverer: Any, sid: str, items: list[moved_target.Candidate]
 ) -> str | None:
-    """`moved_target.check`, asserting that it opens each repository's client for a reading type, never for the keeper
+    """`moved_target.check`, asserting that it opens each repository's client for a reading type, never for the
     stand-in's `github.push`: a company account's App then gets no `contents: write` (ADR-681 section 2)."""
     opened_for: list[Any] = []
     identity_client = ops.identity_client
@@ -850,21 +910,21 @@ def test_without_an_answer_from_github_the_check_is_repeated(
         items = pull_request(sid)
         # a repository outside the workgroup's list: nothing to work on, final
         await turn_ends(r, sid, EXCUSE)
-        assert await moved_target.check(deliverer, sid, [keeper.Candidate(sid, "octo-org/second", 1)]) == "none"
+        assert await moved_target.check(deliverer, sid, [moved_target.Candidate(sid, "octo-org/second", 1)]) == "none"
         assert await moved_target.check(deliverer, sid, items) is None
         # an identity that cannot be used, and a refusal of GitHub: asked again in the next tick
         await turn_ends(r, sid, EXCUSE)
-        client_data, read_pull = keeper._client_data, pulls.read_pull
+        client_data, read_pull = stand_in.client_data, pulls.read_pull
 
         async def no_identity(*_args: Any) -> Any:
-            raise keeper.Skip("identity")
+            raise stand_in.Skip("identity")
 
         async def refused(*_args: Any) -> Any:
             raise GitHubError("server_error", status=502)
 
-        monkeypatch.setattr(keeper, "_client_data", no_identity)
+        monkeypatch.setattr(stand_in, "client_data", no_identity)
         assert await moved_target.check(deliverer, sid, items) == "unknown"
-        monkeypatch.setattr(keeper, "_client_data", client_data)
+        monkeypatch.setattr(stand_in, "client_data", client_data)
         monkeypatch.setattr(pulls, "read_pull", refused)
         assert await moved_target.check(deliverer, sid, items) == "unknown"
 
@@ -1008,7 +1068,7 @@ def test_a_failing_session_ends_only_its_own_check(
         seen: list[tuple[str, int]] = []
         check = moved_target.check
 
-        async def counting(deliverer: Any, session_id: str, items: list[keeper.Candidate]) -> Any:
+        async def counting(deliverer: Any, session_id: str, items: list[moved_target.Candidate]) -> Any:
             seen.append((session_id, len(items)))
             return await check(deliverer, session_id, items)
 
@@ -1020,35 +1080,3 @@ def test_a_failing_session_ends_only_its_own_check(
         assert any(f"moved_target failed session_id={sid} error=RuntimeError" in line for line in r.ok.lines)
 
     run10(store_dsn, github, tmp_path, body, guest=files)
-
-
-def test_the_daemon_tick_runs_the_check_after_the_keeper(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-
-    async def keeper_round(_deliverer: Any) -> None:
-        calls.append("keeper")
-
-    async def check_round(_deliverer: Any) -> None:
-        calls.append("moved_target")
-
-    class Stopping:
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def is_set(self) -> bool:
-            self.calls += 1
-            return self.calls > 1
-
-    async def sleep(_seconds: float) -> None:
-        return None
-
-    async def watch_round(_deliverer: Any) -> None:
-        calls.append("watch")
-
-    monkeypatch.setattr(keeper, "run_once", keeper_round)
-    monkeypatch.setattr(moved_target, "run_once", check_round)
-    monkeypatch.setattr(watch, "run_once", watch_round)
-    monkeypatch.setattr(tasks, "deliverer_for", lambda _context: object())
-    context = SimpleNamespace(stopping=Stopping(), host=SimpleNamespace(sleep=sleep))
-    asyncio.run(tasks.run_keeper(context))
-    assert calls == ["watch", "keeper", "moved_target"]  # the central watch (ADR-608) goes first

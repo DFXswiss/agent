@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import commit, ops, pull_update, pulls, review_once, text_gate, vendor_names
+from agent_runner.github import commit, ops, pulls, review_once, text_gate, vendor_names
 from agent_runner.github.client import GitHubClient, RateGate, TextRefused
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -295,16 +295,6 @@ def test_graphql_node_ids_are_no_text() -> None:
     assert found[0] == "query"
 
 
-def test_the_ready_mutation_of_auto_merge_is_judged_and_carries_no_text() -> None:
-    """Auto-merge's Ready step (`automerge.ready`) sends `pull_update.TO_READY` through `GitHubClient.graphql`, so
-    `OUTGOING` judges it as every `/graphql` write: its only variable is the node ID, which is no text."""
-    body = {"query": pull_update.TO_READY, "variables": {"id": f"PR_kw-{OP.lower()}_x9"}}
-    assert vendor_names.outgoing("POST", "/graphql", body) is None
-    found = vendor_names.outgoing("POST", "/graphql", {**body, "variables": {"id": "PR_1", "body": f"By {C}"}})
-    assert found is not None
-    assert found[0] == "variables"
-
-
 SOURCES = Path(__file__).resolve().parents[4] / "src" / "agent_runner"
 GITHUB_WRITERS = (SOURCES / "github", SOURCES / "ci")
 """The packages of `agent_runner` that write to GitHub."""
@@ -363,15 +353,11 @@ def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> Non
 _NAMED_WRITE = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*([A-Za-z_][\w.]*)\s*,""")
 VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
-    ("merge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),  # the merge, with its commit title and message
     ("rebase.py", "path"): None,  # the ref of the rebased branch
-    ("keeper.py", "ref"): None,  # the ref of the kept branch
     ("device_flow.py", "SIGNING_PATH"): None,  # the account's signing key, titled by the platform
     ("revoke.py", "PATH"): None,  # the revocation of a token
     ("client.py", "url"): None,  # a Git fetch (upload-pack)
     ("watch.py", "TARGET"): None,  # the report of the watched pull requests to the hub (ADR-608), not to GitHub
-    # the auto-merge the hub orders (ADR-695): the merge at exactly the head, with the method and no text of its own
-    ("automerge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),
     ("watch.py", "automerge.SETTLED_TARGET"): None,  # the settled attempts, to the hub (ADR-695 step 8), not to GitHub
     ("budgets.py", "TARGET"): None,  # the report of the GitHub budgets to the hub (ADR-1051), not to GitHub
     ("central_build.py", "REPORTS"): None,  # a central build's report to the hub (ADR-538 section 4c), not to GitHub

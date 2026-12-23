@@ -308,12 +308,22 @@ def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> Non
     run(rig, body)
 
 
-def test_a_model_outside_the_catalog_is_rejected_before_registration(rig: Rig) -> None:
+def test_a_model_outside_the_catalog_goes_to_the_hub_and_its_refusal_starts_nothing(rig: Rig) -> None:
+    """The device judges no subagent's model (rule E-76, ADR-1882 amendment of 2026-12-22): a model its packaged
+    catalog does not list passes the formal check and registers with the hub (`child_model`), whose check H4b refuses
+    it (`model_not_allowed`, tests/platform/hub/models/test_review_child_runner_path.py); the runner starts nothing."""
+
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
         op = await found.subagent(
             parent, model_id="vendor/not-in-catalog", decision={"state": "rejected", "error_code": "model_not_allowed"}
+        )
+        sent = found.ops.hub.requests[-1]
+        assert (sent["type"], sent["local_check"], sent["child_model"]) == (
+            "subagent.request",
+            "passed",
+            "vendor/not-in-catalog",
         )
         assert (op.state, op.error_code) == ("rejected", "model_not_allowed")
         assert creates(found) == []

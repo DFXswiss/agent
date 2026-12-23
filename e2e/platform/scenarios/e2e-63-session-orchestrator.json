@@ -27,7 +27,15 @@
             "type": "tool_use",
             "name": "mcp__orchestrator__run",
             "input": {
-              "args": ["task", "create", "--wg", "${wg}", "--text", "E2E63-CHILD kz63-child-m3n7b1: check the plan"]
+              "args": [
+                "task",
+                "create",
+                "--no-coordinator",
+                "--wg",
+                "${wg}",
+                "--text",
+                "E2E63-CHILD kz63-child-m3n7b1: check the plan"
+              ]
             }
           },
           {

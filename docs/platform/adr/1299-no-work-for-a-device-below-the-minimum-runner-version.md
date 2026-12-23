@@ -5,7 +5,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 
 - [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no
-- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects the version of its own release.
+- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects a minimum that is never above the version of its own release (since ADR-1932 raised for VM operation only).
   A device whose running runner is below it, or names none, gets no new work from the hub: no session, follow-up, move, successor, subagent and no operation handed to it as a central executor.
   Running work is not stopped; work that has no other device waits visibly with `device_outdated` and is never placed on the old device.
   The device lists show `below_minimum_version` with the running and the expected version.
@@ -75,7 +75,7 @@ A waiting session is placed by the next rescheduling once a device meets the min
 
 ### 6. Release order: the runners before the hub
 
-A release that raises the runner version releases its runners first and its hub after them, an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
+A release that raises the minimum runner version releases its runners first and its hub after them (since ADR-1932 a release that raises only `RUNNER_VERSION` keeps the usual order, because its hub accepts the older runners), an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before; when the hub of the release starts, every device whose runner switched meets the minimum at once, and only a device that really did not get the runner is held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not in this repository, and its phases put the hub before the runners ([platform-release.md §1](../runbooks/platform-release.md#1-what-one-release-does)); the order an operator follows is in [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version).
 The rule holds for every device ("eine Maschine"), also a device an organization owns: the runner package of the release for own devices is published before the hub as well ([own-device-release.md](../runbooks/own-device-release.md)), and such a device installs it by itself or its owner installs it at once.
@@ -113,3 +113,27 @@ The device had not failed: it was online and only waited for its runner's update
 - The successor pins the task's newest complete checkpoint like every successor, so the move waits until the checkpoint of the session's last turn is complete, at most `agent_hub.failover.outdated.CHECKPOINT_WAIT` (10 minutes) after the session began to rest (Review 2 at c8baaac).
 - The operations of the ended sessions still end with the operation error code `device_failed`, whose texts already name a runner below the minimum.
 - `AGENT_HUB_DEVICE_FAILOVER_SECONDS` stays as it is: it bounds the wait for an offline device, while the grace bounds the wait for an online device whose runner is not updated yet.
+
+## Amendment of 2026-12-22: one file per raise
+
+Nine open pull requests each raised `RUNNER_VERSION` to the next number in `runner_version.RAISES` and `ws.py`, so every merge threw the others into conflict.
+
+- The released raises 2 to 11 stay frozen in `agent_hub.device.runner_version.RAISES` with their numbers, decision records, kinds and reasons; `FROZEN_VERSION` (11) is the highest of them, on both sides (`agent_runner.sync.ws.FROZEN_VERSION`).
+- Every later raise is one file of its own in `runner_raises/` of `agent_hub` and, byte for byte, of `agent_runner`: the hub imports nothing of the runner (`tests/platform/test_import_boundaries.py::test_hub_imports_neither_runner_nor_guest`), so each package reads its own copy, as with `vm_packages.json`.
+- The file is named by its decision record or pull request (`ADR-<n>.json`, or `PR-<n>.json` when that decision record already names a raise, as a file now or before or in `RAISES`) and holds exactly its kind (`vm` or `rule`) and its reason, no number.
+- The runner version of a release is `FROZEN_VERSION` plus the number of raise files, counted once at import on both sides (`ws.RUNNER_VERSION`, `runner_version.RELEASE_VERSION`), so no request reads a file.
+- Version N is the first N raises in merge order; a raise is only ever added, so a released number never changes its meaning, and two pull requests that each add a file merge without a conflict and count the same in either order.
+- A raise file is never removed or renamed, also not by a revert.
+- A raise name is never reused: a new raise file takes neither a name develop ever added nor a decision record or name of `RAISES`.
+  The one exception is a restore: a file that brings back the bytes develop last added under its name, which no frozen raise holds, repairs a slip.
+- The guard `scripts/runner_raises.py` checks this on every head of the light check: `scripts/light_consistency.py platform` runs it before its tests, after it fetched develop's history without file contents into the shallow checkout.
+  It checks the state of the tree against the merge order: every raise file develop's first-parent history added up to the merge base (`git log --first-parent --diff-filter=A`, a name added again at its last addition), then the tree's new raise files.
+  The tree must hold the oldest of them frozen in `RAISES` as 12, 13, ... with their kind and reason and every later one as a raise file with the bytes it was added with, must not reuse a name, and must not fall below the base's runner version.
+  A slip that reached develop fails every change until one repairs the state.
+  It reads only the base's `runner_version.py` and the added bytes of the raises a tree freezes, in one batched fetch, and compares every other raise file by its blob id.
+- `MINIMUM` stays a frozen number that points into `RAISES`, with every rule of ADR-1932.
+- A raise of the kind `vm` that the minimum must follow is merged as a file by an earlier pull request first; a later pull request freezes it and raises `MINIMUM`.
+  It moves that file and every raise file merged before it into `RAISES` under their numbers in merge order, taken from the history of develop, with the file's name as the decision record.
+  In the same change it deletes those files and moves `FROZEN_VERSION` on, so the runner version stays the same.
+- Number constants of the hub that name a runner version (`agent_hub.automerge.rules.policy.REVIEW2_MODELS_RUNNER`) point into the frozen raises (`tests/platform/test_runner_raises.py`).
+- After this change alone the runner still reports 11, so hubs and runners of different releases keep working in any order.

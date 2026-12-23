@@ -23,6 +23,7 @@ What a browser does is done here as the web client does it:
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import secrets
 import socket
 import threading
@@ -39,7 +40,7 @@ import uvicorn
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub import signals
+from agent_hub import features, signals
 from agent_hub.app import create_app
 from agent_hub.cli import HubServer
 from agent_hub.config import load_config
@@ -49,6 +50,7 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.event import open_event
 from agent_hub.db.pool import open_pool
+from agent_hub.features import Switches
 from agent_hub.stream.publish import LIVE
 from agent_hub.stream.service import service_of
 from agent_platform.batch import build_batch
@@ -72,6 +74,10 @@ from tests.platform.tool.conftest import PairRun, Tool, fragment, make_tool, ope
 
 ROOT_KEY = b64u_encode(raw_public(root_private_key()))
 Ring = dict[tuple[str, str, int], bytes]
+STEP_CONFIRMATION_OFF = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
+"""Every feature on but `step_confirmation` (ADR-1750 gap G1): for a test whose subject is another step than the
+person's confirmation, where the tool would wait for a decision nobody gives (`test_step_confirmation_realhub.py`
+holds the confirmation itself)."""
 
 
 class SystemClock(FixedClock):
@@ -123,12 +129,15 @@ class RealHub:
 
 
 @contextlib.contextmanager
-def real_hub(database: HubDatabase, root: Path) -> Iterator[RealHub]:
-    """The hub app served on both loopback addresses next to a harness app (browser, operator)."""
+def real_hub(database: HubDatabase, root: Path, switches: Switches | None = None) -> Iterator[RealHub]:
+    """The hub app served on both loopback addresses next to a harness app (browser, operator); `switches` replace the
+    feature switches of its environment."""
     sockets = loopback_sockets()
     port = int(sockets[0].getsockname()[1])
     origin = f"http://localhost:{port}"
     config = load_config(hub_environ(database, AGENT_HUB_PUBLIC_URL=origin))
+    if switches is not None:
+        config = dataclasses.replace(config, features=switches)
     pool: ConnectionPool[psycopg.Connection[Any]] = open_pool(
         parse_connection_string(database.writer_url), min_size=1, max_size=8
     )

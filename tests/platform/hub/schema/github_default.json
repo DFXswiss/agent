@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["identity_id", "uuid"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["scope", "scope_id"],
+  "closed": [
+    ["scope", ["org", "wg"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "default GitHub identities of orgs and workgroups (KOR-47, migration 0022)"
+    ]
+  }
+}

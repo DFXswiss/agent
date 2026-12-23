@@ -33,7 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,7 @@ import pytest
 import yaml
 
 from agent_runner.ci.definition import HEAVY, LIGHT, parse
+from tests.platform import dispatch_status
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -90,9 +91,10 @@ of the head through the API and posts the one commit status `release gate`, whic
 item in its run's job summary (a former `release gate / <item>` status already on a head is kept up to date)."""
 RELEASE_SUITES_FILE = "platform-release-suites.yml"
 """ADR-1065 sections 9 and 11: the heavy suites of the newest staging head as called workflows of one run a person
-starts by hand on staging, so every job of every suite shows in the Checks of the release pull request staging -> main.
+starts by hand on staging; each suite shows on the release pull request staging -> main as its commit status
+`<suite> (workflow_dispatch)`, since GitHub lists no check run of a dispatched run there (ADR-2111).
 Its one trigger is a dispatch (no push since the default CI budget, section 11); its jobs are exactly one call per
-heavy suite, skipped on any other branch, and one
+heavy suite, skipped on any other branch and granting `statuses: write` besides `contents: read`, and one
 `report <suite>` job per suite that only dispatches the release gate on main once the suite ended
 (`RELEASE_SUITES_JOBS`). The file is pinned whole (`CONTROL_FILE_PINS`)."""
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
@@ -124,7 +126,13 @@ def release_suites_jobs() -> dict[str, dict[str, Any]]:
     jobs: dict[str, dict[str, Any]] = {}
     for target in sorted(HEAVY_SUITES):
         suite = stem(target)
-        jobs[suite] = {"name": suite, "if": RELEASE_SUITES_CONDITION, "uses": f"./.github/workflows/{target}"}
+        # a called workflow gets no more rights than its calling job: each suite posts its commit status (ADR-2111)
+        jobs[suite] = {
+            "name": suite,
+            "if": RELEASE_SUITES_CONDITION,
+            "permissions": dict(dispatch_status.PERMISSIONS),
+            "uses": f"./.github/workflows/{target}",
+        }
         jobs[f"report-{suite}"] = {
             "name": f"report {suite}",
             "needs": [suite],
@@ -148,7 +156,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "091ba4428050ae3803e7e9c96b0728519438cbeb5e2287b6eedfa5ebfe340a05",
     "platform-release-source.yml": "74571be7e48f62fa1f8be4ac09d4589f4a0a5a28bf8504bc09ce828301b0a193",
-    RELEASE_GATE_FILE: "93e4806f812bd04fc691a3f7a9dd2d57e239bcc3eece1d7c9de9631252744922",
+    RELEASE_GATE_FILE: "1003da452724c1ecc1ae16ae56f30dd9e299d3c76d96e3bdec9bb1e3b9c50266",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -164,12 +172,12 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
+    f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
-    f"{WF}{RELEASE_GATE_FILE}": "ae8c02439080b4cd6ed955c239fa2af104550d490fbbc933ec823611867f2883",
-    f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
+    f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
+    f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
+    f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -180,7 +188,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "d0b9fc3a8e496668b5c5adca442f2161ca41d212ab69c16c6c38da5b03b495ea"
+GATE_SCRIPT_SHA256 = "c9aa56f5045d4e77e7387ccf789b35c2fbe286990ffed354fd7bd0de8bf68e18"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -192,9 +200,11 @@ GATE_STEP = {
         "REPO": "${{ github.repository }}",
         "PR": "${{ github.event.issue.number || inputs.pr }}",
         "COMMENT_ID": "${{ github.event.comment.id }}",
+        "RUN_URL": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
     },
 }
-"""The gate step's keys besides its script, exactly."""
+"""The gate step's keys besides its script, exactly; `RUN_URL` is the link of the commit statuses it posts before each
+dispatch (ADR-2111)."""
 GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
@@ -262,10 +272,17 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # on the newest commit (the owner's words of 2026-12-16: "auf dem neusten commit, da verlange ich grüne ci"); its
     # script keeps the order itself and a superseded run ends green
     RELEASE_GATE_FILE: None,
+    # the release source check has no group either: the run of another event of the release pull request for the same
+    # head, or a new attempt of an earlier run of that head (a re-run, or the approval of a run that waited for
+    # approval), cancelled the run in the group, whose cancelled check run turned the release pull request red (run
+    # 51043233105 of #1997, `ready_for_review`, cancelled by the approved attempt 2 of the `opened` run 51037535471);
+    # every run and attempt ends within its minute and reports on its own head
+    "platform-release-source.yml": None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
-newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
+newer run of the group replaces the waiting one and the newest run decides; the deploys, the gates and the release
+source check have no group. So
 none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
@@ -370,7 +387,14 @@ GATE_CONDITION = (
     "contains(github.event.comment.body, '\"defects\":0') && " + TRUSTED_POSTER + ")"
 )
 """The exact condition of the gate's job: every other comment gives a skipped job, which takes no runner."""
-GATE_PERMISSIONS = {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
+GATE_PERMISSIONS = {
+    "actions": "write",
+    "contents": "read",
+    "issues": "read",
+    "pull-requests": "read",
+    "statuses": "write",
+}
+"""`statuses: write` for the `pending` (and, after a refused dispatch, `error`) status of each dispatch (ADR-2111)."""
 PR_EVENTS = frozenset(
     {
         "pull_request",
@@ -384,7 +408,11 @@ PR_EVENTS = frozenset(
 """The events of a pull request (a comment, a review, a run of a pull request) on which a run may start."""
 FORBIDDEN_EVENTS = frozenset({"pull_request_target", "pull_request_review", "pull_request_review_comment"})
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-"""The exact concurrency group of the release signal and the release refusal (pull request triggers only)."""
+"""The exact concurrency group `_concurrency_breaches` demands of a workflow with a `pull_request` trigger that is
+neither light, heavy nor serialized: today only the release signal of the consumer example
+(`examples/a38-pr-event.yml`). It was also the group of the release refusal (`platform-release-source.yml`, `REFUSAL`),
+which has no group since #2001 (`SERIALIZED_GROUPS`); the mutation cases `K-release-source-gets-a-group...` give it
+this group and expect a breach."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
 """The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
@@ -785,9 +813,10 @@ def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str
     return found
 
 
-RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run and cancel nothing"
-"""A newer commit cancels everything of the older one: on a release pull request only the workflow's own newer run, in
-the same group, does that (no canceller fires for a commit of develop or staging as the head of a pull request)."""
+RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run"
+"""Every newer commit of a release pull request starts a newer run of each release workflow, which judges the new head
+(no canceller fires for a commit of develop or staging as the head of a pull request, and no release workflow has a
+concurrency group, so the older run ends by itself and reports on the older head only)."""
 
 
 def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
@@ -812,30 +841,42 @@ light workflows have none: a release pull request takes the result of its head's
 RELEASE_COMMIT_RULE = (
     "On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no "
     "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that "
-    "leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older "
-    "run at once, also when the newer commit drops every change such a filter would match."
+    "leaves the pull request without a merge conflict starts a newer run, also when the newer commit drops every "
+    "change such a filter would match. Neither `release source branch` nor the release gate has a concurrency group, "
+    "so GitHub cancels none of their runs: a run of an older head ends by itself and reports on that older head only, "
+    "and no cancelled check run of a second run for the same head turns the release pull request red."
 )
 RELEASE_CONFLICT_RULE = (
     "For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge "
-    "conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source "
-    "branch`, the older run goes on to its end, and its check runs stay on the older head. No workflow closes this "
-    "gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull "
-    "request without a conflict and could cancel that newer run instead. The light checks of a release pull request "
+    "conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on "
+    "the older head. So the new head has no run of `release source branch`, and where the branch protection requires "
+    "that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a "
+    "missing required check never passes. The light checks of a release pull request "
     "are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces "
     "the pending run and a push on `staging` cancels the older run."
 )
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
-release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
+release pull request starts no newer run and its older head keeps the only run; its new head lacks the required check
+`release source branch`, which blocks the merge (a missing required check never passes) until a newer commit without a
+conflict starts a run, so no workflow changes."""
 RELEASE_WRONG = (
     "each newer commit starts a newer run in the same group",
+    # Review 1 of #2001: not cancelling is the rule for every release pull request, not a gap of the conflicted one
+    "No workflow closes this gap",
+    "a newer commit that leaves a release pull request with a merge conflict, a commit with a skip",
+    "a conflicted release pull request, a skip instruction",
     # the testing spec without the conflict limit (Review 1 at 6d03e219)
     "runs both on every commit, also",
     "runs it on every commit,",
     "runs it on every commit)",
     "every commit of the release PRs into `staging` or `main` (opened",
 )
-"""The unqualified claim (a conflicted release pull request starts no newer run)."""
+"""Wordings no document of the rule may hold: the unqualified claim that every commit of a release pull request starts
+a run (a conflicted release pull request starts no newer run), and the former claims that a newer run of a release
+pull request cancels the older one in a shared group, that a conflicted release pull request leaves a gap no workflow
+closes, and that only a conflicted release pull request is an exception to cancelling (none of its runs is cancelled
+since #2001)."""
 
 
 def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
@@ -874,31 +915,28 @@ def test_the_required_check_of_a_release_pull_request_comes_from_the_push_run() 
 
 
 @pytest.mark.parametrize("name", RELEASE_WORKFLOWS)
-def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_in_the_same_group(
+def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_and_cancels_none(
     name: str,
 ) -> None:
-    """Evidence per workflow: no paths filter, `synchronize` among the types, and a group that is the same for every
-    commit of one pull request (its number, or `github.ref`, which is `refs/pull/<n>/merge` on `pull_request`) with
-    `cancel-in-progress: true`, so the newer run cancels the older one - whenever GitHub starts a `pull_request` run,
-    that is unless the newer commit leaves the pull request with a merge conflict (`RELEASE_CONFLICT_RULE`)."""
+    """Evidence per workflow: no paths filter and `synchronize` among the types, so every newer commit starts a newer
+    run - whenever GitHub starts a `pull_request` run, that is unless the newer commit leaves the pull request with a
+    merge conflict (`RELEASE_CONFLICT_RULE`) -, and no concurrency group at the workflow or the job level, so GitHub
+    cancels no run and no cancelled check run stays on a release head. The release gate's script keeps the order of
+    its runs, and a run that finds a newer judging run ends green (`tests/platform/test_release_gate.py`); a run of the
+    release source check ends within its minute and reports on the head it started on (the `ready_for_review` run
+    51043233105 of #1997 was cancelled by the approved attempt 2 of the `opened` run 51037535471 for the same head and
+    turned the release pull request red)."""
     data = load(WORKFLOWS / name)
     trigger = triggers(data)["pull_request"]
     assert not {"paths", "paths-ignore"} & set(trigger)
     assert "synchronize" in trigger["types"]
-    if name == RELEASE_GATE_FILE:
-        # the release gate has no group (`SERIALIZED_GROUPS`): its script keeps the order of its runs, and a run that
-        # finds a newer judging run ends green instead of being cancelled (`tests/platform/test_release_gate.py`)
-        assert "concurrency" not in data
-        return
-    group = _group(data) or ""
-    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
-    assert "github.sha" not in group
-    assert "head.sha" not in group
-    assert data["concurrency"]["cancel-in-progress"] is True
+    assert SERIALIZED_GROUPS[name] is None
+    assert "concurrency" not in data
+    assert all("concurrency" not in job for job in data["jobs"].values())
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
-def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
+def test_the_docs_state_when_a_release_pull_request_s_newer_commit_starts_a_newer_run(relative: str) -> None:
     text = _doc(relative)
     assert normal(RELEASE_COMMIT_RULE) in text
     assert normal(RELEASE_CONFLICT_RULE) in text
@@ -1422,12 +1460,50 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
         found.append(f"{where}: the fail-closed head check has the keys {sorted(first)}, not {sorted(RACE_STEP_KEYS)}")
     if "continue-on-error" in job:
         found.append(f"{where}: continue-on-error on a light job")
-    # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition (a cleanup
-    # step that must run would be pinned here exactly; these jobs have none)
-    for index, step in enumerate((job.get("steps") or [])[1:], start=1):
+    # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition. The one
+    # step that must run is pinned here exactly: the last step, which posts a dispatched run's result as its commit
+    # status (ADR-2111) and runs no code of the head; any other text, key or place of it is a breach
+    steps = job.get("steps") or []
+    final = _light_final(where)
+    for index, step in enumerate(steps[1:], start=1):
+        if index == len(steps) - 1 and final is not None and step == final:
+            continue
         if "if" in step and runs_after_failure(step["if"]):
             found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
     return found
+
+
+def _light_final(where: str) -> dict[str, Any] | None:
+    """The pinned last step of the light job `<file>/<job>` (ADR-2111), or None for a job without one."""
+    name, _, job_name = where.partition("/")
+    if (name, job_name) not in dispatch_status.LIGHT_CONTEXTS:
+        return None
+    return dispatch_status.light_final(name, job_name)
+
+
+FINAL_STEP_EDITS: tuple[tuple[str, Any], ...] = (
+    ("runs-code", lambda steps: steps[-1].update({"run": steps[-1]["run"] + "make platform-web-check\n"})),
+    ("other-context", lambda steps: steps[-1]["env"].update({"CONTEXT": "check"})),
+    ("any-event", lambda steps: steps[-1].update({"if": "always()"})),
+    ("not-last", lambda steps: steps.append({"name": "after", "run": "true"})),
+    ("twice", lambda steps: steps.insert(-1, dict(steps[-1]))),
+    ("before-the-checks", lambda steps: steps.insert(3, steps.pop())),
+    ("continue-on-error", lambda steps: steps[-1].update({"continue-on-error": True})),
+)
+"""Changes of the one step a light job may run after a failure (ADR-2111): each is a breach, since the step is allowed
+only exactly as pinned and only as the last step."""
+
+
+@pytest.mark.parametrize(("name", "job"), sorted(LIGHT_JOBS))
+@pytest.mark.parametrize(("label", "edit"), FINAL_STEP_EDITS, ids=[label for label, _edit in FINAL_STEP_EDITS])
+def test_the_status_step_after_a_failure_is_allowed_only_exactly_as_pinned(
+    name: str, job: str, label: str, edit: Any
+) -> None:
+    workflows = committed()
+    assert _light_job_breaches(f"{name}/{job}", workflows[name]["jobs"][job], LIGHT_GATE) == []
+    edit(workflows[name]["jobs"][job]["steps"])
+    found = violations(workflows)
+    assert any(f"{name}/{job}: step " in line and "runs after a failure" in line for line in found), (label, found)
 
 
 def _light_job_surroundings(where: str, job: dict[str, Any]) -> list[str]:
@@ -1962,7 +2038,8 @@ CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
+    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more
+    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
     # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
     # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`)
     "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
@@ -2175,7 +2252,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
-    # cancels it in the same group: no paths filter, and the type synchronize (a review of another repository)
+    # judges the new head; nothing is cancelled: no paths filter, and the type synchronize (a review of another
+    # repository)
     *[
         (
             f"R-release-{how}-{name}",
@@ -3413,10 +3491,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # K) exact groups
     (
-        "K-release-source-group-run-id",
+        "K-release-source-gets-a-group",
         "platform-release-source.yml",
-        lambda d: d["concurrency"].update({"group": GROUP + "-${{ github.run_id }}"}),
-        "concurrency group is not",
+        lambda d: d.update({"concurrency": {"group": GROUP, "cancel-in-progress": True}}),
+        "serialized workflow got a concurrency group",
+    ),
+    (
+        "K-release-source-gets-a-group-per-head",
+        "platform-release-source.yml",
+        lambda d: d.update(
+            {"concurrency": {"group": GROUP + "-${{ github.event.pull_request.head.sha }}", "cancel-in-progress": True}}
+        ),
+        "serialized workflow got a concurrency group",
     ),
     (
         "K-light-workflow-group",
@@ -3633,6 +3719,15 @@ if args[:2] == ["workflow", "run"]:
         log.write(json.dumps(args) + "\n")
     sys.exit(0)
 assert args[0] == "api", args
+if "-X" in args:
+    # the only write through `gh api`: a commit status (ADR-2111)
+    assert args[1:4] == ["-X", "POST", args[3]] and "/statuses/" in args[3], args
+    if state.get("refuse_status"):
+        sys.stderr.write("gh: Server Error (HTTP 500)\n")
+        sys.exit(1)
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\n")
+    sys.exit(0)
 paginate = "--paginate" in args
 path = [arg for arg in args[1:] if not arg.startswith("--") and arg not in (".[] | tojson", ".[].filename | tojson")][0]
 if path.endswith("/pulls/7"):
@@ -3898,17 +3993,21 @@ def run_gate(
     files: list[str] | None = None,
     comment_id: str = "0",
     refuse: dict[str, Any] | None = None,
-    workflow_files: dict[str, str | None] | None = None,
+    workflow_files: Mapping[str, str | None] | None = None,
     dispatches: dict[str, Any] | None = None,
     permissions: dict[str, Any] | None = None,
     ok: bool = True,
     output: list[str] | None = None,
     script: str | None = None,
+    writes: list[list[str]] | None = None,
+    refuse_status: bool = False,
 ) -> list[list[str]]:
     """The gate's step as GitHub runs it (`python3 -I <file>`), its `gh` a fake that serves the pull request, the
     comments and the files and records each `gh workflow run` it accepts; `refuse` makes it refuse a dispatch (with
     inputs only, unless `inputs_only` is False) with `message`; `ok` is whether the gate must succeed, `output`
-    collects its stdout and stderr; `script` replaces the committed script (a mutation under test)."""
+    collects its stdout and stderr; `script` replaces the committed script (a mutation under test). `writes` collects
+    every accepted write in order, the commit statuses (`gh api -X POST .../statuses/<sha>`, ADR-2111) included;
+    `refuse_status` makes the fake refuse every status. The answer lists the dispatches only."""
     step = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]
     assert step["shell"] == "python3 -I {0}"
     (tmp_path / "gate.py").write_text(step["run"] if script is None else script, encoding="utf-8")
@@ -3924,8 +4023,9 @@ def run_gate(
         "refuse": refuse,
         "dispatches": dispatches or {},
         "workflow_files": {name: (WORKFLOWS / name).read_text(encoding="utf-8") for name in LIGHT_FILES}
-        | (workflow_files or {}),
+        | dict(workflow_files or {}),
         "permissions": PERMISSIONS if permissions is None else permissions,
+        "refuse_status": refuse_status,
     }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
     log = tmp_path / "log"
@@ -3936,6 +4036,7 @@ def run_gate(
         "REPO": "DFXswiss/agent",
         "PR": "7",
         "COMMENT_ID": comment_id,
+        "RUN_URL": GATE_RUN_URL,
     }
     done = subprocess.run(
         [sys.executable, "-I", str(tmp_path / "gate.py")], env=env, capture_output=True, text=True, check=False
@@ -3943,7 +4044,135 @@ def run_gate(
     assert (done.returncode == 0) is ok, done.stderr
     if output is not None:
         output.append(done.stdout + done.stderr)
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    if writes is not None:
+        writes += calls
+    return [call for call in calls if call[:2] == ["workflow", "run"]]
+
+
+GATE_RUN_URL = "https://github.com/DFXswiss/agent/actions/runs/42"
+"""The link of the gate's run in its step's env (`RUN_URL`), which every status it posts carries."""
+
+
+def _status(workflow: str, state: str, description: str) -> list[str]:
+    """The `gh` call of the commit status the gate posts for `workflow` on `HEAD` (ADR-2111)."""
+    context = dispatch_status.GATE_CONTEXTS[workflow]
+    return [
+        "api", "-X", "POST", f"repos/DFXswiss/agent/statuses/{HEAD}", "-f", f"state={state}",
+        "-f", f"context={context}", "-f", f"description={description}", "-f", f"target_url={GATE_RUN_URL}",
+    ]  # fmt: skip
+
+
+PENDING = "dispatched after Review 1; waiting for the run"
+REFUSED = "the gate's dispatch failed"
+
+
+def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path) -> None:
+    """ADR-2111: the gate marks the head `pending` with the light job's context right before each dispatch, so the pull
+    request shows the check from the start; the dispatched run then posts its own result under the same context."""
+    writes: list[list[str]] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], writes=writes)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    expected: list[list[str]] = []
+    for call in calls:
+        expected += [_status(call[2], "pending", PENDING), call]
+    assert writes == expected
+
+
+def test_a_refused_dispatch_posts_error_and_fails_the_gate(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
+    assert run_gate(tmp_path, comments=[review_comment()], refuse=refuse, ok=False, writes=writes) == []
+    first = sorted(LIGHT_FILES)[0]
+    assert writes == [_status(first, "pending", PENDING), _status(first, "error", REFUSED)]
+
+
+def test_a_refused_status_fails_the_gate_before_its_dispatch(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    assert run_gate(tmp_path, comments=[review_comment()], refuse_status=True, ok=False, writes=writes) == []
+    assert writes == []
+
+
+def test_an_already_dispatched_workflow_gets_no_status(tmp_path: Path) -> None:
+    run = {
+        "event": "workflow_dispatch",
+        "head_repository": {"full_name": "DFXswiss/agent"},
+        "head_branch": "feature",
+        "head_sha": HEAD,
+        "display_title": f"platform-pr-check for {HEAD}",
+    }
+    writes: list[list[str]] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-pr-check.yml": [run]}, writes=writes)
+    assert _dispatched(calls) == ["platform-static.yml"]
+    assert writes == [_status("platform-static.yml", "pending", PENDING), calls[0]]
+
+
+def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    (tmp_path / "a").mkdir()
+    run_gate(tmp_path / "a", comments=[review_comment()], workflow_files={"platform-static.yml": None}, writes=writes)
+    assert [call for call in writes if call[0] == "api"] == [_status("platform-pr-check.yml", "pending", PENDING)]
+    writes.clear()
+    (tmp_path / "b").mkdir()
+    run_gate(tmp_path / "b", comments=[review_comment(OLDER)], writes=writes)
+    assert writes == []
+
+
+def _without_report(name: str) -> str:
+    """The committed light workflow as a branch from after ADR-902 but before ADR-2111 holds it: it declares the
+    input `head`, and no step posts the status of its dispatch."""
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    kept = [line for line in text.splitlines(keepends=True) if not line.strip().startswith("CONTEXT: ")]
+    assert len(kept) == len(text.splitlines(keepends=True)) - 2
+    return "".join(kept)
+
+
+def test_a_head_without_the_report_step_is_dispatched_without_a_status(tmp_path: Path) -> None:
+    """ADR-2111: the gate runs from the default branch; a head whose light workflow posts no status itself would keep
+    the gate's `pending` for good and hold the head, so the gate posts none there and dispatches as before."""
+    writes: list[list[str]] = []
+    output: list[str] = []
+    files = {name: _without_report(name) for name in LIGHT_FILES}
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes, output=output)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    assert writes == calls
+    for name in LIGHT_FILES:
+        assert f"ci after review 1: {name} at {HEAD} posts no commit status" in output[0]
+
+
+def test_a_refused_dispatch_of_a_head_without_the_report_step_posts_no_status(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
+    files = {name: _without_report(name) for name in LIGHT_FILES}
+    run_gate(tmp_path, comments=[review_comment()], workflow_files=files, refuse=refuse, ok=False, writes=writes)
+    assert writes == []
+
+
+def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    files = {"platform-static.yml": _without_report("platform-static.yml")}
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes)
+    by_name = {call[2]: call for call in calls}
+    assert writes == [
+        _status("platform-pr-check.yml", "pending", PENDING),
+        by_name["platform-pr-check.yml"],
+        by_name["platform-static.yml"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "reports"),
+    [
+        ("    CONTEXT: platform-static / static (workflow_dispatch)\n", True),
+        ("CONTEXT: platform-static / static (workflow_dispatch)", True),
+        ("    # CONTEXT: platform-static / static (workflow_dispatch)\n", False),
+        ("    CONTEXT: platform-static / static\n", False),
+        ("    CONTEXT: platform-pr-check / check (workflow_dispatch)\n", False),
+        ("    X: CONTEXT: platform-static / static (workflow_dispatch)\n", False),
+    ],
+)
+def test_the_gate_reads_whether_a_workflow_file_reports_its_status(text: str, reports: bool) -> None:
+    assert _gate_module()["reports"](text, "platform-static.yml") is reports
 
 
 def _dispatched(calls: list[list[str]]) -> list[str]:
@@ -5451,6 +5680,22 @@ def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
     assert expected in text
 
 
+def test_adr_889_no_longer_says_the_release_source_check_cancels_per_pull_request() -> None:
+    """Review 1 of #2001 (D3): the release source check has no concurrency group since #2001 (ADR-902 section 1 point
+    3), so ADR-889 names that change instead of its former group per pull request; `a38-pr-event`, which ADR-871 phase
+    3 removed (`GUARD_REMOVED`), stands in the past tense as well."""
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "already cancel" not in text
+    assert (
+        normal(
+            "`a38-pr-event` cancelled per pull request until ADR-871 phase 3 removed it, and `platform-release-source` "
+            "did so until #2001, since which it has no concurrency group, so GitHub cancels none of its runs "
+            "([ADR-902](902-no-ci-before-review-1.md) section 1 point 3)"
+        )
+        in text
+    )
+
+
 COMMENT_RULE = (
     "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is "
     "no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, "
@@ -5610,8 +5855,10 @@ def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relat
 
 CANCEL_EXCEPTIONS_RULE = (
     "A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a "
-    "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
-    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a "
+    "pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` "
+    "runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a "
+    "merge conflict no newer run starts at all), a commit with a skip instruction (`[skip ci]` and the like, or the "
+    "trailer `skip-checks: true`), a "
     "newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that "
     "changes no file (an empty commit, or a forced push to a commit with the same tree)."
 )
@@ -5641,7 +5888,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
         "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
-        "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
+        "commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate "
+        "have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all), a "
+        "commit with a skip instruction "
         "(`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created "
         "before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, "
         "or a forced push to a commit with the same tree).",
@@ -5655,7 +5904,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
         "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
-        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
+        "section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push "
+        "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
@@ -6511,8 +6761,9 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
-# `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
-# main and every run of the merge queue of develop (ADR-1458) runs it.
+# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop, staging or
+# main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
+# platform-web.yml runs the same commands on the release head.
 
 WEB_CHECK_STEP = "The release build checks of the web client"
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
@@ -6544,10 +6795,23 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     step = _web_check_step()
     index = steps.index(step)
     [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
-    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
+    # ADR-1998: a push needs no Node, since it runs neither web step
+    assert setup_node == {
+        "uses": SETUP_NODE_ACTION,
+        "if": "github.event_name != 'push'",
+        "with": {"node-version-file": "web/.nvmrc"},
+    }
     assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
+    # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
+    lines = step["run"].split("\n")
+    assert lines[1:4] == [
+        'if [ "$EVENT" = push ]; then',
+        '  echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"',
+        "  exit 0",
+    ]
     for path in WEB_CHECK_PATHS:
         assert path in step["run"].split("\n")[0]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
@@ -6612,7 +6876,10 @@ def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
     """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy). Push runs have a mandatory static job which takes this work."""
+    install (ruff, mypy). A push run skips it: only light checks run automatically (owner decision of 2026-12-22,
+    ADR-1998), and the release head gets these checks in platform-web.yml of the release suites, which the release gate
+    requires before main (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types
+    alone, the same work as on every other event."""
     steps = _pr_check_steps()
     step = _web_static_step()
     assert step == {
@@ -6626,22 +6893,15 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         ),
     }
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    assert static[-2] == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
-    assert static[-1] == {
+    # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111)
+    assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
+    assert static[-2] == {
         "name": "Static checks for this branch",
-        "run": (
-            "targets=(platform-types platform-lint)\n"
-            'case "$GITHUB_REF" in\n'
-            "  refs/heads/develop|refs/heads/staging|refs/heads/main)\n"
-            "    npm ci --prefix web\n"
-            "    python3 -I scripts/light_consistency.py web\n"
-            "    python3 -I scripts/light_consistency.py ui\n"
-            "    targets+=(platform-static-web)\n"
-            "    ;;\n"
-            "esac\n"
-            'make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "\x24{targets[@]}"\n'
-        ),
+        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
     }
+    assert [step for step in static if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
+    runs = [str(step.get("run") or "") for step in static]
+    assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
@@ -6768,8 +7028,10 @@ DISPATCH = "workflow_dispatch"
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
         # bash compares with case, as the first step does: `Develop` is compared like any feature branch
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
-        # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
-        ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        # a push run of develop, staging or main skips them (ADR-1998): the job `web` of platform-web.yml runs them on
+        # the release head, and every release build runs build-check.mjs itself
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/develop"}, False),
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/staging"}, False),
         # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it
         # never compares and never skips
         (
@@ -6782,7 +7044,7 @@ DISPATCH = "workflow_dispatch"
         ),
     ],
 )
-def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
+def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
     tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
     assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
@@ -6805,8 +7067,17 @@ def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
             '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
             {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
         ),
-        # the push-run condition removed: a push would compare and skip
-        ("push-compares", '[ "$EVENT" = "workflow_dispatch" ]', "true", {"event": "push", "changed": "docs/a.md"}),
+        # the dispatch condition removed: a run of the merge queue would compare and skip
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {
+                "event": "merge_group",
+                "changed": "docs/a.md",
+                "ref": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40,
+            },
+        ),
         # the ref condition removed: a dispatch on develop compares the tip with itself and skips
         (
             "long-lived-dispatch-compares",

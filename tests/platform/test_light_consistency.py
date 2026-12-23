@@ -60,6 +60,7 @@ LISTED = {
         "tests/platform/doubles/model/test_packaged.py",
         "tests/platform/guest/mcp_tools/test_vmsize.py",
         "tests/platform/guest/test_schema.py",
+        "tests/platform/hub/automerge/rules/test_review2_gates_central.py",
         "tests/platform/hub/core/test_vm_size.py",
         "tests/platform/hub/mergepolicy/test_golden.py",
         "tests/platform/hub/outbox/test_cut_bodies.py",
@@ -105,6 +106,7 @@ LISTED = {
         "tests/platform/test_coverage_config.py",
         "tests/platform/test_derived_files.py",
         "tests/platform/test_develop_merge_gate.py",
+        "tests/platform/test_dispatch_status.py",
         "tests/platform/test_docs.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
@@ -129,6 +131,8 @@ LISTED = {
         "tests/platform/test_runner_coordination.py",
         "tests/platform/test_runner_decides_nothing.py",
         "tests/platform/test_runner_only_hosts_vms.py",
+        "tests/platform/test_runner_raises.py",
+        "tests/platform/test_runner_raises_guard.py",
         "tests/platform/test_skeleton.py",
         "tests/platform/test_staging_ci_parity.py",
         "tests/platform/test_text_only.py",
@@ -273,7 +277,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Every feature gets both suites in check. On push, static takes the web and UI commands."""
+    """Every feature gets both suites in check. A push runs no web or UI command (ADR-1998): the release head gets them
+    in the job `vitest` of platform-web.yml, which the release gate requires before main."""
     steps = check_job()["steps"]
     platform = step_index(steps, run=RUN["platform"])
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
@@ -283,15 +288,22 @@ def test_the_light_job_runs_every_listed_test() -> None:
     build = step_index(steps, name=BUILD_CHECK)
     assert 0 < python < install < platform < node < web < build
     assert "make platform-web-check" in steps[build]["run"]
-    for index in (python, install, platform, node, web):
+    for index in (python, install, platform, web):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
+    # a push runs neither web step, so it sets up no Node (ADR-1998)
+    assert set(steps[node]) == {"uses", "if", "with"}
+    assert steps[node]["if"] == "github.event_name != 'push'"
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
-    static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"][-1]
-    for step in (steps[web], static):
-        assert set(step) == {"name", "run"}
-        lines = [line.strip() for line in step["run"].splitlines()]
-        start = lines.index("npm ci --prefix web")
-        assert lines[start + 1 : start + 3] == [RUN["web"], "python3 -I scripts/light_consistency.py ui"]
+    step = steps[web]
+    assert set(step) == {"name", "run"}
+    lines = [line.strip() for line in step["run"].splitlines()]
+    assert lines[0] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    start = lines.index("npm ci --prefix web")
+    assert lines[start + 1 : start + 3] == [RUN["web"], "python3 -I scripts/light_consistency.py ui"]
+    static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
+    assert "light_consistency" not in yaml.safe_dump(static)
+    vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
+    assert {"run": "npm run test:coverage"} in vitest
 
 
 def test_the_light_job_stays_light() -> None:
@@ -315,7 +327,7 @@ def test_the_script_runs_exactly_the_listed_tests() -> None:
     assert "--no-loadscope-reorder" in platform
     ordered = platform[platform.index("--durations=10") + 1 :]
     assert sorted(ordered) == listed["platform"]
-    seconds = json.loads((ROOT / "tests/platform/shard_seconds.json").read_text("utf-8"))["files"]
+    seconds = TOOL._shard_seconds(ROOT / "tests/platform/shard_seconds")
     durations = [seconds[TOOL.file_of(test).removeprefix("tests/platform/")] for test in ordered]
     assert durations == sorted(durations, reverse=True)
     web = TOOL.command("web", listed["web"])
@@ -362,10 +374,44 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
 
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
+    monkeypatch.setenv("GITHUB_ACTIONS", "")
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
-    assert runs == [(expected, ROOT if suite == "platform" else ROOT / "web", False)]
+    guard = [([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False)] if suite == "platform" else []
+    assert runs == [*guard, (expected, ROOT if suite == "platform" else ROOT / "web", False)]
     assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("true", 1, 0, 1),  # a finding of the guard fails the run, also when the tests pass
+        ("", 1, 0, 1),
+        ("true", 2, 0, 2),  # no history in the job is a failure
+        ("", 2, 0, 0),  # no history on a laptop or in a work VM: said, and the tests decide
+        ("true", 0, 4, 4),
+        ("true", 1, 4, 4),
+    ],
+)
+def test_the_platform_run_takes_the_raise_guard(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: tuple[str, int, int, int]
+) -> None:
+    actions, guard, tests, code = case
+    guards: list[list[str]] = []
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        if TOOL.RAISE_GUARD[0] in command:
+            guards.append(command)
+            return subprocess.CompletedProcess(command, guard)
+        return subprocess.CompletedProcess(command, tests)
+
+    monkeypatch.setenv("GITHUB_ACTIONS", actions)
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    monkeypatch.setattr(TOOL, "unfit", lambda root: [])
+    assert TOOL.main(["platform"]) == code
+    assert ("runner raises not checked" in capsys.readouterr().err) == (not actions and guard == 2)
+    # only the job fetches develop's history; a laptop's or a work VM's clone is checked as it is
+    assert guards == [[sys.executable, "-I", *TOOL.RAISE_GUARD, *(["--fetch"] if actions else [])]]
 
 
 @pytest.mark.parametrize(
@@ -573,7 +619,9 @@ def test_a_malformed_list_is_refused(
 def test_worker_order_keeps_node_ids_and_ties(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TOOL, "LIST", tmp_path / "light-consistency.json")
     seconds = {"a.py": 0, "b.py": 50, "c.py": 50, "d.py": 60}
-    (tmp_path / "shard_seconds.json").write_text(json.dumps({"files": seconds}), encoding="utf-8")
+    (tmp_path / "shard_seconds").mkdir()
+    for name, value in seconds.items():  # one file per test file (`scripts/pytest_shard.py`)
+        (tmp_path / "shard_seconds" / name.replace(".py", ".json")).write_text(f"{value}\n", encoding="utf-8")
     paths = ["tests/platform/" + path for path in ("a.py", "b.py::test_a", "b.py::test_b", "c.py", "d.py")]
     original = paths.copy()
     args = TOOL.command("platform", paths)

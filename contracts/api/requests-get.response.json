@@ -14,6 +14,17 @@
     "device_id": {
       "$ref": "../common.json#/$defs/uuid"
     },
+    "org_id": {
+      "description": "the organization the request names: a company identity of github.connect (ADR-078), or the organization's subscription of claude.login, mailbox.check and vnc.open (ADR-1892), whose device holds the organization's credential key; null for a request about the user's own. An older hub sends none: treated as null.",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "state": {
       "$ref": "../common.json#/$defs/request_state"
     },

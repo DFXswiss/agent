@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["slot", "text"],
+    ["ct", "bytea"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["user_id", "slot"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-launcher-orders.response.json",
+  "title": "GET /v1/device/launcher/orders response",
+  "description": "ADR-2020 section 4, contracts/changes/ML-03.md: the calling platform device's queued orders whose expires_at has not passed, oldest first, at most 32 (the hub's bound of queued orders per device), each signed by the hub (launcher/objects.json order); report_s is the period of the launcher's report (E-71). An order the launcher has carried out stays in the list until its result is posted; the launcher carries out an order once by its ID and posts the recorded result again.",
+  "type": "object",
+  "properties": {
+    "orders": {
+      "type": "array",
+      "items": {
+        "$ref": "../launcher/objects.json#/$defs/order"
+      },
+      "maxItems": 32
+    },
+    "report_s": {
+      "const": 15
+    }
+  },
+  "required": [
+    "orders",
+    "report_s"
+  ],
+  "additionalProperties": false
+}

@@ -31,6 +31,7 @@ def full_node(**change: Any) -> dict[str, Any]:
             "merged": False,
             "mergedAt": None,
             "closedAt": None,
+            "changedFiles": 2,
             "mergedBy": None,
             "allComments": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": pull.comments},
             "head": {
@@ -78,6 +79,17 @@ def test_a_full_pull_request_is_parsed() -> None:
     assert pull.checks_cursor == "1"
     assert pull.comments_cursor is None
     assert graphql.parse_pull(full_node(state="MERGED", merged=True)).state == "merged"
+    # GitHub's count of the files of the diff against the merge base (ADR-1417 addendum of 2026-12-22)
+    assert (
+        graphql.parse_pull(full_node()).changed_files,
+        graphql.parse_pull(full_node(changedFiles=0)).changed_files,
+    ) == (
+        2,
+        0,
+    )
+    assert "changedFiles" in graphql.PULL_QUERY
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(without("changedFiles"))
     assert graphql.parse_pull(full_node(state="CLOSED")).state == "closed"
     long = graphql.parse_pull(full_node(title="t" * 400, labels={"nodes": [{"name": "é" * 300}]}))
     assert len(long.title) == 300
@@ -95,6 +107,22 @@ def test_a_full_pull_request_is_parsed() -> None:
     node["allComments"]["nodes"] = [comment(2, "x", author=None) | {"body": None}]
     assert graphql.parse_pull(node).comments[0].author == "ghost"
     assert graphql.parse_pull(node).comments[0].body == ""
+
+
+def test_a_count_is_kept_only_once_github_computed_the_head_s_merge_state() -> None:
+    """Review 1 of #2149 on 123f23a: GitHub computes the diff of a new head asynchronously and may answer its count as
+    0 until then. A count is kept only from an answer with the merge state of that head (`MERGEABLE`,
+    `CONFLICTING`); an answer with `UNKNOWN` keeps the row's earlier count, so the coordinator reads the new head as not
+    counted yet (`Facts.change_read` false) and waits at most `CARRY_WAIT`."""
+    old = "c" * 40
+    before = {"changed_files": 4, "changed_files_head": old}
+    for state in ("MERGEABLE", "CONFLICTING"):
+        computed = graphql.parse_pull(full_node(changedFiles=0, mergeable=state))
+        assert store.changed_files_of(computed, before) == {"changed_files": 0, "changed_files_head": SHA}
+    pending = graphql.parse_pull(full_node(changedFiles=0, mergeable="UNKNOWN"))
+    assert store.changed_files_of(pending, before) == before  # a stale 0 of the new head is never kept
+    assert store.changed_files_of(pending, None) == {"changed_files": None, "changed_files_head": None}
+    assert store.changed_files_of(replace(pending, mergeable="MERGEABLE", changed_files=None), before) == before
 
 
 def without(*keys: str) -> dict[str, Any]:
@@ -284,6 +312,8 @@ def _comment_id(value: int) -> dict[str, Any]:
         {"baseRefOid": "g" * 40},
         {"comments": {"totalCount": -1}},
         {"comments": {"totalCount": 2**31}},
+        {"changedFiles": -1},
+        {"changedFiles": None},
         _comment_id(0),
         _comment_id(2**63),
     ],
@@ -489,9 +519,16 @@ def test_what_makes_a_listed_pull_request_differ() -> None:
     base = "develop"
 
     def differs(row: store.Stored | None, pull: graphql.Listed, counting_base: str | None) -> bool:
-        return reader._differs(row, pull, counting_base, ())
+        return reader._differs(row, pull, counting_base, (), no_model)
 
     assert not differs(stored(), listed(), base)
+    # the runs of a row with a Review 2 comment rest on the policy's model of the base: another one now reads it again
+    seen = stored(review2_seen=True, review2_model="model-a")
+    assert not reader._differs(seen, listed(), base, (), lambda wanted: "model-a" if wanted == base else None)
+    assert reader._differs(seen, listed(), base, (), lambda wanted: "model-b")
+    assert reader._differs(seen, listed(), base, (), no_model)
+    assert not differs(stored(review2_model="model-a"), listed(), base)  # no Review 2 comment: the model is no matter
+    assert differs(stored(unmodelled=True), listed(), base)  # a Review 2 row whose model was never read
     assert differs(None, listed(), base)
     assert differs(stored(state="closed"), listed(), base)
     assert differs(stored(), listed(comments=1), base)
@@ -517,18 +554,33 @@ def test_a_stored_class_or_merge_ready_the_current_waiver_list_no_longer_gives_d
     # Review 1 alone: merge-ready only while the author is on the waiver list (matched without case)
     one_review: dict[str, Any] = {"author": "dev-one", "review2_result": None, "review2_head_sha": None}
     waived = stored(**one_review)
-    assert not reader._differs(waived, listed(), base, ("DEV-ONE",))
-    assert reader._differs(waived, listed(), base, ())
-    assert reader._differs(waived, listed(), base, ("dev-two",))
+    assert not reader._differs(waived, listed(), base, ("DEV-ONE",), no_model)
+    assert reader._differs(waived, listed(), base, (), no_model)
+    assert reader._differs(waived, listed(), base, ("dev-two",), no_model)
     # the healed row (read again under the empty list) no longer differs; under the old list it would again
     healed = stored(**one_review, pull_class="waiting", merge_ready=False)
-    assert not reader._differs(healed, listed(), base, ())
-    assert reader._differs(healed, listed(), base, ("dev-one",))
+    assert not reader._differs(healed, listed(), base, (), no_model)
+    assert reader._differs(healed, listed(), base, ("dev-one",), no_model)
     # a stored class alone that the facts do not give differs as well
-    assert reader._differs(stored(pull_class="waiting"), listed(), base, ())
-    assert not reader._differs(stored(draft=True, pull_class="draft", merge_ready=False), listed(), base, ())
+    assert reader._differs(stored(pull_class="waiting"), listed(), base, (), no_model)
+    draft = stored(draft=True, pull_class="draft", merge_ready=False)
+    assert not reader._differs(draft, listed(), base, (), no_model)
+
+
+def no_model(base: str) -> str | None:
+    """The policy names no Review 2 model for any base (`reader._differs`' `model_of`)."""
+    return None
 
 
 def test_a_copy_of_an_answer_is_parsed_alike() -> None:
     node = full_node()
     assert graphql.parse_pull(copy.deepcopy(node)) == graphql.parse_pull(node)
+
+
+def test_the_node_id_of_a_pull_request_is_kept_in_its_form() -> None:
+    """WP-29b (E-93, Review 1 of #1939): `PULL_QUERY` asks GitHub's node ID, which the hub's Ready write takes from the
+    reader's row instead of reading it itself; an answer without one, or one out of GitHub's form, keeps none."""
+    assert " id baseRefOid " in graphql.PULL_QUERY
+    assert graphql.parse_pull(full_node(id="PR_kwDOAbc123")).node_id == "PR_kwDOAbc123"
+    assert graphql.parse_pull(full_node()).node_id is None
+    assert graphql.parse_pull(full_node(id="not a node id")).node_id is None

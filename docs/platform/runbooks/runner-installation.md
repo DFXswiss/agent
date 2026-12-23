@@ -41,6 +41,11 @@ the recorded exception of ADR-538 §6 until D-538-1).
 `agent-runner doctor` reports in `hardware_only` (§4) what of
 them is left on a device.
 
+**On macOS only a minimal VM launcher** ([KONZEPT E-96](../KONZEPT.md#e-96), [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), 2026-12-22).
+What this runbook installs on macOS - the runner daemon, its PostgreSQL, Python, Node.js, the maintenance daemon, the profiler and their sudo rules - is today's state that ADR-2020 removes, never the target.
+The target installation is the launcher alone, which starts, stops and deletes Lima VMs on the hub's order; the work packages of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, and ML-12 rewrites this runbook for the launcher.
+Install nothing beyond what this runbook already installs, and keep every device as it is until its package.
+
 ## 1. Prerequisites
 
 - macOS on Apple silicon, Lima ≥ 2.3 with the `vz` VM type, PostgreSQL binaries (the runner manages its own loopback
@@ -159,6 +164,19 @@ Home: `~/.local/share/agent-runner` (0700).
    exactly this environment finds `~/.lima`) and every runner
    setting that differs from its default – launchd has no other configuration source; no secret is among them) and
    runs `launchctl bootout`/`bootstrap system`.
+   The plist names no resource limit: launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of a
+   system-wide daemon also set the machine's `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and
+   `kern.maxprocperuid`.
+   The daemon sets its own limits at its start with setrlimit(2), which changes no machine-wide value
+   (`agent_runner.rlimits`, ADR-2020 L2 and L3; log line `runner.limits processes=<n> files=<n> core=0`); so do the
+   CI controller (`ci.limits ...`), the maintenance daemon and the watcher of the packet filter.
+   These limits come with the release itself, on every device it reaches; the watcher's script with the release's
+   `workvm install` on every device with work VMs; the way back is the previous release.
+   A plist written before ADR-2020 ML-02 still carries `SoftResourceLimits.NumberOfFiles` (HOT-61): run this command
+   once more on each such device to remove it, then compare `sysctl kern.maxfiles kern.maxfilesperproc kern.maxproc
+   kern.maxprocperuid` with a device of the same macOS without the key (or with the values after a reboot): a lowered
+   `kern.maxfiles` from the old key returns to the system's value only with a reboot.
+   `launchctl procinfo <pid of the daemon>` shows the limits the daemon runs with.
    The `PATH` given here is the daemon's `PATH`: it must contain Lima,
    the PostgreSQL binaries (and, on the legacy path, Claude Code, §1).
    The platform profile also installs the `login`

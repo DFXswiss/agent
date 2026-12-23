@@ -49,7 +49,7 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md
   §4.1, `contracts/changes/LOOKUP-PROOF.md`), runners and `agent-platform` tools from before that change must be
   updated before they enroll in or join an org; their platform invitations are answered as before.
-  Exception: a release that raises the runner version releases its runners first, then its hub ([KONZEPT E-89](../KONZEPT.md#e-89), [platform-release.md §1.2](platform-release.md#12-a-release-that-raises-the-runner-version)).
+  Exception: a release that raises the minimum runner version (`MINIMUM`, since ADR-1932 only for VM operation) releases its runners first, then its hub ([KONZEPT E-89](../KONZEPT.md#e-89), [platform-release.md §1.2](platform-release.md#12-a-release-that-raises-the-runner-version)).
 
 ## 2. Configuration (`AGENT_HUB_*`, fail-closed)
 
@@ -172,7 +172,8 @@ The one exception is an operator's decision for a DEV or STG organization: a pro
    It must give only tokens of App 6080269's DFXswiss installation for exactly the asked repository and permissions.
    It needs `AGENT_HUB_DFX_APP_*` with the key over the secrets socket (ADR-1759, #1770) and `AGENT_HUB_CORE_REPOS_ORG`; it needs nothing of the reader App of §2.1 (no `AGENT_HUB_GITHUB_APP_*`, provisioning record or `AGENT_HUB_GITHUB_API_URL`).
    The writer merges only a repository the installation the organization chose reaches, as GitHub reports it to the provider (read in the job at most every 300 seconds), and the organization lists (ADR-1778 section 5); any other is refused `not_found` before a token.
-   Without a token source the writer stays `Unconfigured`, the executor claims nothing and auto-merge stays with the device.
+   Without a token source the writer stays `Unconfigured` and the executor claims nothing.
+   Every finished auto-merge link then waits `executor_unavailable`, since no device merges (WP-29a), and a person merges what cannot wait.
    With `merge_executor` on, the start then writes once `merging.writer_not_wired reason=<reason>`, never a value.
    The reasons: `provider_invalid` (`github_tokens` is no provider), `provider_no_organization` (`AGENT_HUB_CORE_REPOS_ORG` unset), `provider_no_scope`, `no_token_source` (neither the provider nor an installation of §2.1), `not_writer` (an installation of §2.1 without `writer=yes`).
 2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.
@@ -368,13 +369,29 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
 - `hub.memory`: every 30 s, the job `health.memory_release` gives the memory glibc holds free in the arenas of the hub's threads back to the system (`agent_hub.health.memory`).
-  Example: `hub.memory resident_mib=202.1 released_mib=76.6 malloc_in_use_mib=51.6 malloc_free_mib=81.3 ms=3.8`.
+  Example: `hub.memory resident_mib=202.1 released_mib=76.6 malloc_in_use_mib=51.6 malloc_free_mib=81.3 ms=3.8 anon_mib=171.4 file_mib=30.7 threads=38 etag_answers=3163 etag_mib=32.0 read_windows=1840 read_ended=0`.
   `resident_mib` is measured after the pass; `malloc_free_mib` still counts the free chunks whose pages the pass gave back, so read the resident figure, not the free one.
   A `resident_mib` that grows with `malloc_in_use_mib` is live data the hub keeps; one that grows while `malloc_in_use_mib` stays flat is memory outside glibc's arenas (Python's own small-object arenas, a C library).
   A large `released_mib` on every pass names a burst of large answers whose memory would otherwise have stayed resident.
+  `anon_mib` and `file_mib` split the resident memory: a growth of `anon_mib` is data of the process (arenas, large allocations, stacks), a growth of `file_mib` mapped files.
+  `threads` that keeps rising names threads that never end; each holds its stack and, under load, a glibc arena of its own.
+  `etag_answers` and `etag_mib` are what the ETag caches of the GitHub clients keep: the holder that grew in production until the container's limit ended the hub every 30 minutes (2026-12-19 to 2026-12-22, pull request #2101); each client keeps at most 32 MiB of answers since and no answer that carries code (comparisons, pull request files, commits with their files, git blobs).
+  `etag_mib` is the sum of the four clients that keep answers (the pull reader, the glance and the central builds' two: their head reads and their branch reads); only the pull reader's holds large answers.
+  `read_windows` and `read_ended` count the read log's windows (about 2 KiB each; at most 50,000 open ones, the ended ones without a bound while their repeat rows cannot be written); a `read_ended` that stays above 0 or grows means the repeat rows cannot be written: look for `read log:` errors.
+  A `resident_mib` that grows while `etag_mib` stays flat names another holder: read the line's other figures before anything else.
+- `hub.start`: one line per start of the hub process (`agent_hub.health.restarts`), right after the start.
+  Example: `hub.start oom_kill=0 starts_1h=3 starts_24h=37 unclean_24h=36 clean=no` (WARNING).
+  It is a WARNING when `oom_kill` is above 0, `clean=no` or `starts_1h` is 3 or more, else INFO.
+  `clean=no` means that the process before ended without its orderly shutdown: killed by the kernel for memory, killed after the stop timeout, or the host went down; `first` is the first start the database records.
+  Docker starts the container of a process that ended in a new cgroup, so the kill of the hub process itself does not count in `oom_kill`; it shows as `clean=no`.
+  `oom_kill` above 0 names a kill of another process of the same container.
+  A process killed before the first pass of its job, right after its start, leaves no row; the next start then reads the stop before it as `clean=yes`.
+  Tell a kill for memory apart with the kernel log of the host (`journalctl -k | grep -i 'out of memory'`; Docker's `State.OOMKilled` is reset when it restarts the container); the `hub.memory` lines before the gap show the growth.
+  The counts are also in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom`; the alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours was unclean.
+  Read the starts of a period from the database: `SELECT kind, at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE at > now() - interval '24 hours' ORDER BY at`.
 
 Reading them for a period in which the health check failed:
 
-- From the container's log: `docker logs --since <start> --until <end> <hub container> 2>&1 | grep -E 'hub\.(slow|stall|load) '`.
-- From the log store: the hub's stream with the line filter `|~ "hub\\.(slow|stall|load) "`, for example through `loki.query` (ADR-775).
+- From the container's log: `docker logs --since <start> --until <end> <hub container> 2>&1 | grep -E 'hub\.(slow|stall|load|start) '`.
+- From the log store: the hub's stream with the line filter `|~ "hub\\.(slow|stall|load|start) "`, for example through `loki.query` (ADR-775).
 - Which one decides: many `pool_wait_ms` and `reason=pool_waiting` point to an exhausted pool, `thread_wait_ms` and `threads_queued` to exhausted worker threads, `db_lock_waits` and a large `db_oldest_transaction_ms` to a lock held by a long transaction, `hub.stall` to work on the event loop itself, and only heartbeats while clients failed to a hop in front of the hub.

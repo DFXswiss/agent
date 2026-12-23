@@ -1,6 +1,7 @@
 # ADR-776: A closed task leaves nothing on the runner device
 
 Status: Accepted (2026-12-07)
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so no scratch directory `op-keeper-*` is made and no merge of it finds conflict paths; the table `runner.branch_keeper`, which the conflict watch keeps, is wiped as before.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [Idee 39](../KONZEPT.md#k-idee-39), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -354,7 +355,9 @@ its directory went, and the cached chunk left in place, open with no key after t
   A rejection by a reviewing task that has closed still blocks its head, and a session that wrote the pull
   request is still kept apart from its verdicts.
   Only `github.merge` reads them; `github.list_reviews`, whose verdicts
-  name their operations, lists only the verdicts of operations the device still holds.
+  name their operations, lists only the verdicts of operations the device still holds and those of the session's task
+  on other devices from their kept result events (the ADR-1417 addendum of 2026-12-21), never the kept facts of a
+  wiped task.
 - **The guest session folders and the per-task VM disks** (#883).
   Inside the shared workgroup VM the guest keeps a
   session's directory (transcript, workspace, the staged context of a restore, the deferred initial prompt) in an

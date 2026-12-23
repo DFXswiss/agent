@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-14; order of the task owner).
 Amends the A38 review rules of `docs/a38.md` ("Review completion", "Reduced review of a later head").
 Section 4 amended 2026-12-19 by the owner's correction (ADR-497, amendment of that day): the merge restriction it put into the harness is deleted.
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): `agent_runner.github.review_rule` is no longer the review rule of `github.merge`; the hub's merge executor judges the reviews of exactly the pinned head and refuses a head without its own Review 2 with its own reason (`review2`).
+The device code `review_rule=review_head_mismatch` of the addendum of 2026-12-15 remains only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -24,7 +26,7 @@ Why the merges happen, from the git history of the same window (394 merges of `d
 - 336 (85 %) took in a `develop` that conflicted with the branch: the merge was required.
 - 8 renamed or re-stamped migrations against `develop` (ADR-386, ADR-504): required.
 - 50 merged a `develop` that merged cleanly; their messages name a fix the branch needed from `develop` in a few cases (a type-check fix, a test, a stacked pull request, the Markdown layout fix) and no reason in about 40.
-- `develop` requires no up-to-date branch (its ruleset holds only deletion, non-fast-forward and the pull request rule), and the branch keeper merges a clean base only for migration numbers (ADR-352 amendment of 2026-12-02, ADR-497).
+- `develop` requires no up-to-date branch (its ruleset holds only deletion, non-fast-forward and the pull request rule), and the branch keeper merged a clean base only for migration numbers (ADR-352 amendment of 2026-12-02, ADR-497); since ADR-1316 P9a (#1965) no platform commit merges the base into a task branch.
 
 The one text of the platform that invites a merge without need was the harness's description of `github.merge_base`, "bring a pull request up to date with its base".
 

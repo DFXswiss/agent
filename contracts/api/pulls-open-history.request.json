@@ -2,12 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-history.request.json",
   "title": "GET /v1/orgs/{org}/pulls/open-history request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-history (03-api.md section 4.20, ADR-1516 section 8): days is the window, 1, 7 or 30 days back from the newest slot (default 30); person is the ID of a responsible person or mine for the caller, absent for everyone",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-history (03-api.md section 4.20, ADR-1516 section 8): days is the window, 1, 7 or 30 days back from the newest slot (default 30); person is the ID of a responsible person or mine for the caller, absent for everyone; age (only while the feature pulls_age_filter is on) counts at each slot only the pull requests that were open and older than 24 hours, 3 days or 7 days at that time (ADR-1516 section 11)",
   "type": "object",
   "properties": {
     "days": {
       "type": "string",
       "enum": ["1", "7", "30"]
+    },
+    "age": {
+      "type": "string",
+      "enum": ["24h", "3d", "7d"]
     },
     "person": {
       "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "string", "const": "mine" }]

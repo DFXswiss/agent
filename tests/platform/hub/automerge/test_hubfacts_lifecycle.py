@@ -125,8 +125,8 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
         "SELECT kind, name, status, conclusion, github_id FROM hub.core_check WHERE head_sha = %s", MERGE
     ) == [("check_run", "e2e", "completed", "success", 5)]
     found = scene.decided()
-    assert (found["state"], found["reason"]) == ("merging", None), found
-    assert found["attempt"]["head_sha"] == HEAD
+    # every condition holds on exactly that head: for the hub's executor only (WP-29a, RG-04), not run here
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
     scene.run()
     assert len(scene.built) == 1  # fresh: nothing due
 
@@ -179,7 +179,7 @@ def test_a_reconciliation_that_changes_nothing_keeps_the_facts_fresh(scene: Scen
         " AND name = 'lint'"
     )
     found = scene.decided()
-    assert found["state"] == "merging", found
+    assert (found["state"], found["reason"]) == ("waiting", "executor_unavailable"), found
     scene.run()
     assert len(scene.built) == 1
 
@@ -220,7 +220,7 @@ def test_a_build_the_budget_holds_ends_the_pass_and_keeps_nothing(scene: Scene) 
     assert scene.desk.rows("SELECT 1 FROM hub.core_pull_facts") == []
     assert scene.decided()["reason"] == "not_read_yet"
     scene.run(built())
-    assert scene.decided()["state"] == "merging"
+    assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "executor_unavailable")
 
 
 def test_a_failed_build_is_kept_and_named_and_any_other_failure_of_the_pass_is_raised(
@@ -236,12 +236,40 @@ def test_a_failed_build_is_kept_and_named_and_any_other_failure_of_the_pass_is_r
     found = scene.decided()
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "read_failed", None)
 
-    async def broken(*_args: Any) -> int:
+    async def broken(*_args: Any, **_kwargs: Any) -> int:
         raise GitHubAppError("unavailable", 502)
 
     monkeypatch.setattr(hubfacts, "build_due", broken)
     with pytest.raises(GitHubAppError, match="unavailable"):
         scene.run()
+
+
+def test_the_urgent_builds_come_before_the_reconciliation_and_the_queued_reads(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Incident of 2026-12-22: the builds came after the reconciliation and up to 100 queued reads of each pass, so a
+    finished pull request waited behind them. Red on the old state: no urgent build, the first step is the
+    reconciliation."""
+    calls: list[str] = []
+
+    async def build_due(_context: Any, _app: Any, _org_of: Any, *, urgent: bool = False) -> int:
+        calls.append("urgent" if urgent else "build")
+        return 0
+
+    async def step(name: str) -> None:
+        calls.append(name)
+
+    async def reconcile(*_args: Any) -> None:
+        await step("reconcile")
+
+    async def queued(*_args: Any) -> None:
+        await step("queue")
+
+    monkeypatch.setattr(hubfacts, "build_due", build_due)
+    monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", reconcile)
+    monkeypatch.setattr(pull_reader.Reader, "_read_queue", queued)
+    scene.run()
+    assert calls == ["urgent", "reconcile", "queue", "build"]
 
 
 def test_a_build_that_cannot_be_built_or_whose_head_moved_keeps_its_code(scene: Scene) -> None:
@@ -269,7 +297,7 @@ def test_the_named_checks_come_from_the_reader_and_the_merge_commit(scene: Scene
         MERGE,
         str(scene.repo.id),
     )
-    assert scene.decided()["state"] == "merging"
+    assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "executor_unavailable")
 
 
 @pytest.mark.parametrize(

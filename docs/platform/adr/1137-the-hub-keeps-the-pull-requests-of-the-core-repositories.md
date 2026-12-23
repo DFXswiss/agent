@@ -6,6 +6,10 @@ decision D-1 of ADR-1316 as the owner took it on 2026-12-18 ([ADR-1660](1660-mer
 The hub keeps every linked pull request of every repository its Apps are installed on (D-2).
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the read-only reader App of section 2 is replaced by "DFX Agent" in the single-App work, without reusing the reader's key, and runs as it is until then.
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): the reader moves to the role `reader` of the hub's one App once its parity is verified, and keeps its separate read-only App only until then.
+Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `review2` and `merge_ready` count only a Review 2 of the model the approval policy requires for the base (section 5).
+Since ADR-1316 P3 (2026-12-21, pull request #1968) the conflict watch takes the state of a core repository's linked pull request from this reader.
+The watching device names the link's pull request in the clear (as section 6's involvement rows do), and the hub keeps that join on the link's watch row (`hub.pr_link_watch.repo_id`, `number`).
+The hub serves its own state of the link from this reader only while `hub.core_pull_task` ties the pull request to the link's watching task.
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
@@ -122,6 +126,9 @@ Reads are coalesced per pull request: at most one read per 3 seconds; a delivery
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
+Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
+It also proposes that a lost delivery is found on GitHub's list of deliveries within 30 seconds of GitHub listing it and that this reconciliation becomes the anchor of its section 7.
 
 **The merge state.**
 GitHub answers `UNKNOWN` while it computes the merge state.
@@ -158,6 +165,7 @@ The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
   - payload-only writes go on (`pull_request` fields, `check_run`, `check_suite` and `status` into `hub.core_check` and the recomputed rollup), because they need no call to GitHub;
   - every read is queued, once per pull request, and no query is sent until `reset_at`;
   - after the reset the reconciliation runs first, one full pass of every repository, and only then the queued reads that pass did not already settle.
+    Amendment of 2026-12-22 (#2043): every pass, also the first after a reset, first builds the auto-merge facts of up to two pull requests that may be finished or that a live merge request names (`hubfacts.URGENT_PER_PASS`, ADR-695, addendum of 2026-12-15, amendment of 2026-12-22); the reconciliation then runs before the queued reads as before.
 - GitHub's secondary limit: a refusal that names a wait (`Retry-After`, or `x-ratelimit-reset` with no remaining points) holds every query for that wait; one that names none holds every query for 60 seconds.
   The reader is `throttled` with `reset_at` meanwhile, and the same rules apply.
 
@@ -199,6 +207,8 @@ So the copy cannot drift, one test (`tests/platform/hub/pulls/test_a38_review_pa
 A change of `agent_cli.a38_review` that changes one of these answers fails that test until the copy follows; `src/agent_cli/a38_review.py` is a protected path, and nothing in it changes.
 
 Per pull request the row holds `review1` and `review2`: the number of such comments, the result of the newest (`no_defect`, `defects`, `invalid`), the head it names and whether that is the current head (`on_head`).
+Amended by the ADR-1417 addendum of 2026-12-21: where the approval policy names the model of Review 2 for the base, the newest Review 2 comment gives `review2` its result only when it is of that model or invalid, and no older one stands in for it, as the guard chooses it (`pulls.store.counted_review`, ADR-1153 decision 3).
+The same holds for `merge_ready` below, and `hub.core_review` keeps every comment with its model.
 
 **Ready to merge** (the owner's rule, point 4 of the owner's list of 2026-12-14).
 The stored flag is `merge_ready`, and its count is `merge_ready`; there is no other meaning of "ready".
@@ -240,6 +250,24 @@ The first rule that applies decides, and the answer names it as `via`:
 A row whose task no longer exists is skipped.
 The answer carries the task's number, state, `last_activity_at` and `living` (ADR-1035 section 6) and `via`.
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
+
+**The stored responsible task** (amendment of 2026-12-22, pull request #2094, ADR-1191 V47): the owner's rule that longer work leaves the request path ("Every hub call within 100 ms").
+
+- Every pull request keeps its responsible task in `hub.core_pull.responsible_task` (migration `20261222190503_core_pull_responsible_task`): the task of the rules above, null where none applies.
+- The filter by responsible person of the Pull Requests page reads it by the partial index `core_pull_open_responsible` for the person's tasks: the counts, the list of one repository and the list of every open pull request (ADR-1516 sections 6, 10 and 11).
+- Before, each such request ran the rule over every open pull request of the overview setting, or over the person's, and took up to 154 ms on one core beside a backlog of the read log.
+- The database keeps the column in the transaction of every write of its inputs, as it keeps `claimed`: a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed.
+- So a read sees the rule's task at its own snapshot, never an older value: there is no staleness bound and no fallback to the rule.
+- The links are append-only, and the hub deletes no task and moves none to another organization, so nothing else changes the inputs.
+- The writes keep the lock order of `20261214231556_core_pull_claimed`, with a link of role `created` now taking its task's lock shared, as a working link does.
+- A new lock of an organization and a task prefix comes between the task and the repositories: the audit lock, the task, the prefix, the repositories, the rows.
+- A task's insert takes the prefix's lock exclusive before it looks for pull requests of its prefix; a writer of a title with a prefix takes it shared before the repository's lock (`tasks.lock_claims` with the title), so a title and a new task of its prefix never miss each other.
+- The prefix's lock is one of 256 in all (`hub.core_pull_title_lock`, the hash of the organization and the prefix together modulo 256), which the triggers and `tasks.lock_claims` take alike: a transaction that writes many tasks or titles holds at most 256 of them, whatever the number of organizations, never one per task, and two prefixes of one bucket only wait for each other.
+- A backup restore, alone on the database, takes no prefix lock, as it takes no task lock.
+- The sync of the list takes the locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`sync.write_list`), as a close takes them, so the two never wait for each other.
+- The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
+- For the same reason a change of it alone moves no `changed_at` (ADR-1316 P5, `hub.core_pull_changed()`), the back-fill included; a changed title still does.
+- `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.
 
 ### 7. The read: one indexed query, below 100 ms
 
@@ -333,6 +361,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - **A personal access token of a machine user**: broader than the App's per-repository read permissions, bound to an account, not rotated by GitHub.
 - **Webhooks only, without reconciliation**: a lost delivery would stay wrong until the next change; the merge state is never delivered by a webhook.
 - **Storing only the deliveries' payloads**: the merge state, the CI rollup and the review results are in no payload.
+  Amended on 2026-12-22: only the merge state is in no payload; the CI rollup follows from the `check_run`, `check_suite` and `status` deliveries and the review results from the `issue_comment` deliveries, which [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes to use.
 - **The list as a database table edited by an admin**: the owner requires every core repository without a manual step; the document is the one place that declares them.
 
 ## Consequences

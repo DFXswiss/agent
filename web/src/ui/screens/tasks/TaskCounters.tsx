@@ -19,6 +19,7 @@ import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { OVERVIEW_LIMIT, type OverviewProps } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
+import { usePageShown } from '../../hooks/usePageShown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -71,7 +72,10 @@ export function useTaskCounts(
   const [round, setRound] = useState(0);
   const [loaded, setLoaded] = useState<Loaded>({ counts: null, failed: false });
   useLiveReload(app.store, () => setRound((value) => value + 1));
+  // a hidden tab reads nothing; shown again, it reads at once (`core/net/visibility.ts`)
+  const shown = usePageShown();
   useEffect(() => {
+    if (!shown) return;
     let current = true;
     const orgs = key === '' ? [] : key.split(',');
     const left = excludedKey === '' ? [] : excludedKey.split(',');
@@ -91,7 +95,7 @@ export function useTaskCounts(
     return () => {
       current = false;
     };
-  }, [app, key, excludedKey, pickedKey, filter, signature, attention, round, refresh]);
+  }, [app, key, excludedKey, pickedKey, filter, signature, attention, round, refresh, shown]);
   return countsPending(
     orgs,
     excluded,

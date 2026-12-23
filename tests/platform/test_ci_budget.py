@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.platform import ci_workflows
+from tests.platform import ci_workflows, dispatch_status
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -90,7 +90,7 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
     # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
     gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
     assert gate.index("if already_dispatched(") < gate.index(
-        "    dispatch(repo, workflow, branch, number, head, inputs)"
+        "    dispatch(repo, workflow, branch, number, head, inputs, reporting)"
     )
     assert sorted((CHECK, STATIC, REVIEW)) == sorted(FANOUT["feature"])
     # Increasing just the PR opener by one minute must exceed the combined staging budget.
@@ -100,9 +100,48 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
 
 @pytest.mark.parametrize("branch", ["develop", "staging", "main"])
 def test_release_dispatch_without_extended_gets_time_for_the_work_it_runs(files: dict[str, Any], branch: str) -> None:
-    # A dispatch runs the full check and the release branch's static targets, even on staging.
+    # A dispatch runs the full check and the same light static targets as every other run of `static`.
     assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=branch, manual=True) == 7
     assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == 3
+
+
+STATIC_LIMIT = (
+    "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || "
+    "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') "
+    "&& 3 || 2 }}"
+)
+STATIC_RUN = "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint"
+"""The only work of `static` on every event (ADR-1998): Python lint, format, migrations, Markdown and types."""
+
+
+@pytest.mark.parametrize(
+    ("target", "minutes"),
+    [("main", 3), ("develop", 3), ("staging", 3), ("feature", 2), ("merge_group", 2)],
+)
+def test_static_limit_per_branch(files: dict[str, Any], target: str, minutes: int) -> None:
+    """`static` keeps 3 minutes on develop, staging and main and 2 on a feature dispatch and in the merge queue, a
+    manual `extended` dispatch 9 (CONTRIBUTING.md, "Default CI budget"). Since only light checks run automatically
+    (owner decision of 2026-12-22, ADR-1998) every run does the same work, about 1.5 minutes on GitHub's runner, so 3
+    minutes leave about half of the limit as headroom on a long-lived branch."""
+    job = files[STATIC]["jobs"]["static"]
+    assert job["timeout-minutes"] == STATIC_LIMIT
+    assert standard_minutes(STATIC, job, target=target) == minutes
+    if target in {"develop", "staging", "main"}:
+        assert minutes + standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=target) <= LIMIT // 60
+
+
+def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
+    """The push run of `static` runs the Python checks alone, with no condition by branch: no `npm ci`, no web or E2E
+    static check, no web consistency or UI test (ADR-1998; they run in platform-web.yml of the release suites)."""
+    steps = files[STATIC]["jobs"]["static"]["steps"]
+    # the last step posts a dispatched run's result as its commit status and checks nothing (ADR-2111)
+    assert steps[-1] == dispatch_status.light_final(STATIC, "static")
+    last = steps[-2]
+    assert last == {"name": "Static checks for this branch", "run": STATIC_RUN}
+    commands = "\n".join(str(step.get("run") or "") for step in steps)
+    for moved in ("npm", "light_consistency", "platform-static-web", "platform-static-e2e", "GITHUB_REF"):
+        assert moved not in commands, moved
+    assert not any("setup-node" in str(step.get("uses") or "") for step in steps)
 
 
 def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:

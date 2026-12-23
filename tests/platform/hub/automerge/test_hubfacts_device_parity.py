@@ -67,7 +67,14 @@ class World:
     def get(self, path: str, params: Mapping[str, Any] | None) -> Any:
         marker = f"/repos/{REPO}/contents/"
         if path.startswith(marker):
-            text = self.files.get((path.removeprefix(marker), str((params or {}).get("ref"))))
+            name, ref = path.removeprefix(marker), str((params or {}).get("ref"))
+            text = self.files.get((name, ref))
+            if text is None and name == ".github":
+                # the listing of `.github` as GitHub's contents API answers it (the text rule reads it ahead of
+                # package S6 of ADR-2032, which later replaces this read by the mirror)
+                below = sorted({p.split("/")[1] for p, r in self.files if r == ref and p.startswith(".github/")})
+                if below:
+                    return [{"name": entry, "path": f".github/{entry}"} for entry in below]
             if text is None:
                 raise Missing(path)
             return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
@@ -297,8 +304,11 @@ def same(found: World) -> None:
     # ever read): the hub names no reason for a text that declares nothing, as in these worlds
     assert hub.get("class_check") is None
     # `fork_approval` is the hub's own as well (ADR-1661 step 5): the facts the approval of a fork's held runs needs,
-    # which auto-merge's decision does not read and no device ever built
-    assert set(hub) - {"class_check", hubfacts.FORK_APPROVAL} <= set(device), sorted(set(hub) - set(device))
+    # which auto-merge's decision does not read and no device ever built; so are the Ready rule's facts (WP-29b,
+    # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge
+    own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ}
+    assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
+    assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 
 
 @pytest.fixture(autouse=True)

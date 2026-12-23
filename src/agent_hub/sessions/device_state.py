@@ -1,5 +1,6 @@
-"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `sessions`, `pending_prompts`,
-`delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `run_vm_lifetime`,
+`sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
+`GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `session_vm_order` (ADR-1872): the hub's decision which running session VMs of the device take a new session of a
@@ -26,6 +27,8 @@
   `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
   `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
   metric samples.
+- `run_vm_lifetime` (ADR-1849): the hard lifetime of a test or CI VM from its allocation and its windows for the output
+  and the deletion (`agent_hub.sessions.run_lifetime.policy`); null while the switch `run_vm_lifetime` is off.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
@@ -86,6 +89,10 @@
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM; the runner
   starts such a session without a lifetime (`agent_runner.sessions.lifetime`, change of 2026-12-19).
+  `rest_at_limit: true` on every other main session: the hub's order that the session rests `suspended`, as after the
+  idle suspend, when its unit's `RuntimeMaxSec` (8 h, 05-runner.md section 4.3) ends it between turns, instead of
+  failing `agent_exited` with its subagents and its task's work VM (task 01a29fc0, four cases on 2026-12-22); the runner
+  passes it to the guest in the start's limits (`agent_runner.sessions.lifetime`).
   `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
   finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
   session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
@@ -157,7 +164,7 @@ from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, review2, test_rule, work_cap
+from agent_hub.sessions import controls, prompts, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -357,9 +364,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])
     if row[6] == 0:
-        if item["session_id"] in mains.kept:
-            # a suspend keeps its orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM
-            item["orchestrator_kept"] = True
+        # a suspend keeps the orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM; every
+        # other main session has a lifetime and rests at it between turns instead of failing (task 01a29fc0)
+        item.update({"orchestrator_kept": True} if item["session_id"] in mains.kept else {"rest_at_limit": True})
         previous = mains.resumed.get(item["session_id"])
         if previous is not None:
             item["resume_from"] = previous
@@ -458,6 +465,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
+        # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
+        "run_vm_lifetime": run_lifetime.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
         "sessions": sessions,
@@ -481,6 +490,7 @@ SECTION = Section(
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",
+        "run_vm_lifetime",
         review2.FIELD,
         "sessions",
         "pending_prompts",
