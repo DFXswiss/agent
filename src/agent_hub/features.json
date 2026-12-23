@@ -361,6 +361,22 @@
         "local": true
       }
     },
+    "github_delivery_ledger": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "placement_free_figure": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "coordinator_default": {
       "environments": {
         "dev": false,
@@ -370,6 +386,54 @@
       }
     },
     "vm_launcher": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "placed_test_runs": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "ci_check_anywhere": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "work_vm_anywhere": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "github_hook_kinds": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "github_write_echo": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "pr_outcomes_compare": {
       "environments": {
         "dev": true,
         "stg": false,

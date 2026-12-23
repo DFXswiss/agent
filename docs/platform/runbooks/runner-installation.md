@@ -143,8 +143,7 @@ Home: `~/.local/share/agent-runner` (0700).
 
 1. As the runner account, export the configuration and enroll the device
    ([device-certification.md](device-certification.md)).
-2. Build the golden image ([golden-image-release.md](golden-image-release.md)).
-3. Install the service from an **administrator account** (the runner account has no `sudo`), with the runner's
+2. Install the service from an **administrator account** (the runner account has no `sudo`), with the runner's
    settings and nothing else of the administrator's environment, naming the runner account:
 
    ```sh
@@ -181,7 +180,8 @@ Home: `~/.local/share/agent-runner` (0700).
    the PostgreSQL binaries (and, on the legacy path, Claude Code, §1).
    The platform profile also installs the `login`
    extra and Chromium for the runner account and sets `LOGIN_AUTOMATION=on` (legacy path, removed with the strip of
-   ADR-538) and `GUEST_OPERATOR_ROOT=on` (VMs only, stays); the org profile sets both `off` (§3a).
+   ADR-538); the org profile sets it `off`.
+   Operator root in the guest VMs is the hub's decision per device (§3a).
    Logs: `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`.
 
    As root, the platform profile also installs what an operator's runner profile needs (ADR-465,
@@ -203,7 +203,12 @@ Home: `~/.local/share/agent-runner` (0700).
    (`sudo launchctl bootout system/swiss.dfx.agent-runner`, `sudo launchctl disable system/swiss.dfx.agent-runner`;
    the disable survives a restart); after the enrollment `sudo launchctl enable system/swiss.dfx.agent-runner` and
    run the install command again.
-4. Check as the runner account, with the runner's settings and the `PATH` of step 3 (Lima and PostgreSQL are
+3. Build the golden image ([golden-image-release.md](golden-image-release.md)) once the daemon received its first
+   device state: the golden has the hub's `decisions.vm_size` (ADR-820), which the daemon keeps in its home
+   (`decisions.json`) after its first device state of the active device; before it `agent-runner image build` refuses
+   with `decision_missing decisions` and builds nothing, and `agent-runner pool status` names the missing decision.
+   Until the golden is ready the hub places no VM on the device (`doctor`: `golden`).
+4. Check as the runner account, with the runner's settings and the `PATH` of step 2 (Lima and PostgreSQL are
    looked up there; the `login_cli` and `hardware_only` checks read the `PATH`, `hardware_only` also the settings,
    from the installed plist itself):
    `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin <venv>/bin/agent-runner status` (identity,
@@ -229,41 +234,67 @@ from the venv of step 2 points the daemon back to that older checkout, and the n
 it (`adopt`).
 `sudo <venv>/bin/agent-runner service uninstall` (administrator account) unloads and removes the daemon only.
 
-## 3a. Root of the runner account in the guest VMs (`GUEST_OPERATOR_ROOT`)
+## 3a. Root of the runner account in the guest VMs (`guest_operator_root`)
 
 The Lima default user of every guest VM is the runner account.
-Whether it has root in the guest VMs is a setting of
-the device, not of the golden (ADR-465 section 6 and its addendum; [05 §3.1](../spec/05-runner.md#31-golden-image)):
+Whether it has root in the guest VMs is a decision of the hub per device (ADR-465 section 6 and its addendum, ADR-820;
+[05 §3.1](../spec/05-runner.md#31-golden-image)), sent in the device state as `decisions.guest_operator_root`; the
+device has no setting for it any more:
 
-| Device | Default | Lima default user in a guest VM |
+| Device | Default at the hub | Lima default user in a guest VM |
 |---|---|---|
-| Platform device (`--profile platform`, or enrolled as a platform device without a profile) | `on` | root (`limactl shell <vm> sudo …`): the platform operator's root |
-| Organisation device (`--profile org`, or enrolled as an org device without a profile) | `off` | only `systemctl restart agent-guest-control`/`agent-guest-api` and Lima's two reads |
+| Platform device | `true` (the default of the kind `platform`) | root (`limactl shell <vm> sudo …`): the platform operator's root |
+| Organisation device | `false` (the default of the kind `org`) | only `systemctl restart agent-guest-control`/`agent-guest-api` and Lima's two reads |
 
-An organisation's device admin who wants root in the guest VMs of their own device switches it on explicitly, from
-an administrator account, by installing the service again with the setting:
+An organisation's device admin who wants root in the guest VMs of their own device switches it on at the hub with the
+Agent API (a request signed by the admin's browser session; the web app has no form for it yet):
 
-```sh
-sudo env -i PATH=… AGENT_RUNNER_HUB_URL=… AGENT_RUNNER_PLATFORM_ROOT_KEY=… <further settings> \
-  AGENT_RUNNER_GUEST_OPERATOR_ROOT=on \
-  <venv>/bin/agent-runner service install --profile org --user <runner account>
+```http
+PUT /v1/orgs/<org>/devices/<device>/operator-root
+{"guest_operator_root": true}
 ```
 
-This is the path for a device installed with `agent-runner service install` as in §3.
-An own Mac installed with the
-package (05 §16) keeps the default `off`: the package has no settings, and its next update writes the plist again.
+`null` withdraws the override, and the default of the kind applies again.
+A platform operator sets the same for any
+device, or a default per kind, with `PUT /v1/platform/decisions` (`{"field": "guest_operator_root", "value": false,
+"scope": "device", "device_id": "<device>"}`).
+Every change is an audit row `device.decision`, and the device takes it
+with its next device state (a `reconcile` hint is sent at once).
 
-The explicit value wins over the profile (also `off` on a platform device).
-Only `on` and `off` are valid; anything
-else stops the daemon with `config_invalid GUEST_OPERATOR_ROOT`.
-Know what it means before switching it on: whoever
-controls the runner account then has live root in every session VM of the device, including the sessions of other
-members of the organisations the device serves and their credentials while in use (ADR-465 section 6).
-Session users
-never get sudo, either way.
+A device updated from an older release whose environment still sets `AGENT_RUNNER_GUEST_OPERATOR_ROOT` keeps
+starting: the value is not read, the daemon names it once at its start (`runner.config_moved
+name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` with the names to the hub.
+An explicit former value
+is kept where it differs from the device kind's default: the runner also reports `runner.alert guest_operator_root_on`
+(`on`) or `guest_operator_root_off` (`off`) once per start, and the hub writes the device's override once, while the
+device has no override of its own yet - `true` for an organisation's device that had `on`, `false` for a platform
+device that had `off` (so such a platform device does not get root in its guests from the kind default `true` after
+the update, ADR-465 section 6) - with an audit row `device.decision` with the device as actor (in the organisation's
+audit for an organisation's device).
+The hub's job `device.decision_carry` writes it within about 30 s of the
+runner's first start on version 19, and the device takes it at once; until then the kind default applies, so a platform
+device that must stay without root should have no session VM started in those seconds (drain it before the update,
+platform-release.md section 2.2).
+A value equal to the kind default (`off` on an organisation's device, `on` on a
+platform device) writes nothing.
+The hub takes a decision of one device only from a
+runner of version 19 or later: for an older runner, which keeps its own former settings, both routes answer
+`409 decision_ignored` until the device is updated.
+Until every device runs 19 (the hub's minimum runner version
+then rises to 19), an operator sets a platform or kind default only to the former runner default; any other value is
+`409 decision_ignored`, since the older runners would keep their former one.
+From then on only the hub decides:
+the admin switches it off with the route above, and a later report changes nothing.
+Remove the variable from the
+device's service environment at the next `service install`; the installation no longer writes it.
+
+Know what it means before switching it on: whoever controls the runner account then has live root in every session VM
+of the device, including the sessions of other members of the organisations the device serves and their credentials
+while in use (ADR-465 section 6).
+Session users never get sudo, either way.
 
 The value reaches each VM at its next boot: a new VM at once, the warm pool VM before it is handed out (it is
-replaced), a running workgroup VM after it was stopped and started again (idle stop, `VM_IDLE_SECONDS`).
+replaced), a running workgroup VM after it was stopped and started again (idle stop, the hub's `idle.vm_s`).
 Only VMs of a
 golden built with the addendum read it (its `images/golden.yaml` declares the parameter `AGENT_GUEST_OPERATOR_ROOT`); a
 VM of an older golden keeps the rule it was built with until the device switches it to a new golden
@@ -489,7 +520,7 @@ lose model access.
    Then, as the runner account, update the checkout to the release of precondition 3 and install it
    again in `<venv>` (`pip install -e ".[platform]"`, §1).
    Then install the service again with the kept settings only
-   (§3 step 3; the plist is rewritten and the daemon is bootstrapped again).
+   (§3 step 2; the plist is rewritten and the daemon is bootstrapped again).
    The suspended sessions continue on the central relay with their next prompt or a conflict notice of their pull request, as step 4 of "After a power cut" in section 5 says: a new main session restored from the task's newest checkpoint where the guest reported the old one `agent_exited`.
    A due run of the task's monitor starts one as well while the mode `monitor` is on (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
    Their guests have a boot key by precondition 5.
@@ -523,7 +554,7 @@ lose model access.
      `sudo find "/Library/Application Support/DFXAgentRunner/host" -maxdepth 2 \( -name codex -o -name 'codex-*' \)`
      prints nothing (neither the link `host/bin/codex` nor a build folder `host/codex-*` is left), and
      `mdfind -name codex | grep -E '/codex$'` finds the second agent program nowhere else on the host;
-   - the plist names none of the settings of step 1 (exact names; `GUEST_OPERATOR_ROOT` stays, it concerns the VMs):
+   - the plist names none of the settings of step 1 (exact names; operator root in the VMs is the hub's decision, §3a):
 
      ```sh
      sudo plutil -p /Library/LaunchDaemons/swiss.dfx.agent-runner.plist | grep -E \

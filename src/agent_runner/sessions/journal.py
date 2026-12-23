@@ -57,6 +57,10 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   on this VM each also become the outbox audit `session.context_fact {fact, at}` (`CONTEXT_FACTS`; `at` the record's
   time, by which the hub orders them). The runner only carries them: the hub ends and starts
   again a session whose conversation stays too long (`agent_hub.sessions.overflow`, KONZEPT E-71).
+- The moved-target check (ADR-497, ADR-1316 P9b decision D-5): a `session.state idle` of a main session's normal turn
+  end that names `moved_target` - the version of the hub's rule the final text matched in the guest - also becomes the
+  outbox audit `session.target_moved {rule, at}` (`target_moved`); the runner only carries it, never the text, and
+  the hub decides and answers (`agent_hub.movedtarget`).
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
 skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
@@ -85,6 +89,8 @@ from agent_runner.sync import outbox as deferred
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
 CONTEXT_FACT = "session.context_fact"
 """The outbox audit action of the facts of a conversation that no longer fits (module docstring)."""
+TARGET_MOVED = "session.target_moved"
+"""The outbox audit action of a turn end whose final text matched the hub's moved-target rule (module docstring)."""
 OVERFLOW = "overflow"
 TURN_FAILED = "turn_failed"
 TURN_FINISHED = "turn_finished"
@@ -186,7 +192,48 @@ async def context_fact(
     await _audit(journal, conn, session, action=CONTEXT_FACT, result="ok", detail=detail)
 
 
+async def target_moved(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
+    """The outbox audit `session.target_moved {rule, at}` of a main session whose guest found that the final text of
+    the turn matched the hub's moved-target rule (module docstring; ADR-1316 P9b): the rule's version the guest named
+    (`moved_target`), `at` the time of its record - never the text. Nothing for a subagent, a failed turn or a record
+    without a version; the hub decides whether the session is answered (`agent_hub.movedtarget`)."""
+    version = record.body.get("moved_target")
+    if session.depth != 0 or record.body.get("stop_error") is not None:
+        return
+    if type(version) is not int or version < 1:
+        return  # the guest's contract names a positive version; the hub checks the rest of the detail
+    detail: dict[str, object] = {"rule": version, "at": _ts(record, journal)}
+    await _audit(journal, conn, session, action=TARGET_MOVED, result="ok", detail=detail)
+
+
 # -- session.state ---------------------------------------------------------------------------------------------------
+
+
+_MAIN_EXIT_RE = re.compile(r"^[a-z]{1,16} [0-9]{1,3}(/(n/a|[A-Z][A-Z0-9_+]{0,31}))?$")
+_UNIT_RESULT_RE = re.compile(r"^[a-z-]{1,32}$")
+
+
+def end_details(found: object) -> dict[str, object] | None:
+    """The `details` of a guest's `failed` record - how its agent ended (`contracts/guest/journal/record.json`,
+    `agent_guest.sessions.SessionManager._end_details`) - as the `details` of the session's `session.status` event, so
+    the failure explains itself; None when the record has none. Only the known keys of their form go on; a value of
+    another form is left out, and the failure itself is carried on in any case (it is never refused for its
+    details)."""
+    if not isinstance(found, Mapping):
+        return None
+    details: dict[str, object] = {}
+    status, seconds = found.get("exit_status"), found.get("run_seconds")
+    if type(status) is int and -255 <= status <= 255:
+        details["exit_status"] = status
+    if type(seconds) is int and 0 <= seconds <= MAX_COUNT:
+        details["run_seconds"] = seconds
+    for key, pattern in (("main_exit", _MAIN_EXIT_RE), ("unit_result", _UNIT_RESULT_RE)):
+        value = found.get(key)
+        if isinstance(value, str) and pattern.fullmatch(value):
+            details[key] = value
+    if type(found.get("runtime_limit")) is bool:
+        details["runtime_limit"] = found["runtime_limit"]
+    return details or None
 
 
 def _state_fields(record: JournalRecord) -> tuple[str, str | None, str | None]:
@@ -222,6 +269,7 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
             if record.body.get("state") == "idle" and session.state != "idle":  # a turn's end, not an ID update
                 ended = TURN_FINISHED if record.body.get("stop_error") is None else TURN_FAILED
                 await context_fact(journal, conn, session, ended, record)
+                await target_moved(journal, conn, session, record)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(
@@ -343,7 +391,10 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
         if target == "failed":
             assert reason is not None
             report = reports_restore(journal.env)
-            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
+            details = end_details(record.body.get("details"))
+            moved = await fail(
+                conn, outbox, session.id, reason, at=at, fields=fields, details=details, report_restore=report
+            )
         else:
             extra = None
             ending = await move_end(conn, journal.env.context, session.id) if target == "stopped" else None

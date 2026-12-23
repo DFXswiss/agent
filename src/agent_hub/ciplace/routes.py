@@ -1,0 +1,150 @@
+"""The routes of a CI check the hub places on any device with room (ML-20, `agent_hub.ciplace.store`; 03-api.md
+section 6.1). Only the two routes of a new placement, `room` and `place`, are behind the switch `ci_check_anywhere`;
+`poll`, `cancel` and `report` are always served, so a placement made while the switch was on finishes and is reported
+after it was switched off (`store` "The switch", Review 2 defect 3):
+
+- `POST /v1/device/ci-placements/room` (the controller's device): `{session_id, cpus}` -> `{room}`, whether a device
+  of the session's workgroup has room for the check now; decides and writes nothing.
+- `POST /v1/device/ci-placements` (the controller's device): `{session_id, ticket, cpus, epoch, order_sealed}` -> the
+  request `{id, state, reason, target_id, result_sealed}`, stored `requested`; the job `ciplace.place` places it
+  (`agent_hub.ciplace.jobs`). A repeated request of the same ticket answers its row as it stands.
+- `POST /v1/device/ci-placements/poll` (the controller's device): `{ids}` -> `{placements}`, the states of its
+  placements (`requested` until the job placed it); reads only.
+- `POST /v1/device/ci-placements/cancel` (the controller's device): `{id, reason}` -> the placement.
+- `POST /v1/device/ci-placements/report` (the device the check is placed on): `{id, state, result_sealed?}` with
+  `running` (the claim, before the target obtains the VM), `ended` (with the sealed result), `refused` or `gone` (its
+  result could not be sealed: ended `gone` `unsealed`) -> `{state, cancel, claimed}`; the target starts the command
+  only after `claimed` true.
+
+`403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement that is not the caller's.
+Every device whose orders or answers changed is told to read its desired state (`reconcile`) after the commit. No
+route takes or waits for the global audit lock (ADR-1191, `store` "Time"): the decisions are the job's, and the
+routes' write log rows wait for their place instead (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`).
+
+The acceptance after the release (ML-20): `store.waited_with_room` over the placements since the release is zero - no
+check waited more than 60 seconds for a device while one had room - and every request a device of the workgroup could
+take was placed by the job's next round (tested in `tests/platform/hub/ciplace/test_routes.py`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
+
+from agent_hub.ciplace import store
+from agent_hub.db.pool import transaction
+from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.features import CI_CHECK_ANYWHERE
+from agent_hub.http.context import Context, HubContext
+from agent_hub.http.routing import HubRouter
+from agent_hub.stream.publish import hint
+
+router = HubRouter()
+
+UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+SEALED_PATTERN = r"^[A-Za-z0-9_-]+$"
+BASE = "/v1/device/ci-placements"
+
+
+class Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Room(Closed):
+    session_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    cpus: Annotated[StrictInt, Field(ge=1, le=64)]
+
+
+class Place(Room):
+    ticket: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{32}$")]
+    epoch: Annotated[StrictInt, Field(ge=1, le=2**31 - 1)]
+    order_sealed: Annotated[StrictStr, Field(min_length=1, max_length=store.ORDER_MAX, pattern=SEALED_PATTERN)]
+
+
+class Poll(Closed):
+    ids: Annotated[
+        list[Annotated[StrictStr, Field(pattern=UUID_PATTERN)]], Field(min_length=1, max_length=store.POLL_MAX)
+    ]
+
+
+class Cancel(Closed):
+    id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    reason: Literal["superseded", "closed", "stopped"]
+
+
+class Report(Closed):
+    """`result_sealed` comes with `ended` and only with it."""
+
+    id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    state: Literal["running", "ended", "refused", "gone"]
+    result_sealed: (
+        Annotated[StrictStr, Field(min_length=1, max_length=store.RESULT_MAX, pattern=SEALED_PATTERN)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _fits(self) -> Report:
+        if (self.state == "ended") != (self.result_sealed is not None):
+            raise ValueError("result_sealed")
+        return self
+
+
+async def _run[T](context: HubContext, work: Callable[[Any], tuple[T, list[str]]]) -> T:
+    """One transaction with its one commit; the devices it names are told to read their desired state afterwards."""
+
+    def run() -> tuple[T, list[str]]:
+        with transaction(context.pool) as connection:
+            return work(connection)
+
+    answer, told = await asyncio.to_thread(run)
+    for device in dict.fromkeys(told):
+        hint(UUID(device), "reconcile")
+    return answer
+
+
+@router.post(BASE + "/room", auth="device", right="device", feature=CI_CHECK_ANYWHERE)
+async def post_room(context: Context, principal: ActiveDevice, body: Room) -> dict[str, Any]:
+    """Whether a device of the session's workgroup has room for the check now (module docstring)."""
+    now, online = context.clock(), context.config.device_online_seconds
+    return await _run(
+        context,
+        lambda db: (
+            store.room(db, device_id(principal), body.session_id, body.cpus, now=now, online_seconds=online),
+            [],
+        ),
+    )
+
+
+@router.post(BASE, auth="device", right="device", feature=CI_CHECK_ANYWHERE)
+async def post_place(context: Context, principal: ActiveDevice, body: Place) -> dict[str, Any]:
+    """Store the request of the check; the job places it (module docstring)."""
+    now = context.clock()
+    return await _run(context, lambda db: (store.place(db, device_id(principal), body.model_dump(), now), []))
+
+
+@router.post(BASE + "/poll", auth="device", right="device")
+async def post_poll(context: Context, principal: ActiveDevice, body: Poll) -> dict[str, Any]:
+    """The states of the caller's placements (module docstring)."""
+    return await _run(context, lambda db: ({"placements": store.poll(db, device_id(principal), body.ids)}, []))
+
+
+@router.post(BASE + "/cancel", auth="device", right="device")
+async def post_cancel(context: Context, principal: ActiveDevice, body: Cancel) -> dict[str, Any]:
+    """The controller cancels its check (module docstring)."""
+    now = context.clock()
+
+    def work(db: Any) -> tuple[dict[str, Any], list[str]]:
+        answer, target = store.cancel(db, device_id(principal), body.id, body.reason, now)
+        return answer, [] if target is None else [target]
+
+    return await _run(context, work)
+
+
+@router.post(BASE + "/report", auth="device", right="device")
+async def post_report(context: Context, principal: ActiveDevice, body: Report) -> dict[str, Any]:
+    """The target's report of a check placed on it (module docstring)."""
+    now = context.clock()
+    return await _run(context, lambda db: store.report(db, device_id(principal), body.model_dump(), now))

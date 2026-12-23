@@ -620,9 +620,10 @@ def picture(account: Account, prepared: dict[str, Any], item: object) -> dict[st
     return cast(dict[str, Any], body) if valid else None
 
 
-ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check", "vnc.open"})
-"""The kinds a request about an organization's subscription may be of (ADR-1892, `agent_hub.requests.store.ORG_KINDS`):
-its device holds the organization's key, and its follow-ups and its screen name the organization again."""
+ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
+"""The kinds a request about an organization's subscription may be of (ADR-1892, `agent_hub.requests.store.ORG_KINDS`;
+`program.login` the login of the organization's subscription of the second program, ADR-1882 as amended on
+2026-12-21): its device holds the organization's key, and its follow-ups and its screen name the organization again."""
 
 
 def resume(account: Account, request: str, kinds: tuple[str, ...], *, org: str | None = None) -> dict[str, Any]:

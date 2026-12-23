@@ -8,6 +8,7 @@ import { mainSession, walk } from '../helpers/director.ts';
 import { seedSamples } from '../helpers/monitoring.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
+import { openDevice } from '../helpers/device-detail.ts';
 
 const STYLESHEET = /\/assets\/UPlotChart-[\w-]+\.css$/;
 
@@ -36,9 +37,10 @@ test('a lazily loaded stylesheet whose bytes were changed is refused and never a
       cpu_ratio: 1 + index / 4,
     })),
   );
-  // the charts of a device are a button of its card on the page "Devices" (ADR-760)
+  // the charts of a device are a button of its card on the page "Devices" (ADR-760), the card the detail its row's name
+  // opens (the DFX Work design, #1608)
   await openPage(page, 'devices');
-  const item = page.locator(`[data-testid="devices.item"][data-device="${user.device}"]`);
+  const item = await openDevice(page, user.device);
   await item.getByTestId('monitoring.device.charts-toggle').click();
   await expect.poll(() => served.length).toBeGreaterThan(0);
   // Chromium's own refusal (not the helper's rejection, which a network failure would cause as well)

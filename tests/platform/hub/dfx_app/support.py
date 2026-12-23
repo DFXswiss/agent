@@ -215,14 +215,16 @@ def provider(
     *,
     tenant: str = TENANT,
     binding: Callable[[str, int], Binding | None] | None = None,
+    transport: httpx.BaseTransport | None = None,
 ) -> DfxAppProvider:
+    """A provider of `github`'s double; `transport` in its place (a test that wraps the double's answers)."""
     return DfxAppProvider(
         DfxAppCredentials(github.installation_id, key),
         identity_file.load(),
         tenant=tenant,
         origin=PRD,
         binding=binding if binding is not None else Bindings(),
-        transport=httpx.MockTransport(github.handler),
+        transport=transport if transport is not None else httpx.MockTransport(github.handler),
         clock=lambda: github.clock[0],
     )
 

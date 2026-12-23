@@ -6,7 +6,7 @@ platform browser - has exactly one core. The two kinds of test VM keep the sizes
 of `test.run` (scope `run`) and the VM of a CI check (scope `ci`), both started by the runner's own executors, never by
 a size a session names. The Claude session hosts (`session_vm_cpus`, the placement of subagents), the login VMs of
 the providers and the dedicated Macs are not touched, and neither is the catalogue `contracts/vm/packages.json` nor a
-device's `WORKVM_MAX_CPUS`.
+device's `decisions.workvm.max_size`.
 
 The owner's decision of 2026-12-22 (KONZEPT E-97, ADR-2054), in the owner's words: "das ist ein problem, es sollen nur
 1 core arbeits vm erlaubt sein". While `work_vm_one_core_all` is on, every work VM has exactly one core, the test VM of
@@ -47,6 +47,10 @@ ALL_WORK_SCOPES = (*WORK_CAP_SCOPES, "run")
 `test.run`. Never `ci` or `login`."""
 WORK = "work"
 """The kind of a work start (`POST /v1/device/work-start`) that `start_cap` caps; the kind `ci` never is."""
+RUN = "run"
+"""The kind of the start of a placed test run (ADR-1776), which `start_cap` caps as well: its VM is the test VM of one
+`test.run`."""
+CAPPED_KINDS = (WORK, RUN)
 CAP = "cap"
 """The reason of the final answer `impossible` to a work start above the cap (`start_refused`)."""
 RULE = "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054"
@@ -78,8 +82,9 @@ def start_cap(switches: Switches | None, kind: str) -> int | None:
     """The most cores the hub admits for a work start of `kind` (ADR-2054): `WORK_MAX_CPUS` for the kind `work` while
     `work_vm_one_core_all` is on, else None (the class table of the device decides as before). A ticket of the kind
     `work` comes from every VM of a session the runner starts through the hub - task, session, subagent, browser and
-    the test VM of `test.run` -, so no scope a device names moves a start out of it."""
-    if kind != WORK or not all_work(switches):
+    the test VM of `test.run` -, so no scope a device names moves a start out of it; the kind `run` of a placed test run
+    (ADR-1776) is that test VM's start and is capped alike."""
+    if kind not in CAPPED_KINDS or not all_work(switches):
         return None
     return WORK_MAX_CPUS
 

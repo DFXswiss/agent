@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ import yaml
 from agent_monitoring import assets, sample
 from agent_monitoring import rules as agent_rules
 
+from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_runner import threads
 from agent_runner.metrics import textfile
@@ -34,6 +36,7 @@ LABELS = {
     "route", "le",  # the histogram of the reads of the core pull requests (ADR-1137 section 7) and its buckets
     "event",
     "method", "statement", "sql",  # the durations of hub requests and statements (08 section 3.1, ADR-1191)
+    "hook", "reason", "closed_by",  # the ledger of GitHub's deliveries (08 section 2, ADR-2032 S1)
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -185,6 +188,8 @@ SPEC_RULES = {
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
     "agent-hub-github-deliveries-fill-disk": "60m",  # ADR-2032 S0: W4 of ADR-1937, the growth of the deliveries
+    "agent-hub-github-hook-unhealthy": "5m",  # ADR-2032 S1: a webhook not compared, failing or with gaps
+    "agent-hub-github-deliveries-lost": "0m",  # ADR-2032 S1: a delivery GitHub no longer sends
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
@@ -203,6 +208,7 @@ SPEC_RULES = {
     "agent-runner-task-wipe-failed": "0m",  # ADR-776: the runner retries at least hourly; the window is two hours
     "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
+    "agent-hub-restarts-unclean": "0m",  # task 01a29f27: the hub counts the 24 hours of its starts itself
     "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
     # ADR-1914: every wait for a GitHub quota is a defect, one is enough (replaces agent-hub-github-budget-person-held)
     "agent-hub-github-quota-wait": "0m",
@@ -396,6 +402,24 @@ def test_section_5_lists_and_classifies_every_rule_once() -> None:
     assert missing == []
 
 
+def test_the_self_check_alert_leaves_out_the_planned_restarts_until_their_bound() -> None:
+    """The planned restarts (a decision of the hub: `vm_class`, `decisions` of #1966) raise no critical alert until
+    `RESTARTS_PER_HOUR` of them came within an hour, so a flapping decision still shows as a loop. The list comes from
+    the runner, so a new planned reason cannot be forgotten in the rule."""
+    found = rules(alert_doc())
+    expr = " ".join(found["agent-runner-self-check-failed"]["data"][0]["model"]["expr"].split())
+    planned = "|".join(selfcheck.PLANNED_REASONS)
+    assert set(selfcheck.PLANNED_REASONS) <= set(selfcheck.ASKED_REASONS)
+    assert {"metrics_stalled", "metrics_stuck"}.isdisjoint(selfcheck.PLANNED_REASONS)
+    assert expr == (
+        "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
+        f' + sum by (server) (increase(agent_runner_device_self_restarts_total{{reason!~"{planned}"}}[15m]))'
+        f' + (clamp_min(sum by (server) (increase(agent_runner_device_self_restarts_total{{reason=~"{planned}"}}[1h]))'
+        f" - {selfcheck.RESTARTS_PER_HOUR - 0.5}, 0)"
+        f' or 0 * sum by (server) (increase(agent_runner_device_self_restarts_total{{reason!~"{planned}"}}[15m])))'
+    )
+
+
 def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     found = rules(alert_doc())
 
@@ -420,10 +444,6 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
     )
     assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [100]}
-    assert expr("agent-runner-self-check-failed") == (
-        "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
-        ' + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m]))'
-    )
     assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
@@ -462,6 +482,17 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
     assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
+
+
+def test_the_restart_rule_reads_what_the_hub_writes() -> None:
+    """Task 01a29f27: the hub's starts after a process that ended without its orderly stop, as
+    `agent_hub.health.restarts` writes them into `agent_hub.prom`; two within 24 hours fire."""
+    found = rules(alert_doc())["agent-hub-restarts-unclean"]["data"]
+    assert " ".join(found[0]["model"]["expr"].split()) == 'max by (server) (agent_hub_unclean_starts{window="24h"})'
+    assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [1]}
+    now = datetime(2026, 12, 22, 20, 0, tzinfo=UTC)
+    state = restarts.State(starts=((now, False),), started=True)
+    assert 'agent_hub_unclean_starts{window="24h"} 1' in restarts.prom_lines(state, now)
 
 
 def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> None:
@@ -588,6 +619,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-github-identity-foreign",
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
+        "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
         "agent-hub-github-quota-wait",
         "agent-hub-github-quota-wait-background",

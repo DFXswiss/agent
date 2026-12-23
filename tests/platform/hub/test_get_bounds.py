@@ -302,6 +302,18 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/worklogs": "paged",
+    # ADR-906 section 8 (WM-14), agent_hub.automation: the catalog's fixed lists (`catalog.described`: the triggers,
+    # actions and fields of the code and the three TEMPLATES); one rule; the rules of an organization, the runs of a
+    # rule in one workgroup, the runs and the offers of a task by `before` and `limit` (`store.LIST_MAX`, `RUNS_MAX`,
+    # `OFFERS_MAX`, 200 each, the statements' LIMIT)
+    "/v1/orgs/{org}/rule-catalog": (
+        "structural: the catalogs of triggers, actions and fields and the three ready rules (closed lists)"
+    ),
+    "/v1/orgs/{org}/rules": "paged",
+    "/v1/orgs/{org}/rules/{rule}": ONE,
+    "/v1/orgs/{org}/rules/{rule}/runs": "paged",
+    "/v1/tasks/{task}/rule-runs": "paged",
+    "/v1/tasks/{task}/offers": "paged",
     # ADR-906 section 5 (WM-09), agent_hub.dates.timeline: `cursor` and `limit` (PAGE_MAX 100), at most 1000 links
     "/v1/orgs/{org}/topics/{topic}/timeline": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
@@ -326,6 +338,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
+    "/v1/platform/github-mirror": "capped:100",  # ADR-2032 S1: at most 50 hooks and the newest 50 open gaps
     "/v1/platform/github-budgets": "structural: one row per GitHub identity and resource the executors report",
     # ADR-1914: at most 168 hours (capacity.MAX_HOURS) of each GitHub identity and resource the executors report
     "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",

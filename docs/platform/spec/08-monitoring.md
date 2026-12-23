@@ -270,7 +270,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
    restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
    with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
    The task `vm-class` asks the same way when the hub names another class of the device (reason `vm_class`,
-   `runner.vm_class changed`); that restart is planned and raises no alert.
+   `runner.vm_class changed`), and the reconcile step `decisions` when the hub's decisions change (reason
+   `decisions`, `runner.decisions changed`); those restarts are planned and raise no alert until three of them came
+   within an hour (§5, `agent-runner-self-check-failed`).
    While that
    bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
    most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
@@ -337,7 +339,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the watch's round answered from the round's GraphQL query - the keeper's too until ADR-1316 P9a -, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
     Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
-    The branch keeper left the runner with ADR-1316 P9a (#1965); the meter type `keeper` remains the name of the conflict watch's and the moved-target check's reads (P3, P9b).
+    The branch keeper left the runner with ADR-1316 P9a (#1965); the meter type `keeper` remains the name of the conflict watch's reads (P3); the moved-target check, which read under it too, left the runner with P9b.
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome` / `session`
 - Metric: `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370; target of ADR-538, rule E-62: reported by the central executor, not by a runner device of the platform, from step P4)
@@ -363,16 +365,51 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
+  - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong),
+    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself), `budget_unknown` (the pass's last reading of the App's budget was missing)
+  - Hooks: those the job compares now (the switch on, a current source), and as `not_compared` alone an expected hook - an App the hub is configured for while the switch is on, whose provider is refused or unverified or whose installation's setting is incomplete - and a compared one without a row yet;
+    a row of a former source or of a switch turned off shows no line, so no alarm stays raised for it
+  - Type: gauge
+  - Labels: `hook` (`app:<App ID>`), `reason` / `hook` / `hook`, `reason` (`failed`, `signature`, `unstored`)
+- Metric: `agent_hub_github_delivery_gaps_total` (listed deliveries the hub did not hold, by reason: `failed`, `signature`, `unstored`, `request`, `owner`, `size`; the deliveries found missing per day are `increase(...{reason="failed"}[1d])`) /
+  `agent_hub_github_delivery_gaps_closed_total` (closed gaps, by how: `stored`, `settled` - a refusal the route keeps, closed as it is listed -, `expired`, `import`; Grafana rule `agent-hub-github-deliveries-lost`);
+  kept in the hub process since its start, like the counters of S0 (hub textfile, ADR-2032 S1); every value of each label of a hook the job compares now is written from 0 on, so a rule sees the first increase
+  - Type: counter
+  - Labels: `hook`, `reason` / `hook`, `closed_by`
+- Metric: `agent_hub_github_delivery_lists_total` (list requests, `ok` or a failure code) / `agent_hub_github_delivery_gaps_beyond_margin_total` (gaps found below a sweep's floor on its last page: deliveries GitHub listed later than the late margin of 600 seconds, by reason - the measurement of that margin;
+  a walk that is no sweep counts nothing, since its floor lies only 60 seconds back); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
+  - Type: counter
+  - Labels: `hook`, `outcome` / `hook`, `reason`
+- Metric: `agent_hub_github_echo_writes_total` (the hub's own writes at GitHub by the outcome of the webhook delivery that echoes them: `echoed` within 60 s, `late` within 300 s, `missing`, `unhooked` when the owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, `none` for a write that expects no echo) /
+  `agent_hub_github_echo_seconds` (seconds from a write to its echo) / `agent_hub_github_echo_overdue` (open writes whose echo is overdue by more than 60 s at the relay's last pass, signal 4 of ADR-2032) / `agent_hub_github_echo_open` /
+  `agent_hub_github_echo_dropped_total` (writes not matched beyond 10 000 open ones) / `agent_hub_github_echo_failures_total` (failures of the echo, none of which reached a request or the relay);
+  kept in the hub process while the switch `github_write_echo` is on, written by the hub textfile only then, every series from zero (each exit with each family and its outcomes, each family's histogram, each stage), in comparison only and without an alarm (ADR-2032 S1b, `agent_hub.github_echo`)
+  - Matching: a write and a delivery match by what both name (a comment's ID from GitHub's answer, a label's name without its case, a status's or check run's ID, a dispatch's workflow and branch for a run of `workflow_dispatch`); a comment whose answer names no ID falls back to its issue's number
+  - Sender: a delivery settles a write only when its `sender` is the exit's actor, learned from `GET /app` (the App's bot) and from a comment's `user` or a status's `creator` in a write's answer;
+    not compared for an exit that answered none of these since the start (today the merge writer's merges and queue mutations), for a delivery without a `sender` and for a cancel of a run, whose echo may name the run's starter
+  - Limits: the owners counted as hooked are those this process relayed a delivery of since its start, so a hooked owner silent since the start or for more than a day counts `unhooked`; with a second hub process on the database, the writes before a delivery this process did not relay, or before a relay position past its last one, count `unseen`
+  - Type: counter / histogram / gauge / gauge / counter / counter
+  - Labels: `exit`, `family`, `outcome` / `family`, `le` / `family` / – / – / `stage` (`sent`, `read`, `arrival`, `switch`, `arrived`, `judge`)
+- Metric: `agent_hub_starts` (starts of the hub process in the window, this one included) / `agent_hub_unclean_starts` (starts of the window whose process before ended without its orderly stop) / `agent_hub_memory_events_total` (the container's cgroup v2 `memory.events` since its cgroup was created;
+  counted from the memory of the hub process, no statement; hub textfile, `agent_hub.health.restarts`, §3.1; Grafana rule `agent-hub-restarts-unclean`)
+  - Type: gauge / gauge / counter
+  - Labels: `window` (`1h`, `24h`) / `window` (`24h`) / `event` (`max`, `oom`, `oom_kill`)
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
-- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
+- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
+  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation.
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
 - Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
   `hub.github_delivery_count` outcome `handoff_failed`, hub migration `20261214184152_handoff_failed_count`; hub textfile, ADR-1137 section 3; Grafana rule `agent-hub-github-handoff-failed`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_github_handoff_skipped_total` (relayed GitHub webhook deliveries the relay did not hand to the pull reader on purpose, by reason; since 2026-12-22 the one reason `app_hook`, a delivery that came through an `app` hook, until ADR-2032 S5 lifts `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`;
+  a line per reason of `agent_hub.webhooks.store.SKIP_REASONS`, a closed set, 0 without a skip; `hub.github_delivery_count` outcome `handoff_skipped`, hub migration `20261222181539_github_hook_kind`; hub textfile; no alert, it is the expected count of the stored `app` deliveries)
+  - Type: counter
+  - Labels: `reason`
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports),
@@ -448,10 +485,6 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)
   - Type: counter
   - Labels: –
-- Metric: `agent_runner_device_target_moved_idle_total` (turn ends of main sessions with a pull request that named a moved target branch as the reason to wait while GitHub reported no conflict; log line `runner.github moved_target found` or `exhausted` names the session, audit `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session; ADR-497)
-  - Type: counter
-  - Labels: –
-  - Unanswered: a case whose task has a mode with the hub's turn rule `answer_turn_end` false (the coordinator mode, ADR-1417 addendum of 2026-12-21) is counted and reported the same way, logged as `runner.github moved_target unanswered`, and not answered.
 - Metric: `agent_runner_github_identity_foreign_total` (GitHub steps of sessions refused because they chose another person's own GitHub account than the task owner's; log line `runner.alert github_identity_foreign` names the operation, task, session and the source of the choice; Grafana rule `agent-runner-github-identity-foreign`; ADR-628)
   - Type: counter
   - Labels: –
@@ -472,7 +505,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: –
 - Metric: `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1;
-  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled`, `metrics_stuck` (§2) and `vm_class` (planned), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
+  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled`, `metrics_stuck` (§2),
+  and the planned ones `vm_class` and `decisions`, over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
@@ -574,6 +608,17 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
   - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
+- **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
+  - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
+  - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
+  - `starts_1h` and `starts_24h` count the starts of the last hour and 24 hours with this one, `unclean_24h` those of the 24 hours whose process before ended without its orderly stop, from `hub.hub_start` (one row per start and per orderly stop, hub migration `20261222203500_hub_start`).
+  - `clean=no`: the process before wrote no stop row, so it ended without its shutdown - killed for memory, killed after the stop timeout, or the host went down; `first` for the first row of the database.
+  - The stop row is the first step of the orderly shutdown, before the jobs are stopped, so Docker's stop timeout of 10 s does not turn a deploy into `clean=no`.
+  - The gap: the start is recorded by the job's first pass right after the start, so a process killed before that pass leaves no row, and the next start reads the stop before it as `clean=yes`.
+  - `oom_kill` is the count of the container's cgroup v2 `memory.events` at the start, `-` where the file cannot be read.
+    Docker starts a container whose main process ended in a new cgroup, whose counters start at 0 (checked with Docker on cgroup v2 and the systemd cgroup driver), so a kill of the hub process itself shows as `clean=no`, not in `oom_kill`; `oom_kill` above 0 names a kill of another process of the same container since it was created.
+  - The same counts stand in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom` (`agent_hub_starts`, `agent_hub_unclean_starts`, `agent_hub_memory_events_total`, §3), counted from the memory of the process without a statement; `memory.events` is read again every 60 s.
+  - The alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours followed a process that ended without its orderly stop.
 - **Statements in pipeline mode.**
   psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
@@ -730,7 +775,9 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
 
 ### 4.3 The central work starts that wait for a device (WORK-DISK)
 
-- The hub's central admission of work starts (`POST /v1/device/work-start`, `contracts/changes/WORK-DISK.md`) holds tickets without a grant; `GET /v1/platform/fleet` gives every device `work_starts`: how many wait, since when and how long the oldest waits by the hub's clock, and how many wait for each reason (`turn`, `busy`, `disk`, `moving`, `refused`, `new`), or null when none waits.
+- The hub's central admission of work starts (`POST /v1/device/work-start`, `contracts/changes/WORK-DISK.md`) holds tickets without a grant; `GET /v1/platform/fleet` gives every device `work_starts`: how many wait, since when and how long the oldest waits by the hub's clock, and how many wait for each reason, or null when none waits.
+  The reasons are `turn`, `busy`, `disk`, `moving`, `refused`, `ineligible` and `new`; `ineligible` is a placed test run that no device of its workgroup may take now (ADR-1776).
+  Placed test runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Each start counts once, for the device that asked; it is never part of the device's own queue (`capacity.vms_queued`, §4.2), which the runner reports.
 - These waits are scheduling, not device monitoring (§1.2): they never set a device's notice, badge, bar, state, "needs attention", order or filter, and never add to the device's capacity figures.
 - The display (`06-web.md` §7.6, `web/src/ui/screens/platform-fleet/WorkStarts.tsx`): a section "Scheduling: central work starts waiting" of its own on the platform overview, after the devices, its sub-page `/platform/fleet/work-starts`, and a block of its own on the page of one device, after its host values.
@@ -841,8 +888,17 @@ The rules:
 - Rule: `agent-hub-github-deliveries-fill-disk` (warning, ADR-2032 S0, W4 of ADR-1937 section 4.8)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_free_bytes) / clamp_min(sum by (server) (rate(agent_hub_github_delivery_bytes_total[6h])) * 86400, 1) < 30` - the free disk lasts fewer than 30 days at the stored deliveries' bytes per day of the last six hours (the hub deletes no delivery); the operator sizes the disk (ADR-1937 section 4.8)
   - For: 60m
+- Rule: `agent-hub-github-hook-unhealthy` (warning, ADR-2032 S1)
+  - Expression (sketch): `max by (server, hook, reason) (agent_hub_github_hook_unhealthy) > 0` - a compared GitHub webhook is not healthy for the reason in the labels; `GET /v1/platform/github-mirror` names the hook and its gaps (runbook `hub-operation.md`)
+  - For: 5m
+- Rule: `agent-hub-github-deliveries-lost` (warning, ADR-2032 S1)
+  - Expression (sketch): `sum by (server, hook, closed_by) (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h])) > 0` - a listed delivery could not be had again, or an import of the owner's state was asked for instead
+  - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
+  - For: 0m
+- Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
+  - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
   - For: 0m
 - Rule: `agent-hub-github-budget-low` (warning, ADR-1051)
   - Expression (sketch): `min by (server, identity, resource) (agent_hub_github_budget_remaining / agent_hub_github_budget_limit and on (server, identity, resource) (agent_hub_github_budget_reset_timestamp_seconds - time()) > 900) < 0.3` - the hub's view across the central executors; background work already waits (`GET /v1/platform/github-budgets` names rates and floors)
@@ -892,7 +948,10 @@ The rules:
   - Expression (sketch): `max by (server) (agent_runner_workvm_unresponsive) > 0` (running work VMs whose control channel has not answered for 2 minutes, 13-work-vm.md §7; the runner counts the two minutes itself)
   - For: 0m
 - Rule: `agent-runner-self-check-failed` (critical)
-  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason; a restart for a new class of the device, reason `vm_class`, is planned and left out)
+  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m])) + <planned> > 0`,
+    where `<planned>` is `clamp_min(sum by (server)(increase(agent_runner_device_self_restarts_total{reason=~"vm_class|decisions"}[1h])) - 2.5, 0)` (0 for a device without such series).
+    The log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason.
+    A restart for a new class of the device (reason `vm_class`) or for new decisions of the hub (reason `decisions`) is planned (`selfcheck.check.PLANNED_REASONS`) and left out until three planned restarts came within an hour, the bound of the self-restarts, so a flapping decision that restarts the runner in a loop still fires.
   - For: 0m
 - Rule: `agent-runner-agent-start-timeout` (HOT-42)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session)

@@ -163,7 +163,8 @@ class Result:
     lowest: int = LIMIT
     reasons: dict[str, int] = field(default_factory=dict)
     """Holds of the measured hour by lane and cause: `floor` (below the lane's floor: until the reset, or until the
-    hub's view that named the floor runs out, `quota.Budget.recheck`), `fair` (the fair share), `gate`."""
+    hub's view that named the floor runs out, or below the daemon's own floor at most `quota.OWN_FLOOR_RECHECK_S`,
+    `quota.Budget.recheck`), `fair` (the fair share), `gate`."""
     holds: list[tuple[object, ...]] = field(default_factory=list)
     """The first holds of a read or a write in the measured hour: second, lane, cause, wait, the executor's view."""
     trace: list[tuple[object, ...]] = field(default_factory=list)
@@ -289,7 +290,7 @@ class _Replay:
         reason = "fair"
         current = budget.current(now)
         if current is not None and current[1] < budget.floors(current[0], now).get(lane, -1):
-            reason = "floor"  # below its floor: until the reset, or until the hub's view runs out (`Budget.recheck`)
+            reason = "floor"  # below its floor: until the reset or the hub's view's end, own floor 60 s (`recheck`)
         if wait is None and lane != "write" and budget.blocked_until > now:
             wait, reason = budget.blocked_until - now, "gate"
         if wait is None:

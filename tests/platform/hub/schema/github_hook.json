@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["owner", "text"],
+    ["secret", "bytea"],
+    ["created_at", "timestamp with time zone"],
+    ["created_by", "uuid"],
+    ["retired_at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["app_id", "bigint"]
+  ],
+  "plaintext_allowed": [
+    "secret"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the",
+      "hub's own secrets, the deliveries",
+      "with their routed fields only sealed for the platform key, and the daily counters"
+    ],
+    "plaintext_allowed": [
+      "the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature",
+      "(ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub"
+    ]
+  }
+}

@@ -13,6 +13,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.vm import capacity, cli_pool
+from tests.platform.runner import decided
 
 from .conftest import STATE_ENV, FakeLimactl, install_binary
 
@@ -81,10 +82,27 @@ def test_status_ignores_a_left_over_pool_setting(status: Any, left_over: str) ->
 
 
 def test_status_while_a_test_holds_the_pool_empty(status: Any) -> None:
+    """The hub's `pool.session` 0 holds the pool empty (ADR-820; formerly `TEST_POOL_EMPTY` of the device)."""
     status.exists["value"] = False
-    code, out, err = status(AGENT_RUNNER_TEST_MODE="1", AGENT_RUNNER_TEST_POOL_EMPTY="1")
+    decided.install({"pool.session": 0})
+    code, out, err = status(AGENT_RUNNER_TEST_MODE="1")
     assert (code, err) == (0, "")
     assert out.splitlines()[0] == "runner.pool size=0 ready=0 golden=none refill=disabled warm=unknown"
+
+
+def test_status_before_the_hubs_first_decisions(status: Any) -> None:
+    """Before the daemon kept the hub's first decisions (ADR-820) the command still answers, as `doctor status`: it
+    names the missing decision, keeps no pool and counts no slots in a size of the device's own; no hub is asked."""
+    decided.install(base=None)  # no first device state: the autouse fixture's decisions are dropped for this test
+    status.exists["value"] = False
+    code, out, err = status()
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        "runner.pool.decisions missing=decisions",
+        "runner.pool size=0 ready=0 golden=none refill=disabled warm=unknown",
+        "runner.capacity budget_mib=61440 used_mib=0 slots_total=unknown slots_free=unknown pool_ready=0"
+        " capacity_low=no",
+    ]
 
 
 def test_status_while_the_hubs_switch_is_off(status: Any) -> None:

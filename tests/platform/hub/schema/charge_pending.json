@@ -1,0 +1,8 @@
+{
+  "columns": [
+    ["charge_id", "uuid"],
+    ["org_id", "uuid"],
+    ["amount_micro_usd", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

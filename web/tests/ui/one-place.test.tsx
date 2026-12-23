@@ -801,6 +801,28 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/topics',
     module: 'src/ui/screens/topics/TopicsScreen.tsx',
   },
+  // every epic of a topic on the timeline, or every child of one epic (WM-22): the timeline - the view `timeline` of the
+  // topic's shell (`screens/timeline/topic-views.ts`), a child of this route - shows the first ten
+  '/o/:org/topics/:topic/timeline/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
+  },
+  // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
+  // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten
+  '/o/:org/topics/:topic/settings/types': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/topic-settings/TopicSettingsScreen.tsx',
+  },
+  // every own issue type and every resolution of the organization, the archived ones too (WM-19a): the landing pages
+  // show the first ten live ones
+  '/o/:org/settings/issue-types/all': {
+    landing: '/o/:org/settings/issue-types',
+    module: 'src/ui/screens/work-config/IssueTypesScreen.tsx',
+  },
+  '/o/:org/settings/resolutions/all': {
+    landing: '/o/:org/settings/resolutions',
+    module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',

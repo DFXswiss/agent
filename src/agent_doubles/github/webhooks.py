@@ -133,13 +133,28 @@ def check_suite(
 
 
 def workflow_run(
-    repo: Repo, sha: str, action: str, at: int, *, conclusion: str | None = None, pulls: list[int] | None = None
+    repo: Repo,
+    sha: str,
+    action: str,
+    at: int,
+    *,
+    conclusion: str | None = None,
+    pulls: list[int] | None = None,
+    event: str = "push",
+    branch: str = "main",
+    run_id: int = 1,
 ) -> dict[str, Any]:
-    """`workflow_run` (`requested`, `in_progress`, `completed`)."""
+    """`workflow_run` (`requested`, `in_progress`, `completed`) of the workflow `.github/workflows/ci.yml` (ID 1),
+    started by `event` on `branch`."""
     return {
         "action": action,
         "workflow_run": {
-            "id": 1,
+            "id": run_id,
+            "workflow_id": 1,
+            "path": ".github/workflows/ci.yml",
+            "event": event,
+            "head_branch": branch,
+            "run_attempt": 1,
             "head_sha": sha,
             "status": "completed" if action == "completed" else action,
             "conclusion": conclusion,
@@ -169,6 +184,7 @@ def pull_object(repo: Repo, pull: Pull, at: int, merged_by: str | None = None) -
     merged = pull.state == "merged" or pull.merged_at is not None
     return {
         "id": pull.id,
+        "node_id": f"PR_{pull.id}",
         "number": pull.number,
         "title": pull.title,
         "user": {"login": pull.user, "type": "User"},
@@ -186,14 +202,19 @@ def pull_object(repo: Repo, pull: Pull, at: int, merged_by: str | None = None) -
     }
 
 
-def pull_request(repo: Repo, pull: Pull, action: str, at: int, merged_by: str | None = None) -> dict[str, Any]:
-    """`pull_request` (`opened`, `synchronize`, `closed`, ...)."""
-    return {
+def pull_request(
+    repo: Repo, pull: Pull, action: str, at: int, merged_by: str | None = None, *, label: str | None = None
+) -> dict[str, Any]:
+    """`pull_request` (`opened`, `synchronize`, `closed`, ...); `labeled` and `unlabeled` name their `label`."""
+    payload: dict[str, Any] = {
         "action": action,
         "number": pull.number,
         "pull_request": pull_object(repo, pull, at, merged_by),
         **repository(repo),
     }
+    if label is not None:
+        payload["label"] = {"name": label}
+    return payload
 
 
 def pull_request_review(repo: Repo, pull: Pull, action: str, at: int, state: str = "approved") -> dict[str, Any]:
@@ -216,7 +237,9 @@ def pull_request_review_comment(repo: Repo, pull: Pull, action: str, at: int) ->
     }
 
 
-def issue_comment(repo: Repo, number: int, action: str, at: int, *, pull: bool = True) -> dict[str, Any]:
+def issue_comment(
+    repo: Repo, number: int, action: str, at: int, *, pull: bool = True, comment_id: int = 1
+) -> dict[str, Any]:
     """`issue_comment` (`created`, `edited`, `deleted`) on an issue, or on a pull request's issue (`pull`)."""
     issue: dict[str, Any] = {"number": number, "state": "open"}
     if pull:
@@ -224,7 +247,7 @@ def issue_comment(repo: Repo, number: int, action: str, at: int, *, pull: bool =
     return {
         "action": action,
         "issue": issue,
-        "comment": {"id": 1, "updated_at": iso(at), "user": {"login": "octocat"}},
+        "comment": {"id": comment_id, "updated_at": iso(at), "user": {"login": "octocat"}},
         **repository(repo),
     }
 
@@ -240,6 +263,7 @@ def push(repo: Repo, ref: str, before: str, after: str, at: int) -> dict[str, An
         "ref": ref,
         "before": before,
         "after": after,
+        "deleted": after == "0" * 40,
         "head_commit": {"id": after, "timestamp": iso(at)},
         **repository(repo),
     }

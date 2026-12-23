@@ -11,7 +11,11 @@ is the one the decision was made with and logged.
   (why the session got no access or waits);
 - `chosen`: the subscription of the organization the session was placed on (`source` `shared` or `file`), else null -
   also for an order on the owner's own subscription, which is then no candidate either (the candidates are the other
-  subscriptions). The own subscription (`source` `own`, without a name) is a candidate only while the decision
+  subscriptions). An order of a session pinned to a further program's family on its organization's record (ADR-1882
+  as amended) is logged without `source` (`agent_hub.models.access._logged_source`: the end of an outage never counts
+  it) and with the record's ID in `chosen`: it is reported as that subscription of the organization (`source`
+  `shared`, `chosen` the record without a figure, named as every other one). The own subscription (`source` `own`,
+  without a name) is a candidate only while the decision
   excluded it as refused (`blocked`) or needing a login (`token`), or - eligible, with its selection figure - when it
   competed with the organization's subscriptions and lost (`agent_hub.models.access.Reader.logged`);
 - `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
@@ -62,6 +66,7 @@ from agent_hub.subscriptions.shared import usable_by
 Connection = psycopg.Connection[Any]
 SHARED = "shared"
 FILE = "file"
+SUBSCRIPTION = "subscription"
 FILE_PREFIX = "operator:"
 """The key of a token file in the decision log (`agent_hub.models.access`): `operator:<label>`."""
 LATEST = (
@@ -149,6 +154,9 @@ def decision(
     if row is None:
         return None
     seq, trigger, kind, source, key, wait, reason, logged, applied, decided_at = row
+    if source is None and kind == SUBSCRIPTION and key is not None:
+        # the organization's record of a further program's family: logged without a source (module docstring)
+        source = SHARED
     listed = [item for item in logged if isinstance(item, dict)]
     placed = key is not None and source in (SHARED, FILE)
     # an order on the owner's own subscription names no chosen one: the clients say that sentence themselves, and the

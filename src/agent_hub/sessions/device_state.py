@@ -89,6 +89,10 @@
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM; the runner
   starts such a session without a lifetime (`agent_runner.sessions.lifetime`, change of 2026-12-19).
+  `rest_at_limit: true` on every other main session: the hub's order that the session rests `suspended`, as after the
+  idle suspend, when its unit's `RuntimeMaxSec` (8 h, 05-runner.md section 4.3) ends it between turns, instead of
+  failing `agent_exited` with its subagents and its task's work VM (task 01a29fc0, four cases on 2026-12-22); the runner
+  passes it to the guest in the start's limits (`agent_runner.sessions.lifetime`).
   `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
   finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
   session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
@@ -137,6 +141,8 @@
   `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`), and to a
   device that announced `subagent.retry` `retry_of` of the hub's next attempt of a refused child
   (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name.
+- per session, only when an area registers it (ADR-820, work package WP-00): the fields of
+  `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
 
 from __future__ import annotations
@@ -152,7 +158,7 @@ from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
-from agent_hub.device import runner_version
+from agent_hub.device import decisions, runner_version
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
@@ -360,9 +366,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])
     if row[6] == 0:
-        if item["session_id"] in mains.kept:
-            # a suspend keeps its orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM
-            item["orchestrator_kept"] = True
+        # a suspend keeps the orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM; every
+        # other main session has a lifetime and rests at it between turns instead of failing (task 01a29fc0)
+        item.update({"orchestrator_kept": True} if item["session_id"] in mains.kept else {"rest_at_limit": True})
         previous = mains.resumed.get(item["session_id"])
         if previous is not None:
             item["resume_from"] = previous
@@ -415,6 +421,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     _placed(request, sessions, below)
     _interrupts(request, sessions)
     _orders(request, sessions)
+    # ADR-820 (WP-00): the fields later work packages register per session (`<area>/session_decisions.py:FIELDS`)
+    decisions.session_fields(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains)
     # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)

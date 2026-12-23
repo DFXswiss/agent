@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-mirror.response.json",
+  "title": "GET /v1/platform/github-mirror response",
+  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request and an import it asked for; the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery. Nothing of a delivery's body.",
+  "type": "object",
+  "properties": {
+    "as_of": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "newest_delivery_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "hooks": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "hook": {
+            "type": "string",
+            "pattern": "^(app|owner):[a-z0-9][a-z0-9/-]{0,79}$"
+          },
+          "kind": {
+            "enum": [
+              "app",
+              "owner"
+            ]
+          },
+          "healthy": {
+            "type": "boolean"
+          },
+          "reasons": {
+            "type": "array",
+            "maxItems": 7,
+            "items": {
+              "enum": [
+                "not_compared",
+                "list_failed",
+                "missing",
+                "signature",
+                "unstored",
+                "import",
+                "budget_unknown"
+              ]
+            }
+          },
+          "walking": {
+            "type": "boolean",
+            "description": "A walk through the list is in progress and goes on in the next pass."
+          },
+          "compared_through": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "compared_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "listed_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "open": {
+            "type": "object",
+            "properties": {
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "signature": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unstored": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "failed",
+              "signature",
+              "unstored"
+            ],
+            "additionalProperties": false
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[a-z][a-z_]{0,63}$"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "code",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          "import": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "enum": [
+                  "missing",
+                  "window"
+                ]
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "reason",
+              "at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "hook",
+          "kind",
+          "healthy",
+          "reasons",
+          "walking",
+          "open"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "hook": {
+            "type": "string",
+            "pattern": "^(app|owner):[a-z0-9][a-z0-9/-]{0,79}$"
+          },
+          "delivery_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{1,64}$"
+          },
+          "event": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "action": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "reason": {
+            "enum": [
+              "failed",
+              "signature",
+              "unstored"
+            ]
+          },
+          "http_status": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 999
+          },
+          "delivered_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "listed_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "hook",
+          "delivery_id",
+          "reason",
+          "http_status",
+          "delivered_at",
+          "listed_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "Older open gaps were left out of this answer."
+    }
+  },
+  "required": [
+    "as_of",
+    "hooks",
+    "gaps",
+    "truncated"
+  ],
+  "additionalProperties": false
+}

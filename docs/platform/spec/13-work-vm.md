@@ -22,8 +22,12 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> Where this chapter puts a VM on its session's device (§2 capacity, the mirror, §12.2a, §13.2), it describes today's
-> state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
+> A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a) while the
+> feature `placed_test_runs` is on; for it this ends the deviation of E-78 that ML-19 names.
+> The switch ships off in `dev`, `stg` and `prd`; while it is off the test VM stays on the session's device and the
+> deviation stays open.
+> Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
+> today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
 > The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
 > gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
 > binding, with the workspace transfer of ADR-2020 D-2020-13.
@@ -85,7 +89,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Every invalid size of a work VM is `vm_size_invalid` at once, whose message starts with the sentence `work_vm.message` (`vm_size.work_message`, never the sizes of a class) and ends with one reason.
   An invalid size of a CI VM starts with the fixed sentence of `vm_size.SENTENCE` instead.
   The reasons: `cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`.
-  More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded` of `workvm.request` and `test.run` and `params_invalid` of `workvm_exec` and `workvm_browse`, checked before the hub's cap (§2.1).
+  More cores than the hub's limit of the device (`decisions.workvm.max_size`, 1-16, 8 by default; ADR-820) is `limit_exceeded` of `workvm.request` and `test.run` and `params_invalid` of `workvm_exec` and `workvm_browse`, checked before the hub's cap (§2.1); without the hub's value the start fails visibly (`decision_missing workvm.max_size`).
   The cores a job needs may come from the script itself (§2.1, ADR-390): a declaration of `command` may name 1 core (`agent-resources: cpus=1`), and one above 1 core is refused naming its file, line and the rule while the hub caps the request's scope (§12.0a, §12.0b); neither `cpus` nor a declaration gets the default of 1 core (below).
   Default = 1 core when no size is given ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, owner decision of 2026-12-15; [ADR-1085 addendum](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a `workvm.request`, a `test.run` or an implicit start that names neither `cpus` nor a declaration gets 1 core, for every guest.
   The hub names it in the device state (`default_cpus`) and the runner applies it; it never replaces a VM the scope already has, and without the hub's value the start fails visibly.
@@ -112,7 +116,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - No fixed number of VMs per task, task owner or organization (ADR-075 addendum 2; the former
   `WORKVM_MAX_PER_TASK`, `WORKVM_MAX_PER_OWNER` and `WORKVM_MAX_PER_ORG` are ignored): the device's free resources
   decide (§7).
-  Unchanged: the cores of one VM at most (`WORKVM_MAX_CPUS`) and the time limits of one request.
+  Unchanged: the cores of one VM at most (`decisions.workvm.max_size`) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
 - Capacity (§7, WORK-START).
@@ -134,8 +138,11 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A grant permits one immediate physical check, and a refusal returns the request to the hub.
   Cancellation and boot completion close the ticket.
   A lost runner leaves a bounded lease.
-  A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `WORKVM_QUEUE_SECONDS`, then answers `timeout` (`retryable:true`).
+  A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `decisions.queue.workvm_s`, then answers `timeout` (`retryable:true`).
   A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  The kind `run` exists only while the feature switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`; off, a start of the kind `run` is `request_invalid` and the runner runs its test run on the session's device as before).
+  A test run (`test.run`, the kind `run`, ADR-1776) is never granted on its caller and needs no session release: the hub places its VM alone on the least loaded eligible device whose class holds the command's declaration, the session's own device judged by the same path, and answers `placed` with the attempt.
+  While no device may take it, the run waits with the reason `ineligible` (bounded by `starts.BACKSTOP`) or `refused` (a device held back for 60 s after it refused or lost the run, not bounded by the backstop); the sentences above on the caller's own grant and the session release are about work and CI requests.
   Commands and workspace data stay on runners.
   Login and local disk resumes can only try immediately on the owning device.
   Central image builds already carry a hub placement.
@@ -254,7 +261,7 @@ Cores of no table, a declaration without `cpus`, and a RAM or disk that does not
 **Choice** – a work VM has 1 core: recorded `declared` when a declaration named it (also when `cpus` names it too) and `requested` when only the request's or the call's `cpus` did; `not_declared` is history only.
 A larger `cpus` is refused by the guest, never rounded (§12.0a); a larger declaration is refused, never rounded, while the hub caps the request's scope (`work_max_cpus` and `work_cap_scopes` of the device state, §12.0a, §12.0b).
 With neither, a VM that must start gets the default of 1 core the hub names (`default_cpus`, KONZEPT E-84 point 2, §2).
-The limit of the device (`WORKVM_MAX_CPUS`) is reached by no work VM of 1 core, but it is checked first, for every declaration and every scope (`WorkVms.size_for` runs `resources.choose` before it reads the hub's cap).
+The limit of the device (`decisions.workvm.max_size`, ADR-820) is reached by no work VM of 1 core, but it is checked first, for every declaration and every scope (`WorkVms.size_for` runs `resources.choose` before it reads the hub's cap).
 Then, while the hub caps the request's scope, the cap refuses a declaration above 1 core that is within the limit; a scope the hub does not cap (`run` while `work_vm_one_core_all` is off, every scope while the hub names no cap) is bounded by the limit alone, the old behaviour that the cap ends.
 A declaration above the limit fails, also on a capped scope, with `params_invalid` of `workvm_exec` and `workvm_browse` and `limit_exceeded` of `workvm.request` and `test.run`, and the sentence of a size above the limit followed by the declaration: "This work VM size is above the limit of the device.
 The resource declaration <path:line> (<values>) needs <cores> CPU / <RAM>, more than this device gives one work VM." followed by the sentence `work_vm.message`.
@@ -972,14 +979,14 @@ machine-id at first boot (cloud-init new instance-id).
   The hub never forwards commands or workspace content to another runner.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped.
   An idle VM (no
-  call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**
+  call, no call in progress and no running job for `decisions.idle.workvm_s`, default 600) is **stopped**
   (`workvm.state` `stopped`, reason `idle`; the chat line "Arbeits-VM angehalten, ungenutzt – startet bei Bedarf
   neu"), keeps its disk and starts again in its own slot on the next call or request; the slot pass of the daemon
   task frees slots whose VM is gone, no longer runs or whose sessions all ended (held while the volume of the slot
   homes is away, §6.1).
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
   (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
-  `idle` (a stopped VM after `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, or the oldest stopped
+  `idle` (a stopped VM after `decisions.idle.workvm_keep_stopped_s`, default 86400, or the oldest stopped
   VM when the measured disk room is short for a waiting request), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
@@ -988,7 +995,7 @@ machine-id at first boot (cloud-init new instance-id).
   `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
   without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
-  §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `WORKVM_IDLE_SECONDS` or gave its
+  §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `decisions.idle.workvm_s` or gave its
   slot to a waiting request; no longer written), `resized` (the VM was smaller than the resource declaration of a
   job's script and was replaced by a larger one, §2.1).
   Runs still `running` at teardown are recorded with
@@ -1021,7 +1028,7 @@ machine-id at first boot (cloud-init new instance-id).
   call the tool error `unavailable` with "The stopped work VM could not start yet: " and that sentence - when the
   second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
   and is kept instead of the volume's. It
-  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped.
+  is deleted after `decisions.idle.workvm_keep_stopped_s` stopped.
   A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which would hold the slot (`workvm_slot_held`); when Lima fails it stays stopped and a release of it answers `upstream_error`.
   The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
@@ -1089,7 +1096,7 @@ machine-id at first boot (cloud-init new instance-id).
   not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
 - The organization RAM share is not built (decisions #31): one central queue; the per-task, -organization
   and -owner VM counts bound one organization.
-- Warm pool (stage b, built): `WORKVM_POOL_SIZE` (default 1, 0…16) started, unassigned clones of `POOL_CPUS` (4) cores and 8 GiB of the
+- Warm pool (stage b, built): the hub's `decisions.pool.workvm` (1 by default, 0…16; ADR-820) started, unassigned clones of `POOL_CPUS` (4) cores and 8 GiB of the
   current image in `runner.workvm_pool` (`starting` → `ready`).
   A pool clone is the device's own reserve, no size a session can ask for: a work VM has 1 core (§12.0b), so no request of a session takes one while the hub caps work VMs.
   A request of the pool's cores with an empty queue takes the oldest
@@ -1384,6 +1391,9 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - The hub's admission of work starts (`POST /v1/device/work-start`, `agent_hub.capacity.starts`) answers a ticket of
   the kind `work` above one core with `impossible`, the reason `cap`, `cpus`, `max_cpus` and a message that names the
   rule, whatever the device asks; the runner shows it as `workvm_unavailable` with that message, not retryable.
+  So does a ticket of the kind `run` of a placed test run (ADR-1776, `work_cap.CAPPED_KINDS`) none of whose attempts
+  started: the ticket closes and its live attempt ends with it; a run whose attempt started runs on and an ended one
+  answers its outcome, as the rule holds before the test VM starts.
   A ticket of the kind `ci` is judged as before.
 - One core and a request without a size are unchanged; nothing is rounded down.
 - The context line `Work VM size: ...` names the rule and that `test.run` is capped too while the hub names `run`.
@@ -1429,7 +1439,7 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   `timed_out`), additionally by `RuntimeMaxSec` in the VM.
   A session that ends (`session_ended`), a task that closes
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
-- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the tail
+- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `decisions.log_max_mib` kept), so the tail
   never needs the VM again (HOT-45).
   A poll without an answer (30 s) does not end the run: the runner asks again, the
   alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
@@ -1457,12 +1467,17 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
   ended run_id= state= exit_code= output_bytes=`.
 
-### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-Today's state, an open deviation of E-78 (owner's sharpening of 2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) ends, never a rule:
-a run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
-It is never handed to another device:
-the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
-withdrawn).
+### 12.2a The hub places a run's VM (rule E-92, ADR-1776)
+Only while the feature `placed_test_runs` is on (it ships off in `dev`, `stg` and `prd`; off, the hub sends no
+`run_placements` and the runner runs the `test.run` on the session's device as before, ADR-1776 section 9),
+the hub places a `test.run`'s VM by itself on the least loaded eligible device of the task's workgroup - the session's
+own device judged like every other and reached by the same path (03-api.md WORK-START with the kind `run`); the
+session never moves.
+The order, the exported workspace and the result pass sealed between the two devices as frames on their device
+sockets, which the hub hands on in flight; the hub stores no copy of a workspace, also not encrypted (owner decision
+of 2026-12-12; ADR-631 section 8 is withdrawn).
+For the test run this ends the binding to its session's device, the deviation of E-78 (owner's sharpening of
+2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) names.
 The registration names no `workspace_copy` and the hub answers no `handed_to`.
 A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from one
 (`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is never
@@ -1478,6 +1493,15 @@ it runs on the device whose controller holds its head archive.
   The runner applies it (`workvm/lifetime.py`) and has no value of its own; a value it cannot read refuses the run
   (`workvm_unavailable`) or ends the check `error`, both before any VM is used (`runner.workvm decision_missing
   field=run_vm_lifetime`).
+- A placed `test.run` (§12.2a, ADR-1776) takes its lifetime on its target, which holds its VM: the target reads it
+  before it obtains the VM, the clock starts at the VM's allocation there (so the transfer of the workspace counts as
+  setup), and the result names it; the session's device reads none for it.
+  A value the target cannot read refuses the attempt `decision_missing` before any VM (`runner.runplace refused
+  placement_id=... cause=decision_missing`), and the hub places the run elsewhere (counted toward `RUN_ATTEMPTS`).
+  On the target, setup runs from `accepted` to `started` (the transfer of the workspace included) and ends by
+  `work_until`; a setup the bound ends deletes the VM first and then reports the attempt `refused` with the reason
+  `lifetime` (`runner.runplace lifetime_reached placement_id=... phase=setup`), nothing having run, and the hub places
+  the run elsewhere (counted toward `RUN_ATTEMPTS`); only a job the bound ends after `started` is `timed_out`.
 - It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
   once per run or check before its VM is obtained.
 - The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
@@ -1487,8 +1511,8 @@ it runs on the device whose controller holds its head archive.
 - Setup and job run as one task the host cancels at the deadline minus both windows (`Lifetime.work_until`), also while the
   guest does not answer; the job's limit is the requested one (default 3600 s; a shorter one stays) or what is left
   until then when that is shorter, given to the guest's helper too.
-  A run or check the bound ended is `timed_out` with the reason `lifetime`; one whose setup left no second does not
-  start its job.
+  A run or check the bound ended is `timed_out` with the reason `lifetime` (a placed run's attempt whose setup on its
+  target the bound ended is refused instead, above); one whose setup left no second does not start its job.
 - The tail and the memory timeline take at most `finalize_seconds` and never past the deadline minus
   `teardown_seconds`; what is not read by then
   comes from the host's mirror of the output (§12.2) or is left out.
@@ -1545,7 +1569,7 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
   work VM of §7); its answer carries the notice "A browser was opened for this call (browser.open)."
   A failure is the
   tool error `unavailable` with the reason.
-- `idle_seconds` default `BROWSER_IDLE_SECONDS` (600).
+- `idle_seconds` default `decisions.idle.browser_s` (600).
   `ready_ms`: request to a browser that answers.
 - The operation fails only when no browser came up: `credit_exhausted`, `workvm_unavailable`, `timeout` (capacity queue;
   no fixed number of browser VMs, the device admission decides, ADR-075 addendum 2),
@@ -1663,8 +1687,9 @@ active}], snapshot, result, file}` – `error` and `notice` text or null; `snaps
 action (lines `- <role> "<name>" [ref=eN]` with `value=`, `checked`, `href=` and headings and visible text, at most
 24000 characters, `[…truncated]` at the end when cut); `file` `{path, name, bytes}` or null (download, screenshot).
 A failed action is `ok:false` with `error` (not a tool error).
-`browser_navigate {query}` needs the switch
-`BROWSER_SEARCH_URL` (a URL template with `{q}`; empty = off): while it is off the answer is `ok:false` with "Automated
+`browser_navigate {query}` needs the hub's
+`decisions.browser.search_url` (a URL template with `{q}`; empty = off, the default; ADR-820): while it is off the
+answer is `ok:false` with "Automated
 search is not switched on: open a search page with url, like a person."
 
 ### 13.5 Events
@@ -1730,7 +1755,7 @@ search is not switched on: open a search page with url, like a person."
   unlogged table it is in no write-ahead log and no backup and is emptied by a crash recovery.
 - **Runner**: on the hint it starts `workvm-browser stream` for the session's open browser session (none open: it
   ignores the hint), seals each frame, posts it when the byte budget allows (`kbps`, capped by
-  `BROWSER_LIVE_MAX_KBPS`, at most 5 frames per second, JPEG quality 60, at most 1280 px wide), keeps the newest frame
+  `decisions.browser.live_max_kbps`, at most 5 frames per second, JPEG quality 60, at most 1280 px wide), keeps the newest frame
   that did not fit the budget and posts it as soon as the budget allows (a page that stops changing still shows its
   last state), and posts an empty body when it posted nothing for 10 s. `409 not_watched`, a closed browser session
   or a lost VM end the stream: at most 10 s after the last viewer left.
@@ -1755,7 +1780,7 @@ search is not switched on: open a search page with url, like a person."
 Claude Code's own `WebSearch` (run by the model provider) is allowed for sessions whose model access is `api_key` or
 `subscription` and stays denied for `platform`.
 A paid search interface and the automated query of a search engine
-wait for the client's decision (F9); until then the switch `BROWSER_SEARCH_URL` is empty (§13.4).
+wait for the client's decision (F9); until then the switch `decisions.browser.search_url` is empty (§13.4).
 
 ### 13.8 Tests
 `tests/platform/runner/workvm/test_browser*.py` (fake Lima, fake helper, real PostgreSQL), the helper's own test

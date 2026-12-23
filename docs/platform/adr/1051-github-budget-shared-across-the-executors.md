@@ -132,8 +132,9 @@ view, as before this decision.
 - **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
   `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
   Its
-  types of work (`quota.BACKGROUND_KINDS`): the conflict watch and the moved-target check
-  (`keeper`, the name of the branch keeper, which left the runner with ADR-1316 P9a) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
+  types of work (`quota.BACKGROUND_KINDS`): the conflict watch (`keeper`, the name of the branch keeper, which left
+  the runner with ADR-1316 P9a; the moved-target check was part of it until the hub took that check over, ADR-1316
+  P9b, `agent_hub.movedtarget`) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
   2026-12-15 made them reads of a session of their own.
   The reads of the repository overview of ADR-1035 (`overview`) were among them until their device reader was removed (ADR-1137 section 9).
   Since 2026-12-15 the auto-merge facts of the conflict watch's rounds are among them too (`auto_merge`, `github.automerge.KIND`; before, they ran as `other` in the read lane).
@@ -288,7 +289,9 @@ The hub's floors hold for `view.VALID_FOR_S` only, are decided anew every `view.
 The held reads then all went at once at the reset, into the floors of the following window.
 Decision: a request held below a floor of the hub waits at most until the hub's view that named the floor runs out (`quota.Budget.recheck`; the pipeline's own margin before it checks again keeps a short hold from a busy loop); then the scheduler admits it under the next view or holds it again.
 The floors are the hub's under the condition of `quota.Budget.floors`: a view that has not run out, and either its window has not ended or it names the floors of the following window.
-A floor of the daemon's own (no view of the hub, or a view whose window ended without following floors) still holds to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window; GitHub's own 0 (the rate gate) still holds to the reset.
+A floor of the daemon's own (no view of the hub, or a view whose window ended without following floors) still held to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window;
+superseded by the addendum of 2026-12-22 "a hold below the daemon's own floors is checked again too" below (Review 2 of #1906): such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S`, since the next report may bring a view.
+GitHub's own 0 (the rate gate) still holds to the reset.
 No floor, lane, rate or write rule changes: the hub decides the floors as before, and the daemon only stops holding a request past the decision that held it (E-76).
 The replay of section 4, run once with every floor hold to the reset and once with this addendum, gives for the read operations of the measured hour (reads that waited, mean, median of those that waited, longest):
 
@@ -298,11 +301,13 @@ The replay of section 4, run once with every floor hold to the reset and once wi
 | #1052's cut, 2.5 times | 1 947 of 2 138, 1 653 s, 1 833 s, 3 600 s | 2 118 of 2 138, 1 567 s, 1 460 s, 3 600 s |
 | Calibrated hour, today's load | 796 of 855, 1 683 s, 1 822 s, 3 600 s | 854 of 855, 1 579 s, 1 478 s, 3 598 s |
 
-So the waits of reads are 15 to 30 % shorter, and none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit.
+So the mean wait of the reads is 15 %, 5 % and 6 % shorter in the three cases, and the median of the reads that waited 32 %, 20 % and 19 % shorter, while more reads wait at all (410 to 444, 1 947 to 2 118, 796 to 854: a short hold ends sooner, so more reads meet the floor once);
+none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit (corrected by Review 2 of #1906, which said "15 to 30 % shorter").
 Section 4's table and the Consequences keep the figures before this addendum; with it, the row of #1052's measured cut at twice today's load reads 948 s instead of 997 s.
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
-The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
+The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S` for a hold below the hub's floors (and, since the addendum of 2026-12-22 "a hold below the daemon's own floors is checked again too", below the daemon's own floors at `quota.OWN_FLOOR_RECHECK_S`),
+while the rate gate's holds at GitHub's own 0 still last to the reset; neither shows any more how long an operation waited in all.
 
 ### Addendum of 2026-12-22: the hub's orders for a finished pull request are writes
 
@@ -381,6 +386,14 @@ Tests: `tests/platform/hub/test_github_budgets_view.py` and `tests/platform/hub/
 `tests/platform/runner/github/test_adr1051_budget.py` (the daemon's word and the view, both ways, also equally used),
 `tests/platform/runner/github/test_adr1051_report.py` and `tests/platform/runner/ci/test_budgets.py` (a report without an answer is not counted twice), `tests/platform/runner/sync/test_http_keepalive.py` (`sent`, also of a repeat); each red on the state before.
 The cases where a report that never went out, or that the runner refused with `hub_unavailable` or `request_invalid` or never reached (`LinkUnreached`), still gives its counts back keep the give-back that was there before; their tests guard it and pass on the state before.
+
+### Addendum of 2026-12-22: a hold below the daemon's own floors is checked again too
+
+Review 2 of #1906 (the addendum of 2026-12-21) found that a read held below the daemon's own floors still waited to the reset: the addendum of 2026-12-21 reasoned that asking again before the reset would find the same, which is wrong once a view of the hub arrives.
+The daemon's own floors hold only while no view of the hub does - at its start before the first answer, while the hub is out of reach, for a budget the hub has no view of yet - and it reports every few seconds, so the next answer may name lower floors (600 of 5 000 left held a read 2 600 s, while a view 10 s later admitted it).
+Decision: such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S` (60 s, as long as a view of the hub holds), never past the reset; a held request sends nothing to GitHub, and the pipeline's margin keeps it from a busy loop.
+The fair share's pace wait is not capped by a view's end (Review 2's defect 2 was about the merged head of #1906; `Budget.hold` on develop computes it apart from `recheck`, pinned by `test_the_fair_share_counts_the_sessions_of_every_daemon`).
+Tests: `tests/platform/runner/github/test_adr1051_budget.py` (`test_without_a_view_of_the_hub_a_floor_is_checked_again_within_a_view_s_life`, red on the state before with 840 s; the own-floor expectations of the other tests follow).
 
 ## Rejected alternatives
 

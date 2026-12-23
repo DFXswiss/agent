@@ -139,6 +139,7 @@ import json
 import os
 import pwd
 import queue
+import re
 import secrets
 import shutil
 import stat
@@ -161,6 +162,7 @@ from agent_guest import (
     fscrypt,
     harness,
     journalseal,
+    moved_target,
     orchestrator,
     profiles,
     registry,
@@ -301,6 +303,65 @@ class System(Protocol):
 
     def vm_out_of_memory(self, name: str, since: float | None = None) -> bool: ...
 
+    def unit_end(self, name: str, since: float | None = None) -> dict[str, str | bool]:
+        """systemd's own account of how unit ``name`` ended (``unit_end_facts``); empty when it has none."""
+        ...
+
+
+UNIT_END_LINE = re.compile(
+    r"Main process exited, code=(?P<code>[a-z]{1,16}),"
+    r" status=(?P<status>[0-9]{1,3}(?:/(?:n/a|[A-Z][A-Z0-9_+]{0,31}))?)"
+    r"|Failed with result '(?P<result>[a-z-]{1,32})'"
+    r"|(?P<limit>Service reached runtime time limit)(?:\. Stopping)?"
+)
+"""The three lines systemd (PID 1) writes about a service that ended: how its main process ended, the unit's result,
+and that ``RuntimeMaxSec`` ended it. Each holds only values systemd itself writes, never text of the session. systemd
+names the status after the slash - a signal (``15/TERM``, ``37/RTMIN+3``) or an exit status (``1/FAILURE``, the
+sandbox steps' ``227/NO_NEW_PRIVILEGES`` or ``238/STATE_DIRECTORY``, up to ``CONFIGURATION_DIRECTORY``) - or writes
+``n/a`` for one it has no name for (``143/n/a``: ``unit_log_process_exit`` of ``src/core/unit.c``)."""
+
+
+def unit_end_facts(lines: str, name: str) -> dict[str, str | bool]:
+    """The facts of systemd's lines about unit ``name`` (``UNIT_END_LINE``), the newest of each kind:
+    ``main_exit`` (``<code> <status>``, for example ``killed 15/TERM``), ``unit_result`` (systemd's ``Result``, for
+    example ``timeout`` or ``oom-kill``) and ``runtime_limit`` (true when ``RuntimeMaxSec`` ended the unit). A line of
+    another unit is skipped: each must start with ``<name>.service: ``."""
+    facts: dict[str, str | bool] = {}
+    prefix = f"{name}.service: "
+    for line in lines.splitlines():
+        if not line.startswith(prefix):
+            continue
+        found = UNIT_END_LINE.fullmatch(line[len(prefix) :].rstrip(". "))
+        if found is None:
+            continue
+        if found["code"] is not None:
+            facts["main_exit"] = f"{found['code']} {found['status']}"
+        elif found["result"] is not None:
+            facts["unit_result"] = found["result"]
+        else:
+            facts["runtime_limit"] = True
+    return facts
+
+
+def rest_ordered(limits: Mapping[str, Any]) -> bool:
+    """The start's limits name ``rest_at_limit`` (guest change RUNTIME-LIMIT-RESTS): the hub's order for a main session,
+    which the runner passes on (``agent_runner.sessions.lifetime``); kept in the session's meta for each run."""
+    return limits.get("rest_at_limit") is True
+
+
+def rests_at_limit(details: Mapping[str, Any], ordered: bool) -> bool:
+    """Whether the hub's order ``rest_at_limit`` of the session's start (``ordered``, ``rest_ordered``) applies to an
+    agent that ended by itself: systemd says ``RuntimeMaxSec`` ended the unit (``runtime_limit``).
+
+    The bound (``RuntimeMaxSec=8h``, 05-runner.md section 4.3) counts from the unit's start, not from a turn's: every
+    suspend and resume starts a new unit. A main session that waits between its turns for its subagents for hours is
+    never suspended by the idle rule and reached it on 2026-12-22 four times (task 01a29fc0): ``failed``
+    ``agent_exited`` stopped its subagents and deleted its task's work VM. The hub orders for such a session that,
+    ended while it rests (``idle``), it ends ``suspended`` - its conversation is on disk, as after a suspend - and
+    ``_ended`` carries that out; ended within a turn, it fails as before and the hub repeats the turn
+    (``agent_hub.sessions.recovery``). Without the order (a subagent, an older runner) it fails as before."""
+    return ordered and details.get("runtime_limit") is True
+
 
 class LinuxSystem:
     """``groupadd``/``useradd``/``userdel``, ``chown`` and ``systemctl`` as root."""
@@ -397,6 +458,18 @@ class LinuxSystem:
         victim = f"task_memcg=/{UNIT_SLICE}/{name}.service,task="
         kills = [line for line in result.stdout.splitlines() if line.startswith("oom-kill:") and victim in line]
         return bool(kills) and f",global_oom,{victim}" in kills[-1]
+
+    def unit_end(self, name: str, since: float | None = None) -> dict[str, str | bool]:
+        """systemd's own lines (``_PID=1``, field ``UNIT``, as ``oom_killed`` reads them) about how unit ``name``
+        ended since the wall time ``since`` (``unit_end_facts``); empty when the journal cannot be read."""
+        argv = ["journalctl", "_PID=1", f"UNIT={name}.service", "--output", "cat", "--no-pager", "--quiet"]
+        if since is not None:
+            argv.append(f"--since=@{int(since)}")
+        try:
+            result = self._run(argv, capture_output=True, text=True, check=False, env=SYSTEM_ENV, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        return unit_end_facts(result.stdout, name) if result.returncode == 0 else {}
 
 
 # useradd gives every new user a range of subordinate UIDs and GIDs (/etc/subuid, /etc/subgid; login.defs
@@ -646,6 +719,9 @@ class SessionManager:
         if runtime_unbounded(data["limits"]) and data["depth"] != 0:
             # only the hosted orchestrator's main session runs without a lifetime (`runtime_unbounded`)
             raise SessionError("request_invalid")
+        if rest_ordered(data["limits"]) and data["depth"] != 0:
+            # the hub orders the rest at the unit's lifetime for a main session only (`rests_at_limit`)
+            raise SessionError("request_invalid")
         if data.get("restore") is not None and data.get("resume_claude_session_id") is not None:
             raise SessionError("request_invalid")
         program_check(data)
@@ -777,9 +853,12 @@ class SessionManager:
                 "request_sha256": digest,
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
+                "rest_at_limit": rest_ordered(data["limits"]),
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
+                moved_target.FIELD: data.get(moved_target.FIELD),
                 "stopped_at": None,
                 **keys,
             }
@@ -954,9 +1033,12 @@ class SessionManager:
                 "request_sha256": digest,
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
+                "rest_at_limit": rest_ordered(data["limits"]),
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
+                moved_target.FIELD: data.get(moved_target.FIELD),
                 "stopped_at": None,
                 **keys,
             }
@@ -1696,7 +1778,7 @@ class SessionManager:
         return (listed is not None and name in listed) or self.tmux.has_session(name)
 
     def _ended(self, session_id: str, running: _Running, code: int, elapsed: float) -> None:
-        failed = False
+        ended = False
         # outside the lock: the journal lookup may take a moment; a stop of the session needs no answer
         oom = (
             code != SANDBOX_EXIT
@@ -1708,6 +1790,19 @@ class SessionManager:
         vm_short = oom and self.system.vm_out_of_memory(unit.UNIT_PREFIX + session_id, running.started_at)
         if vm_short:
             sys.stderr.write(f"agent-guest-control: session {session_id} ended by the VM's out-of-memory killer\n")
+        # how the agent ended, for the failure's record (`end_details`); also outside the lock
+        details = (
+            None
+            if running.stopped or session_id in self._stopping
+            else self._end_details(session_id, running, code, elapsed)
+        )
+        # the bound of a main session's unit, not an end of its agent's work (`rests_at_limit`)
+        at_limit = (
+            details is not None
+            and code != SANDBOX_EXIT
+            and not oom
+            and rests_at_limit(details, self._meta(session_id).get("rest_at_limit") is True)
+        )
         with self._lock:
             if running.status_file:
                 Path(running.status_file).unlink(missing_ok=True)
@@ -1716,7 +1811,14 @@ class SessionManager:
             del self._running[session_id]
             session = self.context.state.session(session_id)
             stopped = running.stopped or session_id in self._stopping
-            if session is not None and not stopped and session.state not in ENDED_STATES:
+            if session is not None and not stopped and session.state == "idle" and at_limit:
+                # no turn ran: the session rests as after the runner's idle suspend (`suspend`), with its
+                # conversation and workspace; the next wake resumes it in a new unit (task 01a29fc0)
+                sys.stderr.write(f"agent-guest-control: session {session_id} rests at its unit's runtime limit\n")
+                self._transition(session, "suspended")
+                self._mark_stopped(session_id)
+                ended = True
+            elif session is not None and not stopped and session.state not in ENDED_STATES:
                 if code == SANDBOX_EXIT:
                     reason = "sandbox_failed"
                 elif oom and not vm_short:
@@ -1729,13 +1831,22 @@ class SessionManager:
                     reason = "agent_start_failed"
                 else:
                     reason = "agent_exited"
-                self._fail(session, reason)
-                failed = True
-        if failed:
+                self._fail(session, reason, details)
+                ended = True
+        if ended:
             # The pane ended; the unit may outlive it (a killed tmux server): stop it, close what is left.
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
             self.tmux.kill_session(tmux.session_name(session_id))
         self._emit("agent_ended", session_id)
+
+    def _end_details(self, session_id: str, running: _Running, code: int, elapsed: float) -> dict[str, Any]:
+        """The ``details`` of the ``failed`` record of an agent that ended by itself: ``exit_status`` (the status the
+        pane's command ended with, ``tmux.read_status``; -1 when the pane vanished without one), ``run_seconds`` (how
+        long this run of the agent lasted) and systemd's own account of the unit (``System.unit_end``: ``main_exit``,
+        ``unit_result``, ``runtime_limit``). No output of the agent: its pane holds the conversation."""
+        details: dict[str, Any] = {"exit_status": code, "run_seconds": max(int(elapsed), 0)}
+        details.update(self.system.unit_end(unit.UNIT_PREFIX + session_id, running.started_at))
+        return details
 
     def fail_running(self, session_id: str, reason: str) -> bool:
         """End a live session ``failed`` with ``reason`` (the guest's own decision, e.g. ``hook_unavailable``): unit
@@ -1760,12 +1871,14 @@ class SessionManager:
             self.tmux.kill_session(tmux.session_name(session_id))
         return True
 
-    def _fail(self, session: Session, reason: str) -> None:
+    def _fail(self, session: Session, reason: str, details: Mapping[str, Any] | None = None) -> None:
         with self.context.journal.transaction() as db:
             self.context.state.save_session(_with_state(session, "failed"), db)
-            body = {"state": "failed", "reason": reason, "at": self._at()}
+            body: dict[str, Any] = {"state": "failed", "reason": reason, "at": self._at()}
             if session.claude_session_id is not None:
                 body["claude_session_id"] = session.claude_session_id
+            if details:
+                body["details"] = dict(details)
             self.context.journal.insert(db, "session.state", body, session.id)
         self._starts.pop(session.id, None)
         self._mark_stopped(session.id)
