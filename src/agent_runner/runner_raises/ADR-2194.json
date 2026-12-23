@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version hands no early-stop rule to its guests, drops the notices of the kind early_stop, and ignores question_rule of the device state, so the questions of its sessions are not checked"}
