@@ -9,8 +9,8 @@ web build, `agent_hub.static_routes`), every feature's routes included, whatever
 is the HTTP method (`HEAD` of a `GET` left out) or `WEBSOCKET`; `<auth>` the route's auth class
 (`agent_hub.http.routing.Auth`); `<kind>` the kind the hub's request timing gives its requests
 (`agent_hub.http.timing.KINDS`: `plain`, `long_poll`, `stream` from `agent_hub.http.pipeline.route_kind`, and
-`websocket`). `tests/platform/test_hub_call_inventory.py` compares these rows with the section "Routes" of
-`docs/platform/hub-call-inventory.md`.
+`websocket`). `tests/platform/test_hub_call_inventory.py` compares these rows with the route files of the inventory,
+one per route and method under `docs/platform/hub-call-inventory/routes/` (`tests/platform/hub_call_inventory.py`).
 """
 
 from __future__ import annotations

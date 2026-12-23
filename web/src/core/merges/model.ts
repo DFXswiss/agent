@@ -36,6 +36,7 @@ export const REASONS = [
   'assessment_unavailable',
   'switch_off',
   'order_ended',
+  'opt_out',
   'pull_unknown',
   'lease_expired',
   'facts_pending',

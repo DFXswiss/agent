@@ -19,10 +19,11 @@ field it also fails when the hub accepts that registration from a device that an
   decides whether the answer names the booking order; `handover`, `boot_key` and `boot_sig`: without a hand-over the
   session's device executes the operation, ADR-538 section 4b point 1);
 - `GATED`: the hub needs it only from a device that announced `feature`, the token of the runner that sends it; the
-  registration of an older runner without it passes as before the field existed (`review_once` with `review.once`,
-  check H3b, ADR-1145 as amended 2026-12-15). A device that announced the feature and still leaves the field out runs
-  a broken runner of the hub's release, not an outdated one: its refusal keeps the check's own code (H3b:
-  `params_invalid`), never `CODE`;
+  registration of an older runner without it passes as before the field existed (`review_once` with `review.once`, check
+  H3b, ADR-1145 as amended 2026-12-15; `ready_target` with `ready.hub`, check H3e, ADR-1939, where a runner below
+  `policy.GATE_WORK_MINIMUM` is refused `CODE` by its version, ADR-1932). A device that announced
+  the feature and still leaves the field out runs a broken runner of the hub's release, not an outdated one: its refusal
+  keeps the check's own code (H3b: `params_invalid`), never `CODE`;
 - `OUTDATED`: the hub cannot judge an operation of `types` without it and letting it pass would be unsafe, so such a
   registration without it is `rejected` with `CODE` (`label_ci`, ADR-983; `merge_release`, the release merge of the
   ADR-695 addendum of 2026-12-14);
@@ -111,6 +112,11 @@ FACTS: dict[str, Fact] = {
     "merge_release": Fact(OUTDATED, "ADR-695", types=frozenset({"github.merge"}), fallback="rights_denied"),
     # ADR-1905: without it the runner would merge on the device itself; the hub asks its own merge request instead
     "merge_target": Fact(OUTDATED, "ADR-1905", types=frozenset({"github.merge"}), fallback="rights_denied"),
+    # WP-29b (ADR-1939): only a runner that announced `ready.hub` must name it (check H3e); an older runner's update of
+    # a pull request passes as before from version 7 - it still decides Ready itself with the hub's Review 2 model -
+    # and is refused `CODE` below 7 or of an unknown version by its version, not by this field (ADR-1932, amendment of
+    # 2026-12-22 point 3, `readying.refuses_below_gate_work`)
+    "ready_target": Fact(GATED, "ADR-1939", "ready.hub"),
     # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),

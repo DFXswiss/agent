@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["at", "timestamp with time zone"],
+    ["rate_limit", "integer"]
+  ],
+  "primary_key": ["identity", "resource", "at"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "ADR-1914"
+    ],
+    "writer": [
+      "only appended (E-66, ADR-1914, 20261221151506_github_capacity)"
+    ]
+  }
+}

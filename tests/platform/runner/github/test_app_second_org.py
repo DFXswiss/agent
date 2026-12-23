@@ -2,8 +2,9 @@
 organization, where the App is installed but the record names no installation of that organization (it is found with
 `GET /repos/{r}/installation`). Where the App pushes and opens pull requests, the other writes of a task's pull
 request work the same way: `github.merge_base` (it reads the pull request, `GET /pulls/{n}`, which GitHub refuses to a
-token without `pull_requests` on a private repository), ready for review (`github.update_pull_request` with `draft`,
-whose GraphQL mutation GitHub refuses without `contents: write`) and closing a pull request (`github.update_issue` with
+token without `pull_requests` on a private repository), ready for review (`github.update_pull_request` with `draft`
+false, the hub's write since WP-29b) and back to draft (`draft` true, whose GraphQL mutation GitHub refuses without
+`contents: write`) and closing a pull request (`github.update_issue` with
 `state` on a pull request's number). Where the App really cannot, every step names the same cause and next step: a
 missing installation (held, "install the App"), a permission the installation does not grant (named), a permission
 the platform did not ask for (named as such, never "The repository could not be checked at GitHub.")."""
@@ -24,9 +25,8 @@ from agent_runner.operations.extensions import CheckFailed
 
 from ..credentials.identity_kit import choose
 from ..operations.kit import TASK, WG
-from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import PUBLIC, REPO
-from .run10_kit import R10, refused, run10
+from .run10_kit import R10, hub_readies, refused, run10
 from .test_app_pipeline import APP_ID, SLUG, Kit, app_world, mock_client
 
 SECOND = "second-org/stuff"
@@ -62,14 +62,6 @@ def second_org(permissions: dict[str, str] | None = None) -> dict[str, Any]:
         installation["permissions"] = permissions
     data["installations"].append(installation)
     return data
-
-
-def reviewed(github: Any, number: int, branch: str) -> None:
-    """Review 1 and Review 2 of the head of pull request `number` by its author: Ready needs them (ADR-1298)."""
-    stuff: Any = github.double.world.repo("second-org", "stuff")
-    head = str(stuff.refs[f"refs/heads/{branch}"])
-    for title in (FIRST_RUN, SECOND_RUN):
-        github.double.world.add_comment(stuff, number, example(title, head), stuff.pulls[number].user)
 
 
 def minted(github: Any) -> list[dict[str, Any]]:
@@ -126,13 +118,21 @@ def test_merge_base_ready_and_close_work_where_the_app_pushes_and_opens_pull_req
         assert merged.result is not None
         assert (merged.result["up_to_date"], merged.result["conflicts_total"]) == (False, 0)
         assert (r.guest.work(sid) / "repos" / "second-org" / "stuff" / "b.txt").read_text() == "b\n"
-        # ready for review, once Review 1 and Review 2 of the head are there (ADR-1298)
-        reviewed(github, number, "new")
+        # ready for review is the hub's since WP-29b (ADR-1939): a hub of `limits.api` 9 accepts it and its own writer
+        # marks the draft ready; the device writes nothing, and the result still shows the draft
+        hub_readies(r)
         ready = await r.run(sid, "github.update_pull_request", {"repo": SECOND, "number": number, "draft": False})
         assert ready.state == "succeeded", ready.answer
         assert ready.result is not None
-        assert ready.result["draft"] is False
-        assert stuff.pulls[number].draft is False
+        assert ready.result["draft"] is True
+        assert stuff.pulls[number].draft is True
+        # back to draft after the hub's writer marked it ready: the device's GraphQL mutation (`contents: write`)
+        stuff.pulls[number].draft = False
+        drafted = await r.run(sid, "github.update_pull_request", {"repo": SECOND, "number": number, "draft": True})
+        assert drafted.state == "succeeded", drafted.answer
+        assert drafted.result is not None
+        assert drafted.result["draft"] is True
+        assert stuff.pulls[number].draft is True
         # the replaced pull request closed (its pointer is a comment)
         comment = {"repo": SECOND, "number": 1, "body": f"Replaced by #{number}."}
         assert (await r.run(sid, "github.comment", comment)).state == "succeeded"
@@ -156,29 +156,30 @@ def test_merge_base_ready_and_close_work_where_the_app_pushes_and_opens_pull_req
     assert f"GET /repos/{SECOND}/installation" in paths  # the record names no installation of the second organization
     bodies = minted(github)
     assert {"repositories": ["stuff"], "permissions": dict(app.ON_BRANCH)} in bodies  # merge_base reads the pull
-    ready = {**app.META, "pull_requests": "write", "contents": "write"}
-    assert {"repositories": ["stuff"], "permissions": ready} in bodies  # the draft mutation writes contents
+    drafting = {**app.META, "pull_requests": "write", "contents": "write"}
+    assert {"repositories": ["stuff"], "permissions": drafting} in bodies  # the draft mutation writes contents
     assert {"repositories": ["stuff"], "permissions": dict(app.EITHER)} in bodies  # an issue number's state
 
 
 def test_a_permission_the_installation_does_not_grant_is_named(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """The installation of the second organization grants contents only to read: ready for review is refused with
-    the permission it lacks and the step for an owner of the organization - never the step to install the App."""
+    """The installation of the second organization grants contents only to read: turning a pull request into a draft
+    (the device's GraphQL mutation, `contents: write`; Ready is the hub's since WP-29b) is refused with the permission
+    it lacks and the step for an owner of the organization - never the step to install the App."""
     github = start_github(world=second_org({"contents": "read"}))
-    reviewed(github, 1, "old")
+    stuff: Any = github.double.world.repo("second-org", "stuff")
+    stuff.pulls[1].draft = False
 
     async def body(r: R10) -> None:
         sid = await defaulted(r)
-        ready = await r.run(sid, "github.update_pull_request", {"repo": SECOND, "number": 1, "draft": False})
-        assert ready.state == "failed"
-        assert ready.answer is not None
-        error = ready.answer["error"]
+        drafted = await r.run(sid, "github.update_pull_request", {"repo": SECOND, "number": 1, "draft": True})
+        assert drafted.state == "failed"
+        assert drafted.answer is not None
+        error = drafted.answer["error"]
         lacking = reach.PERMISSION_LACKING.format(slug=SLUG, owner="second-org", repo=SECOND, lacking="contents: write")
         assert (error["code"], error["message"]) == ("upstream_error", lacking)
-        stuff: Any = github.double.world.repo("second-org", "stuff")
-        assert stuff.pulls[1].draft is True
+        assert stuff.pulls[1].draft is False
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, SECOND), keyed=False)
 

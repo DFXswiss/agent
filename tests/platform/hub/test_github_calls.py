@@ -142,22 +142,51 @@ def test_the_counter_writes_every_label_set_and_escapes_the_values(job: None) ->
     finally:
         timing.CURRENT.reset(token)
     assert calls.snapshot() == {
-        ("reader", "job pulls.read", "graphql", "POST /graphql", "counted", "ok"): 2,
-        ("dfx_app", 'task odd"name\\x\n', "app", "GET /app", "counted", "unauthorized"): 1,
+        ("reader", "none", "job pulls.read", "graphql", "POST /graphql", "counted", "ok"): 2,
+        ("dfx_app", "none", 'task odd"name\\x\n', "app", "GET /app", "counted", "unauthorized"): 1,
     }
     lines = calls.lines()
     assert lines[:2] == [
-        f"# HELP {github_calls.NAME} Requests the hub sent to GitHub, by exit, caller, resource, endpoint, outcome"
-        " (counted, not_modified, refused, no_answer) and status (ADR-2032 S0).",
+        f"# HELP {github_calls.NAME} Requests the hub sent to GitHub, by exit, identity, caller, resource, endpoint,"
+        " outcome (counted, not_modified, refused, no_answer) and status (ADR-2032 S0, ADR-1914).",
         f"# TYPE {github_calls.NAME} counter",
     ]
     assert lines[2:4] == [
-        'agent_hub_github_requests_total{exit="dfx_app",caller="task odd\\"name\\\\x\\n",resource="app",'
-        'endpoint="GET /app",outcome="counted",status="unauthorized"} 1',
-        'agent_hub_github_requests_total{exit="reader",caller="job pulls.read",resource="graphql",'
+        'agent_hub_github_requests_total{exit="dfx_app",identity="none",caller="task odd\\"name\\\\x\\n",'
+        'resource="app",endpoint="GET /app",outcome="counted",status="unauthorized"} 1',
+        'agent_hub_github_requests_total{exit="reader",identity="none",caller="job pulls.read",resource="graphql",'
         'endpoint="POST /graphql",outcome="counted",status="ok"} 2',
     ]
     assert lines[-1] == f"{github_calls.FAILURES_NAME} 0"
+
+
+def test_a_request_counts_under_the_credential_its_client_names(job: None) -> None:
+    """ADR-1914 section 2a and the owner's rule of 2026-12-22 (one counter per fact): the hub's capacity view takes its
+    counted requests per credential from this counter (`counted_by_budget`), never from a count of its own."""
+    calls = Calls()
+
+    def named(method: str, path: str, identity: object, authorization: str = TOKEN) -> httpx.Request:
+        request = _request(method, path, authorization)
+        request.extensions[github_calls.IDENTITY] = identity
+        return request
+
+    calls.count(github_calls.READER, named("POST", "/graphql", "installation:31"), "ok")
+    calls.count(github_calls.READER, named("GET", "/repos/o/n", "installation:31"), "not_modified")  # costs nothing
+    calls.count(github_calls.READER, named("GET", "/repos/o/n", "installation:31"), "rate_limited")  # not deducted
+    calls.count(github_calls.READER, named("POST", "/app/installations/31/access_tokens", "app:9", JWT), "ok")
+    calls.count(github_calls.MERGE_WRITER, named("PUT", "/repos/o/n/pulls/1/merge", "installation:31"), "ok")
+    calls.count(github_calls.MERGE_WRITER, named("PUT", "/repos/o/n/pulls/1/merge", "installation:31"), "ok")
+    calls.count(github_calls.DFX_APP, named("GET", "/repos/o/n", "token ghs_secret"), "ok")  # out of form: none
+    calls.count(github_calls.DFX_APP, _request("GET", "/repos/o/n"), "ok")  # named by no client: none
+    assert calls.counted_by_budget() == {
+        ("installation:31", "graphql", "reader"): 1,
+        ("app:9", "app", "reader"): 1,
+        ("installation:31", "core", "merge_writer"): 2,
+    }
+    assert ("dfx_app", "none", "job pulls.read", "core", "GET /repos/{r}", "counted", "ok") in calls.snapshot()
+    assert 'identity="installation:31"' in "\n".join(calls.lines())
+    assert github_calls.identified(None) == {}
+    assert github_calls.identified("installation:31") == {github_calls.IDENTITY: "installation:31"}
 
 
 def test_the_bound_holds_the_overflow_line_and_never_more(job: None) -> None:
@@ -166,8 +195,8 @@ def test_the_bound_holds_the_overflow_line_and_never_more(job: None) -> None:
         calls.count(github_calls.READER, _request("GET", path), "ok")
     calls.count(github_calls.MERGE_WRITER, _request("GET", "/repos/o/n"), "timeout")
     assert calls.snapshot() == {
-        ("reader", "job pulls.read", "core", "GET /repos/{r}", "counted", "ok"): 3,
-        ("reader", "job pulls.read", "core", "GET /repos/{r}/pulls", "counted", "ok"): 1,
+        ("reader", "none", "job pulls.read", "core", "GET /repos/{r}", "counted", "ok"): 3,
+        ("reader", "none", "job pulls.read", "core", "GET /repos/{r}/pulls", "counted", "ok"): 1,
         github_calls.OVERFLOW_KEY: 3,
     }
     assert len(calls.snapshot()) == 3  # the stated bound, the overflow line included
@@ -211,12 +240,12 @@ def test_a_sync_client_counts_every_answer_and_every_failure_as_no_answer(job: N
         with pytest.raises(ValueError, match="odd"):
             client.get("/odd")
     assert calls.snapshot() == {
-        ("merge_writer", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "counted", "ok"): 1,
-        ("merge_writer", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "not_modified", "not_modified"): 1,
-        ("merge_writer", "job pulls.read", "graphql", "POST /graphql", "counted", "ok"): 1,
-        ("merge_writer", "job pulls.read", "core", "GET /*", "no_answer", "timeout"): 1,
-        ("merge_writer", "job pulls.read", "core", "GET /*", "no_answer", "unreachable"): 1,
-        ("merge_writer", "job pulls.read", "core", "GET /*", "no_answer", "failed"): 1,
+        ("merge_writer", "none", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "counted", "ok"): 1,
+        ("merge_writer", "none", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "not_modified", "not_modified"): 1,
+        ("merge_writer", "none", "job pulls.read", "graphql", "POST /graphql", "counted", "ok"): 1,
+        ("merge_writer", "none", "job pulls.read", "core", "GET /*", "no_answer", "timeout"): 1,
+        ("merge_writer", "none", "job pulls.read", "core", "GET /*", "no_answer", "unreachable"): 1,
+        ("merge_writer", "none", "job pulls.read", "core", "GET /*", "no_answer", "failed"): 1,
     }
 
 
@@ -242,10 +271,10 @@ def test_an_async_client_counts_every_answer_and_every_failure_as_no_answer(job:
 
     asyncio.run(run())
     assert calls.snapshot() == {
-        ("reader", "job pulls.read", "graphql", "POST /graphql", "counted", "ok"): 1,
-        ("reader", "job pulls.read", "app", "POST /app/installations/*/access_tokens", "counted", "ok"): 1,
-        ("reader", "job pulls.read", "core", "GET /*", "no_answer", "timeout"): 1,
-        ("reader", "job pulls.read", "core", "GET /*", "no_answer", "unreachable"): 1,
+        ("reader", "none", "job pulls.read", "graphql", "POST /graphql", "counted", "ok"): 1,
+        ("reader", "none", "job pulls.read", "app", "POST /app/installations/*/access_tokens", "counted", "ok"): 1,
+        ("reader", "none", "job pulls.read", "core", "GET /*", "no_answer", "timeout"): 1,
+        ("reader", "none", "job pulls.read", "core", "GET /*", "no_answer", "unreachable"): 1,
     }
 
 
@@ -295,7 +324,9 @@ def test_the_counter_leaves_the_route_through_the_environment_s_proxy_as_httpx_b
         failures.append(type(refused.value))
         client.close()
     assert failures[0] is failures[1]  # both failed at the refusing proxy, neither went past it
-    assert calls.snapshot() == {("dfx_app", "job pulls.read", "core", "GET /graphql", "no_answer", "unreachable"): 1}
+    assert calls.snapshot() == {
+        ("dfx_app", "none", "job pulls.read", "core", "GET /graphql", "no_answer", "unreachable"): 1
+    }
 
     async def asynchronous() -> None:
         plain_async = httpx.AsyncClient(timeout=2.0)
@@ -308,7 +339,10 @@ def test_the_counter_leaves_the_route_through_the_environment_s_proxy_as_httpx_b
         await measured_async.aclose()
 
     asyncio.run(asynchronous())
-    assert calls.snapshot()[("reader", "job pulls.read", "core", "GET /repos/{r}", "no_answer", "unreachable")] == 1
+    assert (
+        calls.snapshot()[("reader", "none", "job pulls.read", "core", "GET /repos/{r}", "no_answer", "unreachable")]
+        == 1
+    )
 
 
 def test_only_a_known_exit_is_counted() -> None:
@@ -336,7 +370,9 @@ def test_a_request_the_caller_s_asyncio_timeout_ends_counts_once_as_no_answer(jo
                     await client.post("https://api.github.test/graphql", headers={"Authorization": TOKEN})
 
     asyncio.run(run())
-    assert calls.snapshot() == {("reader", "job pulls.read", "graphql", "POST /graphql", "no_answer", "timeout"): 1}
+    assert calls.snapshot() == {
+        ("reader", "none", "job pulls.read", "graphql", "POST /graphql", "no_answer", "timeout"): 1
+    }
 
 
 def test_a_task_cancelled_from_outside_during_send_is_counted_and_the_cancellation_goes_on(job: None) -> None:
@@ -352,7 +388,9 @@ def test_a_task_cancelled_from_outside_during_send_is_counted_and_the_cancellati
             assert task.cancelled()
 
     asyncio.run(run())
-    assert calls.snapshot() == {("dfx_app", "job pulls.read", "core", "GET /repos/{r}", "no_answer", "timeout"): 1}
+    assert calls.snapshot() == {
+        ("dfx_app", "none", "job pulls.read", "core", "GET /repos/{r}", "no_answer", "timeout"): 1
+    }
 
 
 class Interrupted(httpx.BaseTransport):
@@ -369,7 +407,7 @@ def test_a_sync_send_ended_by_a_base_exception_is_counted_and_the_very_same_exce
         client.get("https://api.github.test/repos/o/n/pulls/7")
     assert type(raised.value) is KeyboardInterrupt
     assert calls.snapshot() == {
-        ("merge_writer", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "no_answer", "failed"): 1
+        ("merge_writer", "none", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "no_answer", "failed"): 1
     }
 
 
@@ -382,4 +420,6 @@ def test_a_rate_limit_refusal_is_no_counted_request(job: None) -> None:
         httpx.Client(transport=httpx.MockTransport(lambda _r: limited)), github_calls.READER, calls=calls
     ) as c:
         assert c.post("https://api.github.test/graphql", headers={"Authorization": TOKEN}).status_code == 403
-    assert calls.snapshot() == {("reader", "job pulls.read", "graphql", "POST /graphql", "refused", "rate_limited"): 1}
+    assert calls.snapshot() == {
+        ("reader", "none", "job pulls.read", "graphql", "POST /graphql", "refused", "rate_limited"): 1
+    }

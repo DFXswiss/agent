@@ -81,7 +81,7 @@ async def workflows_between(github: GitHubClient, repo: str, base: str | None, t
     2): `GET /repos/{r}/compare/{base}...{target}`. No base, a compare GitHub cannot answer, or one that lists
     `MAX_COMPARE_FILES` files (GitHub leaves the rest out) counts as one that does; a transient failure or a refused
     token is passed on. Every write of a ref by a company account's App decides its widening with it (`github.push`,
-    `github.create_branch`, `github.merge`, `github.rebase`, the branch keeper)."""
+    `github.create_branch`, `github.merge`, `github.rebase`)."""
     if base is None:
         return True
     try:

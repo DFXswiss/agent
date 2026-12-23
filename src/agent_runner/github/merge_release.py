@@ -15,7 +15,7 @@ The hub refuses a merge into a release base or of a release pull request (`merge
 
 This module imports nothing of the runner: the registration (`agent_runner.operations.register`) and the pipeline
 (`agent_runner.operations.pipeline`) read it without the chain of `agent_runner.github.merge`, which reaches back into
-the pipeline (`merge` -> `keeper_migrations` -> `merge_base` -> `archives` -> `snapshot` -> `pipeline.existing`).
+the pipeline (`merge` -> `merge_base` -> `archives` -> `snapshot` -> `pipeline.existing`).
 """
 
 from __future__ import annotations

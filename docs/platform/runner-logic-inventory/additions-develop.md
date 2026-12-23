@@ -11,7 +11,7 @@ Line numbers refer to fc9d22e.
 
 ## Modules
 
-`src/agent_runner/github/pullbatch.py` | none - batches the keeper's GitHub reads, transport
+`src/agent_runner/github/pullbatch.py` | none - batches the conflict watch's GitHub reads (the keeper's too until ADR-1316 P9a), transport
 `src/agent_runner/model/retry.py` | AD-01
 `src/agent_runner/skills/__init__.py` | none - package marker
 `src/agent_runner/skills/consumers.py` | none - verifies and keeps signed settings

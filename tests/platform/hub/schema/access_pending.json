@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["occasion", "text"],
+    ["subject", "text"],
+    ["trigger", "text"],
+    ["user_id", "uuid"],
+    ["kind", "text"],
+    ["record_id", "uuid"],
+    ["removed", "boolean"],
+    ["pos", "bigint"],
+    ["requested_at", "timestamp with time zone"],
+    ["decided_at", "timestamp with time zone"],
+    ["attempts", "integer"],
+    ["retry_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["occasion", "subject", "trigger"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the model access decisions a request or a device push leaves for just after its answer (ADR-1191 section 4,",
+      "migration 20261218193348_access_pending)"
+    ],
+    "primary_key": [
+      "one open decision per occasion, subject and trigger (migration 20261218193348_access_pending)"
+    ],
+    "writer": [
+      "opened and closed again, never deleted (migration 20261218193348_access_pending)"
+    ]
+  }
+}

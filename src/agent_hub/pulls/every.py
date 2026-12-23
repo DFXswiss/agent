@@ -322,9 +322,8 @@ def open_all(
     if found.age is not None:
         params["hours"] = HOURS[found.age]
     if found.person is not None:
-        mine = overview.candidates(connection, org_id, found.person, wgs)
-        params["tasks"] = mine
-        params["prefixes"] = sorted({str(task)[:8] for task in mine})
+        # the person's open pull requests by their stored responsible task (`overview.mine_sql`)
+        params["tasks"] = overview.candidates(connection, org_id, found.person, wgs)
     query = _statement(
         repo=found.repo is not None,
         state=found.state is not None,
@@ -334,7 +333,13 @@ def open_all(
         sort=found.sort,
         after=found.after is not None,
     )
-    row = connection.execute(query, params).fetchone()
+    # with a person the read runs without JIT and unprepared, as the person's reads of `overview` do (`overview.NO_JIT`,
+    # `overview._prepare`): the planner's estimate of one probe per task of the person passes `jit_above_cost`, and
+    # compiling took up to 2 s per request on one core (ADR-1191 V47)
+    filtered = found.person is not None
+    if filtered:
+        connection.execute(overview.NO_JIT)
+    row = connection.execute(query, params, prepare=False if filtered else None).fetchone()
     assert row is not None  # an aggregate without GROUP BY answers one row
     total, uncounted, named, items = row
     if found.repo is not None and named == 0:

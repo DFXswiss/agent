@@ -35,11 +35,19 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   every waiting ticket every two seconds, so an audit row each would only repeat that table; a release of the session
   it asks for is recorded on the session as every release of ADR-631 is (`hub.session.release_*`, the mark
   `release_requested` of `agent_hub.capacity.marks`);
+* it is the periodic report of the minimal VM launcher of a runner device: `POST /v1/device/launcher/report`
+  (ADR-2020 section 3 point 4, ML-03) stores the newest report of the device in `hub.launcher_report` (its own record,
+  the changes of the device's state kept by its history trigger), and a launcher reports every 15 seconds, so an audit
+  row each would only repeat that table; the result of an order writes its own `device.launcher_order` row;
 * it is a step of the operation protocol of a handed-over operation (ADR-538 section 4b): the route of a pre-check, the
   pre-check request, a value of the central executor, a receiver's read and take of it and a request for re-delivery
   (`POST /v1/device/central-checks/route`, `POST /v1/device/central-checks`, `POST /v1/device/central-transfers/answer`,
   `/peek`, `/take`, `/redeliver`) are recorded as metadata in `hub.central_route` and `hub.central_transfer` (their own
-  record, append-only), several per operation, and the operation itself is audited by its registration and steps.
+  record, append-only), several per operation, and the operation itself is audited by its registration and steps;
+* it is a step of a placed run (rule E-92, ADR-1776): a target's report of an attempt and a source's cancel of it
+  (`POST /v1/device/run-placements/report`, `/cancel`) are recorded in `hub.run_placement` (its own record, never
+  deleted) with every change of state kept in `hub.row_history`, and a target renews its attempt's lease every thirty
+  seconds, so an audit row each would only repeat that table; the `test.run` itself is audited by its registration.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -55,6 +63,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/recovery/finish"),
         ("POST", "/v1/device/outbox"),
         ("POST", "/v1/device/work-start"),
+        ("POST", "/v1/device/launcher/report"),
         ("POST", "/v1/device/requests/{id}/responses"),
         ("POST", "/v1/community/join"),
         ("PUT", "/v1/community/read"),
@@ -73,5 +82,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/central-transfers/peek"),
         ("POST", "/v1/device/central-transfers/take"),
         ("POST", "/v1/device/central-transfers/redeliver"),
+        ("POST", "/v1/device/run-placements/report"),
+        ("POST", "/v1/device/run-placements/cancel"),
     }
 )

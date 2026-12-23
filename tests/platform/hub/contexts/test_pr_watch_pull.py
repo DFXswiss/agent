@@ -169,8 +169,9 @@ def test_a_name_the_hubs_records_do_not_tie_to_the_task_is_not_served(
     checkpoints: Checkpoints, core_org: CoreOrg
 ) -> None:
     """The binding is security relevant once the hub decides the state: a device's name alone serves nothing. A
-    foreign pull request - kept by the reader, but tied to another task or to none - is `unbound` (the device reads the
-    link at GitHub as an uncovered one), and served only once the hub's own records tie it to the watching task."""
+    foreign pull request - kept by the reader, but tied to another task or to none - gets no state, and the hub hands
+    it to no device to read (no `unbound`: the device reports it `checking` and reads it nowhere, ADR-1316 section 5);
+    it is served only once the hub's own records tie it to the watching task."""
     core_org(str(checkpoints.scene.org))
     repo_id = core_repo(checkpoints)
     core_pull(checkpoints, repo_id)
@@ -180,7 +181,7 @@ def test_a_name_the_hubs_records_do_not_tie_to_the_task_is_not_served(
     assert report(checkpoints, item("checking", key=None, pull=named()))[0] == 200
     assert kept(checkpoints) == [(repo_id, NUMBER)]
     (entry,) = watched(checkpoints)["items"]
-    assert ("pull" in entry, entry.get("unbound")) == (False, True)
+    assert ("pull" in entry, "unbound" in entry) == (False, False)
     tied(checkpoints, repo_id, task)
     (entry,) = watched(checkpoints)["items"]
     assert ("pull" in entry, "unbound" in entry) == (True, False)
@@ -265,7 +266,7 @@ def test_a_covered_link_past_the_bound_names_the_readers_cause(checkpoints: Chec
     device reports it `checking` with `pending`; past the bound the hub names the cause itself - its reason `reader`,
     before the device's `pending`, with the reader's state as `read` (GitHub's error, the hold and the quota, ADR-1316
     section 4) - in the link list, the single read and the audit of the job; once the reader reads again the device's
-    reason shows, and a link the hub's records do not tie is never `reader`."""
+    reason shows, and a link the hub's records do not tie is never `reader` but `untied`."""
     online(checkpoints)
     repo_id, _updated = bound(checkpoints, core_org)
     desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
@@ -339,6 +340,20 @@ def test_a_covered_link_past_the_bound_names_the_readers_cause(checkpoints: Chec
     desk.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s", repo_id)
     assert links(checkpoints)[0]["untold"]["reason"] == "reader"
     desk.execute("UPDATE hub.pr_link_watch SET number = %s", NUMBER + 1)
+    # ... but `untied`: the hub serves it no state and hands it to no device, so it names its own reason, not the
+    # device's `pending` (D2 of the post-merge Review 1 of #1968)
+    untied = {"since": first, "basis": "read", "reason": "untied"}
+    assert links(checkpoints)[0]["untold"] == untied
+    assert error(checkpoints.scene.reader.browser.get(path))[1]["untold"] == untied
+    assert jobs.pr_watch_untold(context) == 1
+    untold_rows = [row[3] for row in audit_rows(desk, "pr.conflict") if row[3].get("event") == "untold"]
+    assert untold_rows[-1] == {"epoch": 1, "event": "untold", "reason": "untied"}
+    # the hub's facts of the session still come first
+    online(checkpoints, connected=False)
+    assert links(checkpoints)[0]["untold"]["reason"] == "device_away"
+    online(checkpoints)
+    # a repository the hub no longer lists covers nothing: the device reads the link at GitHub, its reason shows
+    desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", now, repo_id)
     assert links(checkpoints)[0]["untold"] == {"since": first, "basis": "read", "reason": "pending"}
 
 

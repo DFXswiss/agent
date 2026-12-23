@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["access_key", "text"],
+    ["kind", "text"],
+    ["model", "text"],
+    ["identity", "text"],
+    ["at", "timestamp with time zone"],
+    ["until", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["org_id", "uuid"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["reason", "text"],
+    ["ended_by", "text"]
+  ],
+  "indexes": [
+    "(access_key, at)",
+    "(org_id, created_at)",
+    "(access_key) WHERE ((ended_at IS NULL) AND (kind <> 'deferred'::text))"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)",
+      "migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`"
+    ],
+    "indexes": [
+      "and the limits that can still hold, which `_UNDECIDED` probes for each live session"
+    ]
+  }
+}

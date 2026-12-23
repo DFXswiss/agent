@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["seq", "integer"],
+    ["entry_text", "text"],
+    ["entry_hash", "text"],
+    ["type", "text"],
+    ["subject_id", "uuid"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "entry_hash"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

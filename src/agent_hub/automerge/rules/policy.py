@@ -74,14 +74,15 @@ GATE_WORK_MINIMUM = 7
 amendment of 2026-12-22 "The gates are central"). A release constant, the single source of the refusals of gate work;
 unlike `agent_hub.device.runner_version.MINIMUM` it holds back no other work, so `MINIMUM` stays a VM-only minimum.
 `github.merge` needs `merge_target` (check H3d, runner version 7) and the hub orders no device an auto-merge attempt
-(WP-29a). It is 7 in the change that also makes check H3e refuse a session's `github.update_pull_request` without
-`ready_target` from a runner below it (`agent_hub.operations.readying.refuses_below_gate_work`, `runner_outdated`) and
-auto-merge hand such a runner no `ready` order (`agent_hub.automerge.store.orders_ready`); those refusals come in the
-same pull request once the runner's Ready rule is gone (WP-29b, #1939, pending). Until both are in, the strict half of
-`tests/platform/hub/automerge/rules/test_review2_gates_central.py` (from 7, #2105) turns the light check `check` red
-on this head, which the hub's own merges need; a person who merges by hand keeps the order the pull request states.
-Then a runner of version 6, whose own Ready rule would judge Review 2 with the base's `review2_model`, judges no Ready
-and no merge."""
+(WP-29a). It is 7, and the change that raised it also made check H3e refuse a session's `github.update_pull_request`
+without `ready_target` from a runner below it or of an unknown version
+(`agent_hub.operations.readying.refuses_below_gate_work`, `runner_outdated`) and auto-merge hand such a runner no
+`ready` order (`agent_hub.automerge.store.orders_ready`), after the runner's Ready rule was gone (WP-29b, #1939). So a
+runner of
+version 6, whose own Ready rule would judge Review 2 with the base's `review2_model`, judges no Ready and no merge, and
+a runner from 7 that still has its own Ready rule takes the hub's model (`review2_models`).
+`tests/platform/hub/automerge/rules/test_review2_gates_central.py` pins the base's own `review2_model` while it is below
+7 and holds the strict half in the change that raises it."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -180,10 +181,11 @@ def gates_take_decision() -> bool:
     gate work only to such runners (`GATE_WORK_MINIMUM` at least `REVIEW2_MODELS_RUNNER`): a runner from
     `REVIEW2_MODELS_RUNNER` takes the hub's model, one of this release decides no Ready and no merge at all (WP-29), and
     a runner below `GATE_WORK_MINIMUM` gets no Ready and no merge to judge. True with `GATE_WORK_MINIMUM` at 7 and
-    `MINIMUM` still 6; the refusals of check H3e and of auto-merge's `ready` order come in the same pull request after
-    #1939, and the strict half of `tests/platform/hub/automerge/rules/test_review2_gates_central.py` (from 7, #2105)
-    turns the light check `check` red on the head until no runner module of this release decides Ready and each
-    gate-work path refuses a runner below `GATE_WORK_MINIMUM`."""
+    `MINIMUM` still 6: check H3e refuses such a runner's `github.update_pull_request` without `ready_target`
+    (`agent_hub.operations.readying.refuses_below_gate_work`) and auto-merge hands it no `ready` order
+    (`agent_hub.automerge.store.orders_ready`); the strict half of
+    `tests/platform/hub/automerge/rules/test_review2_gates_central.py` fails when a runner module of this release
+    decides Ready or a gate-work path no longer refuses a runner below `GATE_WORK_MINIMUM`."""
     from agent_hub.device import runner_version  # noqa: PLC0415 - kept out of the module's import graph
 
     return runner_version.MINIMUM >= REVIEW2_MODELS_RUNNER or GATE_WORK_MINIMUM >= REVIEW2_MODELS_RUNNER
