@@ -501,9 +501,11 @@ async def put_device_credential(
 
 
 class RevealBody(BaseModel):
-    """Body of `POST /v1/orgs/{org}/kas/reveal`: the version of the record the client opened to show its password."""
+    """Body of `POST /v1/orgs/{org}/kas/reveal`: the ID and version of the record the client opened to show its
+    password (both are checked against the stored record, so the audit row names the record that was shown)."""
 
     model_config = ConfigDict(extra="forbid")
+    record_id: Annotated[str, Field(pattern=UUID7)]
     version: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 
 
@@ -575,7 +577,15 @@ async def reveal_org_kas(context: Context, principal: CurrentPrincipal, org: str
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         if not person:
             raise HubError("forbidden", detail={"reason": "human_only"})
-        orgkas.reveal(connection, org=found, actor=shown_to, version=body.version, now=now)
+        orgkas.reveal(
+            connection,
+            org=found,
+            user=user,
+            actor=shown_to,
+            record_id=UUID(body.record_id),
+            version=body.version,
+            now=now,
+        )
 
     await _in_transaction(context, work)
     return {}

@@ -141,7 +141,9 @@ def _session_refusals(session: Actor, studio: Studio, record_id: str, version: i
         ),
         "DELETE /v1/orgs/{org}/kas (session: 403)": slowest(lambda: status(session.browser.delete(_url(studio)), 403)),
         "POST /v1/orgs/{org}/kas/reveal (session: 403)": slowest(
-            lambda: status(session.browser.post(_url(studio, "/reveal"), json={"version": version}), 403)
+            lambda: status(
+                session.browser.post(_url(studio, "/reveal"), json={"record_id": record_id, "version": version}), 403
+            )
         ),
         "POST /v1/orgs/{org}/kas/move (session: 403)": slowest(
             lambda: status(session.browser.post(_url(studio, "/move"), json=record), 403)
@@ -228,7 +230,9 @@ def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
     figures = {
         "GET /v1/orgs/{org}/kas": slowest(lambda: status(admin.browser.get(_url(studio)), 200)),
         "POST /v1/orgs/{org}/kas/reveal": slowest(
-            lambda: status(admin.browser.post(_url(studio, "/reveal"), json={"version": 1}), 200)
+            lambda: status(
+                admin.browser.post(_url(studio, "/reveal"), json={"record_id": record_id, "version": 1}), 200
+            )
         ),
         "GET /v1/orgs/{org}/subscriptions (program_records with the kas record)": slowest(
             lambda: status(admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions"), 200)

@@ -106,6 +106,14 @@ def admit(connection: Connection, *, org: UUID, user: UUID, session: bool) -> No
         raise HubError("forbidden", detail={"reason": "human_only"})
 
 
+def _locked_admin(connection: Connection, org: UUID, user: UUID) -> None:
+    """The organization's lock (`records.lock_owner`), then the admin right again under it: a demotion in the
+    organization's log holds the same row (`orgs.append`), so one that committed while this write waited is seen here
+    and refused with the `404` of the rule, as `orgowned._rotate_org` does."""
+    records.lock_owner(connection, org, records.ORG)
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+
+
 def held(connection: Connection, org: UUID) -> bool:
     """Whether the organization holds its `kas` record (one probe of `credential_owner_primary`)."""
     return connection.execute(_HELD, (org, KIND)).fetchone() is not None
@@ -177,7 +185,7 @@ def put(
 ) -> records.Change:
     """Store a version of the organization's record (module docstring)."""
     admit(connection, org=org, user=user, session=session)
-    records.lock_owner(connection, org, records.ORG)
+    _locked_admin(connection, org, user)
     header = _checked(connection, org, record, author)
     content = _content(record, header, expected_version)
     found = stored(connection, org, lock=True)
@@ -217,7 +225,7 @@ def delete(
 ) -> records.Change:
     """Remove the organization's record (module docstring)."""
     admit(connection, org=org, user=user, session=session)
-    records.lock_owner(connection, org, records.ORG)
+    _locked_admin(connection, org, user)
     row = connection.execute(
         "DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
         " RETURNING id, version",
@@ -230,13 +238,26 @@ def delete(
     return records.Change(version=version, devices=())
 
 
-def reveal(connection: Connection, *, org: UUID, actor: records.Author, version: int, now: datetime) -> None:
-    """Record that an active admin's client shows the password of the stored version (module docstring); the caller
-    checked the admin right and the person (`routes.reveal_org_kas`), so neither is read again here."""
+def reveal(
+    connection: Connection,
+    *,
+    org: UUID,
+    user: UUID,
+    actor: records.Author,
+    record_id: UUID,
+    version: int,
+    now: datetime,
+) -> None:
+    """Record that an active admin's client shows the password of the stored record `record_id` of `version` (module
+    docstring). The route checked the admin right and the person (`routes.reveal_org_kas`); the right is read again
+    under the organization's lock (`_locked_admin`), so a demotion that commits meanwhile refuses it. Another record or
+    version - the record was replaced, or deleted and stored anew, after the client opened it - is `409
+    version_conflict` with the stored version, and nothing is audited."""
+    _locked_admin(connection, org, user)
     found = stored(connection, org)
     if found is None:
         raise HubError("not_found")
-    if version != found.version:
+    if record_id != found.id or version != found.version:
         raise HubError("version_conflict", detail={"expected": found.version})
     _audit(connection, "credential.reveal", actor, now, record_id=found.id, version=version, owner_kind="org", org=org)
 
@@ -257,7 +278,7 @@ def move(
     admit(connection, org=org, user=user, session=session)
     # the order of the transfer of subscriptions (`orgowned.put_item`): the former owner first, then the new one
     records.lock_owner(connection, user, records.USER)
-    records.lock_owner(connection, org, records.ORG)
+    _locked_admin(connection, org, user)
     header = _checked(connection, org, record, author)
     own = stored(connection, user, records.USER, lock=True)
     held = stored(connection, org, lock=True)

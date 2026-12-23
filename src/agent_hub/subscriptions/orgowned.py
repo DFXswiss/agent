@@ -687,11 +687,13 @@ def _rotate_org(
 ) -> records.Rotation:
     """`rotate_org` inside its `verdict.held` block."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
-    if session and orgkas.held(connection, org):
-        raise HubError("forbidden", detail={"reason": "human_only"})
     records.lock_owner(connection, org, records.ORG)
     # the admin right again under the organization's lock, which a demotion in its log holds as well
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    # the KAS login's presence under the same lock, which its first store and its move hold too (`orgkas`): a session
+    # is refused whenever the login exists when its rotation is decided, after the 404 rule
+    if session and orgkas.held(connection, org):
+        raise HubError("forbidden", detail={"reason": "human_only"})
     current = cred_epoch(connection, str(org)) or 0
     if epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
