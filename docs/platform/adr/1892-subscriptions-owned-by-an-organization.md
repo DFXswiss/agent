@@ -225,12 +225,19 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   The web writes on the owner's visit of "My subscriptions" (`syncOwnAddresses`) and on an admin's (`syncOrgAddresses`, from the one answer of `?records=sealed`); the agent tool writes with `agent-platform subscriptions addresses [--org <org_id>]`.
   Every writer compares each stored address of a record it opened with the record and writes the organizations where an address is due or where the stored one opens to another address (`addressWrites` of the web, `subaddresses.store` of the agent tool).
   Renewals, re-seals and the unattended login keep the stored addresses unchanged: they write the record, never this table (`src/agent_hub/subscriptions/routes.py:472-492`, `src/agent_runner/credentials/subscriptions.py:21-30`).
+  Every write names the record version its writer opened (`version`), and the hub refuses a version it no longer holds with `409 version_conflict`, so a write that read the record before a login with a new account never restores the former account's address; the writer loads again.
+  The hub takes the write under the share locks of the organizations' rows and of the record's row, in the order of a login's write, so a write and a login or a change of an organization's members or epochs never interleave.
+  A writer whose verified record names no address writes the organization with `sealed` null (`reason` `absent`), which ends the stored address; a record that does not verify or open is never written.
+  A request names at most 50 addresses; a writer whose record is due in more organizations writes it in several requests, and a refused record never stops the others.
+  A stored address the write names again unchanged is not appended again (`unchanged` of the answer).
 - Limit 1 - a person's login with a new account: the login (`claude.login` with `request_id`) runs on a platform device (`src/agent_hub/subscriptions/routes.py:511-516`), which holds no member key.
   A device reads an organization's scope only while a workgroup of it is assigned to it (`src/agent_hub/log/state.py:287-288`), and from P7 of ADR-538 a runner of the platform holds no organization scope at all (`docs/platform/key-model.md:383`).
   So the device cannot seal the new address.
   The hub clears the stored addresses of that record in the same transaction as the record's write (`addresses.clear_for_login`, `src/agent_hub/subscriptions/routes.py:532-535`), and the owner's client - an admin's for an organization's record - writes the new ones, one per organization, in one request with its next visit.
   The same clear runs when a device stores a login of the primary record of a subscription kind - a person's or an organization's `claude_subscription` or `openai_subscription` - while it answers a request (`PUT /v1/device/credentials/{owner}/{kind}`, `src/agent_hub/credentials/routes.py:460-463`); its renewal keeps the addresses.
   Until then the row says why with its ID and the repair (`admins_login`, `owner_login`), never the former account's address.
+  The clear runs only when the login stored a new version: a repeat of a login already stored clears nothing.
+  The owner's own upload of the primary record (`PUT /v1/me/credentials/{kind}`) clears the same way when it replaces the account, or names none, and keeps the addresses for the same account.
 - Limit 2 - the operator's pool in an organization without an operator member: such an organization's scope key is wrapped only for its members, so nobody who opens the record can seal for it; the row stays without an address and says so with its ID and the step that works (`outside`: an admin of the organization adds a platform operator as a member, whose next visit stores it).
 - Existing records get their addresses once: an admin runs `agent-platform subscriptions addresses --org <org_id>` for the organization's records (or opens "My subscriptions"); a person's own records are filled by the person's client on the next visit or by `agent-platform subscriptions addresses`.
   The central executor is no writer in this change: renewals keep the addresses, and an organization's records are written by its admins' clients.
@@ -249,6 +256,8 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   `tests/platform/hub/subscriptions/test_subscription_address.py` measures `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/subscriptions/{id}/addresses` as routes, every single request within 100 ms.
   It measures `PUT /v1/device/subscriptions/{id}`, `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/sessions/{id}` statement by statement only: the clear of a login (`addresses.clear_for_login`) and the three statements of `annotate` for the most entries one session serves, each within 100 ms.
   The figures come from the timing job of `platform-runner`, which a person starts.
+  The current address of a record and organization is read from `hub.subscription_address_head` (migration `20261223202432_subscription_address_head`), one row per pair kept by an insert trigger of the history, on its primary key; no read scans the history of a pair.
+  The write takes the organizations' rows and the record's row on their primary keys, then one insert; the clear of a login one insert from the head on its primary key.
 
 ### 7. Performance
 

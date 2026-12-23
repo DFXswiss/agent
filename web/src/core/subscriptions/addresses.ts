@@ -18,8 +18,11 @@
 //   (`own_addresses` of the same list), an admin's for an organization's (`addresses` of
 //   `GET /v1/orgs/{org}/subscriptions?records=sealed`) - seals the record's address for every organization where the
 //   hub names it due (missing, cleared by a login with a new account, sealed under an older epoch) or where the stored
-//   one opens to another address, one request per record (`PUT /v1/subscriptions/{id}/addresses`), each only while the
-//   load that read it is still the newest of its page (`live`).
+//   one opens to another address, in requests of at most `MAX_WRITE` addresses (`PUT /v1/subscriptions/{id}/addresses`)
+//   that name the record version the load read, each only while the load that read it is still the newest of its page
+//   (`live`). A version the hub no longer holds is refused (`stale`) and the page loads again; a verified record that
+//   names no address ends the stored ones (`sealed` null); a record that did not open is never written. Every record
+//   ends with an outcome (`AddressOutcome`) the page shows.
 // - Limit 1: a login with a new account runs on a platform device that holds no member key; the hub clears the stored
 //   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
 // - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
@@ -28,7 +31,7 @@ import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
 import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { epochKey, ORG } from '../log/state';
 import { isRecord } from '../registry';
-import type { RequestsContext } from '../requests/client';
+import { type RequestsContext, requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 
@@ -136,6 +139,8 @@ export async function openAddressOf(
 export interface AddressEntry {
   readonly id: string;
   readonly kind: string;
+  /** The record's version the hub stored when it answered: the version every write of this load names. */
+  readonly version: number;
   readonly sealed: readonly SealedAddress[];
   readonly due: readonly string[];
 }
@@ -145,85 +150,150 @@ export function addressEntries(value: unknown): AddressEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item): AddressEntry[] => {
     if (!isRecord(item) || typeof item.id !== 'string' || typeof item.kind !== 'string') return [];
+    if (!Number.isSafeInteger(item.version) || (item.version as number) < 1) return [];
     if (!Array.isArray(item.sealed) || !Array.isArray(item.due)) return [];
     const sealed = item.sealed.map(sealedOf).filter((found) => found !== null);
     const due = item.due.filter((org): org is string => typeof org === 'string');
-    return [{ id: item.id, kind: item.kind, sealed, due }];
+    return [{ id: item.id, kind: item.kind, version: item.version as number, sealed, due }];
   });
 }
 
-/** The addresses of one record to write: the organizations and the address its opened record names. */
+/** What the writer opened of its records, by record ID: the address a verified record names, null when it names none.
+ *  A record that did not open (a failed read, a record that does not verify) is not named: nothing of it is written. */
+export type OpenedAddresses = ReadonlyMap<string, string | null>;
+
+/** The addresses of one record to write: the version the load read, the organizations, and the address its opened
+ *  record names - null when it names none, which ends the stored ones (`absent`). */
 export interface AddressWrite {
   readonly id: string;
-  readonly email: string;
+  readonly version: number;
+  readonly email: string | null;
   readonly orgs: readonly string[];
 }
 
+/** The most addresses one request names (`MAX_WRITE` of `agent_hub.subscriptions.addresses`); a record due in more
+ *  organizations is written in several requests. */
+export const MAX_WRITE = 50;
+
+/** What became of the addresses of one record: `written`; `stale` - the hub holds a newer version than the load read
+ *  (`409 version_conflict`), so the page loads again; `unreadable` - its record did not open, so nothing was written
+ *  and its rows keep the hub's reason; `unwritable` - the browser holds no current member key of an organization it is
+ *  due in; `failed` - the hub refused or did not answer (`code`). */
+export type AddressOutcome =
+  | { readonly id: string; readonly status: 'written' | 'stale' | 'unreadable' | 'unwritable' }
+  | { readonly id: string; readonly status: 'failed'; readonly code: string };
+
 /**
- * What the writer's browser writes (module comment): for every entry whose opened record names an address (`emails`,
- * by record ID), the organizations the hub names due and those whose stored address opens to another one or not at
- * all - only those whose current member key the browser holds.
+ * What the writer's browser writes (module comment): for every entry whose record it opened (`opened`), the
+ * organizations the hub names due and those whose stored address opens to another one or not at all - and, for a
+ * record that names no address, every organization that still holds one -, only those whose current epoch the browser
+ * knows from the verified log and, for an address to seal, whose current member key it holds. An entry with work whose
+ * record did not open is `unreadable`; one with an organization the browser cannot write is `unwritable` (its other
+ * organizations are written).
  */
 export async function addressWrites(
   state: StoreState,
   entries: readonly AddressEntry[],
-  emails: ReadonlyMap<string, string>,
-): Promise<AddressWrite[]> {
+  opened: OpenedAddresses,
+): Promise<{ readonly writes: AddressWrite[]; readonly outcomes: AddressOutcome[] }> {
   const writes: AddressWrite[] = [];
+  const outcomes: AddressOutcome[] = [];
   for (const entry of entries) {
-    const email = emails.get(entry.id);
-    if (email === undefined || !isAddress(email)) continue;
+    if (!opened.has(entry.id)) {
+      if (entry.due.length > 0 || entry.sealed.length > 0) outcomes.push({ id: entry.id, status: 'unreadable' });
+      continue;
+    }
+    const found = opened.get(entry.id) ?? null;
+    const email = isAddress(found) ? found : null;
     const orgs = new Set(entry.due);
     for (const item of entry.sealed) {
-      const opened = await openAddressOf(state, entry.id, { sealed: item });
-      if (opened.status !== 'found' || opened.email !== email) orgs.add(item.orgId);
+      if (email === null) {
+        orgs.add(item.orgId);
+        continue;
+      }
+      const shown = await openAddressOf(state, entry.id, { sealed: item });
+      if (shown.status !== 'found' || shown.email !== email) orgs.add(item.orgId);
     }
-    const writable = [...orgs].filter((org) => currentKey(state, org) !== null).sort();
-    if (writable.length > 0) writes.push({ id: entry.id, email, orgs: writable });
+    const writable = [...orgs].filter((org) => writableIn(state, org, email)).sort();
+    if (writable.length < orgs.size) outcomes.push({ id: entry.id, status: 'unwritable' });
+    if (writable.length > 0) writes.push({ id: entry.id, version: entry.version, email, orgs: writable });
   }
-  return writes;
+  return { writes, outcomes };
+}
+
+/** Whether the browser can write the address of `org`: the verified log names its current epoch and, for an address to
+ *  seal, the browser holds that epoch's member key. */
+function writableIn(state: StoreState, org: string, email: string | null): boolean {
+  return email === null ? currentEpoch(state, org) !== null : currentKey(state, org) !== null;
+}
+
+/** The current epoch of `org`'s member key from its verified log, null without one. */
+function currentEpoch(state: StoreState, org: string): number | null {
+  const log = orgEntry(state.orgs, org).log?.state ?? null;
+  return log === null ? null : log.epoch(ORG, org);
 }
 
 /** The current epoch of `org`'s member key and that key, null when the browser holds no verified log or key. */
 function currentKey(state: StoreState, org: string) {
-  const log = orgEntry(state.orgs, org).log?.state ?? null;
-  if (log === null) return null;
-  const epoch = log.epoch(ORG, org);
+  const epoch = currentEpoch(state, org);
+  if (epoch === null) return null;
   const key = memberKey(state, org, epoch);
   return key === null ? null : { epoch, key };
 }
 
-/** Seals and stores `writes`, one request per record, each only while `live()` (the load that read them is still the
- *  newest of its page and nobody signed out); a record whose write fails keeps its rows saying why. Returns the number
- *  of records written. */
+/** The items of one record's write: each organization's address sealed under its current epoch, or `sealed` null for a
+ *  record that names none; an organization the browser can no longer write is left out. */
+async function writeItems(state: StoreState, write: AddressWrite) {
+  const items: { org_id: string; epoch: number; sealed: string | null }[] = [];
+  for (const org of write.orgs) {
+    if (write.email === null) {
+      const epoch = currentEpoch(state, org);
+      if (epoch !== null) items.push({ org_id: org, epoch, sealed: null });
+      continue;
+    }
+    const found = currentKey(state, org);
+    if (found === null) continue;
+    const sealed = await sealAddress(found.key, { orgId: org, epoch: found.epoch, recordId: write.id }, write.email);
+    items.push({ org_id: org, epoch: found.epoch, sealed });
+  }
+  return items;
+}
+
+/** Seals and stores `writes`, each record in requests of at most `MAX_WRITE` addresses naming the version its load
+ *  read, each request only while `live()` (the load that read them is still the newest of its page and nobody signed
+ *  out). A refused request ends that record's write with its outcome (`stale` for `409 version_conflict`, else
+ *  `failed` with the code); the other records are written all the same. Returns the outcome of every record it
+ *  started. */
 export async function writeAddresses(
   context: Pick<RequestsContext, 'client' | 'store'>,
   writes: readonly AddressWrite[],
   live: () => boolean,
-): Promise<number> {
-  let written = 0;
+): Promise<AddressOutcome[]> {
+  const outcomes: AddressOutcome[] = [];
   for (const write of writes) {
-    if (!live()) return written;
-    const state = context.store.getState();
-    const addresses = [];
-    for (const org of write.orgs) {
-      const found = currentKey(state, org);
-      if (found === null) continue;
-      const sealed = await sealAddress(found.key, { orgId: org, epoch: found.epoch, recordId: write.id }, write.email);
-      addresses.push({ org_id: org, epoch: found.epoch, sealed });
+    if (!live()) return outcomes;
+    const items = await writeItems(context.store.getState(), write);
+    let outcome: AddressOutcome | null = null;
+    for (let start = 0; start < items.length && outcome === null; start += MAX_WRITE) {
+      if (!live()) return outcomes;
+      try {
+        await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(write.id)}/addresses`, {
+          body: { version: write.version, addresses: items.slice(start, start + MAX_WRITE) },
+        });
+      } catch (error) {
+        const code = requestErrorCode(error);
+        outcome =
+          code === 'version_conflict' ? { id: write.id, status: 'stale' } : { id: write.id, status: 'failed', code };
+      }
     }
-    if (addresses.length === 0 || !live()) continue;
-    try {
-      await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(write.id)}/addresses`, {
-        body: { addresses },
-      });
-      written += 1;
-    } catch {
-      // the rows of the record keep naming the reason; the next load writes it again
-    }
+    if (items.length > 0) outcomes.push(outcome ?? { id: write.id, status: 'written' });
   }
-  return written;
+  return outcomes;
 }
+
+/** Whether the page loads again: a write found a newer version of its record than its load read (`stale`). */
+export const reloadAfter = (outcomes: readonly AddressOutcome[]): boolean =>
+  outcomes.some((outcome) => outcome.status === 'stale');
 
 /** The owner's own login of the second program as its opened record names it. */
 export interface ProgramAddress {

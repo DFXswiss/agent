@@ -10,6 +10,7 @@
 // notification, when the range of the chart changes, and on its own reload.
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
+import { reloadAfter } from '../../core/subscriptions/addresses';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
 import {
   listedRows,
@@ -72,8 +73,12 @@ export function useSubscriptions(hold = false): SubscriptionsState {
       (found) => {
         if (!live) return;
         // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
-        // section 6c): written in the background, only while this load is still the newest of the page
-        void syncOwnAddresses(app.tasks, list, found, () => live).catch(() => undefined);
+        // section 6c): written in the background, only while this load is still the newest of the page; a write the
+        // hub refused as stale (a login stored a newer version meanwhile) loads the page again
+        void syncOwnAddresses(app.tasks, list, found, () => live).then(
+          (outcomes) => live && reloadAfter(outcomes) && reload(),
+          () => undefined,
+        );
         setRows(found);
         setError(null);
       },
@@ -82,7 +87,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     return () => {
       live = false;
     };
-  }, [app, list, hold]);
+  }, [app, list, hold, reload]);
   return { rows, error, reload };
 }
 
