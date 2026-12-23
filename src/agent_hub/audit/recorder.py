@@ -36,6 +36,9 @@ class Recording:
     rows: list[Noted] = field(default_factory=list)
     unchanged: bool = False
     deferred: bool = False
+    flush_later: bool = False
+    """The request's own transaction commits without waiting for the disk (`agent_hub.db.flush`): its write log row
+    does as well (`agent_hub.http.writelog.settle`)."""
 
 
 RECORDER: ContextVar[Recording | None] = ContextVar("agent_hub_audit_recorder", default=None)
@@ -61,6 +64,14 @@ def deferred() -> None:
     found = RECORDER.get()
     if found is not None:
         found.deferred = True
+
+
+def flush_later(value: bool) -> None:
+    """Whether the request being processed commits without waiting for the disk (`agent_hub.db.flush`); nothing
+    outside a request."""
+    found = RECORDER.get()
+    if found is not None:
+        found.flush_later = value
 
 
 @contextmanager

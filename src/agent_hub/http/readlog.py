@@ -80,6 +80,7 @@ from agent_hub.audit.chain import (
 from agent_hub.audit.placement import named_ids, place, target
 from agent_hub.auth.keys import Principal
 from agent_hub.clock import Clock, system_clock
+from agent_hub.db.flush import LATER
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 
@@ -249,9 +250,11 @@ class ReadLog:
         lengths, read without the lock and without a walk; a figure may be one window behind)."""
         return len(self._open), len(self._ended)
 
-    def admit(self, row: AuditRow, query: str = "") -> None:
+    def admit(self, row: AuditRow, query: str = "", *, flush_later: bool = False) -> None:
         """Record one read (validated now; `query` is its `query_key`): append the first row of its key, or count a
-        repeat once that row is stored. Raises when the read is not recorded (the answer must not leave the hub)."""
+        repeat once that row is stored. Raises when the read is not recorded (the answer must not leave the hub).
+        `flush_later`: the first row commits without waiting for the disk, as the write it records did
+        (`agent_hub.db.flush`)."""
         validate_row(row)
         key = read_key(row, query)
         now = self._monotonic()
@@ -274,7 +277,7 @@ class ReadLog:
                 raise ReadNotStored(row.action)
             return
         try:
-            first, first_seq, waiting = self._store_first(row)
+            first, first_seq, waiting = self._store_first(row, flush_later=flush_later)
         except BaseException:
             with self._lock:
                 mine.failed = True
@@ -288,14 +291,17 @@ class ReadLog:
             mine.waiting = waiting
         mine.stored.set()
 
-    def _store_first(self, row: AuditRow) -> tuple[AuditRow, int | None, int | None]:
+    def _store_first(self, row: AuditRow, *, flush_later: bool = False) -> tuple[AuditRow, int | None, int | None]:
         """Store the first row of a key in a transaction of its own, committed before the read's answer leaves: a read
         (`read.*`) is appended to the chain at once when the audit lock is free, else stored to wait for its place
         (`agent_hub.audit.readwait`), so it never waits for a writer of the chain (ADR-1191); so is a write log row of
         the one route of `readwait.ROUTE` (`readwait.deferrable_write`, ADR-1191 V51); every other row (the write log's
-        of every other route) is appended as before. The stored row, its `seq` when appended, its waiting `id` when
-        not."""
+        of every other route) is appended as before. With `flush_later` the transaction commits without waiting for the
+        disk (`agent_hub.db.flush.LATER`, the row of a write that committed so). The stored row, its `seq` when
+        appended, its waiting `id` when not."""
         with transaction(self._pool) as connection:
+            if flush_later:
+                connection.execute(LATER)
             placed = place(connection, row)
             if not (placed.action.startswith(DEFERRABLE) or readwait.deferrable_write(placed)):
                 stored = append_audit(connection, placed)

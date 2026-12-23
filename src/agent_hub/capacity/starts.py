@@ -72,6 +72,20 @@ the kind `work` that waited more than 60 s, or got no grant, while it was true w
 to its session's device. That binding is today's state, not a rule (D-2020-14): the caller's own device is still the
 only device a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another
 device only by the move of its task (`_move`), until the placement of a work VM on another device follows #1776.
+
+No wait for the disk (ADR-1191 section 4, V23 of docs/platform/hub-call-inventory/): the transaction of a work start
+commits without waiting for the flush of the write-ahead log (`agent_hub.db.flush.later`), and so does its write log
+row; a busy disk made single commits of this route take up to 294.9 ms while their work took a few. That is safe
+because every answer of this route is a lease its device renews with the next poll of the same ticket (every two to
+three seconds) and the hub decides each poll from what its rows hold: a crash of the database within the log writer's
+interval (at most 600 ms) loses only the newest polls, which the next poll judges again. No answer makes a device act
+in a way the hub must remember before it is on the disk: a grant lets the caller's own runner boot a VM on its own
+device while it renews the grant with every poll until it closes the ticket, so a lost grant is judged again at the next
+poll as a lapsed lease is; a placed run (kind `run`) is only an order the target reads from its
+desired state and answers with its own reports (`agent_hub.runplace.store.report`), and the one report that lets a run
+execute (`started`) commits synchronously, which flushes the log in order and so the placement before it. The one
+judgement that orders another device at once - a move, which asks the release of a session (`_move`,
+`rebalance.consider`) - takes the wait back (`agent_hub.db.flush.now`) and is on the disk before its answer leaves.
 """
 
 from __future__ import annotations
@@ -85,6 +99,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import flush
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError, busy
 from agent_hub.features import PLACED_TEST_RUNS, Switches
@@ -270,6 +285,9 @@ def _admit(
         read=read,
         bookings=bookings,
     ):
+        # the release orders another device to act: it is on the disk before the answer leaves (module docstring, "No
+        # wait for the disk")
+        flush.now(db)
         return "moving", MOVING, True  # its target passed the tests of room elsewhere
     if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
         return judged((IMPOSSIBLE, DISK), eligible)
@@ -933,6 +951,7 @@ def dispatch(
 ) -> dict[str, Any]:
     if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and req.declared is not None):
         raise HubError("request_invalid")
+    flush.later(db)  # module docstring, "No wait for the disk"; a move takes the wait back (`_admit`)
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action == "close":

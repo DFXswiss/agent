@@ -62,10 +62,10 @@ def test_rows_that_cannot_be_recorded_refuse_the_stream(
     log = live.app.state.hub.read_log
     original = log.admit
 
-    def admit(row: AuditRow, query: str = "") -> None:
+    def admit(row: AuditRow, query: str = "", *, flush_later: bool = False) -> None:
         if row.action == failing:
             raise RuntimeError("database gone")
-        original(row, query)
+        original(row, query, flush_later=flush_later)
 
     monkeypatch.setattr(log, "admit", admit)
     with pytest.raises(Refused) as refused:

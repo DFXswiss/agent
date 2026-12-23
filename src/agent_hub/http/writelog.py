@@ -124,7 +124,9 @@ def settle(
     query: str,
 ) -> bool:
     """Write `row` (of a request answered with `status`, whose query has the fingerprint `query`) through the windowed
-    log unless the request's committed rows record its outcome; True when it was written or counted."""
+    log unless the request's committed rows record its outcome; True when it was written or counted. The row of a
+    success whose own transaction committed without waiting for the disk commits so as well (`recorded.flush_later`,
+    `agent_hub.db.flush`)."""
     with transaction(pool) as connection:
         if _recorded(connection, recorded, status):
             return False
@@ -133,5 +135,5 @@ def settle(
         if (method, route) not in GENERIC:
             UNAUDITED[f"{method} {route}"] += 1
             LOG.error("audit: the successful write %s %s left no audit row of its own", method, route)
-    log.admit(row, query)
+    log.admit(row, query, flush_later=status < 400 and recorded.flush_later)
     return True
