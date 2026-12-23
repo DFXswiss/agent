@@ -10,8 +10,8 @@ up to the grace period, so the process shuts down cleanly.
 
 **Threads of their own** (inventory F-PR2196, ADR-1191 section 2): every pass runs on the runner's own pool of
 `timing.default_workers()` threads (`agent-hub-job`), never on the event loop's default executor, whose threads serve
-the requests (`agent_hub.http.timing.TimedExecutor`). Measured before: 35 passes that began within 150 ms of each other
-held every thread of the requests, and a request of 13 ms in the database waited 155.6 ms for a thread. The pass runs
+the requests (`agent_hub.http.timing.TimedExecutor`). Measured before: while 35 passes of 5 ms or more began within
+150 ms of each other, a request of 13 ms in the database waited 155.6 ms for a thread. The pass runs
 in a copy of the caller's context, as `asyncio.to_thread` runs it, so `timing.attributed` still names the job as the
 owner of its statements. The jobs still share the general pool of connections with the requests
 (`agent_hub.db.pool.GENERAL_POOL_MAX`); a pool of their own is a later decision on the figures of the wait for a
