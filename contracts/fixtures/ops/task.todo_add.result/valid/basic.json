@@ -1,0 +1,19 @@
+{
+  "todo": {
+    "id": "0193f1a0-0000-7000-8000-000000000202",
+    "task_id": "0193f1a0-0000-7000-8000-000000000201",
+    "position": 1,
+    "origin": "session",
+    "record_id": null,
+    "finding_position": null,
+    "pull": null,
+    "session_id": "0193f1a0-0000-7000-8000-000000000203",
+    "created_by": null,
+    "created_at": "2026-12-23T10:00:00.000Z",
+    "state": "open",
+    "state_at": "2026-12-23T10:00:00.000Z",
+    "done": null,
+    "dropped_by": null
+  },
+  "open_todos": 1
+}

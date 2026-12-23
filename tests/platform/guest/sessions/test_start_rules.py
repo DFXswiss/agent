@@ -1,0 +1,72 @@
+"""#2194, Review 2 at 60f3a92: the hub's rules a start hands are what the guest applies, through the real start.
+
+Every case goes through the guest's own `POST /v1/sessions` (the control route, its contract and
+`SessionManager.create`, for a new session and for a resume of a suspended one) and reads what the guest then applies:
+the question rule its `AskUserQuestion` follows (`agent_guest.questions.refuses_ask`) and the early-stop rule its turn
+ends are read against (`agent_guest.early_stop.rule_of`) - nothing writes the session's meta by hand. A resume without
+the rules (the switch went off, an older runner) drops them; one with them applies them again; a start the guest
+refuses leaves what the session held. The runner records a start's question rule only once the guest accepted it
+(`tests/platform/runner/credentials/test_question_rule.py`), so both sides follow the same accepted start.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from agent_guest import early_stop, questions, sessions
+from agent_guest.control import ControlContext
+from agent_hub.earlystop import rule as hub_rule
+from tests.platform.guest.conftest import ControlClient
+from tests.platform.guest.sessions.conftest import RESUME, SESSION, request
+
+QUESTIONS = {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict"]}
+EARLY = json.loads(json.dumps(hub_rule.RULE))
+
+
+def applied(manager: sessions.SessionManager) -> tuple[bool, object]:
+    """What the guest applies to the session now: whether `AskUserQuestion` is refused, and the early-stop rule."""
+    meta = manager._meta(SESSION)
+    return questions.refuses_ask(meta), early_stop.rule_of(meta)
+
+
+def created(control_client: ControlClient, body: dict[str, Any]) -> tuple[int, Any]:
+    reply = control_client.request("POST", "/v1/sessions", body)
+    return reply.status, reply.json()
+
+
+def test_a_start_and_its_resumes_apply_exactly_the_rules_they_hand(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    status, answer = created(control_client, request(question_rule=QUESTIONS, early_stop_rule=EARLY))
+    assert (status, answer["state"]) == (200, "sandbox_ready")
+    assert applied(manager) == (True, EARLY)
+    assert early_stop.compiled(applied(manager)[1]) is not None
+    manager.start(SESSION)
+    manager.stop(SESSION, "suspended")
+    # the switch went off meanwhile: the resume hands no rule, and the guest applies none from then on
+    resumed = request(resume_claude_session_id=RESUME)
+    resumed.pop("initial_prompt")
+    status, answer = created(control_client, resumed)
+    assert (status, answer["state"]) == (200, "sandbox_ready")
+    assert applied(manager) == (False, None)
+    manager.start(SESSION)
+    manager.stop(SESSION, "suspended")
+    # on again: the next resume hands both rules, and the guest applies them again
+    again = {**resumed, "question_rule": QUESTIONS, "early_stop_rule": EARLY}
+    status, answer = created(control_client, again)
+    assert (status, answer["state"]) == (200, "sandbox_ready")
+    assert applied(manager) == (True, EARLY)
+
+
+def test_a_start_the_guest_refuses_leaves_what_the_session_held(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """A second start of a session that runs (another request under its ID) is refused `id_conflict`: the guest keeps
+    the rules of the start it accepted, so the runner's record of that start stays true."""
+    status, _answer = created(control_client, request(question_rule=QUESTIONS, early_stop_rule=EARLY))
+    assert status == 200
+    manager.start(SESSION)
+    status, answer = created(control_client, request())  # another request: no rules
+    assert (status, answer["error"]) == (409, "id_conflict")
+    assert applied(manager) == (True, EARLY)

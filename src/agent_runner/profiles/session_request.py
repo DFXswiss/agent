@@ -40,14 +40,20 @@ def knows_profiles(guest_version: str | None) -> bool:
 def harness_line(profile: Profile, depth: int) -> str:
     """The harness line of the profile; a right (`browser.input`, ADR-912) is named apart from the requestable types,
     since no session requests it."""
-    who = "the session that started you" if depth > 0 else "the person who gave the instruction"
+    # ADR-2194: a refusal of the profile is a missing right (reason `missing_access`); the work that needs none of it
+    # comes first
+    who = (
+        "the session that started you"
+        if depth > 0
+        else "the person who gave the instruction (human.question, reason missing_access)"
+    )
     rights = sorted(item for item in profile.operations if item in RIGHTS)
     types = ", ".join(sorted(item for item in profile.operations if item not in RIGHTS)) or "none"
     named = f" Rights (used by tools, never requested): {', '.join(rights)}." if rights else ""
     return (
         f"Rights profile: {profile.name}. Operation types this session may request: {types}.{named}"
-        f" Reads: {profile.reads}. Anything else is refused by the platform; ask {who} instead of looking for another"
-        " way."
+        f" Reads: {profile.reads}. Anything else is refused by the platform: do the work that needs none of it first,"
+        f" then ask {who} instead of looking for another way."
     )
 
 

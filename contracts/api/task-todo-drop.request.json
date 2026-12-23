@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-todo-drop.request.json",
+  "title": "POST /v1/tasks/{task}/todos/{todo}/drop request",
+  "description": "A person drops an open to-do and is named as the one who dropped it; the row stays.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
