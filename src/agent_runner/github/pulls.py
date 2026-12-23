@@ -35,7 +35,9 @@ result names the fork (`fork`).
 The page line (PR-2279): when the hub answered the registration with the address of the pull request's page without
 its number (`pull_page`, kept with the checks), the creation writes the text a second time, with the address first, as
 part of the same operation (`page_line`, `PATCH /repos/{r}/pulls/{n} {body}`, nothing when it is first already); so
-does a creation of this session found again after a lost answer, but never a pull request somebody else opened. The
+does a creation of this session found again after a lost answer, but never a pull request somebody else opened. It
+reads nothing: it decides from the text of this operation alone, and the answer of the second write is the creation's
+result (ADR-2032 pull request B: no read after a write whose answer names the result). The
 pull request exists whatever that write does: a refusal is logged (`runner.github page_line ... outcome=`) and the
 result stands, and the hub's job writes the line from the `opened` or `edited` delivery that shows it missing. Without
 the hub's answer the creation is the one write it was before.
@@ -494,33 +496,42 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
             raise OperationFailed("not_found", message="The head or base branch does not exist.") from None
         raise OperationFailed("upstream_error", message="GitHub refused to open the pull request.") from None
     created = _created(answer.data, False)
-    await page_line(ctx, client, repo, created["number"], params.get("body"))
+    patched = await page_line(ctx, client, repo, created["number"], params.get("body"))
+    if patched is not None:
+        created = _created(patched, False)  # the second write's own answer is the result: no read after it
     return {**created, **forked}
 
 
-async def page_line(ctx: OperationContext, client: GitHubClient, repo: str, number: int, body: object) -> None:
+async def page_line(
+    ctx: OperationContext, client: GitHubClient, repo: str, number: int, body: object
+) -> dict[str, Any] | None:
     """The second write of a creation (PR-2279, `pull_page`): with the hub's page address kept with the checks, the
     text with that line first (`pull_page.put_first`), `PATCH /repos/{r}/pulls/{n} {body}`, unless its first line is
     the line already; without the hub's answer nothing. The pull request exists whatever this write does: a refusal or
     a failure is logged with GitHub's kind (`runner.github page_line ... outcome=refused:<kind>`) and the creation's
     result stands - the hub's job puts the line first when the `opened` or `edited` delivery shows it missing
-    (`agent_hub.pulls.page_link`)."""
+    (`agent_hub.pulls.page_link`). It decides only from the text of this operation (the session's, or GitHub's own
+    answer the creation found), reads nothing at GitHub and answers GitHub's answer to its write (an object), which
+    the creation returns as its result; None when it wrote nothing or GitHub refused it."""
     prefix = pull_page.kept(getattr(ctx.operation, "checked", None))
     if prefix is None:
-        return
+        return None
     line = pull_page.address(prefix, number)
     text = body if isinstance(body, str) else ""
+    patched: dict[str, Any] | None = None
     if pull_page.first(text, line):
         outcome = "present"
     else:
         written = {"body": pull_page.put_first(text, line)}
         try:
-            await client.request("PATCH", f"/repos/{repo}/pulls/{number}", body=written)
+            answer = await client.request("PATCH", f"/repos/{repo}/pulls/{number}", body=written)
         except GitHubError as error:
             outcome = f"refused:{error.kind}"
         else:
             outcome = "written"
+            patched = answer.data if isinstance(answer.data, dict) else None
     ctx.context.log.write(f"runner.github page_line operation_id={ctx.operation.id} pr={number} outcome={outcome}\n")
+    return patched
 
 
 async def _brief(
