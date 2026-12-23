@@ -32,6 +32,7 @@ from tests.platform.hub.models.test_access import (
     LATER,
     OPUS,
     _candidates,
+    _child,
     _current,
     _decide,
     _file,
@@ -730,6 +731,25 @@ def test_a_refusal_of_the_model_keeps_the_owners_own_record_for_the_other_sessio
         assert limits.refused(connection, own, UUID(device.id), _now(keys), UUID(refused)) == until
         assert limits.refused(connection, own, UUID(device.id), _now(keys), UUID(kept)) is None
         assert limits.undecided(connection, _now(keys)) == []
+
+
+def test_a_refusal_of_the_model_makes_a_child_wait_and_keeps_its_parents_order(keys: Keys) -> None:
+    """Second review of #2348, C2: a child whose model the runner of its device does not serve refuses its only
+    subscription (`model_not_served`). The hub decides again for the child alone and answers with the order of a child
+    (`access.order_of`): no access, a wait and `model_quota_exhausted`, not `model_access_unavailable`. Its parent,
+    bound to a served model on the same subscription and device, keeps its order."""
+    only = _measured(keys, keys.bill.scene.writer.id, 20)
+    parent = _bound(keys, SERVED)
+    child = _child(keys, parent, model_id=UNSERVED, bound_family="claude", bound_model_id=UNSERVED)
+    assert _decide(keys, child, _now(keys), applied=True) is not None
+    assert _current(keys, child)[1:4] == _current(keys, parent)[1:4] == ("subscription", SHARED, only)
+    assert _refuse(keys, child, "model_not_served") == ("ok", None)
+    current = _current(keys, child)
+    assert current[:2] == (2, None)
+    assert current[4] is not None
+    assert current[4] > _now(keys)
+    assert (current[5]["trigger"], current[5]["reason"]) == ("refusal", access.QUOTA)
+    assert _current(keys, parent)[:4] == (1, "subscription", SHARED, only)
 
 
 # --- the order of a child session ---

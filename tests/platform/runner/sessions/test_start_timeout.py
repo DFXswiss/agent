@@ -336,8 +336,8 @@ def test_a_child_set_up_again_without_the_hubs_rule_of_the_models_ends_with_it(
     """Second review of #2229, L2: a new subagent of the first program on its owner's API key is set up again while
     the device holds the hub's decisions without `model_guest_changes` - a real missing decision, read by the real
     `known_model`. `Starter.restart` raises that failure of the step `model` like `FINAL_REASONS`, so the child ends
-    `agent_start_failed` with the details that name the missing decision, which its parent learns - not the bare
-    `agent_start_failed` of a start that could not be set up again."""
+    `agent_start_failed`, its `session.status` event carries the details that name the missing decision, and its
+    parent learns the failed outcome."""
 
     async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
         return access.Opened("test-own-key-not-real", 1)
