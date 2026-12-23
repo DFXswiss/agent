@@ -305,15 +305,12 @@ def test_a_step_commits_with_the_default_durability(desk: Desk) -> None:
     assert default == ("on",)
 
 
-def test_a_step_does_not_wait_long_for_a_task_another_transaction_holds(desk: Desk) -> None:
-    """A step holds the organization's lock of the configuration, which every configuration write of the organization
-    waits for; it waits for a task's row lock at most `ROW_LOCK_WAIT` and then gives the move back for later without
-    counting a failure, so a long transaction on one task never holds the organization's configuration."""
-    subject, tasks, _new, own = _changed(desk, count=2)
-    first = min(tasks, key=UUID)
+def _job_beside_a_held_task(desk: Desk, task: str, check: Any) -> float:
+    """One pass of the job while another transaction holds the row of `task` (`FOR UPDATE`, as a person's long
+    transaction on it); `check` runs while the row is still held. The seconds the pass took."""
     done: list[float] = []
     with desk.hub.pool.connection() as holder, holder.transaction():
-        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (first,))
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
 
         def job() -> None:
             started = time.monotonic()
@@ -324,14 +321,88 @@ def test_a_step_does_not_wait_long_for_a_task_another_transaction_holds(desk: De
         worker.start()
         worker.join(timeout=5.0)
         finished = not worker.is_alive()
+        if finished:
+            check()
     worker.join(timeout=30.0)
     assert finished, "the step waited for the task's lock"
-    assert done[0] < 1.0
-    assert _row(desk, subject)[:2] == ("running", 0)
-    assert _held(desk, tasks) != [own[0]] * 2
+    return done[0]
+
+
+def test_a_task_another_transaction_holds_is_skipped_and_taken_later(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step holds the organization's lock of the configuration, which every configuration write of the organization
+    waits for, so it never waits for a task's row lock (`SKIP LOCKED`): a task a person's long transaction holds is
+    passed over and remembered (`skipped`), the other tasks move, and the skipped one is taken once it is free - it is
+    neither lost nor moved twice, and the read and the probes count it meanwhile."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    subject, tasks, _new, own = _changed(desk, count=5)
+    ordered = sorted(tasks, key=UUID)
+    held = ordered[1]
+    (waiting_status,) = {stored(desk, task)[1] for task in tasks}
+    assert waiting_status is not None
+    ((old_workflow,),) = desk.rows("SELECT workflow_id::text FROM hub.workflow_status WHERE id = %s", waiting_status)
+
+    def meanwhile() -> None:
+        assert _held(desk, ordered) == [own[0], waiting_status, own[0], own[0], own[0]]
+        assert _row(desk, subject)[:2] == ("running", 0)
+        assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [([UUID(held)],)]
+        assert _read(desk, subject)["move"]["pending"] == 1
+        with desk.hub.pool.connection() as connection:
+            assert moves.holding(connection, UUID(subject), [UUID(waiting_status)]) == [UUID(waiting_status)]
+        # going back to the old workflow stays refused while the skipped task waits
+        response = assign(desk, subject, old_workflow, {own[0]: waiting_status})
+        assert refusal(response)[:2] == (409, "conflict"), response.text
+
+    assert _job_beside_a_held_task(desk, held, meanwhile) < 1.0
     desk.hub.clock.advance(5)
     _drain(desk)
-    assert _held(desk, tasks) == [own[0]] * 2
+    assert _held(desk, tasks) == [own[0]] * 5
+    assert desk.rows("SELECT state, skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [("done", [])]
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert sorted(row[2] for row in rows) == sorted(tasks)
+
+
+def test_a_step_whose_skipped_tasks_are_all_still_held_gives_the_move_back_without_a_failure(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When nothing but held tasks is left, the step neither waits nor counts a failure: the move is taken again after
+    `BUSY_SECONDS`, and once the task is free the move ends."""
+    subject, tasks, _new, own = _changed(desk, count=1)
+
+    def meanwhile() -> None:
+        assert _row(desk, subject)[:2] == ("running", 0)
+        assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [([UUID(tasks[0])],)]
+
+    assert _job_beside_a_held_task(desk, tasks[0], meanwhile) < 1.0
+    assert moves.run(_context(desk)) == 0  # not due before BUSY_SECONDS
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]]
+    assert _row(desk, subject)[:2] == ("done", 0)
+
+
+def test_a_step_with_its_skipped_list_full_waits_for_no_task(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The skipped tasks a move remembers are bounded (`SKIPPED_MAX`); with the list full a step takes its tasks
+    `NOWAIT` and gives the move back for later when one is held - it still never waits."""
+    monkeypatch.setattr(moves, "SKIPPED_MAX", 1)
+    subject, tasks, _new, own = _changed(desk, count=3)
+    ordered = sorted(tasks, key=UUID)
+    with desk.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.topic_move SET cursor_status = statuses[1], cursor = %s, skipped = %s::uuid[]"
+            " WHERE topic_id = %s",
+            (moves.FIRST_ID, [ordered[0]], subject),
+        )
+
+    def meanwhile() -> None:
+        assert _held(desk, ordered).count(own[0]) == 0
+        assert _row(desk, subject)[:2] == ("running", 0)
+
+    assert _job_beside_a_held_task(desk, ordered[1], meanwhile) < 1.0
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 3
 
 
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
