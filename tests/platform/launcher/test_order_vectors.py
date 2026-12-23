@@ -10,9 +10,10 @@ contract, the hub's model `StartImage`; a report's image stays `$defs/image`): i
 the merge order of this change. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
 
 The launcher's other copies of what the hub defines are tied to the hub's definitions here as well: the signed texts of
-a request and an answer with their labels, time window, nonce size and largest body (`agent_core.signing`), the report
-period, the grace for a result, the time an order is handed out, the queue bound and the closed faults
-(`agent_hub.launcher`, `contracts/`).
+a request and an answer with their labels, time window, nonce size and largest body (`agent_core.signing`); the report
+period, the grace for a result, the time an order is handed out, the queue bound, the bound of calls at once and the
+closed faults in their order; and the sizes of a start, the boot data, the tail of a result and the bounds of an
+evidence snapshot (`agent_hub.launcher`, `contracts/`).
 """
 
 from __future__ import annotations
@@ -241,7 +242,8 @@ def test_the_launchers_figures_follow_the_hubs() -> None:
     """The figures of the launcher that the hub or the contract also names: the report period is the hub's `report_s`
     and the contract's (the launcher applies the hub's value and starts with this one); an order's deadline ends before
     the hub's grace for its result; a marker outlives the time the hub hands its order out plus the order's deadline;
-    the recorded results cover a full queue of the hub; and at most as many calls run at once as the report may show."""
+    the recorded results cover a full queue of the hub; at most as many calls run at once as the report may show; and
+    the launcher's faults are the hub's and the contract's, in the contract's order."""
     agent = (ROOT / "launcher/internal/agent/agent.go").read_text(encoding="utf-8")
     budget = (ROOT / "launcher/internal/spawn/budget.go").read_text(encoding="utf-8")
     response = json.loads((ROOT / "contracts/api/device-launcher-orders.response.json").read_text(encoding="utf-8"))
@@ -253,7 +255,50 @@ def test_the_launchers_figures_follow_the_hubs() -> None:
     assert int(_go_value(agent, "Remembered")) >= orders.QUEUE_MAX
     running = health["spawns_running"]["maximum"]
     assert int(_go_value(budget, "MaxConcurrent")) == int(_go_value(agent, "MaxRunning")) == running
-    assert set(models.FAULTS) == set(json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["fault"]["enum"])
+    faults = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["fault"]["enum"]
+    assert list(models.FAULTS) == faults
+    source = (ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8")
+    values = dict(re.findall(r'^\t(\w+)\s+Fault = "(\w+)"$', source, re.M))
+    listed = re.search(r"^var Faults = \[\]Fault\{([^}]*)\}", source, re.M)
+    assert listed, "orders.go names no Faults"
+    assert [values[name.strip()] for name in listed.group(1).split(",")] == faults
+
+
+def test_the_launchers_bounds_are_the_contracts() -> None:
+    """The bounds the launcher checks itself are the contract's and the hub's: the sizes of a start (`vm_cpus` of
+    `contracts/common.json`, the memory and the disk of `start_params`), the boot data, the tail of a result and the
+    bounds of an evidence snapshot. The launcher has no size of its own: each VM gets the size its order names."""
+    source = (ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8")
+    common = json.loads((ROOT / "contracts/common.json").read_text(encoding="utf-8"))["$defs"]
+    start = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["start_params"]["properties"]
+    assert start["cpus"] == {"$ref": "../common.json#/$defs/vm_cpus"}
+    cpus = [int(size) for size in re.findall(r"(\d+): true", _go_value(source, "cpusAllowed"))]
+    assert cpus == common["vm_cpus"]["enum"]
+    checked = re.findall(r'number\(params, "(\w+)", (\d+), (\d+)\)', source)
+    bounds = {name: (int(low), int(high)) for name, low, high in checked}
+    assert bounds["cpus"] == (min(cpus), max(cpus))
+    for name in ("memory_mib", "disk_gib"):
+        assert bounds[name] == (start[name]["minimum"], start[name]["maximum"]), name
+    assert _go_value(source, "BootMax") == str(models.BOOT_MAX)
+    run = (ROOT / "launcher/internal/lima/run.go").read_text(encoding="utf-8")
+    assert _go_value(run, "TailMax") == str(models.TAIL_MAX)
+    evidence = (ROOT / "launcher/internal/watchdog/evidence.go").read_text(encoding="utf-8")
+    assert _go_value(evidence, "MaxProcesses") == str(models.EVIDENCE_PROCESSES_MAX)
+    assert _go_value(evidence, "MaxGroups") == str(models.EVIDENCE_GROUPS_MAX)
+
+
+def test_the_contract_names_where_the_boot_data_land() -> None:
+    """The contract says what happens to the boot data (the amendment of ADR-2020 of 2026-12-23): they reach the VM
+    unchanged as the file `lima.BootPath`, not as cloud-init user data, and the guest decodes them."""
+    template = (ROOT / "launcher/internal/lima/template.go").read_text(encoding="utf-8")
+    match = re.search(r'^const BootPath = "([^"]+)"$', template, re.M)
+    assert match, "template.go names no BootPath"
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
+    for description in (definitions["start_params"]["description"], definitions["boot"]["description"]):
+        assert match.group(1) in description
+        assert "the guest decodes them" in description
+        assert "the launcher neither decodes, reads nor keeps" in description
+    assert "not as cloud-init user data" in definitions["start_params"]["description"]
 
 
 def test_the_vectors_cover_every_kind_and_one_kind_the_launcher_refuses() -> None:

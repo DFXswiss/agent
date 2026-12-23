@@ -1,7 +1,7 @@
 """The installation, the way back and the stall rehearsal run (ADR-2020 L6, L10; ML-04).
 
 images/launcher/install.sh, uninstall.sh and stall-rehearsal.sh run here on Linux against stand-ins on PATH for the
-programs of macOS they call (dscl, id, install, chown, launchctl, pgrep, pkill, ps, find, sleep and limactl). Each
+programs of macOS they call (dscl, id, install, chown, launchctl, pkill, pgrep, ps, find, sleep and limactl). Each
 stand-in records its call and answers from a state directory the test writes, so a test can make the directory service
 fail, an ID collide, a process stay alive or a file be left. LAUNCHER_TEST_ROOT puts every path the scripts write below
 the test's directory, where the scene builds the directories of macOS the scripts write into but never create.

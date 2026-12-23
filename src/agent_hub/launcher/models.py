@@ -49,7 +49,8 @@ volume, `limactl` any other failure of `limactl` (its tail says which)."""
 TAIL_MAX = 2048
 """The bounded tail of `limactl`'s error in a result (section 4): characters."""
 BOOT_MAX = 16384
-"""The boot data of a start (cloud-init user data, D-2020-9): bytes."""
+"""The boot data of a start, which reach the VM unchanged as the order's b64u text in the file
+`/var/lib/agent/boot.b64u` (D-2020-9 as amended on 2026-12-23): bytes."""
 INSTANCES_MAX = 64
 """Instances in one report: the VMs of the largest class table with room to spare (E-84)."""
 IMAGES_MAX = 16

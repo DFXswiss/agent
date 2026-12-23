@@ -407,7 +407,7 @@ It corrects the way D-2020-9 hands the boot data to the VM and this sentence of 
 - A template that a launcher left because it ended during the `limactl create` is removed by the next launcher at its start, before its first round.
 - The guest decodes them (package ML-06).
 - The single-use enrollment code of D-2020-9, its validity of minutes and the VM's own key stay as they are.
-- The description of `boot` in `contracts/launcher/objects.json` follows with package ML-05 (pull request #2231).
+- The descriptions of `start_params` and `$defs/boot` in `contracts/launcher/objects.json` follow in the same change as this amendment (package ML-04, `contracts/changes/ML-04.md`), text only, the schema unchanged.
 
 ## Consequences
 

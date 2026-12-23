@@ -38,8 +38,8 @@ const (
 	// RoundLimit is the longest a round with the hub may take: its calls each have their deadline, so a round beyond
 	// it is a defect, and the beat stops.
 	RoundLimit = 4 * time.Minute
-	// OrderDeadline bounds one order with all its steps: the hub ends a queued order `expired` 900 s after its
-	// expires_at (agent_hub.launcher.orders.RESULT_GRACE_S), so a result always arrives before that.
+	// OrderDeadline bounds one order with all its steps: the hub ends a queued order `expired` RESULT_GRACE_S after its
+	// expires_at (agent_hub.launcher.orders), so a result always arrives before that.
 	OrderDeadline = 840 * time.Second
 	// Step deadlines of one order (L4).
 	FetchDeadline  = 480 * time.Second
@@ -72,8 +72,8 @@ const (
 	// removal (`<vm>.delete`, `image-<sha>.delete`): a restart between the removal and the record of the result answers
 	// the re-delivered order `done` instead of `not_found`.
 	deleteSuffix = ".delete"
-	// MarkerAge is the age beyond which a marker is removed at the start (CleanRun): the hub hands an order out for five
-	// minutes and the order runs at most OrderDeadline, so no order of an older marker comes again.
+	// MarkerAge is the age beyond which a marker is removed at the start (CleanRun): the hub hands an order out for
+	// ORDER_TTL and the order runs at most OrderDeadline, so no order of an older marker comes again.
 	MarkerAge = 30 * time.Minute
 	// RoundFloor is the least time between the starts of two rounds, whatever asks for one: a round follows the
 	// previous one at once only after an order ended (Kick), else at the report period, and never sooner than this.
