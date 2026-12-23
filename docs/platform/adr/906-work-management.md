@@ -1156,9 +1156,10 @@ specification is 06-web.md §12.1b).
      Only the newest read of a page writes its answer: each read of the epics or of an epic's children takes a ticket,
      and an older read answered after a newer one - another period, a read again after a move - or after the page went
      is dropped.
-     The route keeps the view mounted when only the topic of the address changes, and the full list when only the
-     topic or the epic changes: each is one page per organization and topic (and epic), so another one starts fresh -
-     its reads, the pages and the cursor of the full list, the open epics, a move on its way and the reader's day.
+     The topic shell already starts anew for another organization or topic (`TopicShell`, WM-18), so both screens
+     are mounted anew then; only a change of `?parent=` keeps the full list mounted, so the full list is keyed by its
+     epic as well and starts again from its first page.
+     The organization and topic part of both screens' keys is a second guard that does not rely on the shell.
   2. The zooms are a number of days shown at once - weeks 28, months 91 (the hub's default window), quarters 364 - and
      the period is `?from=` in the address (`?zoom=` for a zoom other than months), so a period is a link.
      "Earlier" and "Later" page by a whole period; nothing scrolls sideways (C12), also on a phone, where the bars
@@ -3578,8 +3579,8 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the section "Dates" in the same look as the section beside it, no copy
 - Added: the calendar days `isDay`, `dayNumber`, `addDays`, `daysBetween`, `weekday`, `formatDay`, `formatMonth`, `fieldDay` and `datesProblem` (`web/src/core/work/days.ts:16`, `:22`, `:33`, `:36`, `:39`, `:42`, `:71`, `:55`, `:62`)
 - Added: the timeline's read and writes `timelineOf`, `timelinePath`, `loadTimeline`, `windowOf`, `movedDates`, `ownDates` and `writeDates` (`web/src/core/work/timeline.ts:109`, `:149`, `:163`, `:193`, `:199`, `:208`, `:214`)
-- Added: the timeline `TimelineScreen`, `useTimelinePage`, `TimelineChart`, `Arrows` and `measureArrows` (`web/src/ui/screens/timeline/TimelineScreen.tsx:247`, `:190`, `:455`, `:988`, `:957`),
-  its parts `shownSpan`, `placeSpan`, `ticksOf` and `spanWords` (`web/src/ui/screens/timeline/TimelineScreen.tsx:111`, `:137`, `:153`, `:168`), its full list `TimelineAllScreen` (`web/src/ui/screens/timeline/TimelineAllScreen.tsx:113`),
+- Added: the timeline `TimelineScreen`, `useTimelinePage`, `TimelineChart`, `Arrows` and `measureArrows` (`web/src/ui/screens/timeline/TimelineScreen.tsx:248`, `:190`, `:456`, `:989`, `:958`),
+  its parts `shownSpan`, `placeSpan`, `ticksOf` and `spanWords` (`web/src/ui/screens/timeline/TimelineScreen.tsx:111`, `:137`, `:153`, `:168`), its full list `TimelineAllScreen` (`web/src/ui/screens/timeline/TimelineAllScreen.tsx:115`),
   the discovery files `routes` and `topicViews` (`web/src/ui/screens/timeline/routes.tsx:13`, `web/src/ui/screens/timeline/topic-views.ts:7`), the lazy text area `timeline` (`web/src/core/i18n/lazy/timeline.ts`)
 - Added: the section `DatesSection` (`web/src/ui/screens/task/work/DatesField.tsx:25`)
 - Added: the data of the tests `seedTimeline` (`web/e2e/helpers/work.ts:208`) and of the volume gate `timeline` (`scripts/hub_test_volume.py:1471`)

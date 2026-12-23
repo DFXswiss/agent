@@ -114,12 +114,21 @@ export function timelineAnswer(world: TimelineWorld, target: string): Record<str
   };
 }
 
-function Shell() {
+/** The topic shell of the tests: as `TopicShell` of the app it starts anew for another organization or topic (its
+ *  `key`), so the view below it is mounted anew; `keyed` false leaves the key out, for the tests of the screens' own
+ *  second guard, which does not rely on the shell. */
+function Shell({ keyed }: { readonly keyed: boolean }) {
+  const location = useLocation();
+  const org = location.pathname.split('/')[2]!;
+  const topic = location.pathname.split('/')[4]!;
+  return keyed ? <ShellPage key={`${org} ${topic}`} org={org} topic={topic} /> : <ShellPage org={org} topic={topic} />;
+}
+
+function ShellPage({ org, topic }: { readonly org: string; readonly topic: string }) {
   const location = useLocation();
   // the topic of the address, as the shell finds it (`TopicShell.tsx`): `TOPIC` is "Payments", any other "Onboarding"
-  const topic = location.pathname.split('/')[4]!;
   const context: TopicViewContext = {
-    org: location.pathname.split('/')[2]!,
+    org,
     topic,
     name: topic === TOPIC ? 'Payments' : 'Onboarding',
     prefix: 'SEC',
@@ -138,13 +147,14 @@ function Shell() {
 /** The address the router is at, with its search. */
 export const address = (): string => screen.getByTestId('timeline.address').textContent;
 
-/** The timeline (or its full list) at `path` below the topic shell. */
-export function mountTimeline(t: WorkWorld, path: string, locale: Locale = 'en') {
+/** The timeline (or its full list) at `path` below the topic shell; `shellKeyed` false: below a shell without the key
+ *  of `TopicShell` (the tests of the screens' second guard). */
+export function mountTimeline(t: WorkWorld, path: string, locale: Locale = 'en', shellKeyed = true) {
   const router = createMemoryRouter(
     [
       {
         path: '/o/:org/topics/:topic',
-        element: <Shell />,
+        element: <Shell keyed={shellKeyed} />,
         children: [
           { path: 'timeline', element: <TimelineScreen /> },
           { path: 'timeline/all', element: <TimelineAllScreen /> },

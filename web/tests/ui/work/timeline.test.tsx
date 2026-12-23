@@ -49,8 +49,8 @@ const asked = (w: TimelineWorld) =>
 const row = (id: string) => screen.getAllByTestId('timeline.row').find((item) => item.dataset.task === id)!;
 const idle: DragDrop['state'] = { phase: 'idle' } as DragDrop['state'];
 
-async function opened(w: TimelineWorld, rest = '') {
-  const view = mountTimeline(w.t, timelinePath(w.t, rest));
+async function opened(w: TimelineWorld, rest = '', shellKeyed = true) {
+  const view = mountTimeline(w.t, timelinePath(w.t, rest), 'en', shellKeyed);
   await waitFor(() => expect(screen.getByTestId('timeline')).toHaveAttribute('data-read', 'true'));
   return view;
 }
@@ -425,10 +425,16 @@ describe('reads answered out of order', () => {
   });
 });
 
-describe('another topic on the mounted page', () => {
-  it('shows nothing of the topic before, also not from its late answer, and starts its own page fresh', async () => {
+describe('another topic', () => {
+  // In the app the topic shell starts anew for another topic (`TopicShell`, its key), so the timeline is mounted anew;
+  // the timeline's own key by organization and topic is a second guard that does not rely on the shell, shown here
+  // below a shell without that key.
+  it.each([
+    ['below the topic shell, which starts anew for another topic (the app)', true],
+    ['the second guard of the timeline: below a shell that keeps the view mounted', false],
+  ])('shows nothing of the topic before, also not from its late answer - %s', async (_name, shellKeyed) => {
     const w = await timelineWorld();
-    const view = await opened(w);
+    const view = await opened(w, '', shellKeyed);
     // an epic of the first topic opened, and a read of its later period waiting
     fireEvent.click(within(row(E1)).getByTestId('timeline.row.toggle'));
     await waitFor(() => expect(within(row(E1)).getAllByTestId('timeline.row')).toHaveLength(2));

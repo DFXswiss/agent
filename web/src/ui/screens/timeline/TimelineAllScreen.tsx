@@ -107,9 +107,11 @@ function useParent(): string | null {
   return isUuid7(asked) ? asked : null;
 }
 
-/** The full list: one list per organization, topic and epic - the route keeps the screen mounted when only the topic
- *  or the epic of the address changes (a history jump between two such entries), and the list of another one starts
- *  from its first page; the reads of the list before write nothing more (their effect ended). */
+/** The full list: one list per organization, topic and epic. The topic shell already starts anew for another
+ *  organization or topic (`TopicShell`); only a change of `?parent=` keeps this screen mounted (a history jump between
+ *  two such entries), so the key names the epic, and the organization and topic part is a second guard that does not
+ *  rely on the shell. The list of another one starts from its first page; the reads of the list before write nothing
+ *  more (their effect ended). */
 export function TimelineAllScreen() {
   const { org, topic } = useTopicView();
   const parent = useParent();

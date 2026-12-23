@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { OTHER_TOPIC, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
-import { held } from '../task-page/kit';
 import { C1, C2, E1, E2, E3, mountTimeline, task, timelineAnswer, timelinePath, timelineWorld } from './timeline-kit';
 
 afterEach(() => {
@@ -172,28 +171,36 @@ describe('the full list of the timeline', () => {
     expect(error.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
   });
 
-  it('lists the epics of the topic the address names now, also when the topic before answers late', async () => {
-    const w = await timelineWorld();
-    const { router } = mountTimeline(w.t, timelinePath(w.t, '/all'));
-    await waitFor(() => expect(items()).toHaveLength(3));
-    // a further read of the first topic waits while the address names another topic with one epic
-    const late = held<unknown>();
-    w.t.client.on(READ(w.t.org), () => late.promise);
-    w.t.client.on(`GET /v1/orgs/${w.t.org}/topics/${OTHER_TOPIC}/timeline`, (_body, target) => {
-      const kept = w.pages[''];
-      w.pages[''] = [E3];
-      const answer = timelineAnswer(w, target);
-      w.pages[''] = kept!;
-      return answer;
-    });
-    await act(async () => {
-      await router.navigate(`/o/${w.t.org}/topics/${OTHER_TOPIC}/timeline/all`);
-    });
-    await waitFor(() => expect(keys()).toEqual(['SEC-23 Reports']));
-    expect(screen.getByTestId('timeline.page.title')).toHaveTextContent('Epics of Onboarding');
-    await act(async () => late.resolve(timelineAnswer(w, '?limit=100')));
-    expect(keys()).toEqual(['SEC-23 Reports']);
-  });
+  // In the app the topic shell starts anew for another topic (`TopicShell`, its key), so the full list is mounted anew;
+  // the full list's own key by organization and topic is a second guard that does not rely on the shell, shown here
+  // below a shell without that key. (Only `?parent=` keeps the full list mounted in the app: the tests above.)
+  it.each([
+    ['below the topic shell, which starts anew for another topic (the app)', true],
+    ['the second guard of the full list: below a shell that keeps the view mounted', false],
+  ])(
+    'lists the epics of the topic the address names now, never with those of the topic before - %s',
+    async (_name, shellKeyed) => {
+      const w = await timelineWorld();
+      const error = vi.spyOn(console, 'error');
+      const { router } = mountTimeline(w.t, timelinePath(w.t, '/all'), 'en', shellKeyed);
+      // the three epics of the first topic are read and shown
+      await waitFor(() => expect(items()).toHaveLength(3));
+      w.t.client.on(`GET /v1/orgs/${w.t.org}/topics/${OTHER_TOPIC}/timeline`, (_body, target) => {
+        const kept = w.pages[''];
+        w.pages[''] = [E3];
+        const answer = timelineAnswer(w, target);
+        w.pages[''] = kept!;
+        return answer;
+      });
+      await act(async () => {
+        await router.navigate(`/o/${w.t.org}/topics/${OTHER_TOPIC}/timeline/all`);
+      });
+      await waitFor(() => expect(keys()).toEqual(['SEC-23 Reports']));
+      expect(screen.getByTestId('timeline.page.title')).toHaveTextContent('Epics of Onboarding');
+      // its own first page only, no row twice
+      expect(error.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
+    },
+  );
 
   it('says an epic without children, and a topic without epics', async () => {
     const w = await timelineWorld();
