@@ -1,10 +1,9 @@
 """U-HUB-subscriptions, ADR-1892 section 6b (Review 1 of pull request 2260): the hub's rule of who writes a
 `subscription.address` (`agent_hub.events.addresses.check_writer`) for the authors the scene of the route tests does
-not hold - an agent of the owner, an agent of an admin -, against a stored record read through a stand-in connection."""
+not hold - an agent of the owner, an agent of an admin -, against the owners of the call's records as `owners` reads
+them in one statement."""
 
 from __future__ import annotations
-
-from typing import Any
 
 import pytest
 
@@ -30,24 +29,10 @@ class State:
         return self.acting(principal) == ADMIN
 
 
-class Connection:
-    def __init__(self, row: tuple[str, str] | None) -> None:
-        self.row = row
-
-    def execute(self, _query: str, _params: Any) -> Any:
-        row = self.row
-
-        class Cursor:
-            def fetchone(self) -> tuple[str, str] | None:
-                return row
-
-        return Cursor()
-
-
 def _check(row: tuple[str, str] | None, author: str) -> bool:
     header = {"ref": REC, "author": author, "org": ORG}
     try:
-        check_writer(Connection(row), header, State())  # type: ignore[arg-type]
+        check_writer({} if row is None else {REC: row}, header, State())  # type: ignore[arg-type]
     except HubError as error:
         return error.code != "forbidden"
     return True

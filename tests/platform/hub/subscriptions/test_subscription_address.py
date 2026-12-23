@@ -10,16 +10,19 @@ makes with 400 such events among the organization's events, and the batched list
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.events.addresses import ADDRESSES_PER_REF
-from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
+from agent_hub.http.timing import TIMINGS
+from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions.test_org_owned import _first_key
-from tests.platform.hub.subscriptions.test_org_owned_timing import _seed, slowest_once
+from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
 
 KIND = "subscription.address"
 READ = f"kinds={KIND}&limit=1000"
@@ -35,6 +38,23 @@ SELECT e.scope_id, m.top + i, gen_random_uuid(), e.scope, e.org_id, e.wg_id, e.t
 FROM (SELECT * FROM hub.event WHERE scope_id = %(org)s AND kind = 'org.profile' LIMIT 1) e,
   (SELECT max(scope_seq) AS top FROM hub.event WHERE scope_id = %(org)s) m, generate_series(1, %(count)s) i
 """
+
+
+UNCHECKED = {"contract": False}
+"""A request the harness does not check against its contract (`tests/platform/hub/conftest.py` `_check_request`)."""
+
+
+def _measured(method: str, route: str, call: Callable[[], object]) -> tuple[float, float]:
+    """One call measured at the client and at the hub: the hub's own figure of the route (`agent_hub.http.timing`, the
+    measure of ADR-1191), started anew before the call."""
+    TIMINGS.snapshot(interval=True)
+    TIMINGS.written()
+    started = time.perf_counter()
+    call()
+    client = time.perf_counter() - started
+    hub = [found.largest for found in TIMINGS.snapshot().routes if (found.method, found.route) == (method, route)]
+    assert hub, f"the hub measured no {method} {route}"
+    return client, max(hub)
 
 
 def _event(studio: Studio, author: Any, ref: str) -> dict[str, Any]:
@@ -145,14 +165,20 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
         filler = [studio.scene.org_event(admin, "org.profile") for _ in range(100)]
         status(scene.post(admin, *filler), 200)
     figures: dict[str, float] = {}
-    # the most one request of the web carries (`ADDRESS_BATCH` of `web/src/core/subscriptions/addresses.ts`: 50) and
-    # the most the route takes (100)
+    at_hub: dict[str, float] = {}
+    # the most one request of the web carries (`EVENTS_PER_POST` of `web/src/core/subscriptions/addresses.ts`: 50) and
+    # the most the route takes (100), with the hub's check of every writer (two statements per call); measured without
+    # the harness's own check of the body against its contract (the tests above check the same events with it)
     for size in (50, 100):
-        worst = 0.0
+        name = f"POST /v1/events ({size} subscription.address)"
         for start in range(0, len(ids), size):
             batch = [_event(studio, admin, rid) for rid in ids[start : start + size]]
-            worst = max(worst, slowest_once(lambda sent=batch: status(scene.post(admin, *sent), 200)))
-        figures[f"POST /v1/events ({size} subscription.address)"] = worst
+
+            def post(sent: list[dict[str, Any]] = batch) -> None:
+                status(scene.post(admin, *sent, extensions=UNCHECKED), 200)
+
+            client, hub = _measured("POST", "/v1/events", post)
+            figures[name], at_hub[name] = max(figures.get(name, 0.0), client), max(at_hub.get(name, 0.0), hub)
     # an organization scope of a long life: `FILLER` more events of other kinds after the addresses, which the read of
     # the kind passes over (stored copies of a profile event, as the hub stores them)
     # (seeded through the owner's connection, outside the hub's statements)
@@ -161,18 +187,27 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     owner.execute("ANALYZE hub.event")
     url = f"/v1/scopes/{studio.org}/events?{READ}"
     assert len(scene.reader.browser.get(url).json()["events"]) == 400
-    figures["GET /v1/scopes/{org}/events?kinds=subscription.address (400 of 100,800)"] = slowest(
-        lambda: status(scene.reader.browser.get(url), 200)
-    )
     base = f"/v1/orgs/{studio.org}/subscriptions"
-    figures["GET /v1/orgs/{org}/subscriptions (200 records, before)"] = slowest(
-        lambda: status(admin.browser.get(base), 200)
-    )
-    figures["GET /v1/orgs/{org}/subscriptions?records=sealed (200 records)"] = slowest(
-        lambda: status(admin.browser.get(f"{base}?records=sealed"), 200)
-    )
+    reads = {
+        "GET /v1/scopes/{org}/events?kinds=subscription.address (400 of 100,800)": (
+            "/v1/scopes/{scope_id}/events",
+            lambda: status(scene.reader.browser.get(url), 200),
+        ),
+        "GET /v1/orgs/{org}/subscriptions (200 records, before)": (
+            "/v1/orgs/{org}/subscriptions",
+            lambda: status(admin.browser.get(base), 200),
+        ),
+        "GET /v1/orgs/{org}/subscriptions?records=sealed (200 records)": (
+            "/v1/orgs/{org}/subscriptions",
+            lambda: status(admin.browser.get(f"{base}?records=sealed"), 200),
+        ),
+    }
+    for name, (route, call) in reads.items():
+        for _ in range(TRIES):
+            client, hub = _measured("GET", route, call)
+            figures[name], at_hub[name] = max(figures.get(name, 0.0), client), max(at_hub.get(name, 0.0), hub)
     report(figures)
-    # the 100 events the route takes are reported: that bound is the route's before this change and no client of this
-    # change sends more than 50 (82-139 ms on one core of the work VM, a finding of the route, not of this kind)
-    asserted = {name: seconds for name, seconds in figures.items() if "(100 subscription.address)" not in name}
-    assert all(seconds < BOUND for seconds in asserted.values()), figures
+    report({f"{name} at the hub": seconds for name, seconds in at_hub.items()})
+    # every call, the 100 events the route takes as well, at the hub (ADR-1191's measure) and at the client (ADR-1191:
+    # no call unasserted)
+    assert all(seconds < BOUND for seconds in [*figures.values(), *at_hub.values()]), (figures, at_hub)
