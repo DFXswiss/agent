@@ -8,6 +8,7 @@ Red on develop: no `agent_hub.pulls.linked`, no `hub.pr_link_pull`; such a link 
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import random
@@ -40,7 +41,7 @@ from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
-from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.contexts.support import WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
 from tests.platform.hub.device.support import Fleet
@@ -1487,8 +1488,10 @@ def test_two_members_requests_over_the_same_links_in_opposite_order(
     ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch, existing: bool
 ) -> None:
     """Two members' requests over the same two links in opposite order, once with existing naming rows (each locks
-    them) and once with new ones (each inserts them): both commit - each locks the links first and the names lock
-    after the audit lock, so one waits for the other before it holds any naming row."""
+    them) and once with new ones (each inserts them): both commit - each locks the same links `FOR UPDATE` in one
+    statement in key order before any other lock, so one waits for the other before it holds any naming row. This
+    shows the order of two requests, not the names lock: it stays green without it (that is
+    `test_every_writer_of_the_naming_rows_holds_the_names_lock`)."""
     close(ops, scene(ops, core_org, unnamed=(544, 614)))
     forward = [linked.Naming(1, TAG, REPO, 544), linked.Naming(1, OTHER, REPO, 614)]
     if existing:
@@ -1595,6 +1598,82 @@ def test_a_members_rename_and_a_persons_unlink_of_the_same_link(
     assert failures == []
     assert counts == {"named": 1, "unchanged": 0, "kept": 0, "no_link": 0}
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE tag = %s", OTHER) == [(0,)]
+
+
+_GUARD = """
+CREATE OR REPLACE FUNCTION hub.test_names_lock_held() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+                 AND granted AND classid = 0 AND objid = %(key)s AND objsubid = 1) THEN
+    RAISE EXCEPTION 'hub.pr_link_pull written without the names lock';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER test_names_lock_held BEFORE INSERT OR UPDATE ON hub.pr_link_pull
+  FOR EACH ROW EXECUTE FUNCTION hub.test_names_lock_held();
+"""
+"""A trigger of this test only: a row of `hub.pr_link_pull` written by a transaction that does not hold the names lock
+(`linked.NAMES_LOCK`, one bigint key: class 0, object the key, subid 1 in `pg_locks`) fails the write."""
+
+
+def test_every_writer_of_the_naming_rows_holds_the_names_lock(
+    ops: Ops, core_org: CoreOrg, migrated_db: HubDatabase
+) -> None:
+    """Review 1 of 5bd7dc3a: every writer of `hub.pr_link_pull` holds the names lock when it writes - a device's name, a
+    member's first name and rename, a delivery, the job's claim, an answer, a failure, a hold and `unreadable`. A
+    trigger of the test database refuses a write without the lock, so taking away any one call of `linked.lock_names`
+    fails here at that writer's first write (the guard of the whole kind; each call was removed once to see it
+    red)."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    assert linked.NAMES_LOCK < 2**32
+    owner = psycopg.connect(migrated_db.owner_url, autocommit=True)
+    owner.execute(_GUARD.replace("%(key)s", str(linked.NAMES_LOCK)))
+    user, wg, org, now = UUID(ops.scene.writer.id), UUID(ops.scene.wg), ops.scene.org, at(ops)
+    github = GitHub()
+    github.guard.hold(at(ops, 600).timestamp())
+    dsn = dsn_of(ops)
+
+    @contextlib.contextmanager
+    def plain() -> Iterator[psycopg.Connection[Any]]:
+        # a plain connection: the test pool's statement budget may run a statement again on a connection of its own,
+        # which holds none of the transaction's locks
+        with psycopg.connect(dsn) as connection, connection.transaction():
+            yield connection
+
+    try:
+        with plain() as connection:  # a device's name: a new row
+            linked.name(connection, link=(wg, 1, TAG), org_id=org, pull=(REPO, 544), source="device", by=None, now=now)
+        with plain() as connection:  # a member's first name, then its rename
+            linked.named_by_member(connection, user, wg, [linked.Naming(1, OTHER, REPO, 614)], now=now)
+        with plain() as connection:
+            linked.named_by_member(connection, user, wg, [linked.Naming(1, OTHER, REPO, 615)], now=now)
+        with plain() as connection:  # the job's claim and a failure of its read
+            mark = uuid4()
+            assert linked.claim(connection, org, now, mark=mark)
+        with plain() as connection:
+            linked.store_reads(connection, org, NAME, [linked.Read(544, error="failed")], now, mark=mark)
+        with plain() as connection:  # a hold of the same claim
+            linked.hold_reads(connection, org, [(NAME, [544, 615])], cast(GitHubApp, github), now, mark=mark)
+        with plain() as connection:  # an answer
+            linked.store_reads(connection, org, NAME, [linked.Read(615, "open", now)], now, mark=mark)
+        with plain() as connection:  # a delivery
+            stamp = at(ops, 60).isoformat()
+            payload = {"pull_request": {"number": 544, "state": "closed", "merged": True, "updated_at": stamp}}
+            assert linked.from_delivery(connection, [org], REPO, payload, now) == 1
+        with plain() as connection:  # the scene: the renamed row becomes another organization's
+            linked.lock_names(connection)
+            connection.execute(
+                "UPDATE hub.pr_link_pull SET org_id = %s, tried_at = NULL WHERE tag = %s", (new_id(), OTHER)
+            )
+        with plain() as connection:  # `unreadable` on another organization's row
+            causes: list[linked.Link] = []
+            linked.unreadable(connection, org, "not_installed", now, own=False, causes=causes)
+            assert len(causes) == 1
+    finally:
+        owner.execute("DROP TRIGGER test_names_lock_held ON hub.pr_link_pull")
+        owner.execute("DROP FUNCTION hub.test_names_lock_held()")
+        owner.close()
+    assert named(ops) == [(544, "device", "merged", None), (615, "member", "open", "not_installed")]
 
 
 WRITERS = ("rename", "same", "device", "delivery", "claim_store", "claim_hold", "unreadable", "settle", "unlink")
