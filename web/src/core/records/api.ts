@@ -1,18 +1,24 @@
 // The hub calls of the records of a pull request and the to-dos of a task (docs/platform/pull-request-records.md,
 // "The Agent API" and "Shapes"). Every call is one signed request to the Agent API, read at the moment a page asks for
 // it and handed to that page only: nothing here reads GitHub or keeps an answer across loads (CONTRIBUTING.md, "The
-// frontend shows what the database holds"). The texts come as sealed events in the same answer (`texts`, by the row's
-// ID) and are opened in the browser (`sealed.ts`); a text that does not open is null.
+// frontend shows what the database holds"). No answer carries a text: the texts come through the events of the
+// workgroup and are opened in the browser (`sealed.ts`); a text that does not open is null.
 //
-// Reads (each answers at most `PAGE` rows and the cursor of the next page, opaque to the client):
+// Reads of the records (the contracts of DFXswiss/agent#2293 and, for `decision`, #2298):
 // - `readPull`: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, the hub's row of the pull request with what the
-//   records add to it: the review record of each run and the newest record of every other kind at the head
-//   (`head_records`), the counts the hub keeps (`counts`) and, once a route serves it, the stored decision
-//   (`decision`). A hub whose answer has none of them yet serves no records (`served` false), and the page says nothing
-//   of them. `404 not_found`: the hub keeps no row of the pull request (outside the core repositories).
-// - `readRecords`: `GET …/records?cursor=` - the records newest first.
-// - `readFindings`: `GET …/records/{record}/findings` - the findings of one record, at most 50, in their order.
-// - `readTaskTodos`: `GET /v1/tasks/{task}/todos?cursor=` - the to-dos of a task by position.
+//   records add to it while the hub's switch `pull_records` is on: the review record of each run and the newest record
+//   of every other kind at the head (`head_records`, at most `HEAD_RECORDS`) and the counts the hub keeps (`counts`);
+//   and, while the hub serves it, the stored decision (`decision`). A hub whose answer has no `head_records` serves no
+//   records (`served` false), and the page says nothing of them. `404 not_found`: the hub keeps no row of the pull
+//   request (outside the core repositories).
+// - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
+//   before (`{records, next}`).
+// - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
+//   position (`{record, findings}`).
+//
+// The to-dos (DFXswiss/agent#2291 has no contract yet: the concept's "Shapes", the paging named like the records'):
+// - `readTaskTodos`: `GET /v1/tasks/{task}/todos?before=` - the to-dos of a task by position, 50 a page
+//   (`{todos, next}`).
 //
 // Writes of a person (each names the organization and the task beside the to-do, "Shapes"; the hub decides the rights
 // of the table "The to-do list of a task" and answers the to-do as it stored it):
@@ -27,6 +33,7 @@ import type { TasksContext } from '../tasks/pull';
 import {
   type Decision,
   type Finding,
+  HEAD_RECORDS,
   isDecision,
   isFinding,
   isPullCounts,
@@ -39,9 +46,9 @@ import {
   type PullRecord,
   type Todo,
 } from './model';
-import { openRecord, openTodo, type RecordText, sealTodo } from './sealed';
+import { readRecordTexts, readTodoTexts, type RecordText, sealTodo, type TextContext } from './sealed';
 
-type Client = Pick<TasksContext, 'client' | 'store' | 'now'>;
+type Client = TextContext;
 
 const enc = encodeURIComponent;
 const invalid = (): never => {
@@ -56,13 +63,14 @@ export function pullPath(org: string, ref: PullRef): string {
 
 const todosPath = (task: string): string => `/v1/tasks/${enc(task)}/todos`;
 
-/** The sealed events of an answer by the row's ID (absent: none). */
-const textsOf = (answer: Record<string, unknown>): Record<string, unknown> =>
-  isRecord(answer.texts) ? answer.texts : {};
+/** The query of a page: `before` the `next` of the page before (none: the first page). */
+const pageQuery = (cursor: string | null): string => (cursor === null ? '' : `?before=${enc(cursor)}`);
 
-/** The cursor of the next page: an opaque text of the hub, null at the end. */
+/** The cursor of the next page (`next`), handed back unread as `before`: a text or a number of the hub, null at the
+ *  end. */
 function cursorOf(value: unknown): string | null {
   if (value === null || value === undefined) return null;
+  if (Number.isSafeInteger(value)) return String(value);
   return typeof value === 'string' && value.length > 0 && value.length <= 256 ? value : invalid();
 }
 
@@ -72,24 +80,20 @@ export interface RecordRow {
   readonly text: RecordText | null;
 }
 
-/** The records of a page with their texts; `wg` the workgroup the page knows for a task (null: unknown). */
+/** The records of a page with their texts; `wgOf` the workgroup the page knows for a task (null: unknown). */
 async function recordRows(
   context: Client,
   org: string,
+  repo: string,
   records: readonly PullRecord[],
-  texts: Record<string, unknown>,
   wgOf: (task: string | null) => string | null,
 ): Promise<RecordRow[]> {
-  return Promise.all(
-    records.map(async (record) => ({
-      record,
-      text:
-        record.session_id === null
-          ? null
-          : await openRecord(context.store, org, wgOf(record.task_id), record.id, texts[record.id]),
-    })),
-  );
+  const texts = await readRecordTexts(context, org, repo, records, wgOf);
+  return records.map((record) => ({ record, text: texts.get(record.id) ?? null }));
 }
+
+/** The records of a page by their clear facts only (the earlier heads show no text). */
+const plainRows = (records: readonly PullRecord[]): RecordRow[] => records.map((record) => ({ record, text: null }));
 
 /** The pull request as the records show it. */
 export interface PullView {
@@ -124,7 +128,8 @@ export async function readPull(
   }
   const records = answer.head_records;
   const served = records !== undefined;
-  if (served && (!Array.isArray(records) || records.length > 7 || !records.every(isPullRecord))) return invalid();
+  if (served && (!Array.isArray(records) || records.length > HEAD_RECORDS || !records.every(isPullRecord)))
+    return invalid();
   const head = (served ? (records as PullRecord[]) : []).filter((record) => record.head_sha === answer.head_sha);
   if (head.length !== (served ? (records as PullRecord[]).length : 0)) return invalid();
   const counts = answer.counts === undefined || answer.counts === null ? null : answer.counts;
@@ -135,10 +140,13 @@ export async function readPull(
     headSha: answer.head_sha,
     state: answer.state,
     served,
-    head: await recordRows(context, org, head, textsOf(answer), wgOf),
+    head: await recordRows(context, org, ref.repo, head, wgOf),
     counts: counts as PullCounts | null,
     // a decision of another head than the pull request's is not this head's decision: never shown as such
-    decision: decision !== null && (decision as Decision).head_sha === answer.head_sha ? (decision as Decision) : null,
+    decision:
+      decision !== null && (decision as Decision).on_head && (decision as Decision).head_sha === answer.head_sha
+        ? (decision as Decision)
+        : null,
   };
 }
 
@@ -153,23 +161,20 @@ export async function readRecords(
   org: string,
   ref: PullRef,
   cursor: string | null,
-  wgOf: (task: string | null) => string | null = () => null,
 ): Promise<RecordPage> {
-  const query = cursor === null ? '' : `?cursor=${enc(cursor)}`;
-  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records${query}`);
+  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records${pageQuery(cursor)}`);
   if (!isRecord(answer) || !Array.isArray(answer.records) || answer.records.length > PAGE) return invalid();
   if (!answer.records.every(isPullRecord) || answer.records.some((record) => record.number !== ref.number))
     return invalid();
-  return {
-    rows: await recordRows(context, org, answer.records, textsOf(answer), wgOf),
-    nextCursor: cursorOf(answer.next_cursor),
-  };
+  if (answer.next === undefined) return invalid();
+  return { rows: plainRows(answer.records), nextCursor: cursorOf(answer.next) };
 }
 
 /** The findings of one record in their order, at most 50 (module comment). */
-export async function readFindings(context: Client, org: string, ref: PullRef, record: string): Promise<Finding[]> {
-  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records/${enc(record)}/findings`);
-  if (!isRecord(answer) || !Array.isArray(answer.findings) || answer.findings.length > MAX_FINDINGS) return invalid();
+export async function readFindings(context: Pick<Client, 'client'>, org: string, record: string): Promise<Finding[]> {
+  const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/records/${enc(record)}/findings`);
+  if (!isRecord(answer) || !isPullRecord(answer.record) || answer.record.id !== record) return invalid();
+  if (!Array.isArray(answer.findings) || answer.findings.length > MAX_FINDINGS) return invalid();
   if (!answer.findings.every(isFinding) || answer.findings.some((finding) => finding.record_id !== record))
     return invalid();
   return answer.findings;
@@ -186,11 +191,6 @@ export interface TodoPage {
   readonly nextCursor: string | null;
 }
 
-const todoRow = async (context: Client, org: string, wg: string, todo: Todo, raw: unknown): Promise<TodoRow> => ({
-  todo,
-  text: await openTodo(context.store, org, wg, todo.id, raw),
-});
-
 /** One page of the to-dos of the task `task` of the workgroup `wg`, by position (module comment). */
 export async function readTaskTodos(
   context: Client,
@@ -199,14 +199,21 @@ export async function readTaskTodos(
   task: string,
   cursor: string | null,
 ): Promise<TodoPage> {
-  const query = cursor === null ? '' : `?cursor=${enc(cursor)}`;
-  const answer = await context.client.request('GET', `${todosPath(task)}${query}`);
+  const answer = await context.client.request('GET', `${todosPath(task)}${pageQuery(cursor)}`);
   if (!isRecord(answer) || !Array.isArray(answer.todos) || answer.todos.length > PAGE) return invalid();
   if (!answer.todos.every(isTodo) || answer.todos.some((todo) => todo.task_id !== task)) return invalid();
-  const texts = textsOf(answer);
+  if (answer.next === undefined) return invalid();
+  const todos: Todo[] = answer.todos;
+  const texts = await readTodoTexts(
+    context,
+    org,
+    wg,
+    task,
+    todos.map((todo) => todo.id),
+  );
   return {
-    rows: await Promise.all(answer.todos.map((todo) => todoRow(context, org, wg, todo, texts[todo.id]))),
-    nextCursor: cursorOf(answer.next_cursor),
+    rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null })),
+    nextCursor: cursorOf(answer.next),
   };
 }
 
@@ -225,7 +232,7 @@ export async function addTodo(
   text: string,
 ): Promise<TodoRow> {
   const id = uuid7(context.now());
-  const event = await sealTodo(context, org, wg, id, text);
+  const event = await sealTodo(context, org, wg, task, id, text);
   const answer = await context.client.request('POST', todosPath(task), { body: { org_id: org, id, event } });
   return { todo: written(answer, task, id), text };
 }
@@ -238,7 +245,13 @@ export interface DoneBy {
 }
 
 /** Marks an open to-do done by a pull request at a head (module comment). */
-export async function finishTodo(context: Client, org: string, task: string, todo: string, by: DoneBy): Promise<Todo> {
+export async function finishTodo(
+  context: Pick<Client, 'client'>,
+  org: string,
+  task: string,
+  todo: string,
+  by: DoneBy,
+): Promise<Todo> {
   const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/done`, {
     body: { org_id: org, repo: by.repo, number: by.number, head_sha: by.headSha },
   });
@@ -246,7 +259,12 @@ export async function finishTodo(context: Client, org: string, task: string, tod
 }
 
 /** Drops an open to-do (a person only, module comment). */
-export async function dropTodo(context: Client, org: string, task: string, todo: string): Promise<Todo> {
+export async function dropTodo(
+  context: Pick<Client, 'client'>,
+  org: string,
+  task: string,
+  todo: string,
+): Promise<Todo> {
   const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/drop`, {
     body: { org_id: org },
   });

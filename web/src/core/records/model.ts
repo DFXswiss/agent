@@ -35,6 +35,11 @@ export const PAGE = 50;
 export const MAX_FINDINGS = 50;
 export const MAX_LANES = 8;
 export const MAX_PASSES = 5;
+/** Records at the head in the answer of the pull request: one review record of each of the two runs and the newest of
+ *  each of the five other kinds (`head_records`, `contracts/api/pull.response.json` `maxItems`). */
+export const HEAD_RECORDS = 7;
+/** Blockers of a stored decision (the CHECK of `hub.core_pull_decision.blockers`). */
+export const MAX_BLOCKERS = 64;
 
 export interface ReviewFacts {
   readonly run: 1 | 2;
@@ -100,12 +105,16 @@ export interface Todo {
   readonly dropped_by: string | null;
 }
 
-/** The stored decision of a pull request, once a route serves it (ADR-1869; no route serves it today). */
+/** The stored decision of a pull request (`decision` of `contracts/api/pull.response.json`, served only while the
+ *  hub's switches `pull_decision_read` and `e93_agent_db_authority` are on; ADR-1869). The page reads only these
+ *  fields; the others of the answer (`assessed_sha`, `rule_version`, the times of its facts, `covers`) are not shown. */
 export interface Decision {
   readonly verdict: Verdict;
   readonly blockers: readonly string[];
   readonly head_sha: string;
   readonly assessed_at: string;
+  /** True only when the decision is of the head of the same answer. */
+  readonly on_head: boolean;
 }
 
 /** The counts the hub keeps for a pull request (`hub.core_pull`). */
@@ -118,8 +127,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-/** A blocker of the stored decision: a code, never a name or a text (E-67). */
-const CODE = /^[a-z][a-z0-9_.:-]{0,63}$/;
+/** The most characters of a blocker of the stored decision the page shows (the contract asks a non-empty text). */
+const CODE_MAX = 128;
 
 export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 export const isSha = (value: unknown): value is string => typeof value === 'string' && SHA.test(value);
@@ -187,10 +196,11 @@ export function isDecision(value: unknown): value is Decision {
     isRecord(value) &&
     among(VERDICTS, value.verdict) &&
     Array.isArray(value.blockers) &&
-    value.blockers.length <= 64 &&
-    value.blockers.every((code) => typeof code === 'string' && CODE.test(code)) &&
+    value.blockers.length <= MAX_BLOCKERS &&
+    value.blockers.every((code) => typeof code === 'string' && code.length > 0 && code.length <= CODE_MAX) &&
     isSha(value.head_sha) &&
     isTime(value.assessed_at) &&
+    typeof value.on_head === 'boolean' &&
     // a stored `merge` has no blocker (the CHECK of `hub.core_pull_decision`)
     (value.verdict !== 'merge' || value.blockers.length === 0)
   );

@@ -1,34 +1,41 @@
 // The records of a pull request on its page in jsdom (docs/platform/pull-request-records.md, "The page";
-// `ui/records/PullRecords.tsx`) against a scripted hub in the contract's shapes: the routes of the records and the
-// extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` are built by sibling pull requests, so these tests
-// hold the page to the shapes of "Shapes". With `pull_records` and `task_todos` off nothing is rendered or read (the
-// page's own tests, `github-pull.test.tsx`, run with both off and stay as they were). On: the stored decision only once
-// the answer carries one, worded "the pull request's own rules pass" and never "can merge"; the reviews of the head with
-// models, passes and counts, the findings on request with merge blockers first; the tasks with their to-dos and those
-// the pull request left marked; the other records of the head; the earlier heads folded and paged; and a new record as
-// a line that offers to show it without moving the page.
+// `ui/records/PullRecords.tsx`) against a scripted hub in the shapes of the contracts of DFXswiss/agent#2293 (the
+// records, their findings and the head's records and counts) and #2298 (the stored decision); the to-dos follow the
+// concept's "Shapes" (#2291 has no contract yet). With `pull_records` and `task_todos` off nothing is rendered or read
+// (the page's own tests, `github-pull.test.tsx`, run with both off and stay as they were). On: the stored decision only
+// when the answer carries one of the head, worded "the pull request's own rules pass" and never "can merge"; the reviews
+// of the head with models, passes, counts and the summary of their `review.verdict`, the findings on request with merge
+// blockers first; the tasks with their to-dos and those the pull request left marked; the other records of the head;
+// the earlier heads folded, paged and bounded; and a new record as a line that offers to show it without moving the
+// page.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { PullRef } from '../../src/core/pulls/address';
 import type { DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
-import { TASK_TODO } from '../../src/core/records/sealed';
-import { FRESH_MS, PullRecords } from '../../src/ui/records/PullRecords';
+import { EARLIER_MAX, FRESH_MS, PullRecords } from '../../src/ui/records/PullRecords';
 import {
+  AT,
+  counts,
+  decision,
+  eventsRoute,
+  findingsAnswer,
   HEAD,
+  NEXT,
+  NO_EVENTS,
   NUMBER,
   OLD,
   otherRecord,
   pullAnswer,
+  putTodoText,
+  putVerdict,
   R1,
   R2,
   R3,
   R4,
-  recordText,
   REPO,
   reviewRecord,
   reviewTodo,
-  sealed,
   TASK,
   TODO1,
   TODO2,
@@ -49,25 +56,20 @@ const hit = (t: TaskWorld, writer = true): DeepLinkHit =>
 
 function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)]) {
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
   mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/');
 }
 
 const PULL_ROUTE = (t: TaskWorld) => `GET ${pullPath(t.org, PULL)}`;
-const FINDINGS = (t: TaskWorld, record: string) => `GET ${pullPath(t.org, PULL)}/records/${record}/findings`;
+const FINDINGS = (t: TaskWorld, record: string) => `GET /v1/orgs/${t.org}/records/${record}/findings`;
 
-/** The head with Review 1 (one blocker, one to-do, one hint) and a local CI report, their texts sealed. */
-async function head(t: TaskWorld, extra: Record<string, unknown> = {}) {
-  const texts = {
-    [R1]: await recordText(t, R1, 'One blocker remains', [
-      { position: 1, file: 'web/a.ts', line: 7, text: 'A hint' },
-      { position: 2, file: 'web/b.ts', line: null, text: 'A test is missing' },
-      { position: 3, file: 'src/c.py', line: 12, text: 'The route answers 500' },
-    ]),
-  };
+/** The head with Review 1 (one blocker, one to-do, one hint) and a local CI report; the review's summary is the
+ *  sealed parameters of its `review.verdict`, held by the event reader. */
+function head(t: TaskWorld, extra: Record<string, unknown> = {}) {
+  putVerdict(t, 'One blocker remains');
   return pullAnswer({
     head_records: [reviewRecord(R1, 1, { merge_blocker: 1, task_todo: 1, hint: 1 }), otherRecord(R3, 'local_ci')],
-    counts: { open_blockers: 1, todos_left: 1 },
-    texts,
+    counts: counts(1, 1),
     ...extra,
   });
 }
@@ -86,7 +88,7 @@ describe('the switches', () => {
 
   it('shows only the to-dos with task_todos on and pull_records off', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ todos: [], next_cursor: null }));
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ todos: [], next: null }));
     features(t, { task_todos: true });
     show(t);
     expect(await screen.findByTestId('todos.summary')).toBeVisible();
@@ -118,15 +120,15 @@ describe('the records of the head', () => {
 
   it('shows the reviews of the head with models, passes and counts, and the findings with merge blockers first', async () => {
     const t = await taskWorld();
-    const answer = await head(t);
+    const answer = head(t);
     t.client.on(PULL_ROUTE(t), () => answer);
-    t.client.on(FINDINGS(t, R1), () => ({
-      findings: [
+    t.client.on(FINDINGS(t, R1), () =>
+      findingsAnswer(reviewRecord(R1, 1, { merge_blocker: 1, task_todo: 1, hint: 1 }), [
         { record_id: R1, position: 1, class: 'hint', harm: null, todo_id: null },
         { record_id: R1, position: 2, class: 'task_todo', harm: null, todo_id: TODO2 },
         { record_id: R1, position: 3, class: 'merge_blocker', harm: 'regression', todo_id: null },
-      ],
-    }));
+      ]),
+    );
     features(t, { pull_records: true });
     show(t);
     const review = await screen.findByTestId('records.review');
@@ -146,9 +148,7 @@ describe('the records of the head', () => {
     expect(within(rows[0]!).getByTestId('records.finding.harm')).toHaveTextContent(
       'Something that works stops working',
     );
-    expect(within(rows[0]!).getByTestId('records.finding.where')).toHaveTextContent('src/c.py:12');
-    expect(within(rows[0]!).getByTestId('records.finding.text')).toHaveTextContent('The route answers 500');
-    expect(within(rows[1]!).getByTestId('records.finding.where')).toHaveTextContent(/^web\/b\.ts$/);
+    expect(within(rows[0]!).getByTestId('records.finding.position')).toHaveTextContent('Finding 3');
     expect(within(rows[1]!).getByTestId('records.finding.todo')).toBeVisible();
     fireEvent.click(within(review).getByTestId('records.review.summary.toggle'));
     expect(screen.getByTestId('records.review.summary.text')).toHaveTextContent('One blocker remains');
@@ -156,7 +156,7 @@ describe('the records of the head', () => {
 
   it('says that a record text cannot be opened here', async () => {
     const t = await taskWorld();
-    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [reviewRecord(R1, 2, {})], texts: {} }));
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [reviewRecord(R1, 2, {})] }));
     features(t, { pull_records: true });
     show(t);
     expect(await screen.findByTestId('records.review.sealed')).toHaveTextContent('cannot be opened here');
@@ -165,7 +165,7 @@ describe('the records of the head', () => {
 
   it('shows the other records of the head by kind in words', async () => {
     const t = await taskWorld();
-    const answer = await head(t);
+    const answer = head(t);
     t.client.on(PULL_ROUTE(t), () => answer);
     features(t, { pull_records: true });
     show(t);
@@ -187,8 +187,7 @@ describe('the records of the head', () => {
 describe('the stored decision', () => {
   it('words a stored merge as the pull request rules passing, never as "can merge"', async () => {
     const t = await taskWorld();
-    const decision = { verdict: 'merge', blockers: [], head_sha: HEAD, assessed_at: '2026-12-23T10:00:00.000Z' };
-    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision }));
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('merge') }));
     features(t, { pull_records: true });
     show(t);
     expect(await screen.findByTestId('records.decision.verdict')).toHaveTextContent(
@@ -199,17 +198,24 @@ describe('the stored decision', () => {
 
   it('names every blocker of a stored decision', async () => {
     const t = await taskWorld();
-    const decision = {
-      verdict: 'blocked',
-      blockers: ['review2_missing', 'checks_failed'],
-      head_sha: HEAD,
-      assessed_at: '2026-12-23T10:00:00.000Z',
-    };
-    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision }));
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({ head_records: [], decision: decision('blocked', ['review2_missing', 'checks_failed']) }),
+    );
     features(t, { pull_records: true });
     show(t);
     const blockers = await screen.findAllByTestId('records.decision.blocker');
     expect(blockers.map((item) => item.textContent)).toEqual(['Rule review2_missing', 'Rule checks_failed']);
+  });
+
+  it('shows no decision the hub marks as not of the head', async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({ head_records: [], decision: decision('merge', [], { on_head: false }) }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    expect(await screen.findByTestId('records.reviews.none')).toBeVisible();
+    expect(screen.queryByTestId('records.decision')).toBeNull();
   });
 });
 
@@ -217,14 +223,11 @@ describe('the tasks and their to-dos', () => {
   it('marks the to-dos this pull request left', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
-    const texts = {
-      [TODO1]: await sealed(t, TASK_TODO, TODO1, { text: 'From the order' }),
-      [TODO2]: await sealed(t, TASK_TODO, TODO2, { text: 'Add the missing test' }),
-    };
+    putTodoText(t, TODO1, 'From the order');
+    putTodoText(t, TODO2, 'Add the missing test');
     t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({
       todos: [todoRow(TODO1, 1, { origin: 'order' }), reviewTodo(TODO2, 2)],
-      next_cursor: null,
-      texts,
+      next: null,
     }));
     features(t, { pull_records: true, task_todos: true });
     show(t);
@@ -237,7 +240,7 @@ describe('the tasks and their to-dos', () => {
   it('marks a to-do done with this pull request at the head the hub keeps, without another read', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
-    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ todos: [todoRow(TODO1, 1)], next_cursor: null }));
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ todos: [todoRow(TODO1, 1)], next: null }));
     t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, () => ({
       todo: todoRow(TODO1, 1, {
         state: 'done',
@@ -262,11 +265,11 @@ describe('the earlier heads', () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
     t.client.on(`GET ${pullPath(t.org, PULL)}/records`, (_body, target) =>
-      target.includes('cursor=')
-        ? { records: [reviewRecord(R4, 2, {}, { head_sha: OLD })], next_cursor: null }
+      target.includes('before=')
+        ? { records: [reviewRecord(R4, 2, {}, { head_sha: OLD })], next: null }
         : {
             records: [reviewRecord(R1, 1, {}), reviewRecord(R2, 1, { hint: 2 }, { head_sha: OLD })],
-            next_cursor: 'n2',
+            next: NEXT,
           },
     );
     features(t, { pull_records: true });
@@ -278,7 +281,37 @@ describe('the earlier heads', () => {
     expect(within(fold).getByTestId('records.record')).toHaveAttribute('data-head', OLD);
     fireEvent.click(within(fold).getByTestId('records.earlier.more'));
     await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(2));
+    expect(t.client.of(`GET ${pullPath(t.org, PULL)}/records`)[1]!.target).toContain(
+      `before=${encodeURIComponent(NEXT)}`,
+    );
     expect(within(fold).queryByTestId('records.earlier.more')).toBeNull();
+  });
+
+  it(`hold at most ${EARLIER_MAX} records and then say that older ones stay at the hub`, async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
+    let page = 0;
+    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, () => {
+      const records = Array.from({ length: 50 }, (_, index) =>
+        otherRecord(`0190f000-0000-7000-8000-${String(page * 50 + index).padStart(12, '0')}`, 'notice', {
+          head_sha: OLD,
+        }),
+      );
+      page += 1;
+      return { records, next: `${AT},${R4}` };
+    });
+    features(t, { pull_records: true });
+    show(t);
+    const fold = await screen.findByTestId('records.earlier');
+    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
+    for (let read = 1; read < EARLIER_MAX / 50; read += 1) {
+      fireEvent.click(await within(fold).findByTestId('records.earlier.more'));
+    }
+    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(EARLIER_MAX));
+    expect(within(fold).queryByTestId('records.earlier.more')).toBeNull();
+    expect(within(fold).getByTestId('records.earlier.limit')).toHaveTextContent(
+      `The page shows the newest ${EARLIER_MAX} records; older ones stay at the hub.`,
+    );
   });
 });
 

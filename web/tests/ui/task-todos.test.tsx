@@ -1,23 +1,26 @@
 // The to-do list of a task in jsdom (docs/platform/pull-request-records.md, "The to-do list of a task";
-// `ui/records/TaskTodos.tsx`, `TodoList.tsx`) against a scripted hub in the contract's shapes (the routes are built by a
-// sibling pull request, so these tests hold the client to the shapes of "Shapes"): nothing is rendered or read while the
-// hub has `task_todos` off; on, the list with its texts opened in the browser, its states in words, at most ten rows on
-// the page and the rest on request, "Load more" with the hub's cursor, and the actions of a person by the rights of the
-// concept's table - add, done with a pull request and its head, drop behind a confirmation -, none for a reader.
+// `ui/records/TaskTodos.tsx`, `TodoList.tsx`) against a scripted hub in the concept's "Shapes" (DFXswiss/agent#2291,
+// which builds the routes, has no contract yet; the pages are named like the records' of #2293, `before` and `next`):
+// nothing is rendered or read while the hub has `task_todos` off; on, the list with its texts taken from the
+// workgroup's events, its states in words, at most ten rows on the page and the rest on request, "Load more" with the
+// hub's `next`, and the actions of a person by the rights of the concept's table - add, done with a pull request and
+// its head, drop behind a confirmation -, none for a reader.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { pullPath } from '../../src/core/records/api';
-import { openTodo, TASK_TODO } from '../../src/core/records/sealed';
+import { TASK_TODO } from '../../src/core/records/sealed';
 import { TaskTodos } from '../../src/ui/records/TaskTodos';
 import {
   AT,
+  eventsRoute,
   HEAD,
+  NO_EVENTS,
   NUMBER,
   pullAnswer,
+  putTodoText,
   REPO,
   reviewTodo,
-  sealed,
   TASK,
   TODO1,
   TODO2,
@@ -38,6 +41,7 @@ function feature(t: TaskWorld, on: boolean) {
 }
 
 function show(t: TaskWorld, writer = true, locale: 'en' | 'de' = 'en') {
+  t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
   mount(
     t,
     [{ path: '/o/:org/t/:task', element: <TaskTodos org={t.org} wg={t.wg} task={TASK} writer={writer} /> }],
@@ -46,17 +50,16 @@ function show(t: TaskWorld, writer = true, locale: 'en' | 'de' = 'en') {
   );
 }
 
-async function serve(t: TaskWorld, todos: unknown[], extra: Record<string, unknown> = {}) {
-  const texts: Record<string, unknown> = {};
-  for (const todo of todos as { id: string }[])
-    texts[todo.id] = await sealed(t, TASK_TODO, todo.id, { text: `Text ${todo.id.slice(-2)}` });
-  t.client.on(TODOS, () => ({ todos, next_cursor: null, texts, ...extra }));
+/** The to-dos as the hub answers them, their texts as the event reader holds them. */
+function serve(t: TaskWorld, todos: unknown[], extra: Record<string, unknown> = {}) {
+  for (const todo of todos as { id: string }[]) putTodoText(t, todo.id, `Text ${todo.id.slice(-2)}`);
+  t.client.on(TODOS, () => ({ todos, next: null, ...extra }));
 }
 
 describe('the switch task_todos', () => {
   it('renders and reads nothing while it is off', async () => {
     const t = await taskWorld();
-    await serve(t, [todoRow(TODO1, 1)]);
+    serve(t,[todoRow(TODO1, 1)]);
     feature(t, false);
     show(t);
     expect(screen.queryByTestId('task.details.todos')).toBeNull();
@@ -65,7 +68,7 @@ describe('the switch task_todos', () => {
 
   it('shows the card while it is on', async () => {
     const t = await taskWorld();
-    await serve(t, []);
+    serve(t,[]);
     feature(t, true);
     show(t);
     expect(await screen.findByTestId('todos.summary')).toHaveTextContent('The task has no to-dos.');
@@ -77,7 +80,7 @@ describe('the list', () => {
   it('shows each to-do with its opened text, origin and state in words', async () => {
     const t = await taskWorld();
     const done = { repo: REPO, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id };
-    await serve(t, [todoRow(TODO1, 1), reviewTodo(TODO2, 2, { state: 'done', done })]);
+    serve(t,[todoRow(TODO1, 1), reviewTodo(TODO2, 2, { state: 'done', done })]);
     feature(t, true);
     show(t);
     const rows = await screen.findAllByTestId('todos.row');
@@ -94,20 +97,22 @@ describe('the list', () => {
 
   it('says that a text cannot be opened instead of showing an ID', async () => {
     const t = await taskWorld();
-    t.client.on(TODOS, () => ({ todos: [todoRow(TODO1, 1)], next_cursor: null, texts: {} }));
+    t.client.on(TODOS, () => ({ todos: [todoRow(TODO1, 1)], next: null }));
     feature(t, true);
     show(t);
     expect(await screen.findByTestId('todos.sealed')).toHaveTextContent('This to-do cannot be opened here.');
+    // the text was looked for among the task's to-do texts of the workgroup
+    const read = t.client.of(eventsRoute(t.wg))[0]!.target;
+    expect(read).toContain(`kinds=${TASK_TODO}`);
+    expect(read).toContain(`task=${TASK}`);
   });
 
-  it('shows ten rows and the rest on request, and loads the next page with the cursor', async () => {
+  it('shows ten rows and the rest on request, and loads the next page with before', async () => {
     const t = await taskWorld();
     const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
     const first = Array.from({ length: 12 }, (_, n) => todoRow(id(n), n + 1));
     t.client.on(TODOS, (_body, target) =>
-      target.includes('cursor=p2')
-        ? { todos: [todoRow(id(50), 51)], next_cursor: null }
-        : { todos: first, next_cursor: 'p2' },
+      target.includes('before=12') ? { todos: [todoRow(id(50), 51)], next: null } : { todos: first, next: 12 },
     );
     feature(t, true);
     show(t);
@@ -119,7 +124,7 @@ describe('the list', () => {
     expect(screen.queryByTestId('todos.more')).toBeNull();
     expect(t.client.of(TODOS).map((call) => call.target)).toEqual([
       `/v1/tasks/${TASK}/todos`,
-      `/v1/tasks/${TASK}/todos?cursor=p2`,
+      `/v1/tasks/${TASK}/todos?before=12`,
     ]);
   });
 
@@ -131,7 +136,7 @@ describe('the list', () => {
     feature(t, true);
     show(t);
     expect(await screen.findByTestId('todos.failed')).toHaveAttribute('data-code', 'unavailable');
-    await serve(t, []);
+    serve(t,[]);
     fireEvent.click(screen.getByTestId('todos.retry'));
     expect(await screen.findByTestId('todos.summary')).toBeVisible();
   });
@@ -140,7 +145,7 @@ describe('the list', () => {
 describe('the actions of a person', () => {
   it('offers no control to a reader', async () => {
     const t = await taskWorld();
-    await serve(t, [todoRow(TODO1, 1)]);
+    serve(t,[todoRow(TODO1, 1)]);
     feature(t, true);
     show(t, false);
     await screen.findAllByTestId('todos.row');
@@ -151,7 +156,7 @@ describe('the actions of a person', () => {
 
   it('adds a to-do with its sealed text at the end of the list', async () => {
     const t = await taskWorld();
-    await serve(t, []);
+    serve(t,[]);
     t.client.on(`POST /v1/tasks/${TASK}/todos`, (body) => ({
       todo: todoRow((body as { id: string }).id, 1, { created_by: t.me.id }),
     }));
@@ -163,14 +168,18 @@ describe('the actions of a person', () => {
     fireEvent.click(screen.getByTestId('todos.add.submit'));
     await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(1));
     expect(screen.getByTestId('todos.text')).toHaveTextContent('Measure the call');
-    const body = t.client.of(`POST /v1/tasks/${TASK}/todos`)[0]!.body as { id: string; org_id: string; event: unknown };
+    const body = t.client.of(`POST /v1/tasks/${TASK}/todos`)[0]!.body as {
+      id: string;
+      org_id: string;
+      event: { header: Record<string, unknown> };
+    };
     expect(body.org_id).toBe(t.org);
-    expect(await openTodo(t.store, t.org, t.wg, body.id, body.event)).toBe('Measure the call');
+    expect(body.event.header).toMatchObject({ kind: TASK_TODO, scope_id: t.wg, task: TASK, ref: body.id });
   });
 
   it('says the limit of open to-dos in words', async () => {
     const t = await taskWorld();
-    await serve(t, []);
+    serve(t,[]);
     t.client.on(`POST /v1/tasks/${TASK}/todos`, () => {
       throw new HubError('quota_exceeded', 429, { reason: 'open_todos_limit' });
     });
@@ -183,7 +192,7 @@ describe('the actions of a person', () => {
 
   it('marks a to-do done with the pull request named and the head the hub keeps', async () => {
     const t = await taskWorld();
-    await serve(t, [todoRow(TODO1, 1)]);
+    serve(t,[todoRow(TODO1, 1)]);
     t.client.on(`GET ${pullPath(t.org, { repo: REPO, number: NUMBER })}`, () => pullAnswer());
     t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, (body) => ({
       todo: todoRow(TODO1, 1, {
@@ -215,7 +224,7 @@ describe('the actions of a person', () => {
 
   it('drops a to-do only after the confirmation and says a changed to-do in words', async () => {
     const t = await taskWorld();
-    await serve(t, [todoRow(TODO1, 1)]);
+    serve(t,[todoRow(TODO1, 1)]);
     t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`, () => {
       throw new HubError('conflict', 409, { reason: 'todo_state' });
     });
@@ -238,7 +247,7 @@ describe('the actions of a person', () => {
 
   it('speaks German', async () => {
     const t = await taskWorld();
-    await serve(t, [todoRow(TODO1, 1)]);
+    serve(t,[todoRow(TODO1, 1)]);
     feature(t, true);
     show(t, true, 'de');
     expect(await screen.findByTestId('todos.summary')).toHaveTextContent('1 offenes To-do');

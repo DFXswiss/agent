@@ -4,16 +4,18 @@
 // rendered and nothing is read, so the page is as before.
 //
 // In the order of the concept:
-// 1. The decision the hub stores, with every blocker - only once the hub's answer carries one (no route serves it
-//    today). A stored `merge` reads "The pull request's own rules pass", never "can merge": the decision does not judge
-//    the conditions of a single merge request (ADR-1869 section 3).
+// 1. The decision the hub stores, with every blocker - only when the hub's answer carries one of the current head
+//    (`decision.on_head`; served only while the hub's switches allow it). A stored `merge` reads "The pull request's
+//    own rules pass", never "can merge": the decision does not judge the conditions of a single merge request
+//    (ADR-1869 section 3).
 // 2. The reviews of the current head: per run the models of its lanes, its complete passes and its counts per class;
-//    its summary and its findings on request, merge blockers first, each with its harm, file and line and its words.
+//    its summary (the sealed parameters of its `review.verdict`) and its findings on request, merge blockers first,
+//    each by its position, class, harm and to-do (a finding has no sealed words).
 // 3. The tasks that link the pull request, each with its to-do list (`TodoList`), the to-dos this pull request left
 //    marked.
 // 4. The other records of the head (the newest of each kind), with who gave it and when.
-// 5. The earlier heads, folded: on request the records of the pull request newest first, a page of 50 at a time, without
-//    those of the current head.
+// 5. The earlier heads, folded: on request the records of the pull request newest first, a page of 50 at a time up to
+//    `EARLIER_MAX`, without those of the current head, by their clear facts.
 //
 // The page reads only the Agent API (`core/records/api.ts`) and shows what the hub's answers hold; a part the answer
 // does not carry is not shown, and nothing is said that the answer does not say. The texts are opened in the browser.
@@ -27,7 +29,6 @@ import type { PullRef } from '../../core/pulls/address';
 import type { DeepLinkHit } from '../../core/pulls/deeplink';
 import { type PullView, readFindings, readPull, readRecords, type RecordRow } from '../../core/records/api';
 import { blockersFirst, type Decision, type Finding, FINDING_CLASSES } from '../../core/records/model';
-import type { RecordText } from '../../core/records/sealed';
 import { HubError } from '../../core/net/signedFetch';
 import { requestErrorCode } from '../../core/requests/client';
 import { pullRecordsOn, taskTodosOn } from '../../core/work/features';
@@ -50,6 +51,8 @@ const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline 
 const SHORT = 12;
 /** How often a visible page reads the head's records again to offer what is new (never applied by itself). */
 export const FRESH_MS = 30_000;
+/** The most records of earlier heads the page holds (four pages); older ones stay at the hub. */
+export const EARLIER_MAX = 200;
 
 /** A task that links the pull request in one organization. */
 interface LinkedTask {
@@ -183,7 +186,7 @@ function OrgRecords({
   const heading = useId();
   const directory = useDirectory(org, true);
   // the workgroup of a record's task: the page's links first, then the browser's task rows as they are at the read
-  // (no subscription, so a change of other task rows reads nothing anew); null: the workgroup the event names
+  // (no subscription, so a change of other task rows reads nothing anew); null: unknown here, the record has no text
   const wgOf = useCallback(
     (task: string | null): string | null =>
       task === null
@@ -242,7 +245,7 @@ function OrgRecords({
         </p>
       )}
       {view !== null && view.decision !== null && <DecisionView decision={view.decision} />}
-      {view !== null && view.served && <HeadReviews org={org} pull={pull} view={view} />}
+      {view !== null && view.served && <HeadReviews org={org} view={view} />}
       {view !== null && !view.served && (
         <p className="m-0 text-sm text-gray-700" data-testid="records.unserved">
           {t('records.unserved')}
@@ -250,7 +253,7 @@ function OrgRecords({
       )}
       {todos && <Tasks org={org} tasks={tasks} pull={pull} headSha={view?.headSha ?? null} />}
       {view !== null && view.served && <OtherRecords org={org} rows={view.head} />}
-      {view !== null && view.served && <EarlierHeads org={org} pull={pull} headSha={view.headSha} wgOf={wgOf} />}
+      {view !== null && view.served && <EarlierHeads org={org} pull={pull} headSha={view.headSha} />}
     </section>
   );
 }
@@ -300,7 +303,7 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
 }
 
 /** The reviews of the current head (module comment, point 2). */
-function HeadReviews({ org, pull, view }: { readonly org: string; readonly pull: PullRef; readonly view: PullView }) {
+function HeadReviews({ org, view }: { readonly org: string; readonly view: PullView }) {
   const { t, locale } = useI18n();
   const reviews = view.head.filter((row) => row.record.kind === 'review');
   const first = reviews.find((row) => row.record.review?.run === 1) ?? null;
@@ -328,14 +331,14 @@ function HeadReviews({ org, pull, view }: { readonly org: string; readonly pull:
           {t('records.reviews.none')}
         </p>
       )}
-      {first !== null && <Review org={org} pull={pull} row={first} />}
-      {second !== null && <Review org={org} pull={pull} row={second} />}
+      {first !== null && <Review org={org} row={first} />}
+      {second !== null && <Review org={org} row={second} />}
     </div>
   );
 }
 
 /** One review record: its facts, its summary and its findings on request. */
-function Review({ org, pull, row }: { readonly org: string; readonly pull: PullRef; readonly row: RecordRow }) {
+function Review({ org, row }: { readonly org: string; readonly row: RecordRow }) {
   const { t, locale } = useI18n();
   const review = row.record.review!;
   const total = FINDING_CLASSES.reduce((sum, name) => sum + review.counts[name], 0);
@@ -376,30 +379,27 @@ function Review({ org, pull, row }: { readonly org: string; readonly pull: PullR
           {t('records.text.sealed')}
         </p>
       ) : (
-        row.text.summary !== null && (
-          <Disclosure summary={t('records.review.summary')} testId="records.review.summary">
-            <p
-              className="m-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]"
-              data-testid="records.review.summary.text"
-            >
-              {row.text.summary}
-            </p>
-          </Disclosure>
-        )
+        <Disclosure summary={t('records.review.summary')} testId="records.review.summary">
+          <p
+            className="m-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]"
+            data-testid="records.review.summary.text"
+          >
+            {row.text.summary}
+          </p>
+        </Disclosure>
       )}
       {total > 0 && (
         <Disclosure summary={t('records.findings', { count: formatNumber(total, locale) })} testId="records.findings">
-          <Findings org={org} pull={pull} record={row.record.id} text={row.text} />
+          <Findings org={org} record={row.record.id} />
         </Disclosure>
       )}
     </div>
   );
 }
 
-/** A finding with its words from its record's sealed half. */
+/** A finding by its clear facts: the sealed parameters of a review hold no words of a finding (`sealed.ts`). */
 interface FindingItem {
   readonly finding: Finding;
-  readonly text: RecordText | null;
 }
 
 const findingKey = (item: FindingItem): string => String(item.finding.position);
@@ -436,30 +436,11 @@ function useFindingColumns(): readonly Column<FindingItem>[] {
       id: 'words',
       header: t('records.finding.col.words'),
       kind: 'title',
-      cell: ({ finding, text }) => {
-        const words = text?.findings.get(finding.position) ?? null;
-        if (words === null)
-          return (
-            <span className="text-gray-600" data-testid="records.finding.sealed">
-              {t('records.text.sealed')}
-            </span>
-          );
-        return (
-          <span className="flex min-w-0 flex-col gap-1">
-            {words.file !== null && (
-              <code
-                className="font-mono text-xs text-gray-700 [overflow-wrap:anywhere]"
-                data-testid="records.finding.where"
-              >
-                {words.line === null ? words.file : `${words.file}:${words.line}`}
-              </code>
-            )}
-            <span className="whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="records.finding.text">
-              {words.text}
-            </span>
-          </span>
-        );
-      },
+      cell: ({ finding }) => (
+        <span data-testid="records.finding.position">
+          {t('records.finding.position', { position: String(finding.position) })}
+        </span>
+      ),
     },
     {
       id: 'todo',
@@ -472,17 +453,7 @@ function useFindingColumns(): readonly Column<FindingItem>[] {
 }
 
 /** The findings of one record, read when they are asked for (module comment, point 2). */
-function Findings({
-  org,
-  pull,
-  record,
-  text,
-}: {
-  readonly org: string;
-  readonly pull: PullRef;
-  readonly record: string;
-  readonly text: RecordText | null;
-}) {
+function Findings({ org, record }: { readonly org: string; readonly record: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const columns = useFindingColumns();
@@ -494,14 +465,14 @@ function Findings({
   >({ kind: 'loading' });
   useEffect(() => {
     let live = true;
-    readFindings(app.tasks, org, pull, record).then(
-      (found) => live && setLoad({ kind: 'ready', items: blockersFirst(found).map((finding) => ({ finding, text })) }),
+    readFindings(app.tasks, org, record).then(
+      (found) => live && setLoad({ kind: 'ready', items: blockersFirst(found).map((finding) => ({ finding })) }),
       (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
     );
     return () => {
       live = false;
     };
-  }, [app, org, pull, record, text, attempt]);
+  }, [app, org, record, attempt]);
   if (load.kind === 'loading')
     return (
       <p role="status" className="text-sm text-gray-600" data-testid="records.findings.loading">
@@ -691,38 +662,18 @@ function OtherRecords({ org, rows }: { readonly org: string; readonly rows: read
 }
 
 /** The earlier heads, folded (module comment, point 5). */
-function EarlierHeads({
-  org,
-  pull,
-  headSha,
-  wgOf,
-}: {
-  readonly org: string;
-  readonly pull: PullRef;
-  readonly headSha: string;
-  readonly wgOf: (task: string | null) => string | null;
-}) {
+function EarlierHeads({ org, pull, headSha }: { readonly org: string; readonly pull: PullRef; readonly headSha: string }) {
   const { t } = useI18n();
   return (
     <Disclosure summary={t('records.earlier.title')} testId="records.earlier">
-      <EarlierPages org={org} pull={pull} headSha={headSha} wgOf={wgOf} />
+      <EarlierPages org={org} pull={pull} headSha={headSha} />
     </Disclosure>
   );
 }
 
-function EarlierPages({
-  org,
-  pull,
-  headSha,
-  wgOf,
-}: {
-  readonly org: string;
-  readonly pull: PullRef;
-  readonly headSha: string;
-  readonly wgOf: (task: string | null) => string | null;
-}) {
+function EarlierPages({ org, pull, headSha }: { readonly org: string; readonly pull: PullRef; readonly headSha: string }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const columns = useRecordColumns(true);
   const [rows, setRows] = useState<readonly RecordRow[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -735,7 +686,7 @@ function EarlierPages({
     async (cursor: string | null, before: readonly RecordRow[]) => {
       setState((value) => ({ ...value, busy: true, code: null }));
       try {
-        const found = await readRecords(app.tasks, org, pull, cursor, wgOf);
+        const found = await readRecords(app.tasks, org, pull, cursor);
         setRows([...before, ...found.rows]);
         setNext(found.nextCursor);
         setState({ busy: false, code: null, read: true });
@@ -743,8 +694,10 @@ function EarlierPages({
         setState((value) => ({ ...value, busy: false, code: requestErrorCode(caught) }));
       }
     },
-    [app, org, pull, wgOf],
+    [app, org, pull],
   );
+  // the page holds at most `EARLIER_MAX` records; older ones stay at the hub
+  const full = rows.length >= EARLIER_MAX;
   // the first page when the fold is opened (its content is built only while open); further pages only on request
   useEffect(() => {
     void page(null, []);
@@ -780,7 +733,12 @@ function EarlierPages({
           {t('records.failed')}
         </p>
       )}
-      {!state.busy && (next !== null || (state.code !== null && !state.read)) && (
+      {!state.busy && full && next !== null && (
+        <p className="m-0 text-sm text-gray-700" data-testid="records.earlier.limit">
+          {t('records.earlier.limit', { count: formatNumber(EARLIER_MAX, locale) })}
+        </p>
+      )}
+      {!state.busy && ((next !== null && !full) || (state.code !== null && !state.read)) && (
         <button
           type="button"
           className={BUTTON}

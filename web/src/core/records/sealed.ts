@@ -1,57 +1,57 @@
-// The sealed halves of the records of a pull request and the texts of the to-dos of a task
-// (docs/platform/pull-request-records.md, "What a record is", "The to-do list of a task"): each is an event of the
-// workgroup whose `ref` is the row's ID, as a milestone's checklist item is kept (`core/milestones/sealed.ts`, the
-// twin of this module). The hub stores the events and never opens them; it hands the newest one of each row back with
-// its answers (`texts`, by the row's ID), and the browser opens them here.
+// The sealed texts of the records of a pull request and of the to-dos of a task (docs/platform/pull-request-records.md,
+// "What a record is", "The to-do list of a task", "The Agent API": "The texts come through the events of the workgroup,
+// which the browser already reads and opens"). No route of the records hands a text: the page reads the events of the
+// workgroup scope (`GET /v1/scopes/{wg}/events`, `net/pages.ts`) into the event reader (`context.ingest`), which checks
+// each against the verified log and opens it with the key of its epoch, as it does for every other event; the page then
+// takes the opened body from the store. An event that did not verify, a missing key or an event not found is no text:
+// the page says the text cannot be opened here, never an ID.
 //
-// - `pull.record` (`ref` = the record): the summary and each finding with its file, line and words, written by the
-//   session that gave the record. A record of the hub (`closing`, `notice`) has none.
-// - `task.todo` (`ref` = the to-do): the words of one to-do; a person seals it here when adding one in the web client
-//   (`sealTodo`), sealed under the key of the task's workgroup and sent with the request that writes the to-do.
+// - The text of a review record is the summary of the `review.verdict` that gave it: its parameters are sealed in an
+//   `operation.params` event of the workgroup (`contracts/ops/objects.json` `params_review_verdict`), written by the
+//   device of the reviewing session. The record names no operation, so the event is found by what both name: the
+//   session and task of its header, and in its body the type `review.verdict`, repository, number, head and the run of
+//   its `record`. A finding has no words of its own in the sealed parameters (`review_record.findings` holds class,
+//   harm and the reopened to-do only), so the page shows a finding by its clear facts.
+// - The text of a to-do is an event of kind `task.todo` of the workgroup whose `ref` is the to-do and whose `task` is
+//   its task (the concept: "Its text is a sealed event of the workgroup"). A person seals it here when adding one
+//   (`sealTodo`) and sends it with the request that writes the to-do.
 //
-// `openRecord` and `openTodo` open one event the way the event reader opens a streamed one (04-crypto.md section 5.12):
-// the reader checks it against the verified log, the header must name the kind and the `ref` it was handed for and a
-// workgroup scope (the one asked for, when the page knows it), and the key of its epoch opens it. Anything else - no
-// log, no key, a refused check, a body of another form - is null: the page then says that the text cannot be opened
-// here, never an ID. Nothing is kept: every load opens what its answer holds.
-import { b64uDecode } from '../encoding/b64u';
-import { fromUtf8 } from '../encoding/bytes';
+// Each read is one bounded walk back over newest-first pages (`TEXT_PAGES` pages of `PAGE_MAX` events at most) and stops
+// as soon as every wanted text is in the store.
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { uuid7 } from '../encoding/ids';
-import { newHeader, openEvent, sealEvent } from '../crypto/event';
-import { checkEvent } from '../log/events';
-import { excludedFor } from '../log/platform';
+import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, WG } from '../log/state';
+import { eventsBefore, type EventsQuery, NEWEST, PAGE_MAX } from '../net/pages';
 import { isRecord } from '../registry';
+import type { EventEntry } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
-import type { Store } from '../store/store';
-import { authorsOf } from '../support/names';
+import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { SendError } from '../tasks/send';
+import type { PullRecord } from './model';
 
-/** The kind of the sealed half of a record. */
-export const PULL_RECORD = 'pull.record';
+/** The kind of the sealed parameters of an operation (`review.verdict` among them). */
+export const OPERATION_PARAMS = 'operation.params';
 /** The kind of the text of a to-do. */
 export const TASK_TODO = 'task.todo';
+/** The type of the operation whose parameters hold the text of a review record. */
+const REVIEW_VERDICT = 'review.verdict';
 
-/** The most characters of a to-do's text; a summary and a finding's words are bounded by their writer. */
+/** The most characters of a to-do's text; a summary is bounded by its writer (`review.verdict`: 4000). */
 export const TODO_MAX = 300;
-/** The most characters of a text the page shows of a record (a summary, a finding's words). */
-const TEXT_MAX = 20_000;
+/** The most characters of a text the page shows of a record. */
+const TEXT_MAX = 4000;
+/** Newest-first pages of events one read of texts walks back at most. */
+export const TEXT_PAGES = 3;
 
-/** A finding's words as its record's sealed half holds them. */
-export interface FindingText {
-  readonly file: string | null;
-  readonly line: number | null;
-  readonly text: string;
-}
+/** What a text read needs of the context. */
+export type TextContext = Pick<TasksContext, 'client' | 'store' | 'ingest'>;
 
-/** The sealed half of a record. */
+/** The sealed half of a review record as the browser opened it. */
 export interface RecordText {
-  readonly summary: string | null;
-  /** By the finding's position. */
-  readonly findings: ReadonlyMap<number, FindingText>;
+  readonly summary: string;
 }
 
 /** A to-do's text of 1-300 characters. */
@@ -61,9 +61,16 @@ function fail(code: string): never {
   throw new SendError(code);
 }
 
-/** The text of the to-do `todo` of a task of the workgroup `wg`, sealed for the request that adds it (module
+/** The text of the to-do `todo` of the task `task` of the workgroup `wg`, sealed for the request that adds it (module
  *  comment). */
-export async function sealTodo(context: TasksContext, org: string, wg: string, todo: string, text: string) {
+export async function sealTodo(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  task: string,
+  todo: string,
+  text: string,
+) {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) fail('unauthorized');
   const blocked = orgEntry(context.store.getState().orgs, org).blocked;
@@ -88,6 +95,7 @@ export async function sealTodo(context: TasksContext, org: string, wg: string, t
     scope: WG,
     scope_id: wg,
     wg,
+    task,
     epoch: found.epoch,
     author: userId,
     kind: TASK_TODO,
@@ -98,73 +106,137 @@ export async function sealTodo(context: TasksContext, org: string, wg: string, t
   return sealEvent(found.key, header, bodyJson({ text }), identity.sig.privateKey);
 }
 
-/** The body of one event of an answer (module comment), or null. `wg` null: the workgroup the header names. */
-async function open(store: Store, org: string, wg: string | null, kind: string, ref: string, raw: unknown) {
-  if (raw === undefined || raw === null) return null;
-  // the hub may hand the event itself or a stored entry around it (`{scope_seq, received_at, event}`)
-  const event = isRecord(raw) && isRecord(raw.event) ? raw.event : raw;
-  const state = store.getState();
-  const entry = orgEntry(state.orgs, org);
-  if (entry.log === null || entry.blocked !== null) return null;
+/** The verified entries of `kind` of the workgroup `wg` in the store. */
+function verified(state: StoreState, wg: string, kind: string): EventEntry[] {
+  const scope = state.events[wg];
+  if (scope === undefined) return [];
+  return [...scope.entries.values()].filter((entry) => entry.status === 'verified' && entry.header!.kind === kind);
+}
+
+/**
+ * Reads newest-first pages of `query` of the workgroup `wg` into the event reader until `done` holds for the store or
+ * `TEXT_PAGES` pages were read or the start is reached (module comment). An answer after a sign-out enters nothing.
+ */
+async function pullUntil(
+  context: TextContext,
+  org: string,
+  wg: string,
+  query: EventsQuery,
+  done: (state: StoreState) => boolean,
+): Promise<void> {
+  const generation = context.store.generation;
+  let before: number | null = NEWEST;
+  for (let page = 0; page < TEXT_PAGES && before !== null && !done(context.store.getState()); page += 1) {
+    const read = await eventsBefore(context.client, wg, query, before, PAGE_MAX);
+    if (context.store.generation !== generation) return;
+    await context.ingest(org, wg, read.events);
+    if (context.store.generation !== generation) return;
+    before = read.nextBefore;
+  }
+}
+
+const text = (value: unknown, max: number): string | null =>
+  typeof value === 'string' && value.trim() !== '' ? value.slice(0, max) : null;
+
+/** The summary of the `review.verdict` that gave `record` of the pull request `repo` among `entries`, the newest. */
+function summaryOf(entries: readonly EventEntry[], repo: string, record: PullRecord): string | null {
+  let newest: { seq: number; summary: string } | null = null;
+  for (const entry of entries) {
+    const header = entry.header!;
+    if (header.session !== record.session_id || header.task !== record.task_id) continue;
+    const body = entry.body;
+    if (!isRecord(body) || body.type !== REVIEW_VERDICT || !isRecord(body.params)) continue;
+    const params = body.params;
+    const facts = isRecord(params.record) ? params.record : null;
+    if (
+      typeof params.repo !== 'string' ||
+      params.repo.toLowerCase() !== repo.toLowerCase() ||
+      params.number !== record.number ||
+      params.head_sha !== record.head_sha ||
+      facts === null ||
+      facts.run !== record.review?.run
+    )
+      continue;
+    const summary = text(params.summary, TEXT_MAX);
+    if (summary !== null && (newest === null || entry.scopeSeq > newest.seq)) newest = { seq: entry.scopeSeq, summary };
+  }
+  return newest?.summary ?? null;
+}
+
+/**
+ * The texts of the review records among `records` of the pull request `repo`, by record (module comment). `wgOf`
+ * names the workgroup of a record's task; a record whose workgroup is unknown here has no text. Reads one walk per
+ * reviewing session.
+ */
+export async function readRecordTexts(
+  context: TextContext,
+  org: string,
+  repo: string,
+  records: readonly PullRecord[],
+  wgOf: (task: string | null) => string | null,
+): Promise<Map<string, RecordText>> {
+  const reviews = records.filter((record) => record.review !== null && record.session_id !== null);
+  const found = new Map<string, RecordText>();
+  const sessions = new Map<string, { wg: string; task: string | null; records: PullRecord[] }>();
+  for (const record of reviews) {
+    const wg = wgOf(record.task_id);
+    if (wg === null) continue;
+    const key = `${wg} ${record.session_id!}`;
+    const known = sessions.get(key);
+    if (known === undefined) sessions.set(key, { wg, task: record.task_id, records: [record] });
+    else known.records.push(record);
+  }
+  for (const { wg, task, records: own } of sessions.values()) {
+    const session = own[0]!.session_id!;
+    const all = (state: StoreState) => {
+      const entries = verified(state, wg, OPERATION_PARAMS);
+      return own.every((record) => summaryOf(entries, repo, record) !== null);
+    };
+    const query = { kinds: [OPERATION_PARAMS], session, ...(task !== null && { task }) };
+    try {
+      await pullUntil(context, org, wg, query, all);
+    } catch {
+      // the texts of this session stay unopened; the records are shown by their clear facts
+    }
+    const entries = verified(context.store.getState(), wg, OPERATION_PARAMS);
+    for (const record of own) {
+      const summary = summaryOf(entries, repo, record);
+      if (summary !== null) found.set(record.id, { summary });
+    }
+  }
+  return found;
+}
+
+/** The text of each to-do of `todos` of the task `task` among `entries`, the newest event of each. */
+function todoTexts(entries: readonly EventEntry[], task: string, todos: ReadonlySet<string>): Map<string, string> {
+  const newest = new Map<string, { seq: number; text: string }>();
+  for (const entry of entries) {
+    const header = entry.header!;
+    const ref = header.ref as string;
+    if (header.task !== task || !todos.has(ref) || !isRecord(entry.body)) continue;
+    const words = text(entry.body.text, TODO_MAX);
+    const known = newest.get(ref);
+    if (words !== null && (known === undefined || entry.scopeSeq > known.seq))
+      newest.set(ref, { seq: entry.scopeSeq, text: words });
+  }
+  return new Map([...newest].map(([ref, value]) => [ref, value.text]));
+}
+
+/** The texts of the to-dos `todos` of the task `task` of the workgroup `wg`, by to-do (module comment). */
+export async function readTodoTexts(
+  context: TextContext,
+  org: string,
+  wg: string,
+  task: string,
+  todos: readonly string[],
+): Promise<Map<string, string>> {
+  const wanted = new Set(todos);
+  if (wanted.size === 0) return new Map();
+  const all = (state: StoreState) => todoTexts(verified(state, wg, TASK_TODO), task, wanted).size === wanted.size;
   try {
-    const platform = state.orgs.platform?.state ?? null;
-    const found = await checkEvent(event, entry.log, {
-      excluded: excludedFor(platform, entry.log.state),
-      support: authorsOf(platform),
-    });
-    const { header } = found;
-    if (header.kind !== kind || header.ref !== ref || header.scope !== WG || typeof header.scope_id !== 'string') {
-      return null;
-    }
-    if (wg !== null && header.scope_id !== wg) return null;
-    const key = entry.keys.get(epochKey(WG, header.scope_id, header.epoch as number));
-    if (key === undefined) return null;
-    const body: unknown = JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(found.authorSig))));
-    return isRecord(body) ? body : null;
+    await pullUntil(context, org, wg, { kinds: [TASK_TODO], task }, all);
   } catch {
-    return null;
+    // the texts stay unopened; the to-dos are shown by their clear facts
   }
-}
-
-const text = (value: unknown): string | null =>
-  typeof value === 'string' && value.trim() !== '' ? value.slice(0, TEXT_MAX) : null;
-
-function findingText(value: unknown): readonly [number, FindingText] | null {
-  if (!isRecord(value) || !Number.isSafeInteger(value.position)) return null;
-  const words = text(value.text);
-  if (words === null) return null;
-  const line = Number.isSafeInteger(value.line) && (value.line as number) > 0 ? (value.line as number) : null;
-  return [value.position as number, { file: text(value.file), line, text: words }];
-}
-
-/** The sealed half of the record `record` (module comment), null when it does not open. */
-export async function openRecord(
-  store: Store,
-  org: string,
-  wg: string | null,
-  record: string,
-  raw: unknown,
-): Promise<RecordText | null> {
-  const body = await open(store, org, wg, PULL_RECORD, record, raw);
-  if (body === null) return null;
-  const findings = new Map<number, FindingText>();
-  if (Array.isArray(body.findings)) {
-    for (const item of body.findings) {
-      const found = findingText(item);
-      if (found !== null && !findings.has(found[0])) findings.set(found[0], found[1]);
-    }
-  }
-  return { summary: text(body.summary), findings };
-}
-
-/** The text of the to-do `todo` (module comment), null when it does not open. */
-export async function openTodo(
-  store: Store,
-  org: string,
-  wg: string | null,
-  todo: string,
-  raw: unknown,
-): Promise<string | null> {
-  const body = await open(store, org, wg, TASK_TODO, todo, raw);
-  return body === null ? null : text(body.text);
+  return todoTexts(verified(context.store.getState(), wg, TASK_TODO), task, wanted);
 }

@@ -2599,10 +2599,12 @@ The task list links here
 - **To-dos** (`task.details.todos`, [pull request records](../pull-request-records.md) "The to-do list of a task"; only
   while the hub has the switch `task_todos` on, off nothing is rendered or read): the card "To-dos" in the side column
   with the task's list (`ui/records/TodoList.tsx`), read from `GET /v1/tasks/{task}/todos` at every visit, by position,
-  each to-do with its text opened in the browser (the sealed event `task.todo` the answer hands under `texts`, or "This
-  to-do cannot be opened here."), its origin, its state in words and when it changed.
-  The first ten stand on the page, the rest of the hub's page of 50 on request (`todos.all`) with "Load more" along the
-  hub's cursor.
+  each to-do with its text, its origin, its state in words and when it changed.
+  The text is the event `task.todo` of the task's workgroup whose `ref` is the to-do, read from the workgroup's events
+  (`kinds=task.todo&task=…`) into the event reader and opened there; one that is not found or does not open reads
+  "This to-do cannot be opened here.".
+  The first ten stand on the page, the rest of the hub's page of 50 on request (`todos.all`) with "Load more", which
+  hands the answer's `next` back as `before`.
   A writer of the task's workgroup adds a to-do (its text sealed here under the workgroup's key, `POST
   /v1/tasks/{task}/todos {org_id, id, event}`), marks an open one done with a pull request it names, whose head is read
   from the hub (`POST …/todos/{todo}/done {org_id, repo, number, head_sha}`), and drops an open one behind the
@@ -3598,19 +3600,19 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
   With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
-  First the stored decision with every blocker, only once the answer carries one; a stored `merge` reads "The pull request's own rules pass", never "can merge".
-  Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`…/records/{record}/findings`, merge blockers first, each with its harm, file and line and its words).
+  First the stored decision with every blocker, only when the answer carries one with `on_head` true; a stored `merge` reads "The pull request's own rules pass", never "can merge".
+  Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   Then the tasks, then the other records of the head.
-  Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time along the hub's cursor, and shows the records of every head but the current one.
+  Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time ("Load more" hands the answer's `next` back as `before`) up to 200 records, and shows the records of every head but the current one by their clear facts.
   With `task_todos` on, each task that links the pull request (at most ten) shows its to-do list (§5.2b "To-dos") with the to-dos this pull request left marked ("Left by this pull request"); "Mark done" names this pull request at the head the hub keeps.
   An answer without records says "The hub sends no records for this pull request.", a pull request the hub keeps no row of says "The platform keeps no records of this pull request."; the page says nothing an answer does not hold.
-  The texts are sealed events of the workgroup the answers hand under `texts` by the row's ID (`pull.record`, `task.todo`), opened in the browser; one that does not open is said in words.
+  No answer carries a text: the summary of a review is the sealed parameters of its `review.verdict` (`operation.params` of the reviewing session, found by session, task, repository, number, head and run), read from the workgroup's events into the event reader and opened there; one that is not found or does not open is said in words.
   The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record or head is offered as one line with "Show" (`records.fresh`).
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
 - Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.blockers`, `.blocker`, `.note`).
 - Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
-- Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.where`, `.text`, `.sealed`, `.todo`), `records.tasks`, `records.task` (`data-task`), `records.task.link`.
-- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`).
+- Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.task` (`data-task`), `records.task.link`.
+- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`, `.limit`).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.
