@@ -154,7 +154,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "b87feca9e30c016df865599299a930871336aed07660214699d18b208ec6ba69",
+    "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "16f5cf5b010bc42c7acd29f380e928a1dc77517d9ec5cdb02e0daaf24be9a893",
     RELEASE_GATE_FILE: "1003da452724c1ecc1ae16ae56f30dd9e299d3c76d96e3bdec9bb1e3b9c50266",
 }
@@ -175,7 +175,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "0ac57fc4fb457ed92411d7eb60bd00238747c4a444dcb753f638e3c166f8eefa",
+    f"{WF}platform-release-source.yml": "2e9f89dc01f251cfa10243b4fb04715eaa97adc740db5cb978a6c0d51ac5ee2f",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",

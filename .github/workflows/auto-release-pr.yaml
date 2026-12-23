@@ -144,6 +144,6 @@ jobs:
             fi
           done
           if [ -n "$failed" ]; then
-            echo "::error::No release pull request for:$failed (see above)"
+            echo "::error::The release step failed for:$failed (see above)"
             exit 1
           fi

@@ -42,7 +42,7 @@ def test_every_case_of_the_behaviour_test_passes() -> None:
     assert "release-ancestry: all cases passed" in done.stdout
 
 
-def test_the_release_source_check_runs_the_script_after_the_event_check() -> None:
+def test_the_release_source_check_runs_the_script_after_the_check_of_the_facts() -> None:
     """The head is checked out only after the check of the pull request's facts passed, so only develop or staging of
     this repository opened by the automation is checked out, at the commit that check judged (the event's head, or the
     dispatched commit); the ancestry step comes last, takes the base the first step checked and reads it fresh."""
