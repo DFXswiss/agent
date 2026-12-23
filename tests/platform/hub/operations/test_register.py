@@ -541,6 +541,14 @@ HUB_COLUMNS = (
     " AND a.attnum > 0 AND NOT a.attisdropped"
 )
 """Every column of `HUB_RELATIONS` as (table, column), from the catalog for the same reason."""
+ADR_2032_MIRROR_DEVIATION = ("gh_pull", "gh_pull_event")
+"""A declared deviation from ADR-014, not a table ADR-014 allows: the mirror of GitHub's pull request facts of ADR-2032
+(Proposed), merged with ADR-2032 S3a (#2110, migration `20261222201947_github_mirror`) and written only while the
+switch `github_mirror` is on. Both tables keep plaintext pull request data of every repository of a hooked owner, not
+only of the core repositories: `gh_pull` the number, state, head_ref, base_ref, head_sha, base_sha, labels,
+author_login, merged_by and declared_switches, `gh_pull_event` the number, actor_login and detail. Keeping every
+repository's facts in the clear is the open owner decision O-2 of ADR-2032 (section 10); once O-2 is decided this entry
+goes, or ADR-014 is amended to allow them."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
@@ -550,9 +558,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
     core repositories: exactly the `hub.core_*` tables of ADR-1137 and its follow-up are allowed, and each keeps state
     only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Beside them
     only the organization settings of `CORE_SETTINGS` (ADR-1516) carry the prefix, each with exactly its columns and no
-    reference, so no pull request state. The comparison of ADR-1316 P8 keys its rows by a link's opaque tag, and the
-    GitHub mirror of ADR-2032 keeps GitHub's facts by GitHub's identifiers. Everywhere else ADR-014 still holds: no
-    other pull request table, and the link tables of other repositories hold no plaintext pull request data."""
+    reference, so no pull request state. The outcome comparison of ADR-1316 P8 keys its rows by a link's opaque tag.
+    Everywhere else ADR-014 still holds, with one declared exception: the GitHub mirror of ADR-2032
+    (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext pull request data while the owner's decision O-2 of ADR-2032 is
+    open. Beside it there is no other pull request table, and the link tables of other repositories hold no plaintext
+    pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -564,14 +574,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # 10); `milestone_pr` names such link rows by their tag (ADR-1049); `pr_fix`, `pr_fix_setting` and `pr_fix_state`
     # hold auto-fix of a conflict only for a pull request of ADR-1137's central state (`pull_id` of `hub.core_pull`,
     # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository;
-    # `pr_link_outcome_compare` keeps beside a link's opaque tag, like `pr_link_watch`, only the outcome the hub derived
-    # and the booked one with their times, and `pr_link_outcome_compare_day` and `_cycle` only counts per day and kind
-    # and the times of the job's newest cycle (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`); `gh_pull`
-    # and `gh_pull_event` are the mirror of GitHub's pull request facts projected from the stored deliveries, keyed by
-    # GitHub's own identifiers, no title or body text a column (ADR-2032 S3a, migration `20261222201947_github_mirror`)
-    assert sorted(tables) == [
-        ("gh_pull",),
-        ("gh_pull_event",),
+    # `pr_link_outcome_compare` is keyed by a link's opaque tag and epoch (a foreign key to `pr_link`, like
+    # `pr_link_watch`) and holds task_id, kind, covered, left_reason, the hub's and the booked outcome with their times,
+    # hub_since, kind_since and changed_at - no repository, number, branch, title or URL; `pr_link_outcome_compare_day`
+    # holds counts per UTC day and kind, `pr_link_outcome_compare_cycle` the job's name and the start and end of its
+    # newest complete cycle (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`)
+    allowed = [
         ("milestone_pr",),
         ("pr_fix",),
         ("pr_fix_setting",),
@@ -585,6 +593,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link_outcome_compare_day",),
         ("pr_link_watch",),
     ]
+    # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
+    assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])
     # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, the records of `CORE_RECORDS`, and no
     # other `core_*` table
     core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
