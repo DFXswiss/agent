@@ -393,8 +393,8 @@ def _move(
     to their final status; their audit rows come back for the step's append (`Taken.rows`), and the tasks join
     `moved_tasks` for their frames after the commit. A task another transaction holds is passed over (`SKIP LOCKED`)
     and remembered below the cursor; with the list at `SKIPPED_MAX` the tasks are taken `NOWAIT` (`LockNotAvailable`,
-    `busy`). With no task left above the cursor, the tasks passed over before (`skipped`) are taken by their keys,
-    again without waiting."""
+    `busy`). With no task left above the cursor, the tasks passed over before (`skipped`) are taken by their keys, at
+    most `BATCH` of them, again without waiting; the others, and those still held, stay remembered."""
     target, cause, person = _final(connection, topic, status)
     if target == status:
         # the status is a live one of the topic's workflow again: no task of it is to move
@@ -406,7 +406,10 @@ def _move(
             (topic, status, after or FIRST_ID, BATCH),
         ).fetchall()
     ]
-    taking = candidates or list(skipped)
+    # with no task left above the cursor, the tasks passed over before - at most BATCH of them, as every step's tasks;
+    # the others stay remembered for the next step (`rest`)
+    taking = candidates or list(skipped)[:BATCH]
+    rest = [] if candidates else list(skipped)[BATCH:]
     if not taking:
         return Taken(0, after, [], advanced=False)
     wait = "NOWAIT" if candidates and len(skipped) + BATCH > SKIPPED_MAX else "SKIP LOCKED"
@@ -432,7 +435,7 @@ def _move(
     moved_tasks.extend((cast(UUID, row[0]), cast(UUID, row[1])) for row in moved)
     if candidates:
         return Taken(len(moved), max(candidates), [*skipped, *passed], advanced=True, rows=rows)
-    return Taken(len(moved), after, passed, advanced=False, rows=rows)
+    return Taken(len(moved), after, sorted([*passed, *rest]), advanced=False, rows=rows)
 
 
 def announce(connection: Connection, moved_tasks: Moved, effects: Effects) -> None:
@@ -476,13 +479,15 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
     of its own, which waits for no lock and decides nothing - the step reads everything again under its locks. The
     tasks it read (none when the move has none left above its cursor)."""
     found = connection.execute(
-        "SELECT statuses[1], cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s AND state = 'running'",
+        "SELECT statuses[1], cursor_status, cursor, skipped FROM hub.topic_move WHERE topic_id = %s"
+        " AND state = 'running'",
         (move.topic_id,),
     ).fetchone()
     if found is None or found[0] is None:
         return []
     first = cast(UUID, found[0])
-    after = cast(UUID, found[2]) if found[1] == first else FIRST_ID
+    own = found[1] == first
+    after = cast(UUID, found[2]) if own else FIRST_ID
     tasks = [
         cast(UUID, row[0])
         for row in connection.execute(
@@ -490,6 +495,9 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
             (move.topic_id, first, after, BATCH),
         ).fetchall()
     ]
+    if not tasks and own:
+        # none left above the cursor: the step takes the first BATCH tasks it passed over before (`_move`)
+        tasks = list(found[3])[:BATCH]
     if not tasks:
         return []
     for query in WARM_SQL:
@@ -537,11 +545,11 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
     next tasks of that status are those above it, so no step and no read walks the index entries of the tasks it moved
     before, which stay until the table is vacuumed. A task never comes to hold a status that went (the trigger
     `task_workflow_status`), so no task of it below the cursor is left but those a step passed over because another
-    transaction held them (`skipped`, at most `SKIPPED_MAX`): they are taken by their keys once no task is left above
-    the cursor, and the status stays in the list until none of them holds it. A step whose status has nothing left but
-    held tasks gives the move back for `BUSY_SECONDS` without a failure. A cursor of another status than the first of
-    the list is not used, with its skipped tasks (a change may have put a status before it; that status is read from
-    its start again when its turn comes).
+    transaction held them (`skipped`, at most `SKIPPED_MAX`): they are taken by their keys, `BATCH` at a time, once no
+    task is left above the cursor, and the status stays in the list until none of them holds it. A step whose status
+    has nothing left but held tasks gives the move back for `BUSY_SECONDS` without a failure. A cursor of another
+    status than the first of the list is not used, with its skipped tasks (a change may have put a status before it;
+    that status is read from its start again when its turn comes).
 
     The step's last statement is the append of its audit rows, after the move's row is written: the global audit lock
     is held from there to the commit alone."""
