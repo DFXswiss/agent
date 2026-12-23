@@ -57,7 +57,9 @@ class World:
         self.org = UUID(str(desk.scene.org))
         self.repo = UUID(seed.repo(REPO, read_at=seed.now, reconciled_at=seed.now, private=private))
         seed.pull(str(self.repo), 1, head_sha=SHA_A)
-        self.session, self.task = UUID(uuid7()), UUID(uuid7())
+        # the giver's task is a task of the organization (`store.insert_record` checks it, `not_found` otherwise)
+        self.session = UUID(uuid7())
+        self.task = UUID(seed.task(str(desk.scene.wg), str(desk.scene.writer.id), session=None))
 
     def write(self, new: NewRecord) -> store.Record:
         with self.desk.hub.pool.connection() as connection, connection.transaction():
@@ -143,7 +145,7 @@ def test_the_records_of_a_pull_request_newest_first_in_pages(
     pages: list[list[str]] = []
     before: str | None = None
     while True:
-        page = get(desk, path, **({"before": before} if before else {}))
+        page = get(desk, path) if before is None else get(desk, path, before=before)
         pages.append([item["id"] for item in page["records"]])
         before = page["next"]
         if before is None:

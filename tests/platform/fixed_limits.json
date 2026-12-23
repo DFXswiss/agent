@@ -575,7 +575,8 @@
   "src/agent_hub/contexts/watch.py": {
    "ASSIGNED_MAX": "page",
    "ITEMS_MAX": "answer",
-   "NOTICES_MAX": "page"
+   "NOTICES_MAX": "page",
+   "READER_ENDED_MAX": "page"
   },
   "src/agent_hub/credentials/records.py": {
    "MAX_CT_CHARS": "size",

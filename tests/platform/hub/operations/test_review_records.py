@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -16,6 +16,7 @@ from agent_hub import features
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records
 from agent_hub.operations.device_state import API
+from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.a38_reviews import Review
 from agent_hub.pulls.graphql import Comment, Pull
@@ -111,19 +112,28 @@ def refused(reason: str) -> tuple[Any, ...]:
 
 
 def records(ops: Ops) -> list[tuple[Any, ...]]:
-    return ops.desk.rows(
-        "SELECT kind, run, passes, models, blockers, todos, hints, head_sha FROM hub.pull_record ORDER BY at, id"
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows(
+            "SELECT kind, run, passes, models, blockers, todos, hints, head_sha FROM hub.pull_record ORDER BY at, id"
+        ),
     )
 
 
 def findings(ops: Ops) -> list[tuple[Any, ...]]:
-    return ops.desk.rows("SELECT position, class, harm, todo_id FROM hub.pull_finding ORDER BY record_id, position")
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows("SELECT position, class, harm, todo_id FROM hub.pull_finding ORDER BY record_id, position"),
+    )
 
 
 def record_reviews(ops: Ops) -> list[tuple[Any, ...]]:
-    return ops.desk.rows(
-        "SELECT run, head_sha, result, defects, model, blocks_merge FROM hub.core_review"
-        " WHERE record_id IS NOT NULL ORDER BY run"
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows(
+            "SELECT run, head_sha, result, defects, model, blocks_merge FROM hub.core_review"
+            " WHERE record_id IS NOT NULL ORDER BY run"
+        ),
     )
 
 
@@ -306,7 +316,7 @@ def test_the_reader_compares_each_new_comment_once(ops: Ops, monkeypatch: pytest
         "agrees": Review(1, HEAD, "defects", 2),
         "differs": Review(1, HEAD, "no_defect", 0),
     }
-    monkeypatch.setattr(pull_store.a38_reviews, "read_comment_once", reviews.get)
+    monkeypatch.setattr(a38_reviews, "read_comment_once", reviews.get)
     now = ops.hub.clock()
     kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
 

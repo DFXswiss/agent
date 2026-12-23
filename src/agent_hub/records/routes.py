@@ -255,13 +255,9 @@ def _next_record_cursor(page: store.Page) -> str | None:
 
 def _pull_key(owner: str, name: str, number: str) -> tuple[str, int]:
     """`owner/name` in lower case and the number of the path, `404 not_found` for a malformed one (the checks of
-    `agent_hub.pulls.routes.get_pull`)."""
-    valid = (
-        pull_routes.OWNER_RE.fullmatch(owner)
-        and pull_routes.NAME_RE.fullmatch(name)
-        and pull_routes.NUMBER_RE.fullmatch(number)
-    )
-    if not valid or int(number) > pull_routes.NUMBER_MAX:
+    `get_pull_todos`, with this module's `OWNER_RE`, `NAME_RE`, `NUMBER_RE` and `NUMBER_MAX`)."""
+    valid = OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)
+    if not valid or int(number) > NUMBER_MAX:
         raise HubError("not_found")
     return f"{owner}/{name}".lower(), int(number)
 
