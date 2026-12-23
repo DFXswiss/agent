@@ -2147,6 +2147,17 @@ describe('platform overview: live values first, short names and the total (after
     expect(all).toHaveAttribute('href', '/platform/fleet/all');
     // the link shares the line of the hub's total, so the link itself leaves from `md`
     expect(all).toHaveClass('md:hidden');
+    // the line itself stays from `md`: it holds the hub's total
+    expect(screen.getByTestId('platform-fleet.devices.footer')).not.toHaveClass('md:hidden');
+  });
+
+  it('leaves no empty line below the table from md when an older hub sends no total and every row is shown', async () => {
+    // nine devices, no `hardware_total`: on a phone the line holds "Show all", from `md` it would hold nothing
+    await landing((w) => nine(w, null));
+    expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
+    const footer = screen.getByTestId('platform-fleet.devices.footer');
+    expect(footer).toContainElement(screen.getByTestId('platform-fleet.show-all'));
+    expect(footer).toHaveClass('md:hidden');
   });
 
   it('shows the live values first, then the work, the inventory and the notice, and the hardware after them', async () => {

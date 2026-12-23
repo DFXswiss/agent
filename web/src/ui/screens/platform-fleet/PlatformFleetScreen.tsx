@@ -1391,9 +1391,15 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         {/* the hub's sums of the listed devices (no row of the prototype's table, a quiet line below it) and "Show all"
             share one line where both fit, so the card keeps the page within its height (ADR-796 C2). "Show all" once a
             phone shows fewer rows than there are (`PHONE_ROWS`), from `md` once the table does (`OVERVIEW_LIMIT`):
-            every device stays reachable */}
+            every device stays reachable. Without the sums the line holds only "Show all", so it is hidden from `md` as
+            long as the table shows every row: no empty strip below the table */}
         {(footer !== undefined || rows.length > PHONE_ROWS) && (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 border-t border-gray-200 px-4 py-2">
+          <div
+            className={`flex min-w-0 flex-wrap items-center justify-between gap-x-6 border-t border-gray-200 px-4 py-2${
+              footer === undefined && rows.length <= OVERVIEW_LIMIT ? ' md:hidden' : ''
+            }`}
+            data-testid="platform-fleet.devices.footer"
+          >
             {footer !== undefined && (
               <div
                 className="min-w-0 text-sm text-gray-600"
