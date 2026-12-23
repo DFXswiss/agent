@@ -3619,6 +3619,8 @@ row a reader does not see.
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
     It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
     a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
+    `decisions` also names `default_models` `{opus, sonnet}`, the same for every device: the models the first agent program takes for its own Opus and Sonnet choice, the model catalog's `first_program_defaults` (`agent_hub.models.decisions`, no statement; decisions/CLI-355.md decision 9);
+    the runner passes them to every start of that program on `subscription` or `api_key` access (05-runner.md §10.3) and refuses such a start without them (`contracts/changes/CLI-355.md`).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
@@ -4447,6 +4449,13 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `compared_through` is GitHub's time of the newest delivery the last complete walk compared (the name of the plan's section 7, step 4), `http_status` GitHub's recorded answer of the route (0: none);
     the newest open gaps of every hook (`hub.gh_delivery_gap`, at most 50, `truncated` when older ones were left out); the arrival of the newest stored delivery.
     Off, the route does not exist (`404 not_found`).
+    While the switch `github_mirror` is on as well (ADR-2032 S3a, #2110), the answer also carries `mirror:{position, behind, lag_seconds, deliveries:[{outcome, name, count}], deliveries_truncated, ties:[{table, count}],`
+    `reasons:[{kind, cause, count}], differences:[{subject, cause, count}], differences_found:[{subject, cause, count}], rebuild}`, the mirror's figures as the hub's textfile names them (`agent_hub.ghmirror.figures`):
+    the `seq` of the last stored delivery the projector took, how many it has not taken yet and the age of the oldest of them in seconds;
+    the deliveries it took by outcome in the order `failed`, `unreadable`, `projected`, `skipped`, then by event or action, at most 100 cut from the end - the tail of the skipped names first (`deliveries_truncated` when more were counted); the ties by table; the open reasons by kind and cause;
+    the comparison's current differences and every change of a row to a difference counted so far, by subject and cause; the state of a rebuild (`none`, `requested`, `clearing`, `replaying`).
+    While `github_mirror` is off, `mirror` is absent and no statement of the mirror runs; nothing of it is served from the mirror's facts, only these counts.
+    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 303 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).
@@ -5211,9 +5220,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
     the CI controller's report comes through its runner) - the answer adds `apps:[{slug, missing}]` (the routed webhook events an App does not send) and `owners:[{owner, silent_s, silent}]` (owners with an active hook and open pull requests: seconds since their hooks' last delivery, `silent` above 30 minutes;
     owners without an active hook are not kept): a central executor's GitHub budgets - per identity (`account:<id>`, `installation:<id>`, `app:<id>`, else `key:` and a digest) and resource GitHub's last word to it (Unix seconds), what it counted, held and held longest per lane (`write`, `read`,
-    `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background}, following:{read, background}, low}], valid_for, next}`:
+    `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background, fair?}, following:{read, background, fair?}, low}], valid_for, next}`:
     the merged view of each budget across the executors - the window of the newest word (ties: the earliest reset), the limit and remaining of its word with the most used (its lowest remaining while the limit stays), the sessions of all -
     with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
+    `fair` (ADR-1051 addendum of 2026-12-23) is the remaining below which the fair share holds a session over its even part: the read floor plus the reads' demand until the reset at their measured rate times 1.25; optional, an older executor ignores it and an executor without it holds as before.
     Stored in `hub.github_budget_word`, `_count` and `_window` (no audit row of its own: the generic `request.write`)
 - Endpoint: `POST /v1/device/pr-outcomes` **(HOT-53)**
   - Right: device:session

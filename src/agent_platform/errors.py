@@ -250,6 +250,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
         "so it is left alone. Move it away, then run `agent-platform window install` again."
     ),
+    ("invalid_argument", "renewal_due"): (
+        "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
+        "with a refresh token the provider has replaced: run `agent-platform subscriptions transfer --org <org_id> "
+        "--program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+    ),
+    ("invalid_argument", "program_missing"): (
+        "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
+        "nothing was changed."
+    ),
     ("invalid_argument", "provider_sign_in"): (
         "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
         "session's `mail.find` checks it. Sign in again with `agent-platform mailbox signin --id <mailbox_id>` when it "

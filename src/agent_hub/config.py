@@ -288,6 +288,12 @@ ACCESS_KINDS = ("platform", "api_key", "subscription")
 MAX_LIST = 64
 MAX_TOKENS = 100_000_000
 PRICE_KEYS = frozenset({"input", "output", "cache_read", "cache_write"})
+FIRST_PROGRAM_DEFAULT_KEYS = frozenset({"opus", "sonnet"})
+"""The keys of `first_program_defaults` of the catalog (decisions/CLI-355.md decision 9)."""
+FIRST_PROGRAM_ACCESS = ("api_key", "subscription")
+"""The access kinds on which the first agent program runs without a chosen model and takes its own defaults."""
+_ABSENT = object()
+"""An optional key of the catalog that is not there (a null value is no absence)."""
 
 
 class ConfigError(Exception):
@@ -328,6 +334,13 @@ class ModelCatalog:
     def withheld(self) -> Mapping[str, Mapping[str, str]]:
         """The models the provider does not offer at all (`withheld` of the catalog; empty without it)."""
         return cast(Mapping[str, Mapping[str, str]], self.document.get("withheld", {}))
+
+    def first_program_defaults(self) -> Mapping[str, str] | None:
+        """The models the first agent program takes for its own Opus and Sonnet choice in a session on `subscription`
+        or `api_key` access (`first_program_defaults` of the catalog, `{opus, sonnet}`; decisions/CLI-355.md decision
+        9); None when the catalog names none. The hub sends them to every device (`decisions.default_models`,
+        `agent_hub.models.decisions`)."""
+        return cast(Mapping[str, str] | None, self.document.get("first_program_defaults"))
 
     def offered(self, model_id: str) -> bool:
         """The catalog allows `model_id` for at least one access kind (the check of `PUT /v1/me/settings` with `auto`
@@ -727,6 +740,19 @@ def _withheld(value: object) -> None:
             raise CatalogInvalid(f"withheld.reason must be one of {', '.join(WITHHELD_REASONS)}")
 
 
+def _first_program_defaults(value: object, allowed: Mapping[str, tuple[str, ...]]) -> None:
+    """`first_program_defaults` of the catalog (decisions/CLI-355.md decision 9): `{opus, sonnet}`, each a model the
+    catalog allows for `api_key` and for `subscription`, the two access kinds on which the hub sends them; absent
+    (`_ABSENT`) is valid, null is not."""
+    if value is _ABSENT:
+        return
+    found = _object(value, "first_program_defaults", FIRST_PROGRAM_DEFAULT_KEYS)
+    for key in sorted(FIRST_PROGRAM_DEFAULT_KEYS):
+        model = _model_id(found[key], f"first_program_defaults.{key}")
+        if not all(model in allowed[kind] for kind in FIRST_PROGRAM_ACCESS):
+            raise CatalogInvalid(f"first_program_defaults.{key} must be allowed for api_key and subscription")
+
+
 def _model_id(value: object, where: str) -> str:
     if not isinstance(value, str) or _MODEL_ID_RE.fullmatch(value) is None:
         raise CatalogInvalid(f"{where} must be a model ID")
@@ -755,7 +781,12 @@ def _price(value: object, where: str) -> None:
 def parse_model_catalog(document: object) -> ModelCatalog:
     """Validate a decoded catalog against `contracts/model-catalog.json` and the catalog rules (every default and
     allowed model is listed under `models`; the platform default is allowed for platform access)."""
-    top = _object(document, "the catalog", frozenset({"version", "access", "models"}), frozenset({"withheld"}))
+    top = _object(
+        document,
+        "the catalog",
+        frozenset({"version", "access", "models"}),
+        frozenset({"withheld", "first_program_defaults"}),
+    )
     if type(top["version"]) is not int or top["version"] != 1:
         raise CatalogInvalid("version must be the integer 1")
     access = _object(top["access"], "access", frozenset(ACCESS_KINDS))
@@ -799,6 +830,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         _withheld(top["withheld"])
         if set(top["withheld"]) & listed:
             raise CatalogInvalid("a withheld model must not be a default or an allowed model")
+    _first_program_defaults(top.get("first_program_defaults", _ABSENT), allowed)
     return ModelCatalog(
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),

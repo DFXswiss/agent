@@ -4,9 +4,11 @@ Seeding the data set (`scripts/hub_test_volume.py`) takes three to five minutes;
 schema or the code that writes it changes. `scripts/hub_test_server.py --volume-cache DIR` therefore keeps it in
 `DIR/<key>/` and reuses it:
 
-- `key`: sha256 over the hub's migrations, the scripts of the suite's hub (`scripts/hub_test_*.py`) and every source
-  file of the packages the seed's code imports (loaded with the device double) or calls over HTTP (platform log and
-  device enrollment), so a change of anything that writes the data set makes a new entry;
+- `key`: sha256 over the hub's migrations, the scripts of the suite's hub (`scripts/hub_test_*.py`), the `.py` and
+  `.json` files (`DATA_SUFFIXES`) of every package directory the seed's code imports (loaded with the device double) or
+  calls over HTTP (platform log and device enrollment), each top-level module it imports, and the data files named in
+  `DATA_FILES` that such a top-level module reads, so a change of anything that writes the data set makes a new entry
+  (another data file next to a top-level module is not hashed unless it is named there);
 - an entry holds the database rows (`data.dump`, `pg_dump --data-only` as the superuser, taken by the device double
   when the seed is complete and before any follow-up route changes it), what the device double knows beyond the
   database (`state.json`: the seed's answer, the founder's and the volume device's keys, the scope keys and the
@@ -55,6 +57,13 @@ PROTECT = 1800
 """Seconds after its last use in which an entry is never removed (a lane may be restoring it right now)."""
 CALLED = ("agent_hub/platform", "agent_hub/device")
 """Packages the seed reaches over the hub's HTTP API (platform log appends, device enrollment)."""
+DATA_SUFFIXES = (".py", ".json")
+"""The files of a hashed package directory (`agent_hub/x`): its source and the data files its code reads (for example
+`agent_hub/pulls/core_repos.json`, the flow of the core repositories the seed's pull requests follow)."""
+DATA_FILES = ("agent_hub/vm_packages.json",)
+"""The data files below `src` that a hashed top-level module (`agent_hub/x.py`, no package directory) reads and the
+seed depends on: `agent_hub/vm_size.py` loads the sold work VM size from `vm_packages.json`, which the seed writes for
+its devices. `agent_hub/features.json` is not named: the seed does not depend on it."""
 FILES = ("data.dump", "state.json", "signing.key")
 LOCK_STALE = 2400
 """Seconds after which a seeding lock counts as left behind even if its process still lives."""
@@ -96,19 +105,26 @@ def _package_dirs(root: Path, files: Iterable[str]) -> set[Path]:
     return found
 
 
-def key(root: Path = ROOT, modules: Iterable[str] | None = None, server_major: int = 0) -> str:
-    """The cache key of the data set (module docstring); `modules`: source files (default: the loaded modules);
-    `server_major`: the PostgreSQL major version (an archive is restored with the tools of the same version)."""
+def inputs(root: Path = ROOT, modules: Iterable[str] | None = None) -> list[Path]:
+    """The files the cache key hashes (module docstring), sorted; `modules`: source files (default: the loaded
+    modules)."""
     if modules is None:
         _load_director()
         modules = [str(getattr(module, "__file__", "") or "") for module in list(sys.modules.values())]
     parts = _package_dirs(root, modules) | {root / "src" / name for name in CALLED}
     paths = set((root / "src" / "agent_hub" / "db" / "migrations").iterdir())
     paths |= set((root / "scripts").glob("hub_test_*.py"))
+    paths |= {root / "src" / name for name in DATA_FILES}
     for part in parts:
-        paths |= set(part.rglob("*.py")) if part.is_dir() else {part}
+        paths |= {path for suffix in DATA_SUFFIXES for path in part.rglob(f"*{suffix}")} if part.is_dir() else {part}
+    return sorted(path for path in paths if path.is_file())
+
+
+def key(root: Path = ROOT, modules: Iterable[str] | None = None, server_major: int = 0) -> str:
+    """The cache key of the data set (module docstring); `modules`: source files (default: the loaded modules);
+    `server_major`: the PostgreSQL major version (an archive is restored with the tools of the same version)."""
     digest = hashlib.sha256(f"postgres {server_major}\0".encode())
-    for path in sorted(path for path in paths if path.is_file()):
+    for path in inputs(root, modules):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
     return digest.hexdigest()[:24]
 

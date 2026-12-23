@@ -59,6 +59,11 @@ class Hub:
         """Records the list names that are gone when read (`404 not_found`)."""
         self.own_identity: Json | None = None
         """A GitHub identity of the user itself, which the rotation of the organization's key leaves out."""
+        self.own_program: Json | None = None
+        """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
+        self.renewal: Callable[[Json], Json] | None = None
+        """A renewal the elected device stores while the program login moves: called once at the item's first write
+        with the stored record, it returns the renewed record, and the write is refused `version_conflict`."""
 
     def _identity(self, rid: str) -> Json:
         header = self.company[rid]["header"]
@@ -76,6 +81,10 @@ class Hub:
     def call(self, method: str, path: str, body: Any = None) -> Json:  # noqa: PLR0911, PLR0912 - one answer per route
         self.calls.append((method, path))
         base = f"/v1/orgs/{self.org}"
+        if (method, path) == ("GET", f"/v1/me/credentials/{PROGRAM}"):
+            if self.own_program is None:
+                raise PlatformError("hub_refused", hub_error="not_found")
+            return {"record": self.own_program}
         if (method, path) == ("GET", "/v1/me/subscriptions"):
             return {"subscriptions": [self._meta(rid) for rid, owner in self.owners.items() if owner == self.user]}
         if (method, path) == ("GET", f"{base}/subscriptions"):
@@ -145,9 +154,36 @@ class Hub:
             return {"state": "failed"}
         header = body["record"]["header"]
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
+        if header["kind"] == PROGRAM:
+            return self._program_item(item, body)
         self.records[rid], self.owners[rid] = body["record"], item["to_owner"]
         item["state"] = "done"
         return {"state": "done", "version": header["version"]}
+
+    def _program_item(self, item: Json, body: Json) -> Json:
+        """The item of the program login (`orgowned.put_item`): one record, moved in place; a renewal stored meanwhile
+        makes the write `version_conflict`."""
+        to_org = item["to_owner"] == self.org
+        stored = self.own_program if to_org else self.program.get(item["subscription_id"])
+        assert stored is not None
+        if self.renewal is not None:
+            stored, self.renewal = self.renewal(stored), None
+            if to_org:
+                self.own_program = stored
+            else:
+                self.program[item["subscription_id"]] = stored
+        if stored["header"]["version"] != body["expected_version"]:
+            raise PlatformError("hub_refused", hub_error="version_conflict")
+        record = body["record"]
+        if to_org:
+            self.own_program, self.program[item["subscription_id"]] = None, record
+            self.program_rows = [{"kind": PROGRAM, "record": record}]
+        else:
+            self.own_program = record
+            del self.program[item["subscription_id"]]
+            self.program_rows = []
+        item["state"] = "done"
+        return {"state": "done", "version": record["header"]["version"]}
 
 
 class Account:
@@ -441,4 +477,136 @@ def test_refused_arguments_and_a_missing_key(account: Account) -> None:
     none_left = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
     nothing = orgsubs.transfer(account, none_left, None)  # type: ignore[arg-type]
     assert nothing["subscriptions"] == []
+    assert account.hub.jobs == {}
+
+
+# --- the subscription login of the second program (ADR-1882 amendment of 2026-12-23) ------------------------------
+
+
+def _expiry(seconds: float) -> str:
+    from datetime import UTC, datetime, timedelta  # noqa: PLC0415
+
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+
+def _login(refresh: str = "r1", *, expires_in: float = 6 * 3600) -> Json:
+    return {
+        "token": f"t-{refresh}",
+        "refresh_token": refresh,
+        "account_id": "acc",
+        "expires_at": _expiry(expires_in),
+        "kind": "oauth_login",
+    }
+
+
+def _own_program(account: Account, body: Json, *, version: int = 1, rid: str | None = None) -> Json:
+    """The user's own record of the second program's login, sealed under the user's `CK` (the device's login of it is
+    signed by the device; here the user, whose key the reader's rule takes as well)."""
+    fields = new_header(
+        id=rid or uuid7(), owner=account.user_id, kind=PROGRAM, version=version, epoch=1, author=account.actor, ts=TS
+    )
+    return seal_credential(account.ck[1], fields, body_json(body), account.signer.sig)
+
+
+def _held(account: Account) -> Json | None:
+    """The person's own record of the program login as the hub holds it now (read afresh: the commands change it)."""
+    return account.hub.own_program
+
+
+def _program_args(account: Account, **changed: Any) -> SimpleNamespace:
+    found = {"org": account.org, "domain": None, "dry_run": False, "job": None, "back": False, "program": True}
+    return SimpleNamespace(**{**found, **changed})
+
+
+def _open_org(account: Account, record: Json) -> Json:
+    epoch = int(record["header"]["epoch"])
+    return dict(json.loads(open_credential(account.ok[epoch], record, account.signer.sig_public())))
+
+
+def test_the_program_login_moves_to_the_organization_without_a_new_login_and_back(account: Account) -> None:
+    """`subscriptions transfer --program`: the dry run names the login and moves nothing; the move seals the one record
+    under the organization's key with the same ID and the next version - afterwards the person holds no record of the
+    kind, so there are never two live copies of the login -, `subscriptions org` lists it under the organization, and
+    `--back --job` brings the same record back under the person's `CK`."""
+    _with_key(account)
+    own = _own_program(account, _login())
+    rid = own["header"]["id"]
+    account.hub.own_program = own
+    planned = orgsubs.transfer(account, _program_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    assert planned == {
+        "org_id": account.org,
+        "program": True,
+        "dry_run": True,
+        "subscriptions": [{"id": rid, "kind": PROGRAM, "version": 1, "renewal_due": False}],
+    }
+    assert account.hub.jobs == {}
+    moved = orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"], item["version"]) for item in moved["moved"]] == [(rid, "done", 2)]
+    assert _held(account) is None
+    record = account.hub.program[rid]
+    assert (record["header"]["owner"], record["header"]["id"], record["header"]["version"]) == (account.org, rid, 2)
+    assert _open_org(account, record)["refresh_token"] == "r1"
+    listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert listed["program_subscriptions"] == [{"kind": PROGRAM, "id": rid, "version": 2, "status": "logged_in"}]
+    # the way back: the same record under the person's own key again
+    back = _program_args(account, program=False, back=True, job=moved["transfer"]["id"])
+    returned = orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"], item["version"]) for item in returned["moved"]] == [(rid, "done", 3)]
+    assert account.hub.program == {}
+    again = _held(account)
+    assert again is not None
+    assert (again["header"]["owner"], again["header"]["id"]) == (account.user_id, rid)
+    opened = json.loads(open_credential(account.ck[1], again, account.signer.sig_public()))
+    assert opened["refresh_token"] == "r1"
+
+
+def test_a_renewal_during_the_move_is_moved_with_it(account: Account) -> None:
+    """The elected device renews the login while it moves (the provider rotated the refresh token): the hub refuses the
+    item's write `version_conflict`, the tool opens the renewed version and seals that one, so the organization's
+    record holds the new refresh token and the person's record is gone - no copy keeps the replaced token."""
+    _with_key(account)
+    own = _own_program(account, _login("r1"))
+    rid = own["header"]["id"]
+    account.hub.own_program = own
+
+    def renew(stored: Json) -> Json:
+        return _own_program(account, _login("r2"), version=int(stored["header"]["version"]) + 1, rid=rid)
+
+    account.hub.renewal = renew
+    moved = orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"], item["version"]) for item in moved["moved"]] == [(rid, "done", 3)]
+    assert _held(account) is None
+    assert _open_org(account, account.hub.program[rid])["refresh_token"] == "r2"
+    puts = [call for call in account.hub.calls if call[0] == "PUT"]
+    assert len(puts) == 2  # the refused write, then the renewed version
+
+
+def test_a_login_whose_renewal_is_due_is_not_moved(account: Account) -> None:
+    """A login whose access token the elected device renews within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved:
+    a renewal written after the move to the former owner would be lost and leave the moved record with a dead refresh
+    token. The dry run names it with the time after which it moves; the move refuses `renewal_due` before any job."""
+    from agent_runner.quota import renewal  # noqa: PLC0415
+
+    assert orgsubs.RENEW_BEFORE_S == renewal.RENEW_BEFORE_S
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login(expires_in=orgsubs.RENEW_BEFORE_S + 60))
+    planned = orgsubs.transfer(account, _program_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    [entry] = planned["subscriptions"]
+    assert entry["renewal_due"] is True
+    assert isinstance(entry["retry_after"], str)
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "renewal_due")
+    assert account.hub.jobs == {}
+    assert _held(account) is not None
+
+
+def test_the_program_move_without_an_own_login_or_with_other_arguments_is_refused(account: Account) -> None:
+    with pytest.raises(PlatformError) as missing:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert missing.value.fields["reason"] == "program_missing"
+    for changed in ({"domain": "example.com"}, {"job": uuid7()}, {"back": True, "job": uuid7()}):
+        with pytest.raises(PlatformError) as refused:
+            orgsubs.transfer(account, _program_args(account, **changed), None)  # type: ignore[arg-type]
+        assert refused.value.fields["reason"] == "transfer"
     assert account.hub.jobs == {}

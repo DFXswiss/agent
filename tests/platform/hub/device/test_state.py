@@ -129,8 +129,10 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
+    "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
 }
-"""The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision)."""
+"""The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision), with the
+first program's default models of the test catalog (`agent_hub.models.decisions`, decisions/CLI-355.md decision 9)."""
 
 
 def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:

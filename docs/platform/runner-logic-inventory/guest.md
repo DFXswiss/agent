@@ -490,6 +490,7 @@
 - names: `agent_guest.sandbox.unit:RESOURCES`, `agent_guest.sandbox.unit:SWAP_MAX`, `agent_guest.sandbox.unit:RUNTIME_MAX`, `agent_guest.sandbox.unit:FIXED_MODEL_ENV`, `agent_guest.sessions:STOP_TIMEOUT`
 - kind: fallback, threshold
 - decides: memory 4G, CPU 200 %, 256 tasks and runtime 8 h / 30 min as defaults (the request's `limits` override them in `_command`); and, never sent, the swap bound of 512M, three retries of the agent program against the gateway and the stop timeout of 10 s.
+  `FIXED_MODEL_ENV` holds no model ID: the models of the agent's own Opus and Sonnet choice come from the hub (`decisions.default_models`, passed by the runner in the start's model environment, `DEFAULT_MODEL_KEYS`; decisions/CLI-355.md decision 9), and the guest sets none when none came.
 - inputs: `limits` of the session start; the constants.
 - hub knows today: the inputs it sends through the runner (memory, CPU, tasks, runtime); not the swap, retry and stop values.
 - two devices differ: sessions get another swap bound or retry count by golden; the defaults matter only for the self-test.

@@ -32,9 +32,9 @@ cache (`cache.py`, `credential_cache`), which is what `opened(context, owner, "g
 - `known(context, owner)`: the cached records of the owner, listed first (`sync_owner`) when none is cached.
 - `refresh(context, owner)`: the hint `credentials {owner_id}` and `credentials_changed` of the desired state: the
   legacy kinds of a user (`cache.refresh_owner`; for an organization of the device only its primary kinds,
-  `cache.ORG_KINDS` - its subscription of the second agent program, ADR-1882 as amended on 2026-12-21 -, and only on a
-  central executor, whose relay opens it: KONZEPT E-95, no other device reads an organization's key; so the relay reads
-  a renewal or a new login of it and clears the change notice) and the owner's list
+  `cache.ORG_KINDS` - its subscription of the second agent program, ADR-1882 as amended on 2026-12-21 -, on every
+  device that holds the organization's key, as its first-program subscriptions, amendment of 2026-12-23; so the device
+  reads a renewal or a new login of it and clears the change notice) and the owner's list
   (`sync_owner`); without a list every cached identity record of the owner is read again by its ID.
 - Purges (`404`, or gone from the list) first hand the decrypted body to the listeners of
   `cache.subscribe_before_purge(context, kinds, listener)` with `(owner, "github", body)`, so a token this device
@@ -324,24 +324,17 @@ async def known(context: Any, owner: str) -> list[Identity]:
         return await cached_of(conn, owner)
 
 
-def _central(context: Any) -> bool:
-    """This process runs as a central executor (`central_models.records.central`, the relay's own check)."""
-    from agent_runner.central_models import records  # noqa: PLC0415 - the role reads areas that import this module
-
-    return records.central(context)
-
-
 async def refresh(context: Any, owner: str) -> None:
-    """The legacy kinds of a user, on a central executor the primary records of an organization (its subscription of
-    the second agent program, ADR-1882 as amended on 2026-12-21, `cache.ORG_KINDS`: a `404` purges it) and the owner's
-    identity records (module docstring)."""
+    """The legacy kinds of a user, the primary records of an organization (its subscription of the second agent
+    program, ADR-1882 as amended on 2026-12-21 and 2026-12-23, `cache.ORG_KINDS`: a `404` purges it) on every device
+    that holds the organization's key, as its first-program subscriptions, and the owner's identity records (module
+    docstring)."""
     book = book_for(context)
     async with session(context.pool) as conn:
         await book.ensure_loaded(conn)
     if owner not in book.acting_orgs():
         await cache.refresh_owner(context, owner)
-    elif _central(context):
-        # KONZEPT E-95: among devices only a central executor reads an organization's subscription
+    else:
         await cache.refresh_owner(context, owner, cache.ORG_KINDS)
     if not await sync_owner(context, owner):
         await refresh_identities(context, owner)

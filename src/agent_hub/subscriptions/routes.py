@@ -679,6 +679,15 @@ async def put_subscription_transfer_item(
         owner = records.load_identity(connection, record_id, KIND)
         if owner is not None and change.stored:
             _decide_again(connection, effects, owner.owner.id, record_id, now)
+        if owner is None:
+            # the primary subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
+            # 2026-12-23): the sessions of the person who held it are decided again right after the answer, as after
+            # any change of an own record; the organization's sessions take it with their next decision
+            # (`agent_hub.models.occasions`), as after a login of the organization's record
+            # (the job's starter is the person whose own record it was or becomes again, `orgowned.put_item`)
+            owner = orgowned.program_record(connection, record_id)
+            if owner is not None and change.stored:
+                pending.credential(connection, effects, user, owner.kind, now)
         return change, None if owner is None else owner.owner.id
 
     change, owner_id = await _in_transaction(context, work)

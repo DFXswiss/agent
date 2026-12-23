@@ -279,7 +279,8 @@ def _take_over(
     password = ""
 
     def edit(body: dict[str, Any]) -> None:
-        if org is not None and "mailbox" in body:  # the organization's: set meanwhile by another admin, never overwritten
+        # the organization's: a mailbox another admin set meanwhile is never overwritten
+        if org is not None and "mailbox" in body:
             raise PlatformError("hub_refused", reason="mailbox_present")
         body["mailbox"] = dict(box)
 

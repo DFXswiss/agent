@@ -974,6 +974,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["scope", "count", "first_scope_seq", "last_scope_seq", "ct_bytes"],
     },
+    "ghmirror.rebuild": {
+        "properties": {
+            "position": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "rebuilding": [{"type": "boolean"}],
+        },
+        "required": ["position", "rebuilding"],
+    },
     "github.default": {
         "properties": {
             "scope": [{"type": "string", "enum": ["org", "wg"]}],
@@ -3243,6 +3250,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},
     "read.org": {"properties": {}, "required": []},
+    "read.org.kas": {"properties": {}, "required": []},
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},

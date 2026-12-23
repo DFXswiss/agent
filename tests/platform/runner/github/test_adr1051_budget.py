@@ -401,6 +401,63 @@ def test_a_gate_open_since_now_leaves_the_floors_and_an_even_part_spent_exactly_
     assert crowded.hold("read", "new", now) is None  # a session that spent nothing is never over its part
 
 
+def test_the_fair_share_holds_only_below_the_hub_s_floor_of_it() -> None:
+    """ADR-1051 addendum of 2026-12-23: in the hour from 11:00 UTC the DFX App installation (`core`, 7 850) had at most
+    4 495 used, yet the fair share held 365 reads, up to 565 s - the budget was `behind` its window, judged on every
+    lane, while the reads' own demand until the reset was covered. Red on the old state: a session over its even part
+    was held although the remaining was above the hub's floor of the fair share."""
+    now = 2000.0  # 44 % of the window left
+    budget = local(2000)  # 30 % of the budget left: behind the window, below half
+    budget.spent.update({"busy": 1500, "quiet": 10})
+    paced = (1600 / 3600 - 2000 / LIMIT) * 3600
+    lanes = {"read": 500, "background": 3000}
+    # above the hub's floor of the fair share: nobody waits for another session
+    budget.shared = shared(2000, sessions=4, until=3000.0, floors={**lanes, "fair": 2000})
+    assert budget.fair(now) == LIMIT * 0.85 / 4
+    assert budget.hold("read", "busy", now) is None
+    # below it: the fair share as before, its wait bounded by the pace and by the view that named the floor
+    budget.shared = shared(2000, sessions=4, until=3000.0, floors={**lanes, "fair": 2001})
+    assert budget.hold("read", "busy", now) == pytest.approx(paced)
+    assert budget.hold("read", "quiet", now) is None  # a session within its even part never waits
+    budget.shared = shared(2000, sessions=4, until=now + 60.0, floors={**lanes, "fair": 2001})
+    assert budget.hold("read", "busy", now) == 60.0  # the floor falls with the time left: the next view decides
+    # an older hub names no floor of the fair share: exactly the hold of before (`test_the_fair_share_counts_...`)
+    budget.shared = shared(2000, sessions=4, until=now + 60.0, floors=lanes)
+    assert budget.hold("read", "busy", now) == pytest.approx(paced)
+    # without a view at all: the daemon's own floors and the fair share of before
+    alone = local(2000)
+    alone.spent.update({"busy": 3000, "quiet": 10})
+    assert alone.floors(LIMIT, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert alone.hold("read", "busy", now) == pytest.approx(paced)
+    # not behind, or at least half left: no hold whatever the floor says
+    ahead = local(2000)
+    ahead.spent.update({"busy": 1500})
+    ahead.shared = shared(2000, sessions=4, until=3500.0, floors={**lanes, "fair": 6000})
+    assert ahead.hold("read", "busy", 3000.0) is None  # 17 % of the window left, 30 % of the budget: on pace
+
+
+def test_the_floor_of_the_fair_share_leaves_writes_and_background_as_they_were() -> None:
+    """A write never waits; background work waits below its own floor, whatever the hub's `fair` says; the read
+    floor (the write reserve) holds every read below it, also above `fair`'s condition."""
+    now = 2000.0
+    for fair in (None, 0, 2001, 6000):
+        floors = {"read": 500, "background": 3000} | ({} if fair is None else {"fair": fair})
+        budget = local(2000)
+        budget.spent.update({"busy": 1500})
+        budget.shared = shared(2000, sessions=4, until=3000.0, floors=floors)
+        assert budget.hold("write", "busy", now) is None
+        assert budget.hold("background", None, now) == 1000.0  # below its floor: until the view runs out
+        starved = local(400)
+        starved.shared = shared(400, sessions=4, until=3000.0, floors=floors)
+        assert starved.hold("read", "quiet", now) == 1000.0  # below the read floor: held, the write reserve stays
+        assert starved.hold("write", "quiet", now) is None
+    following = local(4000, reset=7200.0)  # after the reset: the following window's `fair`
+    following.shared = shared(
+        100, reset=3600.0, until=3650.0, following={"read": 2000, "fair": 3000, "background": 4000}
+    )
+    assert following.floors(LIMIT, 3610.0) == {"read": 2000.0, "fair": 3000.0, "background": 4000.0}
+
+
 def test_a_single_session_s_even_part_is_the_limit_without_the_write_reserve() -> None:
     alone = local(4000)
     alone.spend("github.get_checks", "s", "read")
