@@ -17,7 +17,8 @@ its task index). The report prints the build's figures and the row counts (`move
 
 **The served hub** follows `test_fields_subtasks_at_volume.py` (V39): per cell a hub served by uvicorn on a loopback
 port, started as production starts it, its jobs not running; every request signed and sent over real HTTP, one at a
-time, measured by the hub's own figures (`agent_hub.http.timing`).
+time, measured by the hub's own figures (`agent_hub.http.timing`); every request over `SLOW_SECONDS` prints its line
+`hub.slow` with the phases of its time (statements, the wait for a connection and for a worker thread).
 
 **The cells:**
 
@@ -26,8 +27,11 @@ time, measured by the hub's own figures (`agent_hub.http.timing`).
   still waiting (the worst case of the probes and of the move's list);
 - `move`: `GET /v1/orgs/{org}/topics/{A}/workflow/move` while the move runs with every task still to move; `work`:
   `GET /v1/orgs/{org}/topics/{A}/work`;
-- `steps-change`: every step of the job until the move of `A` is done, each step's time (its transaction and the read
-  of its frames after the commit), the time it held the organization's lock (its transaction) and its statements;
+- `steps-change`: every step of the job until the move of `A` is done, each step's time (the read of its pages before
+  the locks, `moves.warm`, its transaction and the read of its frames after the commit), the time it held the
+  organization's lock (its transaction) and its statements, and the blocks the steps read from outside the shared
+  buffers per relation, what the client backends, the checkpointer and the background writer read and wrote, and the
+  checkpoints meanwhile (`_io_delta`);
 - `move-beside`: the read again after one more change, while the job runs beside it on a pool of its own without its
   pause;
 - `archive`: `PUT /v1/orgs/{org}/workflows/{workflow}` archiving one held status of `B`'s workflow per request;
@@ -48,6 +52,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import statistics
 import threading
@@ -181,14 +186,94 @@ def _seed(desk: Desk, database: HubDatabase, groups: list[tuple[str, list[dict[s
     return {"built_seconds": {key: round(value) for key, value in built.items()}, "rows": found}
 
 
+SLOW_SECONDS = 0.05
+"""Every request of a cell over it writes its line `hub.slow` with the phases of its time (`timing.SLOW_SECONDS`): its
+statements, the wait for a connection of the pool, the wait for a worker thread and its outbound calls."""
+
+
+class SlowLines(logging.Handler):
+    """The lines `hub.slow` of the served hub (`agent_hub.http.timing`), kept for the report."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if message.startswith("hub.slow"):
+            self.lines.append(message)
+
+
+IO_RELATIONS = (
+    "SELECT c.relname, s.heap_blks_read + coalesce(s.idx_blks_read, 0), s.heap_blks_hit + coalesce(s.idx_blks_hit, 0)"
+    " FROM pg_statio_all_tables s JOIN pg_class c ON c.oid = s.relid WHERE s.schemaname = 'hub'"
+    " UNION ALL SELECT s.indexrelname, s.idx_blks_read, s.idx_blks_hit FROM pg_statio_all_indexes s"
+    " WHERE s.schemaname = 'hub'"
+)
+"""The blocks every table (with its indexes) and every index of the hub read from outside the shared buffers and found
+in them."""
+IO_BACKENDS = (
+    "SELECT backend_type, sum(reads), sum(read_time), sum(writes), sum(write_time), sum(evictions), sum(fsyncs)"
+    " FROM pg_stat_io WHERE backend_type IN ('client backend', 'checkpointer', 'background writer')"
+    " GROUP BY backend_type"
+)
+"""What each kind of process read, wrote (with their times, `track_io_timing`) and evicted: a client backend that
+writes a dirty buffer before it can read a page waits for that write."""
+IO_CHECKPOINTS = "SELECT checkpoints_timed, checkpoints_req, buffers_checkpoint, buffers_backend FROM pg_stat_bgwriter"
+
+
+def _io(database: HubDatabase) -> dict[str, Any]:
+    """The cumulative figures of `IO_RELATIONS`, `IO_BACKENDS` and `IO_CHECKPOINTS` now (the statistics flushed)."""
+    with database.admin() as admin:
+        admin.execute("SELECT pg_stat_force_next_flush()")
+        time.sleep(1.1)
+        return {
+            "relations": {row[0]: (int(row[1] or 0), int(row[2] or 0)) for row in admin.execute(IO_RELATIONS)},
+            "backends": {row[0]: [float(value or 0) for value in row[1:]] for row in admin.execute(IO_BACKENDS)},
+            "checkpoints": [int(value) for value in admin.execute(IO_CHECKPOINTS).fetchone() or ()],
+        }
+
+
+def _io_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """What the steps between `before` and `after` read: the ten relations with the most blocks read from outside the
+    shared buffers (read, hit), what each kind of process read and wrote, and the checkpoints."""
+    relations = {
+        name: (read - before["relations"].get(name, (0, 0))[0], hit - before["relations"].get(name, (0, 0))[1])
+        for name, (read, hit) in after["relations"].items()
+    }
+    top = sorted(relations.items(), key=lambda item: -item[1][0])[:10]
+    backends = {
+        kind: dict(
+            zip(
+                ("reads", "read_ms", "writes", "write_ms", "evictions", "fsyncs"),
+                (round(value - before["backends"].get(kind, [0.0] * 6)[index], 1) for index, value in enumerate(values)),
+                strict=True,
+            )
+        )
+        for kind, values in after["backends"].items()
+    }
+    checkpoints = dict(
+        zip(
+            ("timed", "requested", "buffers_checkpoint", "buffers_backend"),
+            (value - before["checkpoints"][index] for index, value in enumerate(after["checkpoints"])),
+            strict=True,
+        )
+    )
+    return {"blocks_read_hit": dict(top), "processes": backends, "checkpoints": checkpoints}
+
+
 class Steps:
-    """The figures of the job's steps of one move: per step its time (its transaction and the read of its frames after
-    the commit), the time it held the organization's lock of the configuration (its transaction: the lock is its first
-    statement and goes with the commit), its statements and the longest of them."""
+    """The figures of the job's steps of one move: per step its time (the read of its pages before the locks, its
+    transaction and the read of its frames after the commit, as the job runs it), the time of the read before the locks
+    (`moves.warm`), the time it held the organization's lock of the configuration (its transaction: the lock is its
+    first statement and goes with the commit), its statements and the longest of them, and what the steps read from
+    the disk (`_io_delta`)."""
 
     def __init__(self, name: str) -> None:
         self.name = name
         self.seconds: list[float] = []
+        self.warmed: list[float] = []
+        self.io: dict[str, Any] = {}
         self.held: list[float] = []
         self.statements: list[int] = []
         self.moved: list[int] = []
@@ -206,6 +291,9 @@ class Steps:
             "p99_ms": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))] * 1000, 1),
             "slowest_ms": round(max(ordered) * 1000, 1),
             "steps_over": sum(1 for seconds in ordered if seconds > BOUND),
+            "warm_median_ms": round(statistics.median(self.warmed) * 1000, 1),
+            "warm_slowest_ms": round(max(self.warmed) * 1000, 1),
+            "lock_held_over": sum(1 for seconds in self.held if seconds > BOUND),
             "lock_held_median_ms": round(statistics.median(self.held) * 1000, 1),
             "lock_held_p99_ms": round(sorted(self.held)[min(len(self.held) - 1, int(len(self.held) * 0.99))] * 1000, 1),
             "lock_held_longest_ms": round(max(self.held) * 1000, 1),
@@ -214,13 +302,39 @@ class Steps:
             "longest_statement_ms": round(self.longest * 1000, 1),
             "longest_statement": self.longest_shape[:90],
             "statements_over": self.statements_over,
+            "io": self.io,
         }
+
+
+def _warm_plans(database: HubDatabase, clock: Any) -> list[str]:
+    """The index each read of `moves.warm` takes for the next tasks of the due move, with its buffers: each must take
+    the index whose page it is to read (`moves.WARM_SQL`)."""
+    with database.admin() as admin:
+        due = moves.due(admin, clock())
+        tasks = [] if due is None else moves.warm(admin, due)
+        if due is None or not tasks:
+            return []
+        plans = []
+        for query in moves.WARM_SQL:
+            lines = [
+                str(row[0]).strip()
+                for row in admin.execute(
+                    "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF) " + query, {"tasks": tasks, "org": due.org_id}
+                )
+            ]
+            scans = [line for line in lines if " on " in line and "Scan" in line]
+            buffers = [line for line in lines if line.startswith("Buffers")][:1]
+            plans.append("; ".join(scans + buffers))
+        return plans
 
 
 def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> Steps:
     """Every step of the job until no move is due, each on its own connection, owned by the job."""
     found = Steps(name)
+    for plan in _warm_plans(database, clock):
+        print(f"moves-warm-plan {name}: {plan}", flush=True)
     pool = open_pool(parse_connection_string(database.writer_url), max_size=1)
+    before = _io(database)
     try:
         while True:
             figures = timing.Timings()
@@ -231,9 +345,14 @@ def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> St
                 break
             moved_tasks: moves.Moved = []
             started = time.perf_counter()
+            # the pages of the step, read before its locks, as the job reads them (`moves.warm`)
+            with timing.attributed("workflows.moves"), pool.connection() as connection:
+                moves.warm(connection, due)
+            locked = time.perf_counter()
+            found.warmed.append(locked - started)
             with timing.attributed("workflows.moves"), transaction(pool) as connection:
                 count = moves.step(connection, due, clock(), moved_tasks)
-            found.held.append(time.perf_counter() - started)
+            found.held.append(time.perf_counter() - locked)
             # the frames after the commit, outside every lock, as the job reads them (`moves.announce`)
             with timing.attributed("workflows.moves"), pool.connection() as connection:
                 moves.announce(connection, moved_tasks, Effects())
@@ -247,6 +366,7 @@ def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> St
                     found.longest, found.longest_shape = statement.largest, str(statement.shape)
     finally:
         pool.close()
+    found.io = _io_delta(before, _io(database))
     return found
 
 
@@ -336,8 +456,16 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     org, admin = desk.org, desk.scene.admin.browser.auth
     found: list[dict[str, Any]] = []
 
+    # every request over SLOW_SECONDS says where its time went (the served hub's `configure` keeps this bound)
+    slow = SlowLines()
+    logger = logging.getLogger(timing.LOGGER)
+    monkeypatch.setattr(logger, "handlers", [*logger.handlers, slow])
+    monkeypatch.setattr(timing, "SLOW_SECONDS", SLOW_SECONDS)
+    monkeypatch.setattr(timing, "configure", lambda **_: None)
+
     def cell(name: str, method: str, route: str, send: Any, count: int, *, first: int = FIRST) -> None:
         measured = Cell(name, TASKS, 200, method, route)
+        slow.lines.clear()
         with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
             for index in range(count):
                 figures = timing.Timings()
@@ -346,7 +474,9 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
                 assert response.status_code == 200, f"{name}: {response.status_code} {response.text[:300]}"
                 measured.add(figures.snapshot(), index < first)
         print(measured.line(), flush=True)
-        found.append(measured.document())
+        for line in slow.lines:
+            print(f"moves-slow {name}: {line}", flush=True)
+        found.append({**measured.document(), "slow_lines": len(slow.lines)})
 
     def change(client: httpx.Client, index: int) -> httpx.Response:
         old, new = flows[index], flows[index + 1]
