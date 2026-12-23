@@ -11,6 +11,7 @@ The parts with one line per call site:
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-096).
 - [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-238).
 - [webhook-facts.md](github-request-inventory/webhook-facts.md): which delivery carries which fact, checked against GitHub's documentation and schemas, with every cap and omission.
+- [mirror-interface.md](github-request-inventory/mirror-interface.md) (added on 2026-12-23): the mirror's tables on `develop` and their settled target shape, and the read boundary `agent_hub.ghmirror.read` every consumer package codes against.
 
 ## 0. The baseline
 
