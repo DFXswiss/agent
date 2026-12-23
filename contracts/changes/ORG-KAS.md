@@ -22,8 +22,9 @@ Everything new is behind the feature `org_kas` (`config.response.json`); off, no
 
 ## Agent tool (11-agent-access.md section 8.4, `agent_platform.orgkas`)
 - `credentials set-kas --login [--org]` stores the organization's record while `features.org_kas` is on (else the user's own as before); `show-kas`, `reveal-kas` (the person's own identity only, after `POST .../kas/reveal` answered), `move-kas` and `delete-kas` take `--org`, else the caller's only team organization.
-- `subscriptions mailbox --from-kas [--org]` takes the organization's login and subscriptions only; `subscriptions org-rotate` seals the `kas` record again and answers `kinds`.
-- New tool reasons: `org_kas_off`, `org_kas_missing`, `org_kas_exists`, `kas_org_missing`, `kas_org_ambiguous`, `kas_not_org`, `kas_unverifiable`, and the hub's `org_owned` and `human_only`.
+- `subscriptions mailbox --from-kas [--org]` takes the organization's login and subscriptions only and names `org_id` and `own_kas`; `subscriptions org-rotate` seals the `kas` record again and answers `kinds` when it is among the records; `subscriptions org` names `kas` while the organization holds one.
+- New tool reasons: `org_kas_off`, `org_kas_missing`, `org_kas_login_missing`, `org_kas_exists`, `kas_org_missing`, `kas_org_ambiguous`, `kas_org_option`, `kas_not_org`, `kas_unverifiable`, and the hub's `org_owned` and `human_only`.
+- With the switch off (or against an older hub) every answer, `next` text and error of the tool's existing commands is the one of before; only the new commands and `--org` answer `org_kas_off`, and the `next` of `not_in_session`, which lists the commands a session refuses, names the two new ones.
 
 ## Order of deployment
 - The hub deploys first.

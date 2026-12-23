@@ -1100,8 +1100,10 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
         from agent_platform import kas_mailbox  # noqa: PLC0415 - kas_mailbox builds on this module
 
         return kas_mailbox.from_kas(account, args, context)
-    if args.all_missing or args.dry_run or getattr(args, "org", None) is not None:
+    if args.all_missing or args.dry_run:
         raise PlatformError("invalid_argument", reason="kas_target")
+    if getattr(args, "org", None) is not None:
+        raise PlatformError("invalid_argument", reason="kas_org_option")
     if args.id is None:
         raise PlatformError("invalid_argument", reason="mailbox")
     found = _mailbox_option(args, context)

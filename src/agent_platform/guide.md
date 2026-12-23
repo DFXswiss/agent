@@ -2542,8 +2542,8 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
-`subscriptions org-rotate --org`; it seals every record of the organization again - its KAS login too - and counts them
-by kind (`kinds`).
+`subscriptions org-rotate --org`; it seals every record of the organization again - its KAS login too, and then the
+answer counts them by kind (`kinds`).
 A member that is no admin sees none of it.
 
 **Own mailboxes from the KAS account.**
@@ -2558,8 +2558,8 @@ key; `--org <org_id>` when your user is in several team organizations), and ever
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
 panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
 organization's audit, never the value), `credentials delete-kas` removes it.
-A KAS login your user stored for itself before stays until it is moved: `credentials list` and `set-kas` name it
-(`must_move`, `own_kas`), and `credentials move-kas` moves it to the organization without the password being typed again
+A KAS login your user stored for itself before stays until it is moved: `credentials list` marks it (`must_move`,
+`next`), the answers of `set-kas`, `show-kas` and `--from-kas` name it (`own_kas`), and `credentials move-kas` moves it to the organization without the password being typed again
 (`org_kas_exists` when the organization holds one already: compare, then delete one of them).
 With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
 organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.

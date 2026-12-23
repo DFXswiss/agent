@@ -9,9 +9,12 @@ admin runs the command alike, and the candidates are the organization's subscrip
 organization's key; their mailboxes are stored and checked as the organization's (the check names it). A further
 subscription of the user's own is no candidate then (`--id` of one is `invalid_argument` `kas_not_org`): the owner
 decided that the organization's login serves the organization's subscriptions only, so such a subscription moves to the
-organization first (`subscriptions transfer`). Its own mailbox still counts as in use. While the switch is off the KAS
-login is the user's `kas` credential and the candidates are the user's own subscriptions, as before. Without a login
-the command is `invalid_argument` with `reason: kas_missing`.
+organization first (`subscriptions transfer`). Its own mailbox still counts as in use. The answer (the dry run and a
+run without a failure) names `org_id` and, while the caller still holds an own `kas` record, `own_kas {version, next}`
+with the command that moves it; without the organization's login the command is `invalid_argument` with `reason:
+org_kas_login_missing`. While the switch is off the KAS login is the user's `kas` credential and the candidates are the
+user's own subscriptions, exactly as before; without a login the command is `invalid_argument` with `reason:
+kas_missing`.
 
 1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
    A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and
@@ -97,7 +100,7 @@ def _credential(account: Account, org: str | None) -> Kas:
     else:
         found = orgkas.fetch(account, org)
         if found is None:
-            raise PlatformError("invalid_argument", reason="kas_missing")
+            raise PlatformError("invalid_argument", reason="org_kas_login_missing")
         _version, _header, body = orgkas.opened(account, org, found["record"])
     if body is None or not valid_kas(body):
         raise PlatformError("invalid_argument", reason="kas_missing")
@@ -311,7 +314,8 @@ def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, An
             row.update(result="unchanged", reason=reason)
     extra: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
     if org is not None:
-        extra["org_id"] = org
+        # the organization's path only: the own KAS login from before that is still to be moved (`orgkas.own_hint`)
+        extra.update(org_id=org, **orgkas.own_hint(account))
     if args.dry_run:
         for _entry, row, _mail in work:
             row["result"] = "planned"

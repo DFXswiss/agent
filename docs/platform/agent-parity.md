@@ -192,23 +192,23 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `credentials rotate`
   - State: done
 - Action: org-kas-store
-  - Screen: screens/subscriptions, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`)
+  - Screen: settings/credentials, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`)
   - Command: `credentials set-kas --login --org`
   - State: done
 - Action: org-kas-show
-  - Screen: screens/subscriptions, the organization's KAS login: login, version, last change
+  - Screen: settings/credentials, the organization's KAS login: login, version, last change
   - Command: `credentials show-kas --org`
   - State: done
 - Action: org-kas-reveal
-  - Screen: screens/subscriptions, "Show password" of the organization's KAS login (the person's own identity, audited)
+  - Screen: settings/credentials, "Show password" of the organization's KAS login (the person's own identity, audited)
   - Command: `credentials reveal-kas --org`
   - State: done
 - Action: org-kas-move
-  - Screen: screens/subscriptions, "Move to the organization" of an own KAS login from before
+  - Screen: settings/credentials, "Move to the organization" of an own KAS login from before
   - Command: `credentials move-kas --org`
   - State: done
 - Action: org-kas-delete
-  - Screen: screens/subscriptions, removing the organization's KAS login
+  - Screen: settings/credentials, removing the organization's KAS login
   - Command: `credentials delete-kas --org`
   - State: done
 - Action: model-credential-list

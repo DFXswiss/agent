@@ -688,10 +688,10 @@ commands and options as `agent-platform <group> --help` lists them):
     another person's primary one keeps its `owner_id`), and `summary` and `history` count them in `workspace` as the hub's summary does (each under that label, `shared` true); `list` names every one, never cut (ADR-788 §2 l)
 - Command: `subscriptions org --org`, `subscriptions transfer --org (--domain [--dry-run] | --job [--back])`, `subscriptions org-rotate --org` (ADR-1892)
   - Effect: `org` lists the organization's subscriptions opened with its credential key, `rotation_due`, and the organization's subscription of the second program (`program_subscriptions`: kind, ID and version, never a secret; ADR-1882 as amended on 2026-12-21, logged in with `program login --org`);
-    `org` names the organization's KAS login apart (`kas`: ID and version, never a subscription; ADR-418 as amended on 2026-12-23);
+    `org` names the organization's KAS login apart while the organization holds one (`kas`: ID and version, never a subscription; ADR-418 as amended on 2026-12-23; without one no `kas` field, as before);
     `transfer` moves the caller's own further subscriptions of an address domain to the organization item by item and back;
     `org-rotate` draws the next epoch of the organization's credential key for every reader of the verified log and seals every record of the organization again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub records -, all or nothing;
-    `org-rotate` counts them by kind (`kinds`); a record that does not open stops it with its reason before anything is sent
+    `org-rotate` counts them by kind (`kinds`) only when the KAS login is among them; a record that does not open stops it with its reason before anything is sent
 - Command: `vnc (--login R | --session S | --task T) [--wait S]`
   - Effect: ADR-106: the user takes over the screen of a check for humans (a login's sandbox) or of an open platform browser: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool with the port only (Screen Sharing on macOS with `open vnc://127.0.0.1:<port>`, else `vncviewer`;
     the one-time password on stderr for the person, never in another program's arguments), only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
@@ -762,7 +762,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `set-kas [--org]` seals it under the organization's key (`--org`, else the caller's only team organization; `kas_org_ambiguous`, `kas_org_missing`), `show-kas` shows login, version, author and last change;
     `reveal-kas` prints the password only for the user's own identity (`owner_only` for an agent, refused in a session) after `POST /v1/orgs/{org}/kas/reveal` recorded it;
     `move-kas` moves the user's own record from before without the password (`org_kas_exists` while the organization holds one), `delete-kas` removes it (`org_kas_missing` without one or for a caller who is no admin);
-    `list` marks a user's own `kas` record `must_move` with the command that moves it;
+    with the switch on `list` marks a user's own `kas` record `must_move: true` with `next` the command that moves it, and the answers of `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` carry `own_kas {version, next}`;
     `credentials provider list|set|remove|check` (ADR-1027) the model access of the family `google`, never under `CK`: `set --kind google_api_key` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one,
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
@@ -794,7 +794,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `set-kas [--org]` seals it under the organization's key (`--org`, else the caller's only team organization; `kas_org_ambiguous`, `kas_org_missing`), `show-kas` shows login, version, author and last change;
     `reveal-kas` prints the password only for the user's own identity (`owner_only` for an agent, refused in a session) after `POST /v1/orgs/{org}/kas/reveal` recorded it;
     `move-kas` moves the user's own record from before without the password (`org_kas_exists` while the organization holds one), `delete-kas` removes it (`org_kas_missing` without one or for a caller who is no admin);
-    `list` marks a user's own `kas` record `must_move` with the command that moves it;
+    with the switch on `list` marks a user's own `kas` record `must_move: true` with `next` the command that moves it, and the answers of `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` carry `own_kas {version, next}`;
     `credentials provider list|set|remove|check` (ADR-1027) the model access of the family `google`, never under `CK`: `set --kind google_api_key` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one,
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;

@@ -933,7 +933,8 @@ def _register_kas(tree: Tree, group: Any) -> None:
         example="printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login w0000000",
         words="kas all-inkl technische verwaltung postfächer mailanbieter zugang mail provider hosting login"
         " organisation firma organization company",
-        then="agent-platform credentials show-kas",
+        # the hint of before, which holds with the switch `org_kas` on and off (`show-kas` is refused while it is off)
+        then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
     )
     sub.add_argument("--login", required=True, help="the KAS login of the account (not its password)")
     sub.add_argument("--org", help=org_help)

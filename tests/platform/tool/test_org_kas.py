@@ -371,7 +371,7 @@ def test_a_member_a_former_admin_and_an_admin_of_another_organization_get_nothin
         dry = SimpleNamespace(id=None, all_missing=True, dry_run=True, wait=0, device=None, org=args.org)
         with pytest.raises(PlatformError) as no_login:
             kas_mailbox.from_kas(cast(Any, who), dry, cast(Any, None))
-        assert no_login.value.fields["reason"] == "kas_missing"
+        assert no_login.value.fields["reason"] == "org_kas_login_missing"
     assert hub.reveals == []
     assert kas_api.calls == []
     assert hub.org_record is not None
@@ -479,9 +479,18 @@ def test_switched_off_the_tool_behaves_as_before(hub: Hub, monkeypatch: pytest.M
     from agent_platform import creds  # noqa: PLC0415
 
     monkeypatch.setattr(creds, "put_record", put_record)
-    assert store(alice)["kind"] == "kas"
+    _own_record(alice)
+    # the answer of before, without any field of the organization's KAS login
+    assert store(alice) == {"stored": True, "version": 1, "kind": "kas", "login": KAS_LOGIN}
     assert written == ["kas"]
     assert hub.org_record is None
+    with pytest.raises(PlatformError) as named_org:
+        orgkas.store(cast(Any, alice), _args(login=KAS_LOGIN, org=hub.org), SECRET)
+    assert named_org.value.fields["reason"] == "org_kas_off"
+    assert written == ["kas"]
+    listed: list[Json] = [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
+    orgkas.mark_own(cast(Any, alice), listed)
+    assert listed == [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
     for command in (orgkas.show, orgkas.reveal, orgkas.move, orgkas.delete):
         with pytest.raises(PlatformError) as off:
             command(cast(Any, alice), _args())
@@ -505,6 +514,9 @@ def test_a_refusal_of_the_hub_names_its_reason() -> None:
     assert orgkas._refusal(other) is other
     for reason in ("org_owned", "human_only", "org_kas_exists", "org_kas_off", "kas_unverifiable"):
         assert "agent-platform" in str(PlatformError("hub_refused", reason=reason).to_json()["next"])
+    # the advice to move an own login belongs to the organization's path only
+    assert "move-kas" in str(PlatformError("invalid_argument", reason="org_kas_login_missing").to_json()["next"])
+    assert "move-kas" not in str(PlatformError("invalid_argument", reason="kas_missing").to_json()["next"])
 
 
 # --- subscriptions mailbox --from-kas ---
@@ -548,6 +560,16 @@ def test_a_second_admin_runs_the_dry_run_with_the_organizations_login(
     assert own not in rows  # the user's own subscription is no candidate of the organization's login
     assert kas_api.passwords == {}
     assert kas_api.actions() == ["KasAuth", "get_mailaccounts"]
+    assert "own_kas" not in answer  # carol holds no own KAS login
+    # an own KAS login from before is named with the command that moves it, in the dry run and in a run
+    _own_record(carol, "KASCANARY-carols-own")
+    hint = {"version": 1, "next": "agent-platform credentials move-kas"}
+    assert kas_mailbox.from_kas(cast(Any, carol), dry, cast(Any, None))["own_kas"] == hint
+    kas_api.accounts = []  # nothing matches: a run that changes nothing needs no device
+    run = SimpleNamespace(id=None, all_missing=True, dry_run=False, wait=0, device=None, org=None)
+    done = kas_mailbox.from_kas(cast(Any, carol), run, cast(Any, None))
+    assert (done["dry_run"], done["own_kas"]) == (False, hint)
+    assert "KASCANARY-carols-own" not in json.dumps(done)
     # an own subscription named on its own: the organization's login takes the organization's only
     named = SimpleNamespace(id=own, all_missing=False, dry_run=True, wait=0, device=None, org=None)
     with pytest.raises(PlatformError) as not_org:

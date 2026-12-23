@@ -403,13 +403,21 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "own."
     ),
     ("invalid_argument", "kas_missing"): (
-        "No KAS login is stored (on a hub with `org_kas` on: none of the organization): store it once with `printf "
-        "'%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login>`, or move your own one to the "
-        "organization with `agent-platform credentials move-kas`, then run the command again."
+        "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
+        "set-kas --login <login>`, then run the command again."
+    ),
+    ("invalid_argument", "org_kas_login_missing"): (
+        "The organization holds no KAS login (or you are no active admin of it): an admin stores it once with "
+        "`printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login>`, or moves an own one "
+        "there with `agent-platform credentials move-kas`; then run the command again."
     ),
     ("invalid_argument", "kas_target"): (
-        "`--all-missing`, `--dry-run` and `--org` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
+        "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
         "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
+    ),
+    ("invalid_argument", "kas_org_option"): (
+        "`--org` goes only with `--from-kas` (on a hub with `org_kas` on): it names the organization whose KAS login "
+        "and subscriptions it takes."
     ),
     ("invalid_argument", "kas"): (
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "

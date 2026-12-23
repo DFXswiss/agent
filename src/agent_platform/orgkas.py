@@ -3,8 +3,8 @@
 The KAS login of the mail provider belongs to the organization, not to a person: an organization holds one `kas`
 record sealed under its credential key, which every active admin reads (and the admins' agents, ADR-1892). While the
 hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub without the field counts as off), the
-commands below address that record; while it is off, `credentials set-kas` stores the user's own record as before and
-the other commands answer `hub_refused` with `org_kas_off`.
+commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
+before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`.
 
 The organization (`--org`): without it the caller's only team organization (not its private one); among several the
 only one the caller is an admin of; else `invalid_argument` `kas_org_ambiguous` (several) or `kas_org_missing` (none).
@@ -30,8 +30,10 @@ A private organization is taken only when `--org` names it; the hub treats it li
   is read again once; without an own record the answer says so (`moved` false, and the organization's record when it
   has one), so a repeat after a lost answer is safe.
 - `credentials delete-kas [--org]`: removes the organization's record (`not_found` `org_kas_missing` without one).
-- While the switch is on and the caller still holds an own `kas` record, `credentials list`, `set-kas`, `show-kas` and
-  `subscriptions mailbox --from-kas` name it (`own_kas`) and the command that moves it.
+- While the switch is on and the caller still holds an own `kas` record, these name it and the command that moves it:
+  `credentials list` marks its row `must_move: true` with `next: "agent-platform credentials move-kas"`; the answers of
+  `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` (the dry run and a run without a failure) carry
+  `own_kas: {version, next}` with the same command. While the switch is off none of them carries either.
 
 A `404 not_found` of the organization's routes means no record, or that the caller is no active admin of the
 organization (the hub answers both alike), or a hub before the routes.
@@ -141,7 +143,9 @@ def own_kas(account: Account) -> dict[str, Any] | None:
     return {"version": version, "next": MOVE}
 
 
-def _hint(account: Account) -> dict[str, Any]:
+def own_hint(account: Account) -> dict[str, Any]:
+    """`{"own_kas": {version, next}}` while the caller holds an own `kas` record, else nothing (module docstring);
+    called only on the organization's path, so only while the switch is on."""
     found = own_kas(account)
     return {} if found is None else {"own_kas": found}
 
@@ -176,6 +180,8 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
     from agent_platform import creds  # noqa: PLC0415 - creds registers the commands of this module
 
     if not org_kas_on(account):
+        if getattr(args, "org", None) is not None:
+            raise PlatformError("hub_refused", reason="org_kas_off")
         return creds.set_kas(account, args, password)
     org = resolve_org(account, getattr(args, "org", None))
     body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
@@ -194,7 +200,7 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
         raise _refusal(error) from None
     finally:
         body.clear()
-    return {**result, "kind": KIND, "org_id": org, "login": login, **_hint(account)}
+    return {**result, "kind": KIND, "org_id": org, "login": login, **own_hint(account)}
 
 
 def _refusal(error: PlatformError) -> PlatformError:
@@ -220,7 +226,7 @@ def show(account: Account, args: Any) -> dict[str, Any]:
     login = body["login"]
     body.clear()
     shown = {"login": login, "version": version, "author": header.get("author"), "updated_at": found.get("updated_at")}
-    return {"org_id": org, "kas": shown, **_hint(account)}
+    return {"org_id": org, "kas": shown, **own_hint(account)}
 
 
 def reveal(account: Account, args: Any) -> dict[str, Any]:

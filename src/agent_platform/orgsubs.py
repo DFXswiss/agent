@@ -9,8 +9,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions`, each row with its label and address opened
   with the organization's key, the organization's subscription of the second agent program (`program_subscriptions`,
   ADR-1882 as amended on 2026-12-21: kind, ID and version; its login is `agent-platform program login --org <org>`),
-  its KAS login apart (`kas`: ID and version, ADR-418 as amended on 2026-12-23; the login itself with `credentials
-  show-kas`), and `rotation_due`.
+  `rotation_due`, and - only while the organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login
+  apart (`kas`: ID and version, the login itself with `credentials show-kas`); without one the answer is that of
+  before.
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
@@ -22,8 +23,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
-  records, all or nothing; the answer counts them by kind (`kinds`). Run it when `subscriptions org` says
-  `rotation_due` (an admin was removed or demoted).
+  records, all or nothing; only when the KAS login is among them does the answer count them by kind (`kinds`). Run it
+  when `subscriptions org` says `rotation_due` (an admin was removed or demoted).
 """
 
 from __future__ import annotations
@@ -110,7 +111,8 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret; its
     # KAS login (ADR-418 as amended on 2026-12-23), listed among the same primary records, is no subscription: only
     # its ID and version, its login with `credentials show-kas`
-    program, kas = [], None
+    program: list[dict[str, Any]] = []
+    kas: dict[str, Any] | None = None
     for item in rows_of(answer, "program_records") if "program_records" in answer else []:
         record = item.get("record")
         header = record.get("header") if isinstance(record, dict) else {}
@@ -125,13 +127,15 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         program.append(
             {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version"), "status": "logged_in"}
         )
-    return {
+    listed: dict[str, Any] = {
         "org_id": org,
         "subscriptions": shown,
         "program_subscriptions": program,
-        "kas": kas,
         "rotation_due": answer.get("rotation_due") is True,
     }
+    if kas is not None:  # only while the organization holds a KAS login: without one the answer of before
+        listed["kas"] = kas
+    return listed
 
 
 def _domain(value: str) -> str:
@@ -359,8 +363,12 @@ def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]
         for _kind, _version, body in opened:
             body.pop("mailbox", {}).clear()
             body.clear()
-    # every record sealed again, counted by kind: the KAS login as `kas`, never as a subscription
-    return {"org_id": org, "epoch": epoch, "records": len(opened), "kinds": dict(sorted(kinds.items()))}
+    found: dict[str, Any] = {"org_id": org, "epoch": epoch, "records": len(opened)}
+    if KAS in kinds:
+        # the KAS login sealed again (ADR-418 as amended): the records counted by kind, the KAS login as `kas`, never as
+        # a subscription; without one the answer is the one of before
+        found["kinds"] = dict(sorted(kinds.items()))
+    return found
 
 
 def register(tree: Tree, group: Any) -> None:
