@@ -13,7 +13,9 @@ only while the switch `github_mirror` is on (`measured`; no statement of the mir
 | `agent_hub_github_mirror_ties_total` | counter | `table` (ties the order rule settled by the larger digest) |
 | `agent_hub_github_mirror_reasons_open` | gauge | `kind`, `cause` (open reasons of the objects; note 1) |
 | `agent_hub_github_mirror_differences` | gauge | `subject`, `cause` (current differences of the comparison) |
-| `agent_hub_github_mirror_differences_total` | counter | `subject`, `cause` (each change of a row to a difference) |
+| `agent_hub_github_mirror_differences_total` | counter | `subject`, `cause` (each counted difference; note 3) |
+| `agent_hub_github_mirror_differences_held` | gauge | `subject`, `cause` (differences held, not counted yet; note 3) |
+| `agent_hub_github_mirror_differences_settled_total` | counter | `subject` (held differences that settled; note 3) |
 | `agent_hub_github_mirror_rebuild` | gauge | `state` (`REBUILD_STATES`; 1 for the state of a rebuild, 0 else; note 2) |
 
 Note 1: a reason of kind `delivery` (no object readable) is recorded closed (`agent_hub.ghmirror.store.record_reason`):
@@ -26,6 +28,12 @@ falls with the replay, back to that of the newest not projected delivery - 0 wit
 comparison pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay
 ended. No alert rule reads these gauges; one that does is held while `agent_hub_github_mirror_rebuild` names a state
 other than `none`.
+
+Note 3: the settling time of the comparison (`agent_hub.ghmirror.compare`): a `mirror_behind` or `core_behind` that a
+delivery in flight explains is held - in `agent_hub_github_mirror_differences` under its cause and in
+`agent_hub_github_mirror_differences_held`, not in `agent_hub_github_mirror_differences_total` -; it is counted there
+when it outlasts `compare.SETTLE_MAX_SECONDS`, and in `agent_hub_github_mirror_differences_settled_total` when it
+returns to `equal` first. Every other difference is counted at once.
 
 The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull` or `review`, and the
 projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The operator page
@@ -67,6 +75,8 @@ DELIVERY_OUTCOMES = ("failed", "unreadable", "projected", "skipped")
 the cut of the operator page (`MAX_DELIVERIES`) takes the tail of the skipped names - a skipped delivery is counted by
 the name of any event GitHub sends - and never a failure."""
 SUBJECTS = ("pull", "review")
+SETTLED = "settled"
+"""The outcome of `hub.gh_count` of the settled differences, by subject (`agent_hub.ghmirror.compare.SETTLED`)."""
 MAX_DELIVERIES = 100
 """The outcomes by name the operator page shows at most (`Figures.as_dict`), in the order of `DELIVERY_OUTCOMES` and
 then by name; the textfile names every one."""
@@ -86,6 +96,10 @@ class Figures:
     found: tuple[tuple[str, str, int], ...]
     rebuild: str = "none"
     """The state of a rebuild, one of `REBUILD_STATES`."""
+    held: tuple[tuple[str, str, int], ...] = ()
+    """The differences held by the settling time, by subject and cause (note 3)."""
+    settled: tuple[tuple[str, int], ...] = ()
+    """The held differences that returned to `equal` within the settling time, counted so far by subject (note 3)."""
 
     def as_dict(self) -> dict[str, Any]:
         """The figures as the operator page shows them, the outcomes by name cut at `MAX_DELIVERIES` - the tail of the
@@ -100,6 +114,8 @@ class Figures:
             "reasons": [{"kind": k, "cause": c, "count": n} for k, c, n in self.reasons],
             "differences": [{"subject": s, "cause": c, "count": n} for s, c, n in self.differences],
             "differences_found": [{"subject": s, "cause": c, "count": n} for s, c, n in self.found],
+            "held": [{"subject": s, "cause": c, "count": n} for s, c, n in self.held],
+            "settled": [{"subject": s, "count": n} for s, n in self.settled],
             "rebuild": self.rebuild,
         }
 
@@ -136,6 +152,8 @@ def measure(connection: Any, now: datetime) -> Figures:
         tuple(differences),
         tuple(item for item in counted if item[0] in SUBJECTS),
         rebuild_state(bool(requested), bool(clearing), bool(replaying)),
+        tuple((a, b, n) for f, a, b, n in rows if f == "held"),
+        tuple((b, n) for f, a, b, n in rows if f == "count" and a == SETTLED),
     )
 
 
@@ -190,6 +208,18 @@ def lines(found: Figures | None) -> list[str]:
         *(
             f'agent_hub_github_mirror_differences_total{{subject="{subject}",cause="{cause}"}} {count}'
             for subject, cause, count in found.found
+        ),
+        "# HELP agent_hub_github_mirror_differences_held Differences held by the settling time, not counted yet.",
+        "# TYPE agent_hub_github_mirror_differences_held gauge",
+        *(
+            f'agent_hub_github_mirror_differences_held{{subject="{subject}",cause="{cause}"}} {count}'
+            for subject, cause, count in found.held
+        ),
+        "# HELP agent_hub_github_mirror_differences_settled_total Held differences that settled in time.",
+        "# TYPE agent_hub_github_mirror_differences_settled_total counter",
+        *(
+            f'agent_hub_github_mirror_differences_settled_total{{subject="{subject}"}} {count}'
+            for subject, count in found.settled
         ),
         "# HELP agent_hub_github_mirror_rebuild The state of a rebuild of the mirror by its projector (1: the state).",
         "# TYPE agent_hub_github_mirror_rebuild gauge",
