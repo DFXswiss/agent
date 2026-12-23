@@ -66,7 +66,7 @@ Three parts of the platform take the deliveries.
 
 | Event | Hub's pull reader | Central executor | Conflict watch |
 |---|---|---|---|
-| `pull_request` | writes the pull request's fields at once, queues a read of it (none for an `app` hook's delivery while `APP_HOOK_HANDOFF` is off) | nothing | early round |
+| `pull_request` | writes the pull request's fields at once, queues a read of it (not for an `app` hook, above) | nothing | early round |
 | `pull_request_review` | queues a read of the pull request | nothing | nothing |
 | `pull_request_review_comment` | queues a read of the pull request | nothing | nothing |
 | `issue_comment` | queues a read of the pull request | nothing | nothing |

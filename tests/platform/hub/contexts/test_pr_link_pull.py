@@ -1383,7 +1383,7 @@ def concurrently(
 
 def dsn_of(ops: Ops) -> str:
     with ops.hub.pool.connection() as connection:
-        return connection.info.dsn
+        return str(connection.info.dsn)
 
 
 class Side:
@@ -1528,7 +1528,8 @@ def test_a_naming_row_committed_during_a_job_transaction_waits_for_it(ops: Ops, 
             by=None,
             now=at(ops),
         )
-    dsn, failures, mark = dsn_of(ops), [], uuid4()
+    dsn, mark = dsn_of(ops), uuid4()
+    failures: list[BaseException] = []
 
     def insert(connection: psycopg.Connection[Any]) -> None:
         linked.name(
