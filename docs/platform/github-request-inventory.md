@@ -313,14 +313,15 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - The stored deliveries are in the clear for every repository since ADR-1937 section 4.4, so the facts the mirror takes from them reveal nothing the hub does not already hold.
 - The mirror keeps facts in the clear and no text and no code, which is less than the stored bodies hold.
 - The readers of a fact are the members of the platform organization that the GitHub owner is mapped to, the rule of ADR-1137 section 8.
-- That is wider than GitHub in one case: a member of the platform organization reads facts of a repository that GitHub itself would not show that person, and of repositories the App is not installed on but the organization webhook reports; the owner decided exactly this with O-2 on 2026-12-23 (section 10).
+- That is wider than GitHub in one case: a member of the platform organization reads facts of a repository that GitHub itself would not show that person, and of repositories the App is not installed on but the organization webhook reports; decision O-2 asks exactly this.
+  Amended on 2026-12-23: decision O-2 is yes (section 10).
 - The mapping of a GitHub owner to a platform organization is a row an administrator of that organization creates when the organization connects the owner; a delivery of an unmapped owner is projected and readable by nobody but the operator's counts.
 - A session reads a repository's facts only under an identity that is an App installation holding that repository, which the mirror knows from `gh_installation_repo`.
 - Under a person's account no delivery says what the account may see; what such a session reads is open decision O-6, and until it is taken its reads stay as they are.
 - The device feed keeps its sealed fields while it exists (ADR-798 A1.3a).
 - `04-crypto.md` section 7 and `02-data-model.md` get their rows with the package that creates each table, not with this plan.
 - Rules [E-67](KONZEPT.md#e-67) and [E-83](KONZEPT.md#e-83) are touched by O-2 and O-7 only; their text changes when the owner decides those, not with this proposal.
-  Amended on 2026-12-23: the owner decided O-2, and E-83 carries a dated line of it; E-67 waits for O-7, which stays open.
+  Amended on 2026-12-23: decision O-2 is yes, and E-83 carries a dated line of it; E-67 waits for O-7, which stays open.
 
 ### 4.6 What the import brings, and what a miss means
 
@@ -350,7 +351,8 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   A write of a Git object, a write in a fork outside the hooked owner and a write that changes nothing expect no echo.
   That is about 650 write methods an hour in the measured hour, each family tested many times a minute at no cost.
   Amended on 2026-12-23: S1b (#2177) measures signal 4 for the hub's own writes, in comparison only (section 8, S1); a session's write is not measured, since the hub cannot know its object.
-- An owner on which the platform writes nothing has no echo, and a hook kind whose list the hub does not read has no signal 1 (an owner's webhook until S1c lists it with the permission of O-3, which the owner granted on 2026-12-23); the anchor at 60 seconds is the bound for both.
+- An owner on which the platform writes nothing has no echo, and a hook kind whose list the hub may not read has no signal 1 (decision O-3); the anchor at 60 seconds is the bound for both.
+  Amended on 2026-12-23: decision O-3 is yes; an owner's webhook has no signal 1 until S1c lists it with the permission "Webhooks".
 - A fact is current when its owner is healthy, its table is complete for its repository, its repository is in the anchor's scope (section 5.4) and the row has no open reason in `gh_sync_reason`.
 - A fact that is not current only because its repository is outside the anchor's scope carries that as a standing reason and starts no read of the synchronizer; its consumers, the sessions and the device's rounds, keep the reads of today.
 - Read your own write: a write registers the object and the version GitHub answered, and a read of that object is answered from the mirror only once the mirror holds that version; after 60 seconds without it the object gets a reason and is read once by the synchronizer.
@@ -402,7 +404,8 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   Mechanism: a deleted hook is reported by `meta` `deleted`, which the hub takes as the end of that hook when it arrives; a deactivated hook sends nothing and lists nothing, and GitHub has no event for a deactivation.
   An organization hook's `active` flag is read hourly, and the App hook has no such flag in GitHub's interface.
   That a deactivated hook lists nothing is an assumption no source states; S1 verifies it with the double and on the production hooks' lists.
-  Where the hub reads both lists (O-3, decided yes by the owner on 2026-12-23; the owners' webhooks with S1c), the two hooks check each other: a delivery of an event and action both kinds bring that one hook's list holds and the other's does not, for more than 5 minutes, makes the owner unhealthy and raises the alarm.
+  Where the hub may read both lists (O-3), the two hooks check each other: a delivery of an event and action both kinds bring that one hook's list holds and the other's does not, for more than 5 minutes, makes the owner unhealthy and raises the alarm.
+  Amended on 2026-12-23: decision O-3 is yes; the hub reads the lists of the owners' webhooks once S1c lists them.
   The echo of signal 4 does the same within 60 seconds and needs no list.
   Test: deactivate one hook in the double and expect the alarm from the other hook's list and from the first missing echo.
 - **The hook has a wrong secret.**
@@ -606,7 +609,8 @@ Permissions the App "DFX Agent" needs for the events, read level unless named:
 
 - Repository: Metadata (for `repository`, `label`, `public`), Pull requests, Issues, Contents, Commit statuses, Actions, Deployments, and Administration (for `branch_protection_rule` and `repository_ruleset`).
 - Repository, at write: Checks, which the App already holds (ADR-1759), because `check_suite` `requested` and `rerequested` reach only an App with write access to Checks.
-- Organization: Members (for `member`, `organization`, `team`, `membership`), Administration (for organization rulesets), and Webhooks at write for the list and the redelivery of an organization webhook (decision O-3, which the owner took on 2026-12-23: yes).
+- Organization: Members (for `member`, `organization`, `team`, `membership`), Administration (for organization rulesets), and Webhooks at write for the list and the redelivery of an organization webhook (decision O-3).
+  Amended on 2026-12-23: decision O-3 is yes; the organization permissions are Members and Administration at read and Webhooks at write.
 - `installation` and `installation_repositories` need no permission and no subscription: they reach the App's webhook by themselves.
 - The exact permission per event is the one GitHub's page "Webhook events and payloads" names for it; the runbook of S2 lists them event by event and is checked against that page when it is written.
 - The list and the redelivery of the App's own webhook need no permission: they use the App's JWT, a use the operation catalogue of ADR-1759 gains with S1.
@@ -619,7 +623,7 @@ The steps only the owner can take at GitHub, each with its check:
    Check: a delivery `installation` `new_permissions_accepted` is stored for that installation.
 3. In every organization, create the webhook with all events, the hub's endpoint and the secret of `agent-platform github webhook create --owner <login>`.
    Check: a `ping` of that hook is stored, and the owner shows two healthy hooks.
-4. O-3: the owner decided it yes on 2026-12-23, so its organization permissions are part of step 1 and are accepted in step 2; the organization's owner sets them at GitHub, and they are verified afterwards.
+4. O-3 is decided yes, so its organization permissions (Members and Administration at read, Webhooks at write) are part of step 1 and are accepted in step 2: the App's owner sets them in the App's settings, each organization's owner accepts them, and they are verified afterwards.
    Check: the list of the organization hook's deliveries is compared, shown as `compared_through` of that hook.
 5. Decide O-5; if yes, deactivate the webhook of the reader App.
    Check: no delivery with that hook's target arrives for an hour.
@@ -674,8 +678,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Hooks listed until O-3 is decided: only the webhook of a GitHub App the hub holds the key of, `app:<App ID>`, with that App's JWT (the reader App's through `github_access.AppHookDeliveries`, exit E3; "DFX Agent"'s through `DfxAppProvider.hook_page`, exit E2, under its rate guard).
   O-3 blocks the list of the owners' webhooks and the check of section 5.2 that two hooks of one owner make of each other; the one place a "yes" changes is `deliveryledger.sources.organization_hooks`, which holds none today, and the tables and the route take an `owner:` hook as they take an `app:` hook.
   The kinds are `app` and `owner` everywhere; the key's prefix is the kind, stated in one place, the docstring of `agent_hub.deliveryledger.sources`.
-  Amended on 2026-12-23: the owner decided O-3 yes (section 10), so the list and the redelivery of the owners' webhooks are no longer waiting for a decision.
-  They come with S1c, behind a switch of its own, once the organization's owner has set the permission "Webhooks" at GitHub and it is verified; until then the two lines above describe the built state.
+  Amended on 2026-12-23: decision O-3 is yes (section 10), so the list and the redelivery of the owners' webhooks are no longer waiting for a decision.
+  They come with S1c, behind a switch of its own, once the permission "Webhooks" is set in the App's settings, accepted by the organization and verified; until then the two lines above describe the built state.
   An App the hub is configured for whose hook is not compared (a refused or unverified provider, an incomplete installation setting) is shown `not_compared` while the switch is on.
 - The late margin: a delivery GitHub lists up to `LATE_SECONDS` = 600 seconds after it sent it is compared - an assumption, not verified before the release.
   Each pass compares 60 seconds below the newest delivery of the last complete walk; the first walk of each 300 seconds of the hub's clock (a sweep) compares 930 seconds below it and at least 600 seconds below the newest delivery the last complete sweep covered (`swept_through`), so a walk that spans many passes leaves no late delivery behind.
@@ -746,9 +750,9 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   The kind is the column `hub.github_hook.kind` (with `app_id` for an `app` hook), which S1's job can filter on; the runbook is section 2.4 of [hub-operation.md](runbooks/hub-operation.md).
 - Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.
   So `hub.github_delivery_count` can reach no refusal with the reason `owner` for an installed and bound owner, and `installation` counts what no public organization bound.
-- Amended on 2026-12-23: the owner decided O-3 yes (section 10), so the steps of section 7 include the organization permissions, Members and Administration at read and Webhooks at write.
+- Amended on 2026-12-23: decision O-3 is yes (section 10), so the steps of section 7 include the organization permissions Members and Administration at read and Webhooks at write.
   The activation pull request of `github_hook_kinds` (#2185) no longer waits for that decision; it keeps its technical conditions.
-  Amended on 2026-12-23: the activation for staging and production (#2185) is merged; the switch's value per environment is its line in `src/agent_hub/features.json` on the branch that environment runs, and runbook section 2.4 says what waits for it.
+  Amended on 2026-12-23: the activation pull request #2185 is merged; the switch is `github_hook_kinds` in `src/agent_hub/features.json`, a running hub reports its value in `features` of `GET /v1/config`, and runbook section 2.4 says what waits for it.
 
 ### S3: the projector and the pull request part of the mirror
 
@@ -770,7 +774,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
   Amended on 2026-12-23 (#2110): #2090 merged first, so #2110 adds them: the route answers them as `mirror` while `github_mirror` is on, and leaves the key out while it is off (03-api.md section 4.17).
   Amended on 2026-12-23 (#2110, after Review 1): no figure counts rows that grow with the data; the route and the textfile read running totals (`hub.gh_total`, at most 303 rows) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and `agent-hub ghmirror totals` checks them against the rows.
-- Amended on 2026-12-23: with the owner's decision O-2 (section 10), the owner mapping of S3b gives every member of the mapped platform organization the facts of every repository whose deliveries the hub stores (section 4.5).
+- Amended on 2026-12-23: with decision O-2 (section 10), the owner mapping of S3b gives every member of the mapped platform organization the facts of every repository whose deliveries the hub stores (section 4.5).
   It changes no order of this package: nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it (the line of #2110 above), and no reader moves before seven clean days of comparison (ADR section 3.7).
 
 ### S4: checks, statuses, workflow runs and jobs
@@ -910,7 +914,7 @@ What the packages add before anything is removed:
 
 ## 10. Open decisions of the owner
 
-Amended on 2026-12-23: the owner decided O-2 and O-3, both as recommended, in the owner's words: "ja , wir geben alle berechtigungen um das ziel zu erreichen die github kontingent als flaschenhals zu lösen".
+Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.
 The other decisions stay open and keep their state "until decided".
 
 - **O-1, the anchor's interval.**
@@ -924,7 +928,7 @@ The other decisions stay open and keep their state "until decided".
   Reason: the stored bodies hold more than the facts, in the clear, since the decision of 2026-12-21, and ADR-1137 section 8 already reads so for the core repositories.
   What it widens: a member then reads facts of a repository that GitHub itself would not show that person; it changes E-83 from the core repositories to every hooked repository.
   The other choice: the mirror serves only the core and overview repositories, and every session read of another repository stays a request to GitHub.
-  Decided by the owner on 2026-12-23: yes, as recommended; E-83 carries a dated line of it.
+  Decided: yes, as recommended; E-83 carries a dated line of it.
   Amended on 2026-12-23 (S3a, #2110): the owner decided O-2 yes on 2026-12-23.
   The limit of section 4.1 stays a precondition of the build, not a decision: a delivery is authenticated by its hook's secret alone, so an owner who holds a hook's secret can send facts naming objects of another owner and the mirror takes them.
   Nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it; until then the mirror is only compared, behind the switch `github_mirror`, with the seven clean days of section 8 before a reader moves.
@@ -934,8 +938,8 @@ The other decisions stay open and keep their state "until decided".
   The redelivery is a write at GitHub, which E-93 point 7 gives to a central executor; the job of S1 is that executor for webhooks, on the hub.
   Reason: without it only the App's own webhook is proven complete, and the six organization-only events have no proof.
   The other choice: the organization webhook stays a second path without a proof, and its six events are never current.
-  Decided by the owner on 2026-12-23: yes, as recommended; the App "DFX Agent" gets the permissions of section 7, the organization permissions included, and the hub's own executor sends the redelivery.
-  ADR-1759, ADR-1937 and `key-model.md` carry dated lines of it; the settings at GitHub are made by the organization's owner and verified afterwards (section 7, step 4).
+  Decided: yes, as recommended; the App "DFX Agent" gets the permissions of section 7, among them the organization permissions Members and Administration at read and Webhooks at write, and the hub's own executor sends the redelivery.
+  ADR-1759, ADR-1937 and `key-model.md` carry dated lines of it; the App's owner sets the permissions in the App's settings, each organization's owner accepts them, and they are verified afterwards (section 7, step 4).
 - **O-4, the direct read of a session as the fallback.**
   Recommended: keep it until the comparison of S9 passed, then end it, as E-93 point 3 asks.
   For a repository outside the anchor's scope (section 5.4) the direct read stays until the anchor is widened to it; that is part of this decision.
@@ -1060,7 +1064,8 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 Each carries a dated line at its place ("Amended on 2026-12-22", in KONZEPT "Ergänzt am 2026-12-22"); the proposal changes no behaviour, so each line names what the packages will change.
 
 - [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md): its status, section 4.1 (two delivery IDs), section 4.6 (the body limit), section 4.7 (the comparison once a day), section 4.9 (who reads a body) and section 7 (step 2 has no decision).
-- [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md): the sentence that no operation asks for an organization permission (decision O-3, which the owner took on 2026-12-23).
+- [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md): the sentence that no operation asks for an organization permission (decision O-3).
+  Amended on 2026-12-23: decision O-3 is yes, and ADR-1759 carries a dated line of it.
 - [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): section 3 (the reads after a delivery, the name of the job, the bound of a lost delivery) and the rejected alternative on payloads.
 - [ADR-798](adr/798-github-limit-never-holds-up-work.md): A1.5 (an event only says that something changed).
 - [ADR-1051](adr/1051-github-budget-shared-across-the-executors.md): section 6 (the CI controller's poll, and what the view does not hold).
