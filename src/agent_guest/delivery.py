@@ -46,7 +46,9 @@ Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``Pr
 
 A hook refusal (``prompt_refused unregistered`` of the session journaled after the ``Enter``) while the prompt's own
 registration is unused is not final: the submitted text was not the registered one (text the TUI put back was mixed
-in), so the delivery starts again at step 1, at most ``RETRIES`` times; then the prompt is refused.
+in), so the delivery starts again at step 1, at most ``RETRIES`` times; then the prompt is refused. A registration
+that holds a turn which is no longer the session's count (the hub's continuation of an early stop after a newer turn,
+``prompts.withdraw_stale``, #2335) is withdrawn under the pane lock before anything is written, and the delivery ends.
 
 Refusal: journal ``session.state prompt_refused {prompt_id, reason: "delivery_failed"}`` and withdraw the unused
 registry row in the same transaction, so text left in the TUI can never be accepted later as that prompt; if the hook
@@ -97,7 +99,7 @@ from agent_guest import sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
-from agent_guest.prompts import prompt_digest
+from agent_guest.prompts import prompt_digest, withdraw_stale
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -486,13 +488,17 @@ class Delivery:
     def _write(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool, bool | None]:
         """One attempt of steps 2-4 under the pane lock, marked as `writing` until the hook decided: ``(False, None)``
         when the session left the ready states before the lock, else ``(True, outcome)`` of ``_await_acceptance``
-        (``False`` when the text could not be written)."""
+        (``False`` when the text could not be written; ``True`` as well for a stale registration it withdrew)."""
         self._mark(session_id, True)
         try:
             with self.pane_lock(session_id):
                 session = self._session(session_id)
                 if session is None or session.state not in READY_STATES:
                     return False, None
+                if withdraw_stale(self.context.journal, session_id, prompt_id):
+                    # a newer turn came after its registration: withdrawn and journaled, never typed (`prompts`); the
+                    # delivery is over, also on its last attempt (no `delivery_failed` after the refusal)
+                    return True, True
                 try:
                     written, mark = self._type(name, session_id, prompt_id, text)
                 except (tmux.TmuxError, OSError, subprocess.SubprocessError):

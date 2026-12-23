@@ -407,6 +407,9 @@ TABLES = {
     # 20261223165530_session_turn (#2310): the number of prompts a main session's guest accepted, the turn identity of
     # `session.stopped_early` and of the early-stop continuation's hand-over
     "session_turn": ["session_id", "turn", "updated_at"],
+    # 20261223203015_session_question_attempt (#2335): the starts of a main session the runner prepared and its guest
+    # has not acknowledged yet, each with the question rule it handed
+    "session_question_attempt": ["attempt_id", "session_id", "reasons", "created_at"],
     # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
     "pr_outcome": [
         "operation_id",

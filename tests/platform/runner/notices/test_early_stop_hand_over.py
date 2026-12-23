@@ -23,10 +23,13 @@ from typing import Any
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from agent_runner.credentials import acting
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.modes import drivers
 from agent_runner.notices import delivery
 from agent_runner.prompts import wake as prompts_wake
 from agent_runner.sessions import records
+from agent_runner.subagents import guest_features
 from tests.platform.runner.modes.support import MAIN, TASK, session
 from tests.platform.runner.modes.test_drivers import Deliverer, Env, _run
 
@@ -281,6 +284,115 @@ def test_running_vm_of_an_idle_session_is_its_running_vm(store_dsn: str, rig: An
         await _idle(pool)
         found = await prompts_wake.running_vm(deliverer, MAIN)
         assert (found.id, deliverer.resumed) == ("vm-00000001", [])
+
+    _run(store_dsn, body)
+
+
+class Counting(Env):
+    """The guest of `guest_features.CONTINUATION_TURN` (#2335): it takes a registration with `turn` only while its count
+    of accepted prompts - here the runner's journal, `records.turn_of` - is that turn (`agent_guest.prompts`).
+    `before` runs inside the registration call, before the guest decides: the journal advanced after `still()`."""
+
+    def __init__(self, pool: AsyncConnectionPool[Any], before: Callable[[], Awaitable[None]] | None = None) -> None:
+        super().__init__(pool)
+        self.before = before
+        self.turns: list[int | None] = []
+
+    async def client(self, _row: Any) -> Any:
+        env = self
+
+        class Guest:
+            async def __aenter__(self) -> Guest:
+                return self
+
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+            async def register_prompt(
+                self, session_id: str, prompt_id: str, text: str, line: str | None = None, *, turn: int | None = None
+            ) -> None:
+                if env.before is not None:
+                    await env.before()
+                env.turns.append(turn)
+                async with env.pool.connection() as conn:
+                    counted = await records.turn_of(conn, session_id)
+                if turn is not None and counted != turn:
+                    raise GuestRefused("prompts", 409, "state_conflict")
+                env.prompts.append((session_id, prompt_id, text))
+                env.speakers.append(line)
+
+        return Guest()
+
+
+@pytest.fixture
+def newer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session's guest holds the change `WORK-THROUGH-HANDOVER` (`guest_features.CONTINUATION_TURN`)."""
+
+    async def current(_conn: Any, _vm_id: str | None, feature: Any) -> bool:
+        assert feature == guest_features.CONTINUATION_TURN
+        return True
+
+    monkeypatch.setattr(drivers, "current_guest", current)
+
+
+async def _accepted(pool: AsyncConnectionPool[Any], prompt_id: str) -> None:
+    """The guest accepted `prompt_id`: the journal's observers mark its platform prompt and count the turn, in one
+    transaction (`credentials.session_state`, `sessions.journal`)."""
+    async with pool.connection() as conn, conn.transaction():
+        await acting.prompt_accepted(conn, MAIN, prompt_id)
+        await records.turn_began(conn, MAIN)
+        await records.update(conn, MAIN, state="working")
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_turn_accepted_after_still_and_before_the_registration_holds_it(store_dsn: str, rig: Any) -> None:
+    """#2335 (Review 2 of #2310, finding 1): `still()` passed under the lock, then the guest accepted a newer turn -
+    typed into the pane - before the registration reached it. The registration carries the turn, the guest refuses it
+    at a count that moved, and the continuation is `held`, never queued behind that turn."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool, lambda: _turn(pool, ended=False))
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.HELD
+        assert (env.turns, env.prompts) == ([TURN], [])
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("newer_turn", [False, True])
+@pytest.mark.usefixtures("newer")
+def test_a_continuation_registered_with_its_turn_is_settled_by_the_acceptance(
+    store_dsn: str, rig: Any, newer_turn: bool
+) -> None:
+    """#2335: the guest took the registration at its turn (`REGISTERED`): nothing is decided yet (`settled` None).
+    Then either the guest accepts it (`delivered`), or a newer turn is accepted first - the guest withdraws the
+    continuation at its acceptance (`agent_guest.prompts`) - and it is `held`, though it was registered."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+        assert (env.turns, env.prompts) == ([TURN], [(MAIN, PROMPT, TEXT)])
+        assert await delivery.settled(_context(), NOTICE) is None
+        await _accepted(pool, EVENT if newer_turn else PROMPT)
+        expected = delivery.HELD if newer_turn else delivery.DELIVERED
+        assert await delivery.settled(_context(), NOTICE) == expected
+
+    _run(store_dsn, body)
+
+
+def test_an_older_guest_gets_no_turn_and_its_registration_is_the_outcome(store_dsn: str, rig: Any) -> None:
+    """The limit of a guest without `WORK-THROUGH-HANDOVER`: no turn goes with the registration, which is `delivered`
+    as before; a turn the guest accepts after `still()` lets the continuation run after it."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool, lambda: _turn(pool, ended=False))
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.DELIVERED
+        assert (env.turns, env.prompts) == ([None], [(MAIN, PROMPT, TEXT)])
 
     _run(store_dsn, body)
 

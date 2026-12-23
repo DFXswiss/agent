@@ -39,6 +39,7 @@ from agent_hub.notices import early_stop
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -212,6 +213,25 @@ def test_with_the_switch_off_nothing_is_decided_listed_served_or_named(ops: Ops)
     for switches, value in ((OFF, OMIT), (ON, rule.VERSION)):
         request = SimpleNamespace(config=SimpleNamespace(features=switches))
         assert device_state.provide(cast(StateRequest, request)) == {device_state.FIELD: value}
+
+
+@switched_off
+def test_with_the_switch_off_a_session_that_kept_its_rule_still_reports_and_the_case_is_stored(ops: Ops) -> None:
+    """#2335, Review 2 of #2310 finding 10: a session the runner started with the rule keeps it until its next start,
+    also when the switch goes off, and still reports its early stops; the hub with the switch off still stores such a
+    case with its turn (the outbox handler has no switch) and decides and lists nothing."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    SEQ[0] = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": "open", "at": format_time(now - timedelta(minutes=1)), "turn": 3}
+    item = ops.outbox.audit(SEQ[0], "session.stopped_early", detail, session_id=session)
+    assert ops.outbox.statuses(item) == [(SEQ[0], "ok", None)]
+    rows = ops.desk.rows("SELECT event, turn FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert rows == [("found", 3)]
+    assert _decide(ops, _now(ops), OFF) == {}
+    assert _events(ops, session) == [("found", None, None)]
+    assert _notices(ops) == []
 
 
 def test_the_harness_rules_name_the_handed_line_and_the_bound_as_built() -> None:
@@ -593,6 +613,31 @@ def test_a_replay_after_a_second_idle_transition_of_the_same_millisecond_binds_n
     ]
 
 
+def test_a_replay_whose_turn_end_left_the_window_binds_no_newer_turn_end_of_the_same_millisecond(ops: Ops) -> None:
+    """#2335, Review 2 of #2310 finding 3: the `idle` transitions 2 and 4 share a millisecond, and the session's newest
+    transition is 67, so 2 lies outside the newest `TURN_SCAN_LIMIT` transitions and 4 inside. A replay of the report
+    of 2 names neither alone: the ambiguity is judged over every `idle` transition of that time, not only over the
+    newest, so the replay stores no case and never binds to 4."""
+    now = _now(ops)
+    _task, session = ops.session()
+    ended = now - timedelta(minutes=90)
+    _session(ops, session, "working", ended - timedelta(minutes=1))
+    _session(ops, session, "idle", ended)
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    [(seq,)] = ops.desk.rows("SELECT turn_seq FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert seq == 2
+    _session(ops, session, "working", ended, "platform_prompt")
+    _session(ops, session, "idle", ended)  # transition 4, stamped within the same millisecond as 2
+    for index in range(31):  # transitions 5 to 66
+        _turn(ops, session, ended + timedelta(minutes=1 + 2 * index))
+    _session(ops, session, "working", ended + timedelta(minutes=70))  # transition 67, the newest
+    [(newest,)] = ops.desk.rows("SELECT max(seq) FROM hub.session_transition WHERE session_id = %s", session)
+    assert newest == store.TURN_SCAN_LIMIT + 3
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]  # the replay under a fresh outbox sequence
+    rows = ops.desk.rows("SELECT event, turn_seq FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert rows == [("found", 2)]
+
+
 def test_the_runners_turn_is_stored_and_listed_with_the_continuation(ops: Ops) -> None:
     """#2310, Review 2 of #2194 finding 1: the report names the runner's number of its turn (`turn`); the hub stores it
     with the case, keeps it off every other event and lists it with the continuation, so the runner hands it only at
@@ -610,6 +655,22 @@ def test_the_runners_turn_is_stored_and_listed_with_the_continuation(ops: Ops) -
     [notice] = _notices(ops)
     assert notice["turn"] == 7
     assert [row[3] for row in audit_rows(ops.desk, "session.stopped_early")][-1] == detail
+
+
+def test_a_report_of_a_stored_turn_end_with_another_turn_number_changes_nothing(ops: Ops) -> None:
+    """#2335, Review 2 of #2310 finding 12: a second report of a turn end whose case is stored, naming another turn
+    number, stores no second case and leaves the first case's turn as it was (one case per turn end,
+    `early_stop_event_turn`); the item itself is taken (`ok`)."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    detail = {"rule": rule.VERSION, "cause": "open", "at": format_time(now - timedelta(minutes=1)), "turn": 7}
+    for turn in (7, 8):
+        SEQ[0] = ops.outbox.position() + 1
+        item = ops.outbox.audit(SEQ[0], "session.stopped_early", {**detail, "turn": turn}, session_id=session)
+        assert ops.outbox.statuses(item) == [(SEQ[0], "ok", None)]
+    rows = ops.desk.rows("SELECT event, turn FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert rows == [("found", 7)]
 
 
 @pytest.mark.parametrize("turn", [0, -1, 2**31, "7", 1.5])

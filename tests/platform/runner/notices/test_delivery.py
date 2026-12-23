@@ -98,10 +98,12 @@ RESULTS: list[bool] = []
 
 def test_a_notice_is_read_only_in_its_form() -> None:
     assert delivery.notice_of(NOTICE) == delivery.Notice(KEY, "monitor", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY))
-    # #2310: the turn a notice answers is read with it, from 1 to the contract's largest
+    # #2310: the turn a notice of the kind `early_stop` answers is read with it, from 1 to the contract's largest
     for turn in (1, delivery.TURN_MAX):
-        read = delivery.Notice(KEY, "monitor", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY), turn)
-        assert delivery.notice_of({**NOTICE, "turn": turn}) == read
+        read = delivery.Notice(KEY, "early_stop", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY), turn)
+        assert delivery.notice_of({**NOTICE, "kind": "early_stop", "turn": turn}) == read
+    stop = {**NOTICE, "kind": "early_stop"}
+    assert delivery.notice_of(stop) == delivery.Notice(KEY, "early_stop", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY))
     broken = [
         "x",
         {**NOTICE, "id": "x"},
@@ -116,13 +118,78 @@ def test_a_notice_is_read_only_in_its_form() -> None:
         {**NOTICE, "line": ""},
         {**NOTICE, "line": None},
         # #2310: a turn outside the contract (`delivery.TURN_MAX`): not an integer of 1 to 2**31 - 1
-        {**NOTICE, "turn": 0},
-        {**NOTICE, "turn": True},
-        {**NOTICE, "turn": "4"},
-        {**NOTICE, "turn": 2**31},
-        {**NOTICE, "turn": -1},
+        {**stop, "turn": 0},
+        {**stop, "turn": True},
+        {**stop, "turn": "4"},
+        {**stop, "turn": 2**31},
+        {**stop, "turn": -1},
+        # #2335 (Review 2 of #2310, finding 9): null is no absence, and a turn belongs only to the kind `early_stop`
+        {**stop, "turn": None},
+        {**NOTICE, "turn": 1},
+        {**NOTICE, "turn": None},
     ]
     assert [delivery.notice_of(value) for value in broken] == [None] * len(broken)
+
+
+def test_a_fetch_leaves_out_a_turn_that_is_null_or_on_another_kind(
+    handed: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2335 (Review 2 of #2310, finding 9): through `fetch`, a notice whose `turn` is null or stands on a kind other
+    than `early_stop` is malformed - logged by its ID and left out -, while an `early_stop` notice with a turn passes."""
+    ctx = context()
+    stop = {**NOTICE, "kind": "early_stop", "turn": 3}
+    null = {**stop, "id": OLDER, "turn": None}
+    monitor = {**NOTICE, "id": SESSION, "turn": 3}
+    answers: list[Any] = [{"notices": [null, monitor, stop]}]
+
+    class Odd:
+        """A hub that answers out of its contract for two of its three notices."""
+
+        async def request(self, _method: str, _target: str, _body: Any = None) -> Any:
+            return answers.pop(0)
+
+    monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=Odd()))
+    fetched = asyncio.run(delivery.fetch(ctx))
+    assert fetched == [delivery.Notice(KEY, "early_stop", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY), 3)]
+    assert ctx.log.lines == [
+        f"runner.notices notice_invalid id={OLDER}",
+        f"runner.notices notice_invalid id={SESSION}",
+    ]
+    assert handed == []
+
+
+def test_a_continuation_registered_with_its_turn_is_reported_once_the_guest_decided(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2335 (Review 2 of #2310, finding 1): a continuation a guest took with its turn (`REGISTERED`) is reported only
+    once its acceptance settled it - here `held`, a newer turn came first - also after the hub no longer lists it, and
+    it is never handed twice."""
+    stop = {**NOTICE, "kind": "early_stop", "turn": 3}
+    hands: list[str] = []
+    outcomes: list[str | None] = [None, delivery.HELD]
+
+    async def hand(_context: Any, notice: delivery.Notice) -> str:
+        hands.append(notice.id)
+        return delivery.REGISTERED
+
+    async def settled(_context: Any, _notice: delivery.Notice) -> str | None:
+        return outcomes.pop(0)
+
+    monkeypatch.setattr(delivery, "hand", hand)
+    monkeypatch.setattr(delivery, "settled", settled)
+    ctx = context()
+    hub.listed += [{"notices": [stop]}] * 2 + [{"notices": []}]
+    hub.posted += [{"state": "open"}]
+
+    async def body() -> None:
+        assert await delivery.run_once(ctx) == 1  # registered: nothing is reported
+        assert await delivery.run_once(ctx) == 1  # not settled yet
+        assert await delivery.run_once(ctx) == 0  # no longer listed: settled `held` and reported
+
+    asyncio.run(body())
+    posts = [call[2] for call in hub.calls if call[0] == "POST"]
+    held = {"kind": "early_stop", "outcome": "held", "session_id": SESSION, "covers": [OLDER, KEY]}
+    assert (hands, posts, outcomes, delivery.memory(ctx).registered) == ([KEY], [held], [], {})
 
 
 def test_a_job_of_the_coordinator_is_handed_as_a_mode_s_prompt(hub: Hub, handed: list[Any]) -> None:

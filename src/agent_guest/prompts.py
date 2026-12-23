@@ -35,12 +35,24 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
     fresh UUIDv7 as ``prompt_id`` (the refused text has no platform ID). The runner turns ``prompt_refused`` into the
     audit row ``session.prompt_refused``. ``check`` is the decision alone. With ``answer_by`` a decision taken after
     that time (``time.monotonic``) is the refusal (HOT-51 stage 2: the API process already answered ``block``).
+
+* The turn a continuation answers (guest change ``WORK-THROUGH-HANDOVER``, #2335): a start of a main session may name
+  ``accepted_turns``, the runner's count of the session's accepted prompts (``started``: the count of the session from
+  then on, kept when the guest's own is larger), and every acceptance counts one more. A registration with ``turn``
+  (the hub's continuation of an early stop) is taken only while that count is ``turn`` (else ``state_conflict``) and
+  holds it with the row (``guest_meta`` ``turn_hold:<session>:<prompt>``). A held row is accepted only while the count
+  is still that turn: in the same transaction as the acceptance, a row whose count moved - a newer turn was accepted
+  between its registration and its submission - is withdrawn and journaled ``prompt_refused {prompt_id, reason:
+  "unregistered"}`` with its own ``prompt_id`` (``withdraw_stale``, also before ``agent_guest.delivery`` types it), so it
+  never runs after that newer turn and never waits behind it; the runner's continuation is then ``held``. A session
+  without a count (started by an older runner) takes no registration with ``turn``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import sqlite3
 import time
 import unicodedata
 from collections.abc import Callable
@@ -58,6 +70,73 @@ _PASTED_RE = re.compile(r'<pasted_content id="[^"]*">\n(.*)\n</pasted_content id
 
 
 _ESCAPED = (("<\\/pasted_content", "</pasted_content"), ("<\\pasted_content", "<pasted_content"))
+TURNS = "accepted_turns"
+"""The field of ``POST /v1/sessions`` with the runner's count of the session's accepted prompts (module docstring)."""
+TURN = "turn"
+"""The field of ``POST /v1/sessions/{id}/prompts`` with the turn a continuation answers (module docstring)."""
+_TURNS_KEY = "turns:"
+_HOLD_KEY = "turn_hold:"
+
+
+def _hold_key(session_id: str, prompt_id: str) -> str:
+    return f"{_HOLD_KEY}{session_id}:{prompt_id}"
+
+
+def started(db: sqlite3.Connection, session_id: str, accepted: int) -> None:
+    """The count of the session's accepted prompts from its start on (module docstring): ``accepted``, or the guest's
+    own count when that is larger (the same VM: a runner that has not read every acceptance yet never lowers it)."""
+    db.execute(
+        "INSERT INTO guest_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value ="
+        " CAST(MAX(CAST(guest_meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+        (_TURNS_KEY + session_id, str(accepted)),
+    )
+
+
+def _turns(db: sqlite3.Connection, session_id: str) -> int | None:
+    row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (_TURNS_KEY + session_id,)).fetchone()
+    return None if row is None else int(row[0])
+
+
+def _stale(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
+    """The row holds a turn (a registration with ``turn``) that is no longer the session's count."""
+    row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),)).fetchone()
+    return row is not None and int(row[0]) != _turns(db, session_id)
+
+
+def _withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
+    db.execute(
+        "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL", (session_id, prompt_id)
+    )
+    db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
+
+
+def _counted(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
+    """One more accepted prompt of the session (when it has a count); the accepted row holds no turn any more."""
+    db.execute(
+        "UPDATE guest_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = ?",
+        (_TURNS_KEY + session_id,),
+    )
+    db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
+
+
+def forget(db: sqlite3.Connection, session_id: str) -> None:
+    """The session's count and the turns its rows hold (its purge)."""
+    db.execute(
+        "DELETE FROM guest_meta WHERE key = ? OR key LIKE ?", (_TURNS_KEY + session_id, f"{_HOLD_KEY}{session_id}:%")
+    )
+
+
+def withdraw_stale(journal: Journal, session_id: str, prompt_id: str) -> bool:
+    """Withdraw the unused row ``prompt_id`` when the turn it holds is no longer the session's count, journaled
+    ``prompt_refused unregistered`` with its own ``prompt_id`` (module docstring); True when it was withdrawn."""
+    with journal.transaction() as db:
+        if not _stale(db, session_id, prompt_id):
+            return False
+        _withdraw(db, session_id, prompt_id)
+        at = iso_ms(journal.clock.now())
+        body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": "unregistered", "at": at}
+        journal.insert(db, "session.state", body, session_id)
+    return True
 
 
 def normalise(text: str) -> str:
@@ -92,7 +171,9 @@ class PromptRegistry:
             raise StateError("state_conflict")
         return session
 
-    def register(self, session_id: str, prompt_id: str, text: str, speaker: str | None = None) -> None:
+    def register(
+        self, session_id: str, prompt_id: str, text: str, speaker: str | None = None, turn: int | None = None
+    ) -> None:
         sealer = self.journal.sealer
         if sealer is not None and sealer.locked(session_id):
             raise StateError("not_found")  # its folder is locked: neither digest nor sender line is stored in clear
@@ -101,6 +182,8 @@ class PromptRegistry:
             speaker = sealer.column(session_id, journalseal.SPEAKER, speaker)
         with self.journal.transaction() as db:
             self._active(session_id)
+            if turn is not None and _turns(db, session_id) != turn:
+                raise StateError("state_conflict")  # a newer turn was accepted, or the session has no count
             row = db.execute(
                 "SELECT sha256, used_at FROM prompt_registry WHERE session_id = ? AND prompt_id = ?",
                 (session_id, prompt_id),
@@ -110,12 +193,17 @@ class PromptRegistry:
                     raise StateError("id_conflict")
                 if row[1] is not None:
                     raise StateError("state_conflict")
-                return
-            db.execute(
-                "INSERT INTO prompt_registry (session_id, sha256, prompt_id, registered_at, used_at, speaker)"
-                " VALUES (?, ?, ?, ?, NULL, ?)",
-                (session_id, digest, prompt_id, iso_ms(self.journal.clock.now()), speaker),
-            )
+            else:
+                db.execute(
+                    "INSERT INTO prompt_registry (session_id, sha256, prompt_id, registered_at, used_at, speaker)"
+                    " VALUES (?, ?, ?, ?, NULL, ?)",
+                    (session_id, digest, prompt_id, iso_ms(self.journal.clock.now()), speaker),
+                )
+            if turn is not None:
+                db.execute(
+                    "INSERT OR REPLACE INTO guest_meta (key, value) VALUES (?, ?)",
+                    (_hold_key(session_id, prompt_id), str(turn)),
+                )
 
     def check(self, session_id: str, prompt: str | None, *, delivering: bool = False) -> bool:
         return self.decide(session_id, prompt, delivering=delivering)[0]
@@ -128,6 +216,7 @@ class PromptRegistry:
         with self.journal.transaction() as db:
             session = self._active(session_id)
             row: tuple[str, str | None] | None = None
+            stale: str | None = None
             # past `answer_by` (taken under the journal's lock, so the waiting for it counts) Claude Code already saw
             # the closed `block`: the decision is the refusal, never an acceptance it did not see (HOT-51 stage 2)
             if prompt is not None and (answer_by is None or MONOTONIC() <= answer_by):
@@ -137,21 +226,26 @@ class PromptRegistry:
                     " ORDER BY registered_at, rowid LIMIT 1",
                     (session_id, prompt_digest(self.journal, session_id, prompt)),
                 ).fetchone()
-                if row is None and not delivering:
+                if row is not None and _stale(db, session_id, row[0]):
+                    stale, row = row[0], None  # a newer turn came after its registration (module docstring)
+                if row is None and not delivering and stale is None:
                     row = (uuid7(now), None)  # typed into the pane (E-52): a turn of no platform prompt
                 if row is not None and answer_by is not None and MONOTONIC() > answer_by:
                     row = None  # checked again right before the acceptance is written: still in time, or refused
             if row is None:
+                if stale is not None:
+                    _withdraw(db, session_id, stale)
                 self.journal.insert(
                     db,
                     "session.hook",
                     {"event": "UserPromptSubmit", "decision": "block", "reason": BLOCK_REASON},
                     session_id,
                 )
+                refused = uuid7(now) if stale is None else stale
                 self.journal.insert(
                     db,
                     "session.state",
-                    {"state": "prompt_refused", "prompt_id": uuid7(now), "reason": "unregistered", "at": at},
+                    {"state": "prompt_refused", "prompt_id": refused, "reason": "unregistered", "at": at},
                     session_id,
                 )
                 return False, None
@@ -159,6 +253,7 @@ class PromptRegistry:
                 "UPDATE prompt_registry SET used_at = ? WHERE session_id = ? AND prompt_id = ?",
                 (at, session_id, row[0]),
             )
+            _counted(db, session_id, row[0])
             self.journal.insert(db, "session.hook", {"event": "UserPromptSubmit", "decision": "allow"}, session_id)
             self.journal.insert(
                 db, "session.state", {"state": "prompt_accepted", "prompt_id": row[0], "at": at}, session_id

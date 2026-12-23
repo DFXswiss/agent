@@ -7,14 +7,18 @@ It extends `EARLY-STOP.md` and `EARLY-STOP-TURN.md`; everything they say holds u
 ## The rule, version 3
 - `agent_hub.earlystop.rule.VERSION` is 3 and `VERSIONS` holds 1, 2 and 3: a report of a guest that still holds version 1 or 2 is stored as before.
 - The pattern `only` reads "erklären" only in its imperative forms, and coordination with "oder", "aber", "or" and "but" as with "und" and "and" (ADR-2194, "Early stop" decision 7).
+- After Review 2 of #2310 (findings 4 to 8): a plan request counts only where the plan ends after the word "plan", also with an inflected verb and without a question mark; outside a request form an imperative that is not of class (2) or (4) opens work (`EARLY-STOP.md`, the limits named there).
+- Differences from the rule before #2310, in the direction of work: "make a plan validator", "why does the test fail? describe it." and "explain the failure and clarify the error message" were answer-only before #2310 and are work now.
+  In the direction of answer-only only the forms of decision 7 that #2310 and #2335 name ("would you mind making a plan?", "kannst du einen Plan machen.").
 - The answer of `GET /v1/device/early-stop-rule` and the `early_stop_rule` of `POST /v1/sessions` carry the new patterns (`fixtures/api/device-early-stop-rule.response/valid/rule.json`, `fixtures/guest/sessions-create.request/valid/early-stop-rule.json`).
 - The form of the rule (`device-early-stop-rule.response.json`, `guest/objects.json#/$defs/early_stop_rule`) is unchanged.
 
 ## Runner version and guest
-- No raise file: the runner's code does not change; it fetches the rule of the version the device state names, as for version 2.
-- No guest change: no part of the guest's contracts changes, and the guest applies whichever rule its start carried.
+- No raise file for the rule: the runner fetches the rule of the version the device state names, as for version 2 (the raise file `PR-2335.json` of the same pull request is for `WORK-THROUGH-HANDOVER.md`).
+- No guest change for the rule: the form of the rule does not change, and the guest applies whichever rule its start carried.
 
 ## Compatibility
 - Runner of an earlier release, new hub: every runner that applies the rule (#2194 or later) fetches version 3 once the device state names it and hands it to the main sessions it starts from then on; a session started with version 1 or 2 keeps it until its next start, and its reports are stored.
 - New hub, old guest: unchanged, the runner sends the rule only to a guest with `WORK-THROUGH`.
-- Switch off: no rule is handed, no case is reported, decided or listed - the behaviour before the change.
+- Switch off: no rule is handed to a session started from then on, and no case is decided or listed.
+  A session that keeps a rule from an earlier start still reports its early stops until its next start, and the hub stores such a case while the switch is off (`EARLY-STOP.md`, section "Compatibility").

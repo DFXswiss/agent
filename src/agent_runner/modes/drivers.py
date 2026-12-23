@@ -62,6 +62,7 @@ from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits, running_vm, wake_vm
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, time_text
+from agent_runner.subagents.guest_features import CONTINUATION_TURN, current_guest
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -238,6 +239,8 @@ async def deliver(
     actor: str | None = None,
     cause: str = CAUSE,
     still: Callable[[], Awaitable[bool]] | None = None,
+    turn: int | None = None,
+    turned: Callable[[], None] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
@@ -246,7 +249,10 @@ async def deliver(
     With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
     it is stored and handed only while `still()` answers True under the session's lock, and a session that is not
-    running is never resumed for it."""
+    running is never resumed for it. With `turn` as well, a guest of `guest_features.CONTINUATION_TURN` gets the turn
+    with the registration and accepts the prompt only while that turn is still the session's newest (#2335); `turned`
+    is called when the turn went with it, so the caller learns the outcome from the acceptance, not from the
+    registration."""
     deliverer = deliverer_for(context)
     if deliverer is None or not await _may_go_on(deliverer, session_id, still):
         return False
@@ -262,6 +268,10 @@ async def deliver(
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
         if row is None:
             return False
+        if turn is not None:
+            async with env.transaction() as conn:
+                if not await current_guest(conn, row.id, CONTINUATION_TURN):
+                    turn = None  # an older guest: the registration is the outcome, as before (`notices.delivery`)
         try:
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -272,9 +282,12 @@ async def deliver(
                     prompt_id=prompt_id,
                     text=text,
                     line=line,
+                    turn=turn,
                 )
         except (GuestError, RunnerError):
             return False
+    if turn is not None and turned is not None:
+        turned()
     return True
 
 

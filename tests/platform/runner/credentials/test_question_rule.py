@@ -90,31 +90,47 @@ def session(depth: int = 0, session_id: str = "0193000b-0000-7000-8000-000000000
     )
 
 
-def device(monkeypatch: pytest.MonkeyPatch, store: str, desired: dict[str, Any] | None, *, current: bool = True) -> Any:
+def device(
+    monkeypatch: pytest.MonkeyPatch,
+    store: str,
+    desired: dict[str, Any] | None,
+    *,
+    current: bool = True,
+    attempts: bool = False,
+) -> Any:
     """A daemon context on the runner store `store` whose last device state is `desired` and whose guests have the
-    change `WORK-THROUGH` when `current`."""
+    change `WORK-THROUGH` when `current`, and `WORK-THROUGH-HANDOVER` as well when `attempts`."""
     monkeypatch.setattr(questions, "_desired", lambda _context: desired)
 
     async def current_guest(_pool: Any, _vm: str | None, feature: Any) -> bool:
-        assert feature is guest_features.QUESTION_RULE
-        return current
+        assert feature in {guest_features.QUESTION_RULE, guest_features.QUESTION_ATTEMPT}
+        return current if feature is guest_features.QUESTION_RULE else attempts
 
     monkeypatch.setattr(questions, "current_guest", current_guest)
     return SimpleNamespace(pool=Pool(store), log=Log())
 
 
-def accept(context: Any, sess: LocalSession | None = None, state: str = questions.ACCEPTED_STATE) -> None:
-    """The guest's `session.state` record of the session, as the runner's journal hands it to the observer the rules
-    area registers (`agent_runner.sessions.journal.session_state`): with `sandbox_ready` the guest accepted the
-    start."""
+def journal(context: Any) -> Any:
+    """The journal's parts the observer uses: the daemon's log (`SessionEnv.log`)."""
+    return SimpleNamespace(env=SimpleNamespace(log=lambda line: context.log.write(line + "\n")))
+
+
+def observed(context: Any, body: dict[str, Any], sess: LocalSession | None = None) -> None:
+    """The guest's `session.state` record `body` of the session, as the runner's journal hands it to the observer the
+    rules area registers (`agent_runner.sessions.journal.session_state`)."""
     [observer] = [found for found in state_observers() if found.name == "rules.questions"]
-    body = {"state": state, "at": "2026-12-23T00:00:00.000Z"}
 
-    async def observed() -> None:
+    async def handled() -> None:
         async with context.pool.connection() as conn:
-            await observer.handle(None, conn, sess or session(), body)
+            await observer.handle(journal(context), conn, sess or session(), body)
 
-    asyncio.run(observed())
+    asyncio.run(handled())
+
+
+def accept(context: Any, sess: LocalSession | None = None, state: str = questions.ACCEPTED_STATE) -> None:
+    """The guest's `session.state` record of the session (`observed`): with `sandbox_ready` the guest accepted the
+    start; a guest with `WORK-THROUGH` alone names neither its rule nor its attempt."""
+    observed(context, {"state": state, "at": "2026-12-23T00:00:00.000Z"}, sess)
 
 
 def start(context: Any, sess: LocalSession | None = None, *, accepted: bool = True) -> dict[str, Any]:
@@ -321,14 +337,15 @@ def test_the_record_follows_only_a_start_the_guest_accepted(monkeypatch: pytest.
 def accept_named(context: Any, named: Any, sess: LocalSession | None = None) -> None:
     """The `sandbox_ready` record of a guest with the change `WORK-THROUGH-ACCEPTED`: it names the rule of the start it
     accepted (`question_rule`, null for none; #2310)."""
-    [observer] = [found for found in state_observers() if found.name == "rules.questions"]
     body = {"state": questions.ACCEPTED_STATE, "at": "2026-12-23T00:00:00.000Z", guest_rule.FIELD: named}
+    observed(context, body, sess)
 
-    async def observed() -> None:
-        async with context.pool.connection() as conn:
-            await observer.handle(None, conn, sess or session(), body)
 
-    asyncio.run(observed())
+def accept_attempt(context: Any, attempt: Any, named: Any = None, sess: LocalSession | None = None) -> None:
+    """The `sandbox_ready` record of a guest with the change `WORK-THROUGH-HANDOVER`: it names the runner's attempt of
+    the start it accepted (`question_attempt`) beside that start's rule (#2335)."""
+    body = {"state": questions.ACCEPTED_STATE, "at": "2026-12-23T00:00:00.000Z", guest_rule.FIELD: named}
+    observed(context, {**body, guest_rule.ATTEMPT: attempt}, sess)
 
 
 def stored(store: str, sess: LocalSession | None = None) -> tuple[Any, Any]:
@@ -420,6 +437,109 @@ def test_a_named_rule_out_of_form_changes_nothing(monkeypatch: pytest.MonkeyPatc
     assert stored(store) == before
 
 
+def attempts(store: str, sess: LocalSession | None = None) -> list[Any]:
+    """The reasons of the session's outstanding attempts, oldest first."""
+    with psycopg.connect(store, autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT reasons FROM runner.session_question_attempt WHERE session_id = %s ORDER BY created_at, attempt_id",
+            ((sess or session()).id,),
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
+def unmatched(attempt: str = "") -> list[str]:
+    """The log line of an acknowledgement no outstanding attempt matches (`questions.UNMATCHED`)."""
+    return [f"{questions.UNMATCHED} session={session().id} attempt={attempt}\n"]
+
+
+@pytest.mark.parametrize(("first", "second"), [(ON, OFF), (OFF, ON)], ids=["on_then_off", "off_then_on"])
+def test_the_acknowledged_attempt_s_own_rule_becomes_the_record_after_a_changed_retry(
+    monkeypatch: pytest.MonkeyPatch, store: str, first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    """#2335 (Review 2 of #2310, finding 2), in both directions, for a guest of `WORK-THROUGH-HANDOVER`: each start
+    carries an attempt of its own; the guest acknowledges the first one late, after the retry with the changed rule was
+    prepared. The record is the rule the runner stored with that attempt - whatever rule the record names beside it -
+    and the retry stays outstanding with its `pending`, until its own acknowledgement makes it the record."""
+    ctx = device(monkeypatch, store, first, attempts=True)
+    one = start(ctx, accepted=False)[guest_rule.ATTEMPT]
+    retried = device(monkeypatch, store, second, attempts=True)
+    two = start(retried, accepted=False)[guest_rule.ATTEMPT]
+    assert attempts(store) == [_rule(first) and list(REASONS), _rule(second) and list(REASONS)]
+    accept_attempt(retried, one, named=_rule(second))  # the rule beside it is never taken
+    assert stored(store) == (_rule(first) and list(REASONS), {"reasons": _rule(second) and list(REASONS)})
+    assert attempts(store) == [_rule(second) and list(REASONS)]
+    accept_attempt(retried, two)
+    assert (stored(store), attempts(store), ctx.log.lines, retried.log.lines) == (
+        (_rule(second) and list(REASONS), None),
+        [],
+        [],
+        [],
+    )
+
+
+@pytest.mark.parametrize("named", [None, {"reasons": ["sign_in"]}], ids=["fabricated_null", "never_issued_list"])
+def test_a_named_rule_no_outstanding_attempt_handed_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, store: str, named: Any
+) -> None:
+    """#2335: a guest of `WORK-THROUGH-ACCEPTED` names a rule no outstanding attempt handed - null while the only
+    outstanding start handed the rule, or a list no start handed. Nothing changes, the session stays checked (no
+    acknowledgement loosens the record), and the device logs it."""
+    ctx = device(monkeypatch, store, ON)
+    start(ctx)
+    start(ctx, accepted=False)
+    before = (stored(store), attempts(store))
+    accept_named(ctx, named)
+    assert (stored(store), attempts(store)) == before
+    assert refused(ctx, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert ctx.log.lines == unmatched()
+
+
+@pytest.mark.parametrize("attempt", ["0193000b-0000-7000-8000-0000000000ee", "x", None])
+def test_an_attempt_never_issued_changes_nothing(monkeypatch: pytest.MonkeyPatch, store: str, attempt: Any) -> None:
+    """#2335: an attempt the runner never issued for the session - an unknown identity, or one out of form - changes
+    nothing, whatever rule the record names beside it, and is logged (an identity out of form is not repeated)."""
+    ctx = device(monkeypatch, store, ON, attempts=True)
+    start(ctx, accepted=False)
+    before = (stored(store), attempts(store))
+    accept_attempt(ctx, attempt, named=RULE)
+    assert (stored(store), attempts(store)) == before
+    shown = attempt if attempt == "0193000b-0000-7000-8000-0000000000ee" else ""
+    assert ctx.log.lines == unmatched(shown)
+
+
+def test_a_repeated_acknowledgement_changes_nothing(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
+    """#2335: once an attempt is acknowledged it and every older one are gone; the same acknowledgement again - after a
+    later start was acknowledged - matches nothing, also by the rule it named, and the record stays the later start's."""
+    on = device(monkeypatch, store, ON, attempts=True)
+    one = start(on, accepted=False)[guest_rule.ATTEMPT]
+    accept_attempt(on, one, named=RULE)
+    off = device(monkeypatch, store, OFF, attempts=True)
+    two = start(off, accepted=False)[guest_rule.ATTEMPT]
+    accept_attempt(off, two)
+    assert stored(store) == (None, None)
+    accept_attempt(off, one, named=RULE)
+    accept_named(off, RULE)
+    assert (stored(store), attempts(store)) == ((None, None), [])
+    assert check(off, "human.question", params("human.question")) == PrecheckResult()
+    assert off.log.lines == unmatched(one) + unmatched()
+
+
+def test_an_older_guests_record_promotes_the_retry_also_from_off_to_on(
+    monkeypatch: pytest.MonkeyPatch, store: str
+) -> None:
+    """#2335 (Review 2 of #2310, finding 11): the documented limit of a guest with `WORK-THROUGH` alone, in the other
+    direction as well - the first start handed no rule, the retry handed it, and the record that names neither makes
+    the retry's rule the record, though such a guest may hold the first start's (none): a question it passes on from
+    `AskUserQuestion` is then refused until its next start."""
+    start(device(monkeypatch, store, OFF), accepted=False)
+    retried = device(monkeypatch, store, ON)
+    start(retried, accepted=False)
+    accept(retried)
+    assert (stored(store), attempts(store)) == ((list(REASONS), None), [])
+    passed_on = {"question": "Which database should the service use?"}
+    assert refused(retried, "human.question", passed_on)["code"] == "question_needs_reason"
+
+
 def test_a_subagents_record_is_never_written(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
     ctx = device(monkeypatch, store, ON)
     child = session(depth=1, session_id="0193000b-0000-7000-8000-0000000000cc")
@@ -435,8 +555,8 @@ def test_the_rule_is_read_from_the_device_state_of_the_running_session_service(
     """The real lookup of the last reconcile's device state (`questions._desired`): a daemon whose session area has not
     built its service yet hands no rule; with it, the rule its device state names."""
 
-    async def current_guest(_pool: Any, _vm: str | None, _feature: Any) -> bool:
-        return True
+    async def current_guest(_pool: Any, _vm: str | None, feature: Any) -> bool:
+        return feature is guest_features.QUESTION_RULE
 
     monkeypatch.setattr(questions, "current_guest", current_guest)
     ctx = SimpleNamespace(pool=Pool(store), log=Log())

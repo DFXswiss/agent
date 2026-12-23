@@ -49,7 +49,14 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und",
   "sowie", "oder" or "aber" joins another part to it, before or after that verb, even when that part asks for an
   answer as well. A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks
-  for no work. Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless
+  for no work, also with an inflected verb ("would you mind making a plan?") and without a question mark ("kannst du
+  einen Plan machen."). A plan request counts only where the plan ends after the word "plan" - a punctuation mark,
+  the end, or a word such as "for", "to", "first", "zur" or "und" - so "plan" as the first part of a name of work
+  ("create a plan validator") is work, and so is a plan request worded with another word after "plan". Outside a
+  request form, a clause that opens with an imperative verb which is not in the narrow class (2) is work, unless
+  only/just makes it class (4); so "describe", "show", "answer" and "clarify" open work there, also after a question
+  ("why does the test fail? describe it.", answer-only before #2310), while inside a request form they still ask for
+  none. Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless
   it opens with a word that asks for none. So an answer request that joins two nouns, adjectives or verbs with one of
   the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the
   difference between merge and rebase", "whether it fails or passes". A request
@@ -217,8 +224,24 @@ stays one of work."""
 _TEIL = r"(?!\s+(?:an|am|in|im|der|des|ausser|ausserhalb|bis\s+auf)\b)"
 """`_PART` in German ("ändere nichts an den Tests", "keine Änderungen an der API"; casefolded, so "außer" reads
 "ausser")."""
-_PLAN = r"(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b"
-"""The object of a verb of making or writing that is a plan ("make a plan", "erstelle zuerst einen Plan"): no work."""
+_PLAN_END = (
+    r"(?=\s?[.;:!?,)]|\s?$|\s(?:for|für|of|to|zur|zum|zu|with|mit|about|über|how|wie|first|zuerst|erst|bitte|please"
+    r"|now|jetzt|and|und|then|dann|before|bevor|only|just|nur)\b)"
+)
+"""After the word "plan" of a plan request: the plan ends there - a punctuation mark, the end, or a word that does not
+continue a name ("make a plan.", "make a plan for the migration", "erstelle einen Plan zur Migration"). So "plan" as
+the first part of a name of work ("create a plan validator", "write a plan parser", "make a plan validator") is no plan
+request but work (#2335, Review 2 of #2310 finding 5). A plan request worded with another word after "plan" ("make a
+plan in the README") reads as work: the cheap direction."""
+_PLAN = (
+    r"(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b"
+    f"{_PLAN_END}"
+)
+"""The object of a verb of making or writing that is a plan ("make a plan", "erstelle zuerst einen Plan"), ending
+there (`_PLAN_END`): no work."""
+_PLAN_VERB = r"(?:mak(?:e|es|ing)|writ(?:e|es|ing)|creat(?:e|es|ing)|draft(?:s|ing)?)"
+"""An English verb of making or writing a plan, also inflected ("would you mind making a plan?", "do you mind drafting
+a plan?"; #2335, Review 2 of #2310 finding 6)."""
 _NOT_YET = r"\s(?:es|das|ihn|sie|dies)\snoch\snicht\b"
 """"noch nicht" bound to a German verb ("implementiere es noch nicht", "setze es noch nicht um"): no work."""
 _ANSWER = (
@@ -285,7 +308,7 @@ _FILLER = (
 )
 """The words a clause may open with before its verb ("please", "just", "then", "but", "bitte", "nur", "aber", "would you
 mind ...")."""
-_NOT_WORK = (
+_NOT_WORK_WORD = (
     r"(?:what|why|how|when|where|which|who|whose|whom|whether|if|is|are|was|were|am|do|does|did|don't|doesn't"
     r"|didn't|isn't|aren't|wasn't|can|could|would|will|shall|should|may|might|must|can't|won't|not|no|none|nothing"
     r"|never|the|a|an|this|that|these|those|it|it's|its|i|i'm|we|you|my|our|your|their|they|he|she|there|here|any"
@@ -297,22 +320,39 @@ _NOT_WORK = (
     r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|brich|warte|prüf\w*|überprüf\w*|lies|analysier\w*"
     r"|has|have|had|hasn't|haven't|hadn't|that's|enough|hast|habt|wird|wirst|werden|woran|worum|wofür|womit|wozu"
     r"|woher|wohin|wieviel|alright|oder)\b|(?:please|bitte)\?"
-    f"|{_ANSWER}|{_DE_ANSWER}\\b"
-    f"|(?:make|write|create|draft|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
+    f"|(?:{_PLAN_VERB}|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
     f"|\\w+\\snichts\\b|\\w+{_NOT_YET}"
 )
-"""What may open a clause without asking for work: a question word, an auxiliary, a pronoun, an article, a negation, a
-verb that asks for an answer, a review, a plan or a stop, a verb whose object is a plan, and a German verb bound to
-"nichts" or "noch nicht". Every other opening asks for work (module docstring, "Which way the detection leans")."""
+"""The openings of a clause that ask for no work wherever the clause stands: a question word, an auxiliary, a pronoun,
+an article, a negation, a review, a plan or a stop, a verb whose object is a plan, and a German verb bound to "nichts"
+or "noch nicht"."""
+_ONLY_VERB = (
+    r"(?:only|just)\s+(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e"
+    r"|summari[sz]e)\b|(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
+    r"|nur\s+"
+    r"(?:antworten|erklären|beschreiben|planen|auflisten|lesen|prüfen|analysieren|zusammenfassen|einen\s+plan)\b"
+    r"|(?:erklär|beschreib|analysier|prüf|lies|plan)\w*\s+(?:mir\s+)?nur\b"
+)
+"""Class (4) of `_ONLY`: only/just with a verb that asks for an answer ("just answer the question", "answer only",
+"nur beschreiben", "beschreibe nur den Fehler")."""
+_NOT_WORK = f"(?:{_NOT_WORK_WORD}|{_ANSWER}|{_DE_ANSWER}\\b)"
+"""What may open a clause inside a request form ("can you ... and ...?") without asking for work: `_NOT_WORK_WORD`
+or a verb that asks for an answer (`_ANSWER`, `_DE_ANSWER`)."""
+_NOT_ASKED = f"(?:{_NOT_WORK_WORD}|{_ASK}|{_ONLY_VERB})"
+"""What may open a clause outside a request form without asking for work: `_NOT_WORK_WORD`, an imperative of the narrow
+class (2) (`_ASK`) or class (4) (`_ONLY_VERB`). A clause that opens with an imperative verb which is not in the narrow
+`_ASK` class is work, whatever `_ANSWER` admits inside a request form ("Explain the failure. Answer the review
+comments.", "explain the failure and clarify the error message", "describe the change in the changelog"; #2335,
+Review 2 of #2310 finding 8). Every other opening asks for work (module docstring, "Which way the detection leans")."""
 _WORK_CLAUSE = (
     r"(?:(?:^|[.;:!?,]\s|\b(?:and|but|also|plus|und|aber|sowie)\s)"
-    f"{_NO_QUESTION}(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    f"{_NO_QUESTION}(?!{_FILLER}{_NOT_ASKED})(?:{_FILLER})[a-zäöü]"
     r"|\b(?:then|dann|danach|anschliessend)\s"
-    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    f"(?!{_FILLER}{_NOT_ASKED})(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)(?:\s|\?)"
-    f"(?!{_FILLER}(?:{_ANSWER}|(?:make|write|create|draft)\\b(?={_PLAN})))"
+    f"(?!{_FILLER}(?:{_ANSWER}|{_PLAN_VERB}\\b(?={_PLAN})))"
     r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\b[^.;!?]{0,200}?\b(?:and|plus|also|or|but)\s"
-    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    f"(?!{_FILLER}{_NOT_WORK})(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
     f"(?!{_DE_UNJOINED}{{0,200}}?\\b(?:{_DE_ANSWER}|{_DE_PLAN}){_DE_ALONE})"
     r"|(?:^|[.;:!?,]\s)(?:bitte\s)?"
@@ -324,9 +364,9 @@ _WORK_CLAUSE = (
 
 - a clause of a sentence that does not end with a question mark (`_NO_QUESTION`) - the start of the instruction, or
   after a punctuation mark, "and", "but", "und", "aber" - whose opening word (after "please", "just", "bitte", "nur"
-  and the like) is none of `_NOT_WORK`;
+  and the like) is none of `_NOT_ASKED`;
 - a clause after "then" / "dann" / "danach" / "anschliessend", also inside a question ("can you explain the bug and
-  then fix it?"), whose opening word is none of `_NOT_WORK`;
+  then fix it?"), whose opening word is none of `_NOT_ASKED`;
 - a request "can / could / would / will you ..." or "do you mind ..." whose verb does not ask for an answer
   (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?", "would you be able to fix ...?" and the tag
   "..., would you?" are one) and is no verb of making or writing whose object is a plan ("can you make a plan?" is
@@ -355,9 +395,7 @@ _ONLY = re.compile(
     r"|hör\s(?:(?:bitte|jetzt|sofort|hier|damit)\s){0,2}auf)"
     r"(?:\s(?:now|here|please|immediately|right\snow|bitte|jetzt|sofort|hier)){0,2}\s?(?:[.!,;]|$)"
     f"|(?:^|[.;:!?,]\\s){_FILLER}{_ASK}"
-    r"|\b(?:only|just)\s+"
-    r"(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\b"
-    r"|\b(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
+    f"|\\b(?:{_ONLY_VERB})"
     r"|\b(?:do\s+not|don't)\s+(?:(?:change|modify|edit|touch)\s+(?:anything|any\s+(?:code|files?)|the\s+code(?:base)?)"
     r"|make\s+(?:any\s+)?changes|write\s+(?:any\s+)?code)\b"
     f"{_PART}"
@@ -366,11 +404,14 @@ _ONLY = re.compile(
     r"|\bno\s+(?:code\s+)?changes\b"
     f"{_PART}"
     r"|\b(?:make|write|create|draft)\s+(?:me\s+)?(?:a|the)\s+plan\b"
+    f"{_PLAN_END}"
     r"|\b(?:erstell|mach|schreib|entwirf)\w*\s(?:mir\s)?(?:(?:bitte|zuerst|erst|erstmal|einmal)\s){0,3}"
     r"(?:einen|den)\s+plan\b"
-    r"|\bnur\s+"
-    r"(?:antworten|erklären|beschreiben|planen|auflisten|lesen|prüfen|analysieren|zusammenfassen|einen\s+plan)\b"
-    r"|\b(?:erklär|beschreib|analysier|prüf|lies|plan)\w*\s+(?:mir\s+)?nur\b"
+    f"{_PLAN_END}"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\s"
+    f"{_FILLER}{_PLAN_VERB}{_PLAN}"
+    r"|(?:^|[.;:!?,]\s)(?:bitte\s)?(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\s"
+    f"{_DE_UNJOINED}{{0,40}}?\\b{_DE_PLAN}{_DE_ALONE}"
     r"|\bändere\s+nichts\b"
     f"{_TEIL}"
     r"|\bkeine\s+änderungen?\b"

@@ -10,7 +10,8 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 
 ## Device state
 - `early_stop_rule_version`: the version of the hub's rule, only while the switch is on; a runner that holds another version fetches the rule once and hands it to the main sessions it starts from then on.
-- Absent from an older hub and while the switch is off: the runner then holds and hands no rule, and no case is reported.
+- Absent from an older hub and while the switch is off: the runner then holds and hands no rule to a session it starts from then on.
+  A session it started with the rule before keeps it until its next start and still reports its early stops, and the hub still stores such a case while the switch is off; it only decides and lists nothing (section "Compatibility").
 
 ## Guest (change `WORK-THROUGH`)
 - The one guest change of #2194, shared with `QUESTION-RULE.md` (`src/agent_guest/contract_changes/WORK-THROUGH.json`): one guest version step.
@@ -31,7 +32,9 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks for an answer.
   A request form counts as work when any of its coordinated verbs asks for work.
   In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und", "sowie", "oder" or "aber" joins another part to it, before or after that verb, even when that part asks for an answer as well.
-  A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work.
+  A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work, also with an inflected verb ("would you mind making a plan?") and without a question mark ("kannst du einen Plan machen.").
+  A plan request counts only where the plan ends after the word "plan" - a punctuation mark, the end, or a word such as "for", "to", "first", "zur" or "und" - so "plan" as the first part of a name of work ("create a plan validator") is work, and so is a plan request worded with another word after "plan".
+  Outside a request form, a clause that opens with an imperative verb which is not in the narrow class (2) is work, unless only/just makes it class (4); so "describe", "show", "answer" and "clarify" open work there, also after a question ("why does the test fail? describe it.", answer-only before #2310), while inside a request form they still ask for none.
   Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless it opens with a word that asks for none.
   So an answer request that joins two nouns, adjectives or verbs with one of the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the difference between merge and rebase", "whether it fails or passes".
   A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
@@ -48,6 +51,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 ## Outbox: audit `session.stopped_early`
 - `{rule, cause, at}`: the rule's version and kind the guest named, and the device time of the `idle` transition of that turn end, which the runner enqueues before the report in the same transaction; for a main session's normal turn end; the runner only carries it.
 - The hub stores the case in `hub.early_stop_event` (append-only) with the pushing device (`device_id` of the `found` row), on which the session runs, bound to exactly the `idle` transition of that time among the session's newest `TURN_SCAN_LIMIT` (64) transitions; a report whose turn end it does not find stores nothing.
+  Since #2335 a second `idle` transition of the same millisecond also beyond those 64 binds no case: the hub reads at most two such rows over all of the session's transitions (index `session_transition_idle`, `EARLY-STOP-TURN.md`).
 - One case per turn end of a session (the unique index `early_stop_event_turn`): a report sent again, also under a new outbox sequence, stores nothing.
 - A version of the rule the hub never wrote (`agent_hub.earlystop.rule.VERSIONS`) or an unknown kind is refused `request_invalid`; an older hub refuses the item (`outbox.rejected`), and nothing else changes.
 
@@ -68,6 +72,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - The listing reads again what the decision read for `paused` and `stopped`: a session held by urgency, stopped by a person or whose last turn a person interrupted since the decision is listed nothing.
 - `line` is the hub's own sentence after the platform's prefix (`agent_hub.earlystop.texts.LINE`): an instruction of the platform, not of a person.
 - The device hands it only to a session that is `idle`, never resumed from `suspended` for it, and only while, under the session's delivery lock, the session is still idle at the same turn and no instruction of a person waits (`IDLE_ONLY`); a waiting instruction is not handed first and followed by it, and it reports a lost delivery again (`REPORT_UNLISTED`), as for the kind `moved_target`.
+  Since #2335 a guest of `WORK-THROUGH-HANDOVER` accepts it only while that turn is still the session's newest, and the device reports the outcome of that acceptance (`WORK-THROUGH-HANDOVER.md`); an older guest's registration stays the outcome.
 
 ## Runner version
 - One raise file, `runner_raises/ADR-2194.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).

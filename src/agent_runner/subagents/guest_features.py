@@ -679,6 +679,20 @@ QUESTION_RULE = WORK_THROUGH
 `human.question`, `human.approval` and `person.request` and the operation error code `question_needs_reason`; only the
 operations of such a guest's sessions are checked (`agent_runner.rules.questions`): an older guest's session asks as
 before."""
+HANDOVER = Change("WORK-THROUGH-HANDOVER")
+"""The guest change of #2335 (Review 2 of #2310, findings 1 and 2; one guest version step): the guest binds a
+hand-over of the work-through rules to its own state. `CONTINUATION_TURN` and `QUESTION_ATTEMPT` name it for each
+part; an older guest refuses both new fields (its contracts are closed), so each is sent only to a guest with it."""
+CONTINUATION_TURN = HANDOVER
+"""The gate of the turn of a continuation (`agent_runner.notices.delivery`): the start of a main session names how many
+prompts its guest accepted (`sessions-create.request.json#/properties/accepted_turns`), the registration of the hub's
+continuation of an early stop names the turn it answers (`session-prompts.request.json#/properties/turn`), and the
+guest registers and accepts it only while its own count is that turn; a continuation a newer turn overtook is
+withdrawn and journaled `prompt_refused unregistered` with its own prompt ID, so the runner reports it `held`."""
+QUESTION_ATTEMPT = HANDOVER
+"""The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
+attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the
+attempt it accepted, so the runner records its own stored rule of exactly that attempt."""
 QUESTION_CODES = {"question_needs_reason": "params_invalid"}
 """The operation error code of `QUESTION_RULE` -> the code a guest without it knows (the message stays). Such a guest's
 own questions are never refused with it; it may read the refusal of another session of its task or workgroup

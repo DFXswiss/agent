@@ -1,0 +1,36 @@
+# WORK-THROUGH-HANDOVER – the continuation of an early stop is accepted only at its turn, and the question rule is the one the runner stored with the acknowledged start
+
+ADR-027 section 3.
+Additive.
+Pull request #2335, the follow-up to #2310 (the findings of Review 2 of #2310); decision: [ADR-2194](../../docs/platform/adr/2194-sessions-work-their-task-through-to-the-end.md), section "Amendment of 2026-12-23 (#2335)"; the switch `work_through` of `src/agent_hub/features.json`.
+It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QUESTION-RULE.md`; everything they say holds unless this record changes it.
+
+## Guest: change `WORK-THROUGH-HANDOVER`
+- `POST /v1/sessions` takes `accepted_turns` (optional, integer 0 to 2147483647, `guest/sessions-create.request.json`): the runner's count of the main session's accepted prompts at this start (`runner.session_turn`).
+  The guest counts every acceptance on from it, or from its own count when that is larger (`agent_guest.prompts.started`, `guest_meta` key `turns:<session>`).
+- `POST /v1/sessions/{id}/prompts` takes `turn` (optional, integer 1 to 2147483647, `guest/session-prompts.request.json`): the turn the hub's continuation answers.
+  The guest registers the prompt only while its count is that turn, else `409 state_conflict`, and holds the turn with the row (`guest_meta` key `turn_hold:<session>:<prompt>`).
+- At the acceptance, in the same transaction, a row whose turn is no longer the count is withdrawn instead: the hook answers `block`, and the guest journals `session.state prompt_refused` with the reason `unregistered` and the row's own `prompt_id` (`agent_guest.prompts.PromptRegistry.decide`); the delivery withdraws such a row under the pane lock before it types it (`withdraw_stale`).
+  So a newer turn accepted between the registration and the acceptance - a person's prompt, typed text, a prompt of the platform - never lets the continuation run after it or wait behind it.
+- `POST /v1/sessions` takes `question_attempt` (optional, a UUID): the runner's identity of this start; the guest names it again in the `session.state sandbox_ready` record of the start it accepted (`guest/journal/record.json`) and keeps nothing else of it.
+- `src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json` names the three parts; the runner's gates are `guest_features.CONTINUATION_TURN` and `QUESTION_ATTEMPT` (`HANDOVER`).
+
+## Runner
+- The runner sends `accepted_turns` with the early-stop rule to a guest of the change (`agent_runner.rules.early_stop.amend`), and `turn` with the registration of a continuation (`agent_runner.modes.drivers.deliver`).
+- With such a guest the registration is no outcome: the notice is `registered` and reported only once settled - `delivered` when the guest accepted it (its platform prompt marked accepted), `held` when a newer turn began without it (`agent_runner.notices.delivery.settled`); a registered notice the hub no longer lists is settled for at most `UNREPORTED_TRIES` fetches.
+- Every start of a main session is an attempt of its own (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`): a new UUID stored with the reasons that start hands, null for none.
+  The record of what the guest holds (`runner.session_question_rule.reasons`) becomes the reasons the runner stored with the attempt the guest acknowledged: by its UUID for a guest of this change, by the rule it names for a guest of `WORK-THROUGH-ACCEPTED`, which counts only when an outstanding attempt handed exactly that rule (the newest such one).
+  That attempt and every older one go; `pending` stays only while a start prepared later is outstanding.
+- An acknowledgement no outstanding attempt matches - an attempt never issued or already acknowledged, a null or a list no outstanding attempt handed, a value out of form - changes nothing and is logged (`runner.rules question_ack_unmatched session=<id> attempt=<id or empty>`): no acknowledgement loosens the record.
+- One raise file, `runner_raises/PR-2335.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).
+
+## Guarantees and their limits
+- With a guest of this change a continuation of an early stop runs only at the turn it answers, and a question the guest passed on from `AskUserQuestion` is never refused.
+- A guest of `WORK-THROUGH-ACCEPTED` without this change: the question record is exact as well, because its named rule counts only against an outstanding attempt; its continuations are handed as by #2310, so a turn it accepts after the runner's last check under the delivery lock and before the registration lets the continuation run after that turn.
+- A guest of `WORK-THROUGH` alone names neither attempt nor rule: the start prepared last becomes the record, so after a lost answer and a retry with another rule the record can differ from what the guest holds until its next start, in both directions - from on to off the session is left unchecked, from off to on a question it passes on is refused.
+
+## Compatibility
+- Old runner, new guest: it sends neither field; the guest takes no registration with `turn`, has no count and names no attempt, so it behaves as before.
+- New runner, old guest: the runner sends the fields only to a guest of the change (above).
+- Hub: unchanged by this record; the runner's journal reports `prompt_refused unregistered` as before, and the hub audits it as `session.prompt_refused`.
+- Switch off: no rule is handed to a session started from then on, so no `accepted_turns` either; the attempts are written for every start of a main session, hold no content and are wiped with the task.

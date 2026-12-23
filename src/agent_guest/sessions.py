@@ -166,6 +166,7 @@ from agent_guest import (
     moved_target,
     orchestrator,
     profiles,
+    prompts,
     questions,
     registry,
     relay,
@@ -1080,6 +1081,10 @@ class SessionManager:
             }
             if data["depth"] == 0:
                 body[questions.FIELD] = data.get(questions.FIELD)
+                if questions.ATTEMPT in data:
+                    body[questions.ATTEMPT] = data[questions.ATTEMPT]
+            if type(data.get(prompts.TURNS)) is int:
+                prompts.started(db, session.id, data[prompts.TURNS])
             self.context.journal.insert(db, "session.state", body, session.id)
         self._starts[session.id] = start
         self._emit("sandbox_ready", session.id)
@@ -2252,6 +2257,7 @@ class SessionManager:
             for table in ("journal", "pending", "prompt_registry", "ping"):
                 db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
             screenshots.forget(db, session_id)
+            prompts.forget(db, session_id)
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)

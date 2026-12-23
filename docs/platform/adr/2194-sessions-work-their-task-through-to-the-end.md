@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-23, the owner's order of the same day).
 Amended on 2026-12-23 by pull request #2310 (the findings of Review 2 of #2194): section "Amendment of 2026-12-23 (#2310)".
-Amended on 2026-12-23 by pull request #2335 (the findings of the first review of #2310's merged head): section "Amendment of 2026-12-23 (#2335)".
+Amended on 2026-12-23 by pull request #2335 (the findings of the first and the second review of #2310's merged head): section "Amendment of 2026-12-23 (#2335)".
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (a question of a session names one reason of a closed list where the switch `work_through` is on) and [ADR-098](098-working-modes.md) section 3 (the refusals `mode_not_instructed` and `mode_needs` no longer send the session to ask).
 It extends the principle of [ADR-989](989-orchestrator-decides-obvious-choices-itself.md), which the hosted orchestrator follows since 2026-12-11, to every session.
 It amends step 8 of the instruction "fix merge conflicts" of [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (its version stays 2) and the job texts of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) that tell a session to ask.
@@ -75,6 +75,8 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
    The runner records in its own store what the newest start of each main session handed its guest - the reasons, or none (`runner.session_question_rule`, migration `20261223111312_session_question_rule`); the record survives a restart of the daemon.
    A start being prepared is kept as `pending` and becomes the record only once the guest accepted it (its `session.state sandbox_ready`, the runner's observer `rules.questions`), so a start the guest refused or never took never changes what the guest holds.
    Since #2310 a guest with the change `WORK-THROUGH-ACCEPTED` names the rule of the start it accepted in that record, and exactly that rule becomes the record, so a retried hand-over with another rule does not change it either; for an older guest a retry with another rule can (decision 6).
+   Since #2335 every start is an attempt of the runner's own, stored with the rule it hands (`runner.session_question_attempt`).
+   The guest only acknowledges which start it accepted, by the attempt (`WORK-THROUGH-HANDOVER`) or by a rule that an outstanding attempt handed exactly (`WORK-THROUGH-ACCEPTED`), and the record becomes the rule the runner stored; an acknowledgement no outstanding attempt matches changes nothing and is logged.
    The runner's pre-check of the rules area (`agent_runner.rules.questions`, registered in `rules/op_prechecks.py`) refuses such an operation of a main session whose start handed the rule and whose `reason` is none of the reasons that start carried - missing or outside the list - with the operation error code `question_needs_reason` and the sentence
    `agent_guest.questions.REFUSED`, which tells the session to evaluate, decide by the principle, record and go on.
    The refusal is registered `rejected` like every local refusal.
@@ -88,8 +90,9 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
 6. **Honest limits.**
    - A session whose guest holds no rule is unchecked until its next start: one that started before the switch went on, on a runner before the record, or while the hub's rule was out of form.
      Its guest passes `AskUserQuestion` on as before, and the pre-check, which reads the same start from the record, never refuses that question, so no session believes it asked while nobody sees the question.
-     The guest and the pre-check agree about a start whose guest names the accepted rule (`WORK-THROUGH-ACCEPTED`, #2310).
+     The guest and the pre-check agree about a start whose guest acknowledges the start it accepted (`WORK-THROUGH-ACCEPTED`, #2310; `WORK-THROUGH-HANDOVER`, #2335), because the record is the rule the runner stored with that start.
      For a guest with `WORK-THROUGH` alone they can disagree after a start whose answer was lost and that the runner prepared again with another rule, which the guest refused `id_conflict`: the record then holds the second rule while the guest holds the first, until the next start (corrected by #2310, Review 2 of #2194).
+     That holds in both directions: from on to off the session is unchecked, from off to on a question its guest passed on is refused (stated by #2335).
      The switch going off leaves a session checked by its start's reasons until its next start, as its guest keeps refusing `AskUserQuestion` until then.
    - A session of an older guest (without `WORK-THROUGH`) is never checked: it gets no rule, and its operations pass as before; such a guest reads a `question_needs_reason` of another session as `params_invalid` with the same message.
    - A rule the runner cannot read is no silent default: the start hands no rule, records none, and the runner logs it with the session (`runner.rules question_rule_unusable reason=form`, as for the early-stop rule's `early_stop_unusable`); that session is unchecked, not half-checked.
@@ -116,6 +119,7 @@ the rule's version and the kind, the hub decides from its own state and continue
    - The `idle` record then names `early_stop {rule, cause}`, never the text; the runner carries it as the outbox audit `session.stopped_early {rule, cause, at}`, `at` the device time of that turn end's `idle` transition, and the hub stores the case in `hub.early_stop_event` (migration `20261223084500_early_stop_event`, append-only).
    - The hub binds the case to exactly that transition, among the session's newest 64 (`TURN_SCAN_LIMIT`), takes only a version of the rule it wrote (`rule.VERSIONS`) and stores one case per turn end (`early_stop_event_turn`), so a late, repeated or replayed report never attaches to a later turn.
      Since #2310 two `idle` transitions of the session with the same device time bind no case (fail closed), and the report names the runner's turn number (`turn`, `runner.session_turn`), which the hub stores with the case and lists with the notice (`contracts/changes/EARLY-STOP-TURN.md`).
+     Since #2335 that check is exact: the hub reads at most two `idle` rows of that millisecond over all of the session's transitions (index `session_transition_idle`), so a second one beyond the newest 64 binds no case either.
 2. **Decision (the hub, job `earlystop.decide` at the moved-target check's interval, `agent_hub.movedtarget.jobs.DECIDE_INTERVAL_SECONDS` (30 s), while the switch is on, `agent_hub.earlystop.store`).**
    Each case once, in one transaction under the session's lock (`SESSION_LOCK`: two decisions of one session's cases count its continuations one after the other), in this order, each a `final` with its reason:
    - the place: the task is open (`task_closed`), the session is its newest main session and still runs on the device that reported the case (`superseded`, also every subagent - the outbox refuses a subagent's report - and a session moved to another device), it rests at the reported turn end (`newer_turn`: a person's prompt or a wake came first);
@@ -131,6 +135,8 @@ the rule's version and the kind, the hub decides from its own state and continue
    The listing reads again what the decision read for `paused` and `stopped`: a session an urgency hold holds, a person stopped, or whose last turn a person interrupted since the decision is listed nothing.
    The device hands it only to a session that is `idle`, never resumed from `suspended` for it, and only while, under the session's delivery lock, the session is still idle at the same turn and no instruction of a person waits (`IDLE_ONLY`): a waiting instruction is not handed first and followed by it.
    Since #2310 "the same turn" is the turn number the notice names (`turn`): every prompt the guest accepted since, also text typed into the pane and a prompt of the platform, holds it, as does an instruction already handed to the guest and not yet accepted (queue states `registered` and `typed`); a notice without a turn number is held.
+   Since #2335 a guest of `WORK-THROUGH-HANDOVER` gets that turn with the registration and accepts the continuation only while it is still its count of accepted prompts, else withdraws it, so a turn accepted after the device's last check does not let it run after that turn.
+   The device reports the outcome of that acceptance; for an older guest the registration stays the outcome (the limit).
    It goes as an instruction of the platform (not a person) with the hub's sentence (`agent_hub.earlystop.texts`), and the device reports its delivery.
 3. **The bound.**
    At most `MAX_CONTINUATIONS` = `agent_hub.supervision.rules.MAX_WAKES` (2) continuations per instruction of a person, counted from the session's last instruction of a person - a `working` transition without a reason (a delivered prompt) or with `typed_prompt` (text a person typed into the pane) - as the supervision wakes a task at most `MAX_WAKES` times under one input of a person.
@@ -143,6 +149,7 @@ the rule's version and the kind, the hub decides from its own state and continue
    Continued stops and reached bounds are counted from these rows per reason and from the job's log line `earlystop.decide ordered=… limit=… no_progress=…`; no new metric.
 5. **The switch off.**
    The device state names no `early_stop_rule_version`, the route `GET /v1/device/early-stop-rule` does not exist, the job reads nothing and no continuation is listed: the behaviour before the change.
+   A session that keeps the rule from a start while the switch was on still reports its early stops until its next start, and the hub stores such a case while the switch is off; the job decides it only within its two-hour window once the switch is on again (stated by #2335).
    An older runner under a new hub hands no rule, reports no case and is listed nothing; a new runner under an older hub finds no version and hands no rule; an older guest gets no rule.
 6. **ADR-1191.**
    The job's reads of a session's operations ask for the newest match in the order of `operation_session` (`ORDER BY created_at DESC, id DESC LIMIT 1`), as migration `20261222232441_attention_inputs_open` taught: without it the planner scanned `hub.operation` for a session with a long history.
@@ -165,14 +172,16 @@ the rule's version and the kind, the hub decides from its own state and continue
      That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks for an answer.
      A request form counts as work when any of its coordinated verbs asks for work.
      In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und", "sowie", "oder" or "aber" joins another part to it, before or after that verb, even when that part asks for an answer as well.
-     A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work.
+     A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work, also with an inflected verb ("would you mind making a plan?") and without a question mark ("kannst du einen Plan machen.").
+     A plan request counts only where the plan ends after the word "plan" - a punctuation mark, the end, or a word such as "for", "to", "first", "zur" or "und" - so "plan" as the first part of a name of work ("create a plan validator") is work, and so is a plan request worded with another word after "plan".
+     Outside a request form, a clause that opens with an imperative verb which is not in the narrow class (2) is work, unless only/just makes it class (4); so "describe", "show", "answer" and "clarify" open work there, also after a question ("why does the test fail? describe it.", answer-only before #2310), while inside a request form they still ask for none.
      Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless it opens with a word that asks for none.
      So an answer request that joins two nouns, adjectives or verbs with one of the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the difference between merge and rebase", "whether it fails or passes".
      A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
      This is one of the two places where the rule leans to answer-only, because every question would otherwise count as work.
      The other is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
      A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
-   - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, or a verb of answer, review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.
+   - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, an imperative of class (2) or (4), or a verb of review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.
    - A wrong continuation of a finished turn costs at most two prompts per instruction of a person, one after a turn that did nothing, each telling the session to say so in one sentence and end its turn, and every case is audited.
    - The scope is lost with a restart of the guest's control process until the next instruction of a person, and a wait the hub does not see (a person asked in plain text outside the platform) can be continued.
 
@@ -194,11 +203,11 @@ Pull request #2310 fixes the findings of Review 2 of #2194 behind the same switc
 5. **The texts for a refused right.**
    A subagent reports a refusal and the work it could complete to its main agent; a main session does its independent work first and then asks with `human.question` and the reason `missing_access` (`agent_runner.queries.rights`, `agent_runner.profiles`).
 6. **Switch off.**
-   Nothing of this is listed, decided or handed with the switch off; an older runner ignores `turn`, an older hub refuses a report with it (`outbox.rejected`, the hub deploys first), and an older guest keeps the former promotion of `pending`.
+   Nothing of this is listed, decided or handed with the switch off, but a session that keeps the rule from an earlier start still reports, and the hub stores its case (corrected by #2335); an older runner ignores `turn`, an older hub refuses a report with it (`outbox.rejected`, the hub deploys first), and an older guest keeps the former promotion of `pending`.
 
 ## Amendment of 2026-12-23 (#2335)
 
-Pull request #2335 fixes the findings of the first review of #2310's merged head behind the same switch `work_through`; the contract change is `contracts/changes/EARLY-STOP-RULE-3.md`.
+Pull request #2335 fixes the findings of the first and the second review of #2310's merged head behind the same switch `work_through`; the contract changes are `contracts/changes/EARLY-STOP-RULE-3.md` and `contracts/changes/WORK-THROUGH-HANDOVER.md`.
 
 1. **Only the imperative of "erklären".**
    An imperative of class (2) opens with "explain", "erklär", "erkläre", "erklärt", "erklären" or "tell me/us" / "sag mir/uns" before a question word, never as the first part of a compound or in "explain analyze" (`rule._ASK`).
@@ -211,7 +220,28 @@ Pull request #2335 fixes the findings of the first review of #2310's merged head
 4. **The rule, version 3.**
    A hub built after #2310 may have sent version 2, and a runner fetches the rule only for a version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never reach it.
    The version rises to 3, and the hub keeps accepting versions 1 and 2 (`rule.VERSIONS`).
-   The form of the rule is unchanged, so the change needs no guest change and no raise file.
+   The form of the rule is unchanged, so the rule needs no guest change and no raise file of its own.
+   It also holds the fixes of points 7 and 8.
+5. **The continuation is accepted only at its turn.**
+   The runner's check under the delivery lock could pass and a newer turn be accepted before the registration reached the guest, so the continuation ran after that turn.
+   A guest of the change `WORK-THROUGH-HANDOVER` counts the accepted prompts from the runner's count at the start (`accepted_turns`) and registers a continuation only while its count is the turn it answers (`turn`).
+   In the transaction of the acceptance it withdraws the continuation when the count moved, journaled `prompt_refused unregistered` with its own prompt ID.
+   The device reports `delivered` or `held` only from that acceptance (`agent_runner.notices.delivery.settled`).
+   An older guest keeps the behaviour of #2310: its registration is the outcome.
+6. **The runner keeps the rule of each start.**
+   A guest named the rule back and the runner took it, so a null or a list it never sent, or a repeated acknowledgement, could change the record.
+   Every start is now an attempt of the runner's own with the rule it handed (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`); the guest acknowledges only which attempt it accepted, and an acknowledgement no outstanding attempt matches changes nothing and is logged (`runner.rules question_ack_unmatched`).
+   The guarantee that a question the guest passed on is never refused holds for guests of `WORK-THROUGH-ACCEPTED` and `WORK-THROUGH-HANDOVER`; its exception is a guest with `WORK-THROUGH` alone after a changed retry, in both directions ("Question gate" decision 6).
+7. **Plans and imperatives.**
+   A plan request counts only where the plan ends after the word "plan", also with an inflected verb and without a question mark, and outside a request form an imperative that is not of class (2) or (4) opens work ("Early stop" decision 7, which states the limits in the same words as `agent_hub.earlystop.rule` and `contracts/changes/EARLY-STOP.md`).
+   The differences from the rule before #2310 are named in `contracts/changes/EARLY-STOP-RULE-3.md`.
+8. **The binding of a report is exact.**
+   The transition carries no identity of the runner's report, so the hub keeps binding by the device time and reads at most two `idle` rows of that millisecond over all of the session's transitions (index `session_transition_idle`, hub migration `20261223193012_session_transition_idle`); a second one also beyond the newest 64 binds no case.
+9. **A turn is absent or a number.**
+   A notice whose `turn` is null, or which carries a `turn` on another kind than `early_stop`, is malformed (`agent_runner.notices.delivery._turn_valid`); the contract refuses null.
+10. **What the switch off leaves.**
+    A session that keeps the rule from an earlier start still reports, and the hub stores the case while the switch is off ("Early stop" decision 5).
+    The runner version rises by the raise file `runner_raises/PR-2335.json` of both packages, kind `rule`.
 
 ## Alternatives
 

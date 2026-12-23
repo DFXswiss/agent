@@ -63,6 +63,10 @@ hub keeps refusing it with another answer than `404`: about an hour at the tick 
 (`report_given_up`), so `Memory.unreported` stays bounded (the hub counts the answer as delivered after its own hold,
 `agent_hub.movedtarget.store.DELIVERY_HOLD_MAX`)."""
 DELIVERED, HELD = "delivered", "held"
+REGISTERED = "registered"
+"""Not an outcome the hub learns: the continuation of an early stop went to a guest of
+`guest_features.CONTINUATION_TURN` with its turn (#2335, Review 2 of #2310 finding 1), and only the guest's acceptance
+decides it (`settled`); until then nothing is reported."""
 TEXT_MAX = 16_384
 TURN_MAX = 2_147_483_647
 """The largest `turn` of a notice (`contracts/api/device-notices.response.json`)."""
@@ -109,6 +113,9 @@ class Memory:
     `UNREPORTED_TRIES` fetches after the listing ended (`tries`)."""
     tries: dict[Key, int] = field(default_factory=dict)
     """Notice and session -> the fetches its `delivered` was reported again after the hub no longer listed it."""
+    registered: dict[Key, Notice] = field(default_factory=dict)
+    """The continuations registered with their turn (`REGISTERED`) whose outcome is not settled yet, kept also after the
+    hub no longer lists them, at most `UNREPORTED_TRIES` fetches after that (`tries`)."""
     not_before: dict[Key, float] = field(default_factory=dict)
     """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
     own `Retry-After` of a refusal that holds (`429`, `5xx`)."""
@@ -137,9 +144,14 @@ def _ids(value: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
-def _turn_valid(turn: object) -> bool:
-    """A notice's `turn` in the contract's form (#2310): absent, or an integer of 1 to `TURN_MAX` (a bool is none)."""
-    return turn is None or (type(turn) is int and 1 <= turn <= TURN_MAX)
+def _turn_valid(value: Mapping[str, Any], kind: object) -> bool:
+    """A notice's `turn` in the contract's form (#2310): absent, or on a notice of the kind `early_stop` an integer of
+    1 to `TURN_MAX` (a bool is none). Absence and null differ (#2335, Review 2 of #2310 finding 9): a `turn` that is
+    null, or that stands on a notice of another kind, is malformed."""
+    if "turn" not in value:
+        return True
+    turn = value["turn"]
+    return kind == "early_stop" and type(turn) is int and 1 <= turn <= TURN_MAX
 
 
 def notice_of(value: object) -> Notice | None:
@@ -154,9 +166,9 @@ def notice_of(value: object) -> Notice | None:
         return None
     if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
         return None
-    turn = value.get("turn")
-    if not isinstance(line, str) or not line.strip() or "\n" in line or not _turn_valid(turn):
+    if not isinstance(line, str) or not line.strip() or "\n" in line or not _turn_valid(value, kind):
         return None
+    turn = value.get("turn")
     return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn)
 
 
@@ -219,8 +231,15 @@ async def hand(context: Any, notice: Notice) -> str:
     take it now (the hub lists only sessions this device runs), for a kind of `TURN_BOUND` while the session no longer
     rests at its turn's end (`rests`), and for a kind of `IDLE_ONLY` unless the session is idle at the very turn the
     notice answers (`Notice.turn`) before and again under its lock (`at_turn`, `drivers.deliver` with `still`); such a
-    notice without a turn (a case an older runner reported) is `held`: nothing tells which turn it answers."""
+    notice without a turn (a case an older runner reported) is `held`: nothing tells which turn it answers.
+
+    A guest of `guest_features.CONTINUATION_TURN` gets the turn with the registration (#2335, Review 2 of #2310 finding
+    1): it takes the registration only while its count of accepted prompts is that turn and accepts the prompt only
+    while it still is, else withdraws it; the hand-over is then `REGISTERED` and its outcome `settled` by the
+    acceptance. An older guest's registration is the outcome, as before: a newer turn the guest accepts between
+    `still()` and the registration lets the continuation run after that turn (the limit of an older guest)."""
     bound: dict[str, Any] = {}  # `still` only for `IDLE_ONLY`: the other kinds' hand-over is as before
+    carried: list[bool] = []
     if notice.kind in IDLE_ONLY:
         if notice.turn is None:
             return HELD
@@ -231,14 +250,39 @@ async def hand(context: Any, notice: Notice) -> str:
         async def still() -> bool:
             return await at_turn(context, notice.session_id, answered)
 
-        bound["still"] = still
+        bound.update(still=still, turn=answered, turned=lambda: carried.append(True))
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
         return HELD
     line = speaker.check(speaker.PLATFORM + notice.line)
     handed = await drivers.deliver(
         context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind], **bound
     )
-    return DELIVERED if handed else HELD
+    if not handed:
+        return HELD
+    return REGISTERED if carried else DELIVERED
+
+
+_ACCEPTED = (
+    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
+    " AND accepted_at IS NOT NULL)"
+)
+
+
+async def settled(context: Any, notice: Notice) -> str | None:
+    """The outcome of a continuation registered with its turn (`REGISTERED`): `delivered` once the guest accepted it
+    (`credentials.acting.prompt_accepted` marks its platform prompt), `held` once a newer turn began without it - the
+    guest accepts it only at its turn, so it withdrew it or will (`agent_guest.prompts`) -, None while neither. Both are
+    written with the same `prompt_accepted` record, so one read tells them apart. None without a deliverer."""
+    deliverer = deliverer_for(context)
+    if deliverer is None or notice.turn is None:
+        return None
+    async with deliverer.env.transaction() as conn:
+        cur = await conn.execute(_ACCEPTED, (notice.prompt_id, notice.session_id))
+        row = await cur.fetchone()
+        newest = await records.turn_of(conn, notice.session_id)
+    if row is not None and row[0]:
+        return DELIVERED
+    return HELD if newest != notice.turn else None
 
 
 def _now() -> float:
@@ -284,7 +328,7 @@ async def run_once(context: Any) -> int:
         return 0
     kept = memory(context)
     listed = {notice.key for notice in notices}
-    keep = listed | set(kept.unreported)
+    keep = listed | set(kept.unreported) | set(kept.registered)
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
     kept.delivered &= keep
@@ -293,18 +337,60 @@ async def run_once(context: Any) -> int:
     for notice in notices:
         try:
             if notice.key in kept.delivered:
-                outcome = DELIVERED
+                outcome: str | None = DELIVERED
+            elif notice.key in kept.registered:
+                outcome = await _settle(context, kept, notice)
             else:
                 outcome = await hand(context, notice)
-                if outcome == DELIVERED:
-                    kept.delivered.add(notice.key)
-                    if notice.kind in REPORT_UNLISTED:
-                        kept.unreported[notice.key] = notice
-            await report(context, notice, outcome)
+                if outcome == REGISTERED:
+                    kept.registered[notice.key] = notice
+                    outcome = None
+                else:
+                    _delivered(kept, notice, outcome)
+            if outcome is not None:
+                await report(context, notice, outcome)
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
+    await _settle_unlisted(context, kept, listed)
     await _report_unlisted(context, kept, listed)
     return len(notices)
+
+
+def _delivered(kept: Memory, notice: Notice, outcome: str) -> None:
+    if outcome == DELIVERED:
+        kept.delivered.add(notice.key)
+        if notice.kind in REPORT_UNLISTED:
+            kept.unreported[notice.key] = notice
+
+
+async def _settle(context: Any, kept: Memory, notice: Notice) -> str | None:
+    """The outcome of a registered continuation once `settled`; it then leaves `Memory.registered`."""
+    outcome = await settled(context, notice)
+    if outcome is not None:
+        del kept.registered[notice.key]
+        kept.tries.pop(notice.key, None)
+        _delivered(kept, notice, outcome)
+    return outcome
+
+
+async def _settle_unlisted(context: Any, kept: Memory, listed: set[Key]) -> None:
+    """Every registered continuation the hub no longer lists (the session took it and works, or a newer turn began):
+    settled and reported, at most `UNREPORTED_TRIES` fetches after its listing ended, then given up
+    (`settle_given_up`). A failure of one ends only its round."""
+    for key, notice in list(kept.registered.items()):
+        if key in listed:
+            continue
+        kept.tries[key] = kept.tries.get(key, 0) + 1
+        if kept.tries[key] > UNREPORTED_TRIES:
+            del kept.registered[key], kept.tries[key]
+            _line(context, f"settle_given_up id={notice.id}")
+            continue
+        try:
+            outcome = await _settle(context, kept, notice)
+            if outcome is not None and key not in kept.unreported:
+                await report(context, notice, outcome)
+        except Exception as exc:
+            _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
 
 
 async def _report_unlisted(context: Any, kept: Memory, listed: set[Key]) -> None:

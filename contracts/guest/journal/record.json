@@ -93,6 +93,10 @@
                 }
               ]
             },
+            "question_attempt": {
+              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md), only with state sandbox_ready of a main session whose start named one: the runner's question_attempt of the start this record accepts (sessions-create question_attempt); the runner takes the question rule it stored with that attempt and never the one question_rule names. A guest before the change names none",
+              "$ref": "../../common.json#/$defs/uuid"
+            },
             "at": {
               "$ref": "../../common.json#/$defs/time"
             }

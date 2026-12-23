@@ -11,26 +11,34 @@ alone can do. The hub names the closed list of such reasons in the device state 
 - the record of what that start handed the guest, in the runner's own store (`runner.session_question_rule`, migration
   `20261223111312_session_question_rule`): the reasons, or null when it handed none. The guest's `session.state
   sandbox_ready`, seen by the observer `rules.questions` (`observe`, `rules/session_state.py`), says it accepted a
-  start. A guest with the change `WORK-THROUGH-ACCEPTED` names in that record the rule of the very start it accepted,
-  and exactly that rule becomes the record (#2310, Review 2 of #2194 finding 2): a start whose answer was lost and
-  that the runner prepared again with another rule - the guest refuses the second request `id_conflict`, which the
-  resume takes as accepted - leaves the record at the first request's rule, also when its `sandbox_ready` comes late.
-  For an older guest, whose record names none, the request's rule kept as `pending` while the start is prepared
-  (`amend`) becomes the record on any `sandbox_ready`, as before: a start the guest refused, or a retry with the same
-  rule, never changes what the guest holds, but a retry with another rule can (the honest limit of ADR-2194). It
-  survives a restart of the daemon;
+  start. Every start the runner prepares is an attempt of its own (`runner.session_question_attempt`, migration
+  `20261223203015_session_question_attempt`, #2335, Review 2 of #2310 finding 2): a new identity stored with the rule
+  that start hands. The guest only acknowledges which start it accepted, and the runner promotes the rule it stored
+  itself: a guest with the change `WORK-THROUGH-HANDOVER` names the attempt (`question_attempt`); a guest with
+  `WORK-THROUGH-ACCEPTED` alone names a rule (`question_rule`, null for none), which counts only when an outstanding
+  attempt handed exactly that rule, the newest such one. Either way the attempt's rule becomes the record and that
+  attempt and every older one go; an acknowledgement that matches no outstanding attempt - an attempt never issued or
+  already acknowledged, a rule (also null) no outstanding attempt handed - changes nothing and is logged
+  (`question_ack_unmatched`): the record stays as it was, so no acknowledgement loosens the check. So a start whose
+  answer was lost and that the runner prepared again with another rule - the guest refuses the second request
+  `id_conflict`, which the resume takes as accepted - leaves the record at the first request's rule, also when its
+  `sandbox_ready` comes late. For an older guest, whose record names neither, the request's rule kept as `pending`
+  while the start is prepared (`amend`) becomes the record on any `sandbox_ready`, as before: a start the guest
+  refused, or a retry with the same rule, never changes what the guest holds, but a retry with another rule can, in
+  both directions (the honest limit of ADR-2194). It survives a restart of the daemon;
 - the pre-check of `human.question`, `human.approval` and `person.request` (`check`, registered in
   `op_prechecks.py`): a main session whose newest start handed its guest the rule is refused with
   `question_needs_reason` and the guest's sentence (`agent_guest.questions.REFUSED`) unless its `reason` is one of the
   reasons that start carried - registered `rejected` at the hub like every local refusal, so the refusals are counted
   per type, state and error code (`list_workgroup_operations` with `group_by` `type`, the audit `operation.rejected`).
 
-The pre-check and the guest therefore agree about a session whose guest names the accepted rule: the guest passes
-`AskUserQuestion` on as a `human.question` without a reason exactly when its start held no rule, and exactly then the
-pre-check checks nothing, so a question the guest passed on is never refused (no session believes it asked while
-nobody sees the question). For an older guest of `WORK-THROUGH` they agree unless a retried start changed the rule
-(above). Such a session is unchecked until its next start - the switch was off or went on later, the hub is older,
-the guest lacks the change, the session started on a runner before this record, or the hub's rule was out of form.
+The pre-check and the guest therefore agree about a session whose guest acknowledges the start it accepted: the guest
+passes `AskUserQuestion` on as a `human.question` without a reason exactly when its start held no rule, and exactly
+then the pre-check checks nothing, so a question the guest passed on is never refused (no session believes it asked
+while nobody sees the question). That holds unless an acknowledgement matched no outstanding attempt (the record stays,
+logged) - and for an older guest of `WORK-THROUGH` unless a retried start changed the rule (above). Such a session is
+unchecked until its next start - the switch was off or went on later, the hub is older, the guest lacks the change,
+the session started on a runner before this record, or the hub's rule was out of form.
 
 Without the field (an older hub, which has no such decision) or with null (the switch off) nothing is handed and
 nothing is checked: a `reason` a session sends is not checked, but it is not dropped either - it travels with the
@@ -46,15 +54,17 @@ A subagent is never checked here: the hub denies its `human.question`, `human.ap
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
 from psycopg.types.json import Jsonb
 
 from agent_guest import questions as guest_rule
+from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents.guest_features import QUESTION_RULE, current_guest
+from agent_runner.subagents.guest_features import QUESTION_ATTEMPT, QUESTION_RULE, current_guest
 
 FIELD = "question_rule"
 """The field of the device state that names the hub's rule."""
@@ -74,17 +84,43 @@ _ACCEPTED = (
 )
 """The guest accepted the prepared start (`observe`, a guest before `WORK-THROUGH-ACCEPTED`): what it handed is what
 the guest holds from now on."""
-_NAMED = (
+_ATTEMPT = (
+    "INSERT INTO runner.session_question_attempt (attempt_id, session_id, reasons, created_at)"
+    " VALUES (%s, %s, %s, clock_timestamp())"
+)
+"""A start being prepared (`amend`): its own identity with the reasons it hands, null for none (module docstring)."""
+_BY_ID = (
+    "SELECT attempt_id::text, reasons FROM runner.session_question_attempt WHERE attempt_id = %(attempt)s::uuid"
+    " AND session_id = %(session)s"
+)
+"""The outstanding attempt a guest of `WORK-THROUGH-HANDOVER` acknowledged by its identity (at most one row)."""
+_BY_RULE = (
+    "SELECT attempt_id::text, reasons FROM runner.session_question_attempt WHERE session_id = %(session)s"
+    " AND reasons IS NOT DISTINCT FROM %(reasons)s ORDER BY created_at DESC, attempt_id DESC LIMIT 1"
+)
+"""The newest outstanding attempt that handed exactly the rule a guest of `WORK-THROUGH-ACCEPTED` named (at most one
+row, index `session_question_attempt_session`)."""
+_SETTLED = (
+    "DELETE FROM runner.session_question_attempt WHERE session_id = %(session)s AND (created_at, attempt_id) <="
+    " (SELECT created_at, attempt_id FROM runner.session_question_attempt WHERE attempt_id = %(attempt)s::uuid)"
+)
+"""The acknowledged attempt and every older one of the session go (index `session_question_attempt_session`)."""
+_NEWER = "SELECT EXISTS (SELECT 1 FROM runner.session_question_attempt WHERE session_id = %s)"
+"""After `_SETTLED`: whether a start prepared later is still outstanding."""
+_TAKEN = (
     "INSERT INTO runner.session_question_rule (session_id, reasons, pending, updated_at)"
     " VALUES (%(session)s, %(reasons)s, NULL, now())"
     " ON CONFLICT (session_id) DO UPDATE SET reasons = EXCLUDED.reasons, updated_at = now(),"
-    " pending = CASE WHEN runner.session_question_rule.pending IS NOT DISTINCT FROM"
-    " jsonb_build_object('reasons', EXCLUDED.reasons) THEN NULL ELSE runner.session_question_rule.pending END"
+    " pending = CASE WHEN %(newer)s THEN runner.session_question_rule.pending END"
 )
-"""The guest accepted a start and named its rule (`observe`, a guest with `WORK-THROUGH-ACCEPTED`): that rule is what
-the guest holds from now on. `pending` is cleared only when it is this very rule; a start prepared later and not yet
-accepted keeps its `pending`, which such a guest's records never promote."""
+"""The guest acknowledged an attempt: the reasons the runner stored with it are what the guest holds from now on.
+`pending` stays only while a start prepared later is outstanding (`_NEWER`)."""
+_FORGOTTEN = "DELETE FROM runner.session_question_attempt WHERE session_id = %s"
+"""An older guest accepted a start (`_ACCEPTED`): no outstanding attempt of the session can be told apart any more."""
+UNMATCHED = "runner.rules question_ack_unmatched"
+"""The log line of an acknowledgement no outstanding attempt matches (module docstring)."""
 _CARRIED = "SELECT reasons FROM runner.session_question_rule WHERE session_id = %s"
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ACCEPTED_STATE = "sandbox_ready"
 """The guest's `session.state` with which it accepted a start (`agent_guest.sessions`, the create and the resume)."""
 
@@ -121,29 +157,59 @@ def _log(context: Any, line: str) -> None:
     context.log.flush()
 
 
-async def _prepared(pool: Any, session_id: str, reasons: list[str] | None) -> None:
-    """What the start being prepared hands its guest, kept until the guest accepts it (module docstring)."""
-    async with pool.connection() as conn:
+async def _prepared(pool: Any, session_id: str, reasons: list[str] | None) -> str:
+    """What the start being prepared hands its guest, kept until the guest accepts it (module docstring): `pending`, and
+    the attempt of this start with its reasons; the attempt's identity."""
+    attempt = str(uuid7())
+    async with pool.connection() as conn, conn.transaction():
         await conn.execute(_PENDING, (session_id, Jsonb({"reasons": reasons})))
+        await conn.execute(_ATTEMPT, (attempt, session_id, None if reasons is None else Jsonb(reasons)))
+    return attempt
 
 
-async def observe(_journal: Any, conn: Any, session: LocalSession, body: Mapping[str, Any]) -> None:
+async def _acknowledged(conn: Any, session: LocalSession, body: Mapping[str, Any]) -> tuple[str, Any] | None:
+    """The outstanding attempt the guest's record acknowledges, `(attempt_id, reasons)`: by its identity
+    (`question_attempt`), else the newest that handed exactly the rule it names (`question_rule`); None when none
+    matches. The caller has checked that the record names one of them."""
+    if guest_rule.ATTEMPT in body:
+        named = body[guest_rule.ATTEMPT]
+        if not isinstance(named, str) or not _UUID_RE.fullmatch(named):
+            return None
+        found = {"attempt": named, "session": session.id}
+        row = await (await conn.execute(_BY_ID, found)).fetchone()
+    else:
+        rule = body[guest_rule.FIELD]
+        if rule is not None and guest_rule.reasons_of(rule) is None:
+            return None  # out of the contract's form: the guest journaled what its schema refuses
+        reasons = None if rule is None else Jsonb(list(rule["reasons"]))
+        row = await (await conn.execute(_BY_RULE, {"session": session.id, "reasons": reasons})).fetchone()
+    return None if row is None else (str(row[0]), row[1])
+
+
+async def observe(journal: Any, conn: Any, session: LocalSession, body: Mapping[str, Any]) -> None:
     """The guest's `session.state` of a main session: with `ACCEPTED_STATE` it accepted a start, whose rule is from now
     on what it holds (module docstring), in the transaction of the journal's record. A guest with the change
-    `WORK-THROUGH-ACCEPTED` names that start's rule in the record (`question_rule`, null for none): exactly that rule
-    becomes the record (`_NAMED`), whichever start the runner prepared last. A record of an older guest names none:
-    the prepared start's rule (`pending`) becomes the record, as before (#2310)."""
+    `WORK-THROUGH-HANDOVER` names that start's attempt, a guest with `WORK-THROUGH-ACCEPTED` its rule: the rule the
+    runner stored with the attempt acknowledged becomes the record (`_TAKEN`), whichever start it prepared last; an
+    acknowledgement no outstanding attempt matches changes nothing and is logged (`UNMATCHED`). A record of an older
+    guest names neither: the prepared start's rule (`pending`) becomes the record, as before (#2310, #2335)."""
     if session.depth != 0 or body.get("state") != ACCEPTED_STATE:
         return
-    if guest_rule.FIELD not in body:
+    if guest_rule.ATTEMPT not in body and guest_rule.FIELD not in body:
         await conn.execute(_ACCEPTED, (session.id,))
+        await conn.execute(_FORGOTTEN, (session.id,))
         return
-    named = body[guest_rule.FIELD]
-    reasons = guest_rule.reasons_of(named)
-    if named is not None and reasons is None:
-        return  # out of the contract's form: the guest journaled what its schema refuses; nothing is taken from it
-    held = None if named is None else list(named["reasons"])
-    await conn.execute(_NAMED, {"session": session.id, "reasons": None if held is None else Jsonb(held)})
+    found = await _acknowledged(conn, session, body)
+    if found is None:
+        named = body.get(guest_rule.ATTEMPT)
+        shown = named if isinstance(named, str) and _UUID_RE.fullmatch(named) else ""
+        journal.env.log(f"{UNMATCHED} session={session.id} attempt={shown}")
+        return
+    attempt, reasons = found
+    await conn.execute(_SETTLED, {"session": session.id, "attempt": attempt})
+    newer = await (await conn.execute(_NEWER, (session.id,))).fetchone()
+    held = None if reasons is None else Jsonb(reasons)
+    await conn.execute(_TAKEN, {"session": session.id, "reasons": held, "newer": bool(newer and newer[0])})
 
 
 async def carried(pool: Any, session_id: str) -> list[str] | None:
@@ -162,14 +228,18 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
     if session.depth != 0:
         return
     rule: dict[str, Any] | None = None
+    acknowledges = False
     if await current_guest(context.pool, session.vm_id, QUESTION_RULE):
         try:
             rule = of(_desired(context))
         except RuleMissing:
             _log(context, f"{UNUSABLE} session={session.id}")
-    await _prepared(context.pool, session.id, None if rule is None else rule["reasons"])
+        acknowledges = await current_guest(context.pool, session.vm_id, QUESTION_ATTEMPT)
+    attempt = await _prepared(context.pool, session.id, None if rule is None else rule["reasons"])
     if rule is not None:
         request[guest_rule.FIELD] = rule
+    if acknowledges:
+        request[guest_rule.ATTEMPT] = attempt
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:

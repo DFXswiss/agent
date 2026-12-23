@@ -500,6 +500,31 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Kannst du den Fehler beheben oder mir erklären, warum das nicht geht?", False),
         ("Kannst du den Test reparieren, aber mir zuerst erklären, warum er fehlschlägt?", False),
         ("Can you explain why it fails or fix it?", False),
+        # #2335 (Review 2 of #2310): finding 4 - a plural noun of the stem is work
+        ("Erklärungen im Handbuch aktualisieren.", False),
+        # finding 7 - the review's own examples of a part joined with "oder" or "or"
+        ("Kannst du den Fehler beheben oder mir die Ursache erklären?", False),
+        ("Can you explain the failure or repair the parser?", False),
+        # finding 5 - "plan" as the first part of a name of work is no plan request
+        ("Can you create a plan validator?", False),
+        ("Can you write a plan parser?", False),
+        ("Make a plan validator.", False),  # answer-only before #2310 as well
+        ("Make a plan for the migration.", True),
+        ("Erstelle einen Plan zur Migration.", True),
+        # finding 6 - an inflected plan verb in a request form, and a request form without a question mark
+        ("Would you mind making a plan?", True),
+        ("Do you mind drafting a plan?", True),
+        ("Would you mind making a plan.", True),
+        ("Kannst du einen Plan machen.", True),
+        ("Would you mind making a plan and implementing it?", False),
+        ("Kannst du einen Plan machen und ihn umsetzen.", False),
+        # finding 8 - outside a request form, an imperative that is not of the narrow class (2) opens work
+        ("Explain the failure. Answer the review comments.", False),
+        ("Explain the failure and clarify the error message.", False),
+        ("Why does the test fail? Describe it.", False),  # answer-only before #2310
+        ("Just answer the question.", True),
+        ("Answer only, no changes.", True),
+        ("Beschreibe nur den Fehler.", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:

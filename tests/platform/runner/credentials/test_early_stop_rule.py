@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -153,15 +155,46 @@ def test_the_rule_goes_with_a_main_session_of_a_guest_that_applies_it(
     asyncio.run(early_stop.take(ctx, {early_stop.FIELD: hub_rule.VERSION}))
 
     async def current_guest(_pool: Any, _vm: str | None, feature: Any) -> bool:
-        assert feature.name == "WORK-THROUGH"
-        return applies
+        assert feature.name in {"WORK-THROUGH", "WORK-THROUGH-HANDOVER"}
+        return applies and feature.name == "WORK-THROUGH"  # a guest without the hand-over's count
 
     monkeypatch.setattr(early_stop, "current_guest", current_guest)
     request: dict[str, Any] = {}
     asyncio.run(early_stop.amend(ctx, session(depth), request))
     assert ("early_stop_rule" in request) is expected
+    assert early_stop.TURNS not in request
     if expected:
         assert request["early_stop_rule"] == RULE
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_a_guest_of_the_hand_over_gets_the_count_of_accepted_prompts_with_the_rule(
+    monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    """#2335 (Review 2 of #2310, finding 1): with the rule, a guest of `WORK-THROUGH-HANDOVER` gets the runner's count
+    of the session's accepted prompts (`accepted_turns`), against which it checks the turn of a continuation; without a
+    rule the start carries neither - no case, so no continuation."""
+    ctx, _client = context(monkeypatch, RULE)
+    if held:
+        asyncio.run(early_stop.take(ctx, {early_stop.FIELD: hub_rule.VERSION}))
+
+    async def current_guest(_pool: Any, _vm: str | None, _feature: Any) -> bool:
+        return True
+
+    @asynccontextmanager
+    async def store(_pool: Any) -> AsyncIterator[Any]:
+        yield "conn"
+
+    async def turn_of(conn: Any, session_id: str) -> int:
+        assert (conn, session_id) == ("conn", session().id)
+        return 7
+
+    monkeypatch.setattr(early_stop, "current_guest", current_guest)
+    monkeypatch.setattr(early_stop, "store_session", store)
+    monkeypatch.setattr(records, "turn_of", turn_of)
+    request: dict[str, Any] = {}
+    asyncio.run(early_stop.amend(ctx, session(), request))
+    assert request == ({"early_stop_rule": RULE, "accepted_turns": 7} if held else {})
 
 
 def test_the_amender_is_registered_also_for_a_resumed_session() -> None:

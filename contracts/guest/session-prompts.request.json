@@ -16,6 +16,12 @@
     },
     "first": {
       "type": "boolean"
+    },
+    "turn": {
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md): the hub's continuation of an early stop answers this turn, the runner's count of the session's accepted prompts; registered only while the guest's count is that turn (else 409 state_conflict) and accepted only while it still is, else withdrawn and journaled prompt_refused unregistered with its own prompt_id",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
     }
   },
   "required": [

@@ -169,14 +169,22 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
     turns = [0]
     ended: list[Any] = [now - timedelta(minutes=4)]  # the measured session's turn before the measurement
 
+    last: list[dict[str, Any]] = []
+
+    def push(detail: dict[str, Any]) -> Any:
+        """The report with `detail` under a fresh outbox sequence; the item's own status in the answer is `ok`."""
+        seq[0] += 1
+        item = ops.outbox.audit(seq[0], "session.stopped_early", detail, session_id=session)
+        answer = ok(ops.outbox.push(item))
+        assert [(result["origin_seq"], result["status"]) for result in answer["results"]] == [(seq[0], "ok")]
+        return answer
+
     def report(at: Any = None) -> Any:
         """The report of the turn that ended at `at` (`_turn`: a minute after it began; by default the newest turn end
         `fresh_turn` seeded), with the runner's number of that turn (#2310)."""
-        seq[0] += 1
         turns[0] += 1
-        detail = {"rule": 1, "cause": "open", "at": format_time(ended[-1] if at is None else at), "turn": turns[0]}
-        item = ops.outbox.audit(seq[0], "session.stopped_early", detail, session_id=session)
-        return ok(ops.outbox.push(item))
+        last[:] = [{"rule": 1, "cause": "open", "at": format_time(ended[-1] if at is None else at), "turn": turns[0]}]
+        return push(last[0])
 
     def found_cases() -> int:
         count = ops.desk.rows(
@@ -200,10 +208,11 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
         return answer
 
     def replay() -> Any:
-        """The report of the newest turn end again, whose case the last measured report stored: it binds the same
-        transition and stores nothing (checked outside the timer)."""
+        """The last report again - its detail and turn unchanged, under a fresh outbox sequence (#2335, Review 2 of
+        #2310 finding 12) -, whose case the last measured report stored: it binds the same transition and stores
+        nothing (checked outside the timer)."""
         before = found_cases()
-        answer = report(ended[-1])
+        answer = push(dict(last[0]))
         assert found_cases() == before
         return answer
 

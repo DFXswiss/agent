@@ -8,8 +8,9 @@ never reaches it - in one transaction per case (`decide`, the job `earlystop.dec
 (`hub.early_stop_event`, the unique index `early_stop_event_decided`). The case is bound to the `idle` transition of
 exactly the turn end it reports: the report names that transition's device time (`at`, the runner enqueues the
 transition first in the same transaction), and a report whose turn end the hub does not hold among the session's
-newest transitions, or whose time two of them share, is stored as no case (#2310: the time is unique only to the
-device's millisecond, so an ambiguous match fails closed). The case keeps the runner's number of the reported turn
+newest transitions, or whose time two `idle` transitions of the session share, is stored as no case (#2310: the time
+is unique only to the device's millisecond, so an ambiguous match fails closed; #2335: over all of the session's
+`idle` transitions, not only the newest). The case keeps the runner's number of the reported turn
 (`turn`, `Report.turn`), which its continuation carries back: the device hands it only while that turn is still the
 session's newest (`agent_hub.notices.early_stop`). A turn end has one case at most (the unique index
 `early_stop_event_turn`), so a report sent again stores nothing; the rule's version must be one the hub wrote
@@ -191,19 +192,27 @@ _FOUND = _INSERT + " ON CONFLICT (session_id, turn_seq) WHERE event = 'found' DO
 """A case once per turn end of a session (the unique index `early_stop_event_turn`): a report sent again - a replay
 under a new outbox sequence, a duplicate - stores nothing."""
 TURN_SCAN_LIMIT = 64
-"""The newest transitions of a session `_TURN_END` reads for the reported turn end: a report is enqueued right after
-its own transition, so a turn end further back is a report so late that newer turns ended since - nothing to continue,
-and it is stored as no case."""
+"""The newest transitions of a session among which `_TURN_END` binds the reported turn end: a report is enqueued right
+after its own transition, so a turn end further back is a report so late that newer turns ended since - nothing to
+continue, and it is stored as no case."""
 _TURN_END = (
-    "SELECT t.seq, t.at FROM (SELECT seq, state, at FROM hub.session_transition WHERE session_id = %s"
-    " ORDER BY seq DESC LIMIT %s) t WHERE t.state = 'idle'"
-    " AND date_trunc('milliseconds', t.at) = date_trunc('milliseconds', %s::timestamptz) ORDER BY t.seq DESC LIMIT 2"
+    "SELECT t.seq, t.at, t.seq > COALESCE((SELECT n.seq FROM hub.session_transition n"
+    " WHERE n.session_id = %(session)s ORDER BY n.seq DESC OFFSET %(scan)s LIMIT 1), 0)"
+    " FROM hub.session_transition t WHERE t.session_id = %(session)s AND t.state = 'idle'"
+    " AND t.at >= date_trunc('milliseconds', %(at)s::timestamptz)"
+    " AND t.at < date_trunc('milliseconds', %(at)s::timestamptz) + interval '1 millisecond' LIMIT 2"
 )
 """The reported turn end: the session's `idle` transitions of exactly the report's `turn_at` (the contract's
-millisecond time), among its newest `TURN_SCAN_LIMIT` transitions, read backwards by the primary key - at most two,
-for `record` binds the report only to a transition the time names alone. The runner stamps a page of journal records
-in one pass, so a fast turn's `idle` can share its device millisecond with the one before (#2310, Review 2 of #2194
-finding 3): the time then names no transition, and the report stores no case (fail closed)."""
+millisecond time) among all of the session's transitions, read by the partial index `session_transition_idle`
+(`session_id`, `at`, `WHERE state = 'idle'`; hub migration `20261223193012_session_transition_idle`) - at most two,
+for `record` binds the report only to a transition the time names alone - each with whether it lies among the
+session's newest `TURN_SCAN_LIMIT` transitions (its `seq` above the one `TURN_SCAN_LIMIT` places back from the newest,
+read backwards by the primary key). The runner stamps a page of journal records in one pass, so a fast turn's `idle`
+can share its device millisecond with the one before (#2310, Review 2 of #2194 finding 3): the time then names no
+transition, and the report stores no case (fail closed). The ambiguity is judged over every `idle` transition of the
+session of that time, not only over the newest `TURN_SCAN_LIMIT`, so a transition just outside the window that shares
+the time makes the report ambiguous too (#2335, Review 2 of #2310 finding 3): the transition carries no identity of
+the runner the hub stores, so the report cannot name its transition otherwise."""
 SESSION_LOCK = 742182194
 """The class of the transaction lock of one session's decisions (`pg_advisory_xact_lock(SESSION_LOCK,
 hashtext(session_id))`, `decide`): two deciders of cases of the same session never count its continuations at once, so
@@ -273,9 +282,10 @@ def record(connection: Connection, report: Report, now: datetime) -> str | None:
     (`_TURN_END`, module docstring), with the runner's number of that turn (`Report.turn`); its ID, None when the hub
     holds no such turn end among the session's newest transitions, when two of them carry its time (ambiguous: no
     case), or when that turn end has its case already (a replay or a duplicate): nothing is stored."""
-    ends = connection.execute(_TURN_END, (report.session_id, TURN_SCAN_LIMIT, report.turn_at)).fetchall()
-    if len(ends) != 1:
-        return None  # no such turn end, or two that share the time: the report names none of them alone
+    found = {"session": report.session_id, "scan": TURN_SCAN_LIMIT, "at": report.turn_at}
+    ends = connection.execute(_TURN_END, found).fetchall()
+    if len(ends) != 1 or not ends[0][2]:
+        return None  # none, two that share the time, or one older than the newest transitions: no case
     end = ends[0]
     case_id = uuid7()
     written = connection.execute(
