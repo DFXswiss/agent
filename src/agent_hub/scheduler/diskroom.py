@@ -231,6 +231,36 @@ def reservations(
     }
 
 
+class Reads:
+    """The disk reservations of one call (`reservations`), each device's read at most once (V23 of the hub call
+    inventory): for a caller that takes the placement lock (`agent_hub.scheduler.occupancy.lock`) before it makes one,
+    the work start's judgement (`agent_hub.capacity.starts`), whose reads of the same devices in the same transaction
+    otherwise repeat the statement two to three times. Every promise of disk the hub makes - a grant, a placed run, a
+    session placement - is written under that lock, so a read after it already sees each of them, and the read stays
+    the deciding one (#1855, ADR-1452); a later read could only add a device's own report, which moves a promise into
+    its measurement. Each read asks only the devices not read yet, at the one hub clock `now`, and always with
+    `Reserved.sessions` (the same statement), which `of` leaves out where the caller asks without them."""
+
+    def __init__(self, connection: Any, now: datetime) -> None:
+        self._connection = connection
+        self.now = now
+        self._read: set[str] = set()
+        self._found: dict[str, Reserved] = {}
+
+    def of(self, devices: Iterable[str], *, sessions: bool = False) -> dict[str, Reserved]:
+        """`reservations(connection, devices, now, sessions=sessions)`, reading only the devices not read before."""
+        wanted = sorted(set(devices))
+        missing = [device for device in wanted if device not in self._read]
+        if missing:
+            self._found.update(reservations(self._connection, missing, self.now, sessions=True))
+            self._read.update(missing)
+        return {
+            device: found if sessions else replace(found, sessions=())
+            for device in wanted
+            if (found := self._found.get(device)) is not None
+        }
+
+
 def _sessions(found: Iterable[str], vm_class: object) -> tuple[tuple[str, int], ...]:
     """`Reserved.sessions` from the same `wg:cores:sessions` as `_pending`: per workgroup its placed sessions without a
     session VM; none on a device without a class, which takes no placement (as `_pending`)."""
