@@ -235,6 +235,40 @@ describe('the key of a topic', () => {
     expect(prefixHolders(undefined, OTHER, 'PAY')).toEqual([]);
   });
 
+  it('keeps the newest body in form, as the agent tool and the sidebar read it, and writes the next key on it', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 900 }] }));
+    const locked = sealed(t.org, 5, TOPIC_KEY_KIND, THIRD, null, 'locked');
+    (locked.event as { header: Record<string, unknown> }).header.ref = THIRD;
+    putSealed(t.store, t.org, [
+      sealed(t.org, 1, TOPIC_KEY_KIND, TOPIC, { key: 'PAY', former_keys: ['OLD'] }),
+      // a member sealed a newer body out of form: it is no prefix, so the one before it stays
+      sealed(t.org, 2, TOPIC_KEY_KIND, TOPIC, { key: 'bad', former_keys: [] }),
+      sealed(t.org, 3, TOPIC_KEY_KIND, OTHER, { key: 'WEB', former_keys: [] }),
+      // former prefixes that repeat do not fit either (`taskkeys.fits`)
+      sealed(t.org, 4, TOPIC_KEY_KIND, OTHER, { key: 'WEB', former_keys: ['DUP', 'DUP'] }),
+      locked,
+      // a body out of form after a locked one leaves the key locked
+      sealed(t.org, 6, TOPIC_KEY_KIND, THIRD, { key: 'bad', former_keys: [] }),
+    ]);
+    const scope = t.store.getState().events[t.org];
+    expect(topicKey(scope, TOPIC)).toEqual({ kind: 'set', key: 'PAY', former: ['OLD'] });
+    expect(topicKey(scope, OTHER)).toEqual({ kind: 'set', key: 'WEB', former: [] });
+    expect(topicKey(scope, THIRD)).toEqual({ kind: 'locked' });
+    expect(prefixHolders(scope, OTHER, 'PAY')).toEqual([TOPIC]);
+    expect(prefixHolders(scope, OTHER, 'OLD')).toEqual([TOPIC]);
+    expect(prefixHolders(scope, TOPIC, 'DUP')).toEqual([]);
+    await writeTopicKey(t.context, t.org, TOPIC, 'NEW');
+    expect(topicKey(t.store.getState().events[t.org], TOPIC)).toEqual({
+      kind: 'set',
+      key: 'NEW',
+      former: ['PAY', 'OLD'],
+    });
+    await expect(writeTopicKey(t.context, t.org, THIRD, 'OPS')).rejects.toMatchObject({ code: 'locked' });
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
   it('takes a body only in its contract', () => {
     expect(topicKeyBody({ key: 'PAY', former_keys: ['OLD'] })).toEqual({ key: 'PAY', former: ['OLD'] });
     for (const body of [
@@ -247,6 +281,7 @@ describe('the key of a topic', () => {
       { key: 'PAY', former_keys: Array.from({ length: 11 }, (_, index) => `A${index}`) },
       { key: 'PAY', former_keys: ['PAY'] },
       { key: 'PAY', former_keys: ['bad'] },
+      { key: 'PAY', former_keys: ['OLD', 'OLD'] },
     ]) {
       expect(topicKeyBody(body)).toBeNull();
     }
