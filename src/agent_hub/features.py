@@ -230,7 +230,7 @@ ADR-1869 part 1): the answer of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number
 row of `hub.core_pull_decision` of that pull request read by its key (`agent_hub.pulls.read.pull`), or null without
 one. A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed, never that a merge
 request would be merged. Off, the answer has no `decision` and the route runs the same statement as before."""
-MERGE_CRITERIA_HUB ="merge_criteria_hub"
+MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's

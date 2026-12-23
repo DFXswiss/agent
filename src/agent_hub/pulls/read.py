@@ -126,8 +126,7 @@ PULL_SELECT: LiteralString = (
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('comment_id', v.comment_id, 'run', v.run, 'head_sha', v.head_sha,"
     " 'result', v.result, 'defects', v.defects, 'author', v.author, 'at', v.at, 'read_at', v.read_at)"
     " ORDER BY v.at, v.comment_id), '[]'::jsonb)"
-    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number), "
-    + IGNORED
+    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number), " + IGNORED
 )
 PULL_FROM: LiteralString = " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
 PULL_WHERE: LiteralString = (
