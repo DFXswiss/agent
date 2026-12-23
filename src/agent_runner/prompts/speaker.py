@@ -36,12 +36,13 @@ produce it.
   (`model.retry`, FIX-02) names the platform, never a person. It is no new instruction; the continued turn keeps the
   acting user of the interrupted one (HOT-28, `credentials.acting`). `PLATFORM_BRANCH`: the notice of the conflict watch
   (`github.watch`, ADR-608; the branch keeper's until ADR-1316 P9a, HOT-43) that a pull request of the task conflicts
-  with its base (a moved base alone sends none, ADR-497), with the same acting user. `PLATFORM_RULE`: the answer to a
-  turn that ended with a moved target branch as its reason (`github.moved_target`, ADR-497), with the same acting user.
-  `PLATFORM_WAIT`: the wake of an idle main session when a turn of its subagent ended or its pending operation finished
-  (`pings.wake`), with the acting user of its last turn. `PLATFORM_OBLIGATION`: the instruction of a merged pull request
-  of the task whose reviews or fixes are still owed (`contexts.obligations`, ADR-1153), with the acting user of the
-  continued last turn (`acting.continue_turn`), as the moved-target answer. A platform line (`PLATFORM`) gets
+  with its base (a moved base alone sends none, ADR-497), with the same acting user. The answer to a turn that ended
+  with a moved target branch as its reason is the hub's since ADR-1316 P9b (`agent_hub.movedtarget`), a notice of the
+  kind `moved_target` with the hub's own line after `PLATFORM` (`agent_runner.notices.delivery`). `PLATFORM_WAIT`:
+  the wake of an idle main session when a turn of its subagent ended or its pending operation finished (`pings.wake`),
+  with the acting user of its last turn. `PLATFORM_OBLIGATION`: the instruction of a merged pull request of the task
+  whose reviews or fixes are still owed (`contexts.obligations`, ADR-1153), with the acting user of the continued last
+  turn (`acting.continue_turn`), as the conflict watch's notice. A platform line (`PLATFORM`) gets
   `IMITATION` as a person's line does when the text it is registered with contains a look-alike (`register`,
   `platform_line`): such a text may name repository data - a path, a branch name, a commit message. The conflict watch
   writes repository data into its notice only through `inline`: on one line, every control character, format character
@@ -114,9 +115,6 @@ PLATFORM_RETRY = (
 PLATFORM_BRANCH = (
     PLATFORM + "a pull request of this task conflicts with its base branch or must renumber its migrations; this is a"
     " notice about the branch, not a new instruction."
-)
-PLATFORM_RULE = (
-    PLATFORM + "your last turn ended for a reason the session rules exclude, and the interrupted work continues."
 )
 PLATFORM_WAIT = PLATFORM + "a subagent or an operation this session waits for has finished; this is no new instruction."
 PLATFORM_OBLIGATION = (

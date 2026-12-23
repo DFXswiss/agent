@@ -302,10 +302,13 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests; and the full lists of a task's watchers and work logs (WM-17, #1838) and the topics of work management
     # with their full list and one open topic (ADR-906 section 10, WM-18), routes of work management as well; and the
     # organization's issue types and resolutions with their full lists (WM-19a), routes of work management too; and the
-    # approval page of a production deploy request and its sub-page of every approval key (ADR-849 section 7)
-    assert len(SPA_ROUTES) == 115
+    # timeline of a topic, a view of the topic shell, and its full list (WM-22, #2179: a direct load of either was
+    # answered 404), routes of work management as well; and the approval page of a production deploy request and its
+    # sub-page of every approval key (ADR-849 section 7)
+    assert len(SPA_ROUTES) == 117
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
+    assert {"/o/{org}/topics/{topic}/timeline", "/o/{org}/topics/{topic}/timeline/all"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/settings/issue-types",
         "/o/{org}/settings/issue-types/all",
@@ -382,19 +385,43 @@ def route_pattern(path: str) -> str:
     return re.sub(r":[A-Za-z]\w*|\{[A-Za-z]\w*\}", "{}", path)
 
 
-def web_routes() -> set[str]:
-    """The route patterns of the web client's screens (every `path: '…'` of `ui/screens/*/routes.tsx`)."""
-    return {
-        route_pattern(path)
+TOPIC_ROUTE = "/o/:org/topics/:topic"
+
+
+def screen_paths() -> list[str]:
+    """Every `path: '…'` of `ui/screens/*/routes.tsx`, the not-found route `*` left out."""
+    return [
+        path
         for file in sorted(WEB_SCREENS.glob("*/routes.tsx"))
         for path in ROUTE_PATH.findall(file.read_text(encoding="utf-8"))
         if path != "*"
-    }
+    ]
+
+
+def topic_view_routes() -> list[str]:
+    """The routes of the views of a topic: every `path: '…'` of `ui/screens/*/topic-views.ts` is a child of the topic
+    shell `/o/:org/topics/:topic` (`ui/work/topicViews.tsx`), and `''` is the topic itself (its summary)."""
+    return [
+        TOPIC_ROUTE if path == "" else f"{TOPIC_ROUTE}/{path}"
+        for file in sorted(WEB_SCREENS.glob("*/topic-views.ts"))
+        for path in ROUTE_PATH.findall(file.read_text(encoding="utf-8"))
+    ]
+
+
+def web_routes() -> set[str]:
+    """The route patterns of the web client's screens: the routes of `ui/screens/*/routes.tsx` and the views of a topic
+    below the topic shell (`ui/screens/*/topic-views.ts`), the two places a screen registers an address."""
+    return {route_pattern(path) for path in [*screen_paths(), *topic_view_routes()]}
 
 
 def test_spa_routes_are_the_routes_of_the_web_client() -> None:
-    """Every screen route loads directly (KOR-35): a new screen that the hub does not serve fails here."""
+    """Every screen route loads directly (KOR-35): a new screen that the hub does not serve fails here, also a view of a
+    topic, which is a child route of the topic shell and no entry of a `routes.tsx` (WM-22: the timeline)."""
     assert route_pattern("/o/:org/t/:task") == route_pattern("/o/{org}/t/{task}") == "/o/{}/t/{}"
+    # a relative child path of a `routes.tsx` would name no address this test can place: a nested route is registered
+    # as a view of a topic (`topic-views.ts`) or with its full path
+    assert all(path.startswith("/") for path in screen_paths())
+    assert {"/o/{}/topics/{}", "/o/{}/topics/{}/timeline"} <= {route_pattern(path) for path in topic_view_routes()}
     routes = web_routes()
     assert {"/", "/o/{}", "/o/{}/tasks", "/security"} <= routes
     assert {route_pattern(path) for path in SPA_ROUTES} == routes

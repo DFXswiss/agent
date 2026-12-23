@@ -129,8 +129,9 @@ OWN_FLOOR_RECHECK_S = 60.0
 a view with lower floors."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
-"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch and the
-moved-target check kept from an older runner's branch keeper, the reads of the pull requests' outcome, and the
+"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch kept from an older
+runner's branch keeper (the moved-target check, which used it too, runs on the hub since ADR-1316 P9b,
+`agent_hub.movedtarget`), the reads of the pull requests' outcome, and the
 auto-merge facts of the conflict watch's rounds (`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they
 ran as `other` in the read lane); a device carries out no auto-merge attempt any more (RG-04, WP-29a). Not the CI
 controller's polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the

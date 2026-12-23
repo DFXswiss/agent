@@ -5607,6 +5607,16 @@ well, and the link to it on the sign-in page stays in the first load as the area
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 Staging 4c98927e, which does not hold #1062, measured 231.5 KiB with `npm run build:check`.
 The staging fixes of #1105, merged with develop b48d8628, which holds #1062, measured 219.8 KiB with `npm run build:check`, so no further area moved.
+Later packages took it to 222.4 KiB (227786 bytes gzip on develop eebde9ba), within the guard, but the time to interactive failed on staging 15b1ccc3 at 3055 ms on the desktop profile (release suites run 51161075853).
+The guard stays at 225 KiB, and the 3 s budget stays as it is.
+Since #2120 the parts of the shell that only a signed-in page shows load with the first signed-in screen, in the chunk of the screens that such a page loads anyway, so they cost it no extra request.
+These parts are the sidebar, the bottom bar, the sub-navigation of the category, the banner of an orchestrator on another computer, the header items with the notification bell and the account menu (`ui/shell/HeaderSignedIn.tsx`).
+The live region of the connection and the notice row of the header stay in the first load.
+The areas `notifications`, `home` and `confirmations`, which only these parts and lazily loaded screens use, are lazily added as well (`core/i18n/lazy/`).
+A part that shows a text of a lazily added area imports its module for its effect, also a new part of these three areas.
+This brings the first load to 188.3 KiB (192859 bytes gzip, measured with `npm run build:check` on 1ae28a6e).
+The first screen measured 2620 to 2661 ms against 2868 to 2875 ms for develop eebde9ba on one core, with CPU ×4 and "Fast 3G" on the desktop profile.
+`web/tests/build/first-load.test.ts` walks the static imports of the entry and fails when one of these parts or areas returns to the first load.
 
 ### 12.2a Page budget: 100 ms
 

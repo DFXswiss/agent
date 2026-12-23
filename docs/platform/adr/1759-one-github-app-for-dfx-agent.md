@@ -73,6 +73,9 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - Every token passes one check, also for a client made before: while a mismatch stands nothing is answered, and a verification older than 600 seconds is renewed before a new token is minted; a mismatch drops every kept token.
 - Each component of the hub takes the view of its own role only (`reader`, `writer`, `coordinator`, `approval`), so a writer never reaches the approval role's operations.
 - Without the settings there is no provider, and every user stays fail-closed with `not_configured`.
+- Amended on 2026-12-22: the App JWT has one more use, the list of the deliveries of the App's own webhook (`GET /app/hook/deliveries`), which needs no permission.
+  The job `deliveryledger.compare` of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) S1a sends it through `DfxAppProvider.hook_page` while the provider is verified.
+  No token is minted for it and no operation of `dfx_app.json` changes; the redelivery, a write at GitHub, comes with S1c.
 
 ### 3. Least privilege per operation and repository
 

@@ -12,7 +12,7 @@ the permission set, which every token of that key shares (§2).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the quota of a GitHub account is counted and measured by the central executor that runs the operations and the branch keeper's reads, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) §3, P8 and P9; ADR-538 §4b points 6 and 7, pull request #1320): the keeper's reads and the outcome reads are coordination on the hub with its own budget; the central executor counts only the quota of the operations it runs.
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so no keeper round waits below the reserve or skips while an operation waits for GitHub (§4);
-the conflict watch and the moved-target check read in its place under the meter type `keeper`, and at a low quota (`client.low()`) the watch skips a link for the round (`checking`, reason `quota`) instead of waiting, as ADR-798's status line says.
+the conflict watch (and the moved-target check until ADR-1316 P9b) read in its place under the meter type `keeper`, and at a low quota (`client.low()`) the watch skips a link for the round (`checking`, reason `quota`) instead of waiting, as ADR-798's status line says.
 `Pipeline.github_waiting` was removed with its only caller, the keeper (`skipped reason=github_waiting`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)

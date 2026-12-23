@@ -261,9 +261,10 @@ class Deliverer:
         self.wanted: dict[str, int] = {}
         """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
         of waiting calls: every reader of `wanted` gives way to them (review of HOT-43; the holders of the lock: the
-        conflict watch's notice `watch._hand`, the moved-target check's answer `moved_target._answer`, the obligation's
-        instruction `obligations.notify`, a ping's wake `pings.wake`, and the mode drivers; the hand-over of the hub's
-        fix order `autofix.deliver` holds it on purpose without giving way, autofix.py:19)."""
+        conflict watch's notice `watch._hand`, the obligation's instruction `obligations.notify`, a ping's wake
+        `pings.wake`, and the mode drivers; the hand-over of the hub's fix order `autofix.deliver` holds it on purpose
+        without giving way, autofix.py:19; the moved-target check no longer runs here, the hub runs it since ADR-1316
+        P9b, `agent_hub.movedtarget`)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -651,9 +652,8 @@ class Deliverer:
     async def wanting(self, session_id: str) -> AsyncIterator[None]:
         """Hold the session's lock for a prompt that waits for it (`advance`, the Telegram bridge's resume,
         `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the conflict watch's notice
-        `watch._hand`, the moved-target check's answer `moved_target._answer`, the obligation's instruction
-        `obligations.notify`) stops at its next safe point; counted, so a second waiter keeps the session wanted after
-        the first took the lock."""
+        `watch._hand`, the obligation's instruction `obligations.notify`) stops at its next safe point; counted, so a
+        second waiter keeps the session wanted after the first took the lock."""
         lock = self.lock(session_id)
         self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
         try:
