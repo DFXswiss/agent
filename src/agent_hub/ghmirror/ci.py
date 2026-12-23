@@ -263,8 +263,9 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
 
 
 def _workflow_run(row: Sequence[Any]) -> WorkflowRun:
-    """A row of `WORKFLOW_RUNS` as a `WorkflowRun`, each field named, so a column added to or moved in the statement
-    cannot shift a value into another field unnoticed."""
+    """A row of `WORKFLOW_RUNS` as a `WorkflowRun`, each field named. The row is still read by position: a row of
+    another number of columns fails here, and `test_a_consumer_reads_the_checks_of_a_head` holds the order of the
+    statement's columns against the fields."""
     run_id, attempt, workflow_file, check_suite_id, status, conclusion, linked_numbers, created_at = row
     return WorkflowRun(
         id=run_id,
