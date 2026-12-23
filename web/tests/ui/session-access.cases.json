@@ -75,6 +75,14 @@
       "wait": null
     },
     {
+      "name": "the organization's subscription of a further program (its log row keeps no source; the hub reports it as the organization's, without a figure)",
+      "chosen": { "source": "shared", "label": null, "free_percent": null, "measured_at": null, "rank": null },
+      "more": { "source": "shared" },
+      "key": "decision.chosen.unread",
+      "text": "Runs on a subscription of the organization – its quota has not been read yet.",
+      "wait": null
+    },
+    {
       "name": "a wait on a subscription that is used up",
       "chosen": {
         "eligible": false,

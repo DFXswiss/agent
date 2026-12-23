@@ -143,12 +143,26 @@ def title_task(connection: Connection, org_id: UUID | str, title: str) -> UUID |
     return cast(UUID, rows[0][0]) if len(rows) == 1 else None
 
 
-def lock_claims(connection: Connection, repo_id: UUID) -> None:
+def lock_claims(connection: Connection, repo_id: UUID, *, org_id: UUID | None = None, title: str | None = None) -> None:
     """Take the transaction-level advisory lock of the repository that `hub.core_pull_claimed()` takes (migration
     `20261214231556_core_pull_claimed`) before a writer of a pull request locks its row: the close or reopen of a task
     takes that lock first and then updates the pull request rows, so a writer that locked a row first and took the lock
     after it (the trigger of its insert, or the row of its title link) could wait for it while it waits for the row.
-    The lock is reentrant within the transaction, so the trigger's own lock then holds already."""
+    The lock is reentrant within the transaction, so the trigger's own lock then holds already.
+
+    With the organization and the title to write, a title with a task prefix first takes the lock of the organization
+    and prefix shared (migration `20261222190503_core_pull_responsible_task`): the creation of a task of that prefix
+    takes it exclusive before it looks for the pull requests of its prefix, so the stored responsible task of the title
+    is the one of whichever of the two committed first. The key is the triggers' own, `hub.core_pull_title_lock` (one of
+    256 in all, the bucket of the organization and the prefix hashed together), so a transaction of many titles holds at
+    most 256 such locks, whatever the number of organizations. It comes before the repository's lock (the migration's
+    lock order)."""
+    found = None if title is None or org_id is None else TITLE_RE.match(title)
+    if found is not None:
+        connection.execute(
+            "SELECT pg_catalog.pg_advisory_xact_lock_shared(hub.core_pull_title_lock(%s::uuid, %s))",
+            (org_id, found.group(1)),
+        )
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('core_pull_claimed:' || %s::uuid, 0))",
         (repo_id,),
