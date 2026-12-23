@@ -4,7 +4,7 @@
 // menu is a keyboard menu: the arrow keys, Home and End move, Escape closes it and returns to its button, and it
 // closes when the focus leaves it. The block only calls `onSelect`; a confirmation stays with the caller.
 import '../../core/i18n/lazy/calm';
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { PRIMARY } from '../screens/members/ActionDialog';
 
@@ -57,6 +57,17 @@ const KEYS: Readonly<Record<string, (index: number, count: number) => number>> =
 const NONE: readonly Action[] = [];
 const USABLE = 'button:not([disabled])';
 
+/**
+ * Whether a menu that opens below its button would end under the floor of the visible page - the phone's bottom
+ * navigation where it is shown (`shell.bottom`), else the lower edge of the viewport - while it fits above the button:
+ * then it opens above, so none of its entries is covered (a row near the end of a page on a short phone, where the page
+ * cannot scroll further).
+ */
+export function opensUp(menu: DOMRect, button: DOMRect, bar: Element | null, viewport: number): boolean {
+  const floor = bar !== null && bar.getClientRects().length > 0 ? bar.getBoundingClientRect().top : viewport;
+  return menu.bottom > floor && button.top - menu.height >= 0;
+}
+
 export function ActionGroup(props: ActionGroupProps) {
   const { primary, more = NONE, destructive = NONE, testId = 'calm.actions', look = 'bordered' } = props;
   const { t } = useI18n();
@@ -65,6 +76,18 @@ export function ActionGroup(props: ActionGroupProps) {
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const [up, setUp] = useState(false);
+  // before the opened menu is painted: above its button where below it would be covered (`opensUp`)
+  useLayoutEffect(() => {
+    if (!open) {
+      setUp(false);
+      return;
+    }
+    const bar = document.querySelector('[data-testid="shell.bottom"]');
+    setUp(
+      opensUp(menu.current!.getBoundingClientRect(), root.current!.getBoundingClientRect(), bar, window.innerHeight),
+    );
+  }, [open]);
   // the opened menu takes the focus: its first action that can be used
   useEffect(() => {
     if (open) menu.current!.querySelector<HTMLElement>(USABLE)?.focus();
@@ -171,7 +194,10 @@ export function ActionGroup(props: ActionGroupProps) {
           role="menu"
           aria-label={props.label ?? t('calm.actions.more')}
           // the design's menu: radius 12, a 1 px line and no shadow, an inset of 8 px around its entries
-          className="absolute right-0 top-full z-20 mt-2 flex w-max min-w-[220px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white p-2"
+          className={`absolute right-0 z-20 flex w-max min-w-[220px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white p-2 ${
+            up ? 'bottom-full mb-2' : 'top-full mt-2'
+          }`}
+          data-up={up}
           onKeyDown={onKey}
           // a browser that does not focus a clicked button must not take the click for the focus leaving the menu
           onMouseDown={(event) => event.preventDefault()}

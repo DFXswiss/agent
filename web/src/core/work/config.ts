@@ -117,12 +117,13 @@ export function parseIssueTypes(body: unknown): IssueTypes | null {
   return { builtIn, types };
 }
 
-const orgPath = (org: string, ...parts: string[]): string =>
-  ['/v1/orgs', org, ...parts].map((part, index) => (index === 0 ? part : encodeURIComponent(part))).join('/');
+// every path is a literal of its route, so the parity check of the routes the web client calls reads it
+// (`tests/platform/test_agent_parity.py`)
+const seg = encodeURIComponent;
 
 /** Reads every resolution of `org`, the archived ones too. */
 export async function readResolutions(context: Pick<TasksContext, 'client'>, org: string): Promise<ResolutionRow[]> {
-  const body = await context.client.request('GET', `${orgPath(org, 'resolutions')}?archived=true`);
+  const body = await context.client.request('GET', `/v1/orgs/${seg(org)}/resolutions?archived=true`);
   return parseResolutionRows(body) ?? out();
 }
 
@@ -135,7 +136,7 @@ export async function readIssueTypes(
   org: string,
 ): Promise<IssueTypes> {
   const generation = context.store.generation;
-  const body = await context.client.request('GET', `${orgPath(org, 'issue-types')}?archived=true`);
+  const body = await context.client.request('GET', `/v1/orgs/${seg(org)}/issue-types?archived=true`);
   const found = parseIssueTypes(body) ?? out();
   // an answer after a sign-out writes nothing into the next person's store
   if (context.store.generation === generation) putTypes(context.store, org, ownTypes(body)!);
@@ -199,7 +200,9 @@ export async function putResolution(
   id: string,
   position: number,
 ): Promise<ResolutionRow> {
-  const body = await context.client.request('PUT', orgPath(org, 'resolutions', id), { body: { position } });
+  const body = await context.client.request('PUT', `/v1/orgs/${seg(org)}/resolutions/${seg(id)}`, {
+    body: { position },
+  });
   const row = isRecord(body) ? parseResolutionRows({ resolutions: [body.resolution] })?.[0] : undefined;
   return row?.id === id ? row : out();
 }
@@ -218,7 +221,7 @@ export async function putIssueType(
   id: string,
   fields: TypeFields,
 ): Promise<OwnTypeRow> {
-  const body = await context.client.request('PUT', orgPath(org, 'issue-types', id), {
+  const body = await context.client.request('PUT', `/v1/orgs/${seg(org)}/issue-types/${seg(id)}`, {
     body: { level: fields.level, icon: fields.icon, color: fields.color },
   });
   const row = isRecord(body) ? parseIssueTypes({ built_in: [], types: [body.type] })?.types[0] : undefined;
@@ -233,9 +236,15 @@ export async function archiveConfig(
   id: string,
   archived: boolean,
 ): Promise<void> {
-  const body = await context.client.request('POST', orgPath(org, what, id, archived ? 'archive' : 'unarchive'), {
-    body: {},
-  });
+  const paths = {
+    resolutions: archived
+      ? `/v1/orgs/${seg(org)}/resolutions/${seg(id)}/archive`
+      : `/v1/orgs/${seg(org)}/resolutions/${seg(id)}/unarchive`,
+    'issue-types': archived
+      ? `/v1/orgs/${seg(org)}/issue-types/${seg(id)}/archive`
+      : `/v1/orgs/${seg(org)}/issue-types/${seg(id)}/unarchive`,
+  };
+  const body = await context.client.request('POST', paths[what], { body: {} });
   const row = isRecord(body) ? (what === 'resolutions' ? body.resolution : body.type) : undefined;
   const key = what === 'resolutions' ? 'resolution_id' : 'type_id';
   if (!isRecord(row) || row[key] !== id || (row.archived_at !== null) !== archived) out();

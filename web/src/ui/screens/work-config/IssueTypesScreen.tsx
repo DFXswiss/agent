@@ -249,7 +249,7 @@ function TypeDialog({
             {ICONS.map((code) => (
               <label
                 key={code}
-                className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded px-2 has-[:checked]:bg-theme-surface-mark"
+                className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded border border-transparent px-2 has-[:checked]:border-theme-accent-border-strong has-[:checked]:font-semibold"
               >
                 <input
                   type="radio"

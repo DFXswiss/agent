@@ -3,7 +3,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { type Action, ActionGroup } from '../../../src/ui/calm/ActionGroup';
+import { type Action, ActionGroup, opensUp } from '../../../src/ui/calm/ActionGroup';
 import { mount } from './harness';
 
 function actions() {
@@ -206,5 +206,47 @@ describe('ActionGroup', () => {
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' });
     expect(more).toHaveFocus();
     expect(calls).toEqual([]);
+  });
+
+  it('opens above its button where below it the menu would end under the bottom navigation or the viewport', () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height }) as DOMRect;
+    const bar = document.createElement('nav');
+    // no bottom navigation shown: the floor is the viewport's lower edge
+    expect(opensUp(rect(600, 200), rect(560, 44), null, 844)).toBe(false);
+    expect(opensUp(rect(700, 200), rect(660, 44), null, 844)).toBe(true);
+    // not enough room above either: it stays below
+    expect(opensUp(rect(120, 200), rect(100, 44), null, 260)).toBe(false);
+    // a bottom navigation that is shown is the floor
+    document.body.append(bar);
+    bar.getClientRects = () => [rect(780, 64)] as unknown as DOMRectList;
+    bar.getBoundingClientRect = () => rect(780, 64);
+    expect(opensUp(rect(600, 200), rect(560, 44), bar, 844)).toBe(true);
+    // a hidden one (above `md`) is none
+    bar.getClientRects = () => [] as unknown as DOMRectList;
+    expect(opensUp(rect(600, 200), rect(560, 44), bar, 844)).toBe(false);
+    bar.remove();
+  });
+
+  it('marks the opened menu above its button by what the page shows around it', () => {
+    const { action } = actions();
+    const tall = 2000;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const menu = this.getAttribute('role') === 'menu';
+      return { top: menu ? tall : 900, bottom: menu ? tall + 100 : 944, height: menu ? 100 : 44 } as DOMRect;
+    };
+    try {
+      mount(<ActionGroup more={[action('edit', 'Edit')]} />);
+      fireEvent.click(screen.getByTestId('calm.actions.more'));
+      expect(screen.getByRole('menu')).toHaveAttribute('data-up', 'true');
+      expect(screen.getByRole('menu').className).toContain('bottom-full');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      expect(screen.queryByRole('menu')).toBeNull();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+    fireEvent.click(screen.getByTestId('calm.actions.more'));
+    expect(screen.getByRole('menu')).toHaveAttribute('data-up', 'false');
+    expect(screen.getByRole('menu').className).toContain('top-full');
   });
 });
