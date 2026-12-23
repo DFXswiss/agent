@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub import vm_size
 from agent_hub.centralbuilds.loop import MAX_PLACEMENTS
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -79,7 +80,7 @@ def test_an_order_waits_once_per_kind_and_commit(bench: Bench) -> None:
     assert first["result"] == "ordered"
     assert first["build"]["state"] == "waiting"
     assert (first["build"]["cpus"], first["build"]["timeout_seconds"], first["build"]["max_bytes"]) == (
-        store.DEFAULT_CPUS,
+        vm_size.DEFAULT_CPUS,
         store.DEFAULT_TIMEOUT_S,
         store.DEFAULT_MAX_BYTES,
     )

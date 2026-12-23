@@ -7,7 +7,8 @@ of the devices (rule E-96: nothing new on the macOS of a device; rule E-76: the 
 
 **Order** (`order`, `POST /v1/platform/image-builds`, the operator with the platform root): a build of one kind of one
 commit of this repository, with the fixed task the build VM belongs to and is billed to (as a build rule's task, ADR-538
-section 4c point 3), its cores (a size of the package catalogue), its time limit and its size limit. The orders of a
+section 4c point 3), its cores (a size of the package catalogue; an order that names none gets the hub's one default,
+`agent_hub.vm_size.DEFAULT_CPUS`, 1 core, rule E-78), its time limit and its size limit. The orders of a
 kind are serialized: an order takes the kind's transaction lock (`ORDER_LOCK`) only when it is free and is refused
 `409 conflict` while another order of the kind holds it (the operator orders again), so no order waits and two orders
 never both stay waiting. One build of a kind and commit lives at a time: a repeated order of a build that lives or was
@@ -143,7 +144,7 @@ EXECUTOR_FEATURE = "central.images"
 KEPT = 2
 """The published images of a kind that are not retired: the current one and the one before (the golden clean-up of
 today's runner keeps the same two, `agent_runner.vm.golden_cleanup`)."""
-DEFAULT_CPUS, DEFAULT_TIMEOUT_S, DEFAULT_MAX_BYTES = 4, 3600, 16 * 1024**3
+DEFAULT_TIMEOUT_S, DEFAULT_MAX_BYTES = 3600, 16 * 1024**3
 TIMEOUT_BOUNDS, MAX_BYTES_BOUNDS = (60, 21600), (1024**2, 64 * 1024**3)
 UPLOAD_S = 3600
 """How long the upload of a built image to the executor may take before the build counts as lost."""
@@ -182,8 +183,9 @@ URL_RE = re.compile(rf"https://[!-~]{{1,{ADDRESS_MAX - len('https://')}}}")
 PLACE_LIMIT = 2
 """Waiting builds one placement pass ranks at most, those tried longest ago first; the rest wait for the next pass. The
 placement holds the audit lock from its reads of the live builds to its commit and reads the scheduler's candidates of
-the build's workgroup for each build (`ranked_device`, about 15 ms at 300 devices), so two keep that transaction well
-below 100 ms; builds are ordered a few per release, so two per pass of 30 s place every one soon."""
+the build's workgroup for each build (`ranked_device`), so the bound keeps that span to two rankings; how long one
+takes is not measured (the timing tests of `tests/platform/hub/images/test_images_timing.py` have never run). The
+waiting builds that do not fit wait for the next passes, every 30 s."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"
@@ -491,7 +493,7 @@ def order(
     new build and `exists` for the build of this kind and commit that lives or was published (nothing changes then).
     `request_invalid` for cores outside the catalogue or bounds outside their range, `not_found` for an unknown task,
     `conflict` while another order of the kind runs (`ORDER_LOCK`, never waited for)."""
-    cores = DEFAULT_CPUS if cpus is None else cpus
+    cores = vm_size.DEFAULT_CPUS if cpus is None else cpus
     limit = DEFAULT_TIMEOUT_S if timeout_seconds is None else timeout_seconds
     size = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
     if kind not in KINDS or cores not in vm_size.ALL_SIZES:

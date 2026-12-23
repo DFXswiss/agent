@@ -4216,6 +4216,7 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/platform/image-builds` **(ML-05)**
   - Auth, right: root; only while the feature `central_images` is on
   - Answer: body `{kind, source_commit, task_id, cpus?, timeout_seconds?, max_bytes?}` → `{result, build}`: `ordered` (a waiting build of the same kind is superseded) or `exists` (the build of this kind and commit that lives or was published; nothing changes); an unknown task `404 not_found`, cores outside the catalogue `400 request_invalid` (ADR-2020 D-2020-8, `contracts/changes/ML-05.md`).
+    An order without `cpus` gets 1 core, the hub's one default of a VM that names no size (`agent_hub.vm_size.DEFAULT_CPUS`, rule E-78).
     While another order of the kind runs at the same moment the order is `409 conflict`: the orders of a kind are serialized without a wait, and the operator orders again.
     The optional fields are left out or integers; a null is `400 request_invalid`.
     Each order gets its place in the orders of its kind under that lock (`ordinal`), by which the images of the kind rank.

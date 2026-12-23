@@ -1131,7 +1131,7 @@ def _image_command(image: argparse.ArgumentParser) -> None:
     image.add_argument("--kind", choices=["golden", "work"], required=True)
     image.add_argument("--commit", type=commit_text, required=True, help="the commit of this repository")
     image.add_argument("--task", type=uuid_text, required=True, help="the fixed task the build VM is billed to")
-    image.add_argument("--cpus", type=int, default=None, help="cores of the build VM (default 4)")
+    image.add_argument("--cpus", type=int, default=None, help="cores of the build VM (default 1)")
     image.add_argument("--timeout-seconds", type=int, default=None, help="time limit (default 3600)")
     image.add_argument("--max-bytes", type=int, default=None, help="size limit of the image (default 16 GiB)")
 

@@ -414,6 +414,18 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
         # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
         # never the moving figures the next report carries again; the hub deletes no row of either
+        "launcher_order": (
+            Kept(DEVICE, ("id",), excluded=("boot",), watched=("state",), events="UPDATE", changed=True),
+        ),
+        "launcher_report": (
+            Kept(
+                DEVICE,
+                ("device_id",),
+                watched=("version", "instances", "images", "evidence"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the images of the VMs (ADR-2020 D-2020-8, ML-05, 20261223114500_vm_images): hub-wide like the central builds;
         # the tables are the only record of a build and an image (no audit row of their own, audit/generic_routes.py),
         # so every change of a build's state and placement and an image's retirement is kept; the hub deletes no row
@@ -427,18 +439,6 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "vm_image": (Kept(HUB, ("sha256",), watched=("retired_at",), events="UPDATE", changed=True),),
-        "launcher_order": (
-            Kept(DEVICE, ("id",), excluded=("boot",), watched=("state",), events="UPDATE", changed=True),
-        ),
-        "launcher_report": (
-            Kept(
-                DEVICE,
-                ("device_id",),
-                watched=("version", "instances", "images", "evidence"),
-                events="UPDATE",
-                changed=True,
-            ),
-        ),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
         # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
