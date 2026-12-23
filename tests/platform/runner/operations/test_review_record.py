@@ -121,8 +121,8 @@ def test_a_review_comment_the_hub_says_it_ended_names_the_record(op_type: str) -
 
 
 def test_the_flag_review_ended_of_a_refusal() -> None:
-    """`review_ended` is read from a refusal as the contract's const true; absent it is no end, any other value or the
-    flag on an accepted answer is no decision."""
+    """`review_ended` is read from a refusal as the contract's const true, only on a rejection `params_invalid` (check
+    H3b); absent it is no end, any other value, the flag on another refusal or on an accepted answer is no decision."""
     decided = register.parse_decision({"state": "rejected", "error_code": "params_invalid", "review_ended": True})
     assert (decided.state, decided.error_code, decided.review_ended) == ("rejected", "params_invalid", True)
     plain = register.parse_decision({"state": "rejected", "error_code": "params_invalid"})
@@ -131,6 +131,9 @@ def test_the_flag_review_ended_of_a_refusal() -> None:
         {"state": "rejected", "error_code": "params_invalid", "review_ended": False},
         {"state": "rejected", "error_code": "params_invalid", "review_ended": "true"},
         {"state": "accepted", "review_ended": True},
+        {"state": "denied", "error_code": "rights_denied", "review_ended": True},
+        {"state": "denied", "error_code": "params_invalid", "review_ended": True},
+        {"state": "rejected", "error_code": "review_duplicate", "review_ended": True},
     ):
         with pytest.raises(ValueError, match="decision"):
             register.parse_decision(bad)

@@ -79,7 +79,10 @@
       "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     },
     "review_ended": {
-      "const": true,
+      "type": "boolean",
+      "enum": [
+        true
+      ],
       "description": "github.comment or web.request rejected params_invalid by check H3b because the switch records_decide is on and the review record decides the pull request's review (docs/platform/pull-request-records.md, \"When the comments end\"); a repetition of the registration answers it; missing for every other registration"
     }
   },

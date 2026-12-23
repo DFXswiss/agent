@@ -809,8 +809,8 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     if needs is not None and code != OUTDATED:
         raise ValueError("decision")  # the contract: the field only with the code
     ended = data.get(REVIEW_ENDED)
-    if REVIEW_ENDED in data and ended is not True:
-        raise ValueError("decision")  # the contract's const true
+    if REVIEW_ENDED in data and (ended is not True or (state, code) != ("rejected", "params_invalid")):
+        raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
     return Decision(
         str(state),
         error_code=known_code(code),
