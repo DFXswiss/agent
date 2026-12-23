@@ -7,12 +7,12 @@ import { withQuery } from '../../../src/core/tasks/filters';
 import { listTarget } from '../../../src/core/tasks/list';
 import {
   checkRange,
-  type ColumnFilter,
   HUB_RANGE_FIELDS,
   hubRange,
   hubRangeClauses,
   hubRangesFit,
   leftToHub,
+  type RangeFilter,
   withTableQuery,
 } from '../../../src/core/tasks/table';
 import { NO_VIEW_FILTERS, saveView, type ViewBody } from '../../../src/core/tasks/views';
@@ -20,7 +20,7 @@ import { setSwitch } from '../work/fixtures';
 import { taskWorld } from './world';
 
 const DATE_FIELD = 'field:0190f000-0000-7000-8000-0000000000f1';
-const range = (column: string, min: string, max: string): ColumnFilter => ({ column, kind: 'range', min, max });
+const range = (column: string, min: string, max: string): RangeFilter => ({ column, kind: 'range', min, max });
 
 describe('the hub ranges of the table', () => {
   it('sends the ranges of the number, the creation and the last activity as clauses, never a range with a problem', () => {
