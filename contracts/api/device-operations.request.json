@@ -546,6 +546,21 @@
             }
           ]
         },
+        "pull_page": {
+          "type": "object",
+          "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "additionalProperties": false
+        },
         "handover": {
           "type": "boolean",
           "const": true,

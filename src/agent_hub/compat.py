@@ -120,6 +120,8 @@ FACTS: dict[str, Fact] = {
     # and is refused `CODE` below 7 or of an unknown version by its version, not by this field (ADR-1932, amendment of
     # 2026-12-22 point 3, `readying.refuses_below_gate_work`)
     "ready_target": Fact(GATED, "ADR-1939", "ready.hub"),
+    # PR-2279: without it the hub answers no page address and the device writes the text as before
+    "pull_page": Fact(OPTIONAL, "PR-2279"),
     # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),

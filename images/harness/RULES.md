@@ -751,8 +751,9 @@ Operation types and parameter examples:
   `{"type": "task.todo_add", "params": {"text": "Add the test of the empty input"}}`
 - `task.todo_done` – mark an open to-do of your task done by a pull request of a core repository at its head:
   `{"type": "task.todo_done", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1", "repo": "example-org/example-repo", "number": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567"}}`
-- `task.todo_drop` – only a person drops a to-do; a session's request is denied, so ask the person with
-  `human.question` to drop it:
+- `task.todo_drop` – only a person drops a to-do; a session's request is denied, so finish the rest of your work and
+  name the to-do in your last answer as one line `Open for a person: drop the to-do <todo_id> | only a person drops a
+  to-do | agent-platform todo drop --task <task_id> --todo <todo_id>`:
   `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
