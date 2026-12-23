@@ -286,20 +286,21 @@ def move(account: Account, args: Any) -> dict[str, Any]:
     """`credentials move-kas` (module docstring)."""
     require_on(account)
     org = resolve_org(account, getattr(args, "org", None))
-    for attempt in range(2):
-        try:
-            result = _move_once(account, org)
-        except PlatformError as error:
-            if error.fields.get("hub_error") == "version_conflict" and attempt == 0:
-                continue
+    try:
+        result = _move_once(account, org)
+    except PlatformError as error:
+        if error.fields.get("hub_error") != "version_conflict":
             raise _refusal(error) from None
-        if result is not None:
-            return result
-        found = fetch(account, org)
-        header = None if found is None else found["record"].get("header")
-        stored = {"version": header.get("version")} if isinstance(header, dict) else None
-        return {"moved": False, "org_id": org, "reason": "no_own_kas", "kas": stored}
-    raise PlatformError("hub_refused", hub_error="version_conflict")
+        try:  # a version written meanwhile: read again once
+            result = _move_once(account, org)
+        except PlatformError as again:
+            raise _refusal(again) from None
+    if result is not None:
+        return result
+    found = fetch(account, org)
+    header = None if found is None else found["record"].get("header")
+    stored = {"version": header.get("version")} if isinstance(header, dict) else None
+    return {"moved": False, "org_id": org, "reason": "no_own_kas", "kas": stored}
 
 
 def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:

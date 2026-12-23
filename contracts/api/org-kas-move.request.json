@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "record": {
-      "$ref": "../common.json#/$defs/credential_record"
+      "$ref": "../common.json#/$defs/credential_record_kas"
     },
     "expected_version": {
       "$ref": "../common.json#/$defs/count"

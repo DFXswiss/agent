@@ -18,13 +18,15 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from agent_platform import devicereq, kas, kas_mailbox, orgkas, orgsubs, relay
+from agent_platform import devicereq, kas, kas_mailbox, orgkas, orgsubs, relay, subscriptions
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+from agent_runner.crypto.log.wraps import cred_readers
 
 from .fakes.kas import PASSWORD, KasFake
 from .fakes.kas import account as mail_account
@@ -67,7 +69,10 @@ class Hub:
         self.org = self.log.state.org
         self.features: Json = {"org_kas": True}
         self.keys: dict[int, tuple[bytes, set[str]]] = {}
-        """Epoch -> the organization's key and the recipients of the wraps the tool sent for it (`_rotate`)."""
+        """Epoch -> the organization's key and the recipients of the wraps the tool sent for it (`_rotate`): for the
+        test's own checks only; a person's keys come from the signed wraps (`Person.org_cred_keys`)."""
+        self.wraps: list[Json] = []
+        """The wraps the tool sent, as `GET /v1/wraps` serves them, with the hub's `wrapped_by` (the sender)."""
         self.drawn = b""
         self.org_record: Json | None = None
         self.own: dict[str, Json] = {}
@@ -77,9 +82,24 @@ class Hub:
         self.own_subs: dict[str, tuple[str, Json]] = {}
         """Record -> (owner, record) of the users' own subscriptions."""
         self.reveals: list[tuple[str, int]] = []
+        self.sub_puts: list[tuple[str, str, str]] = []
+        """(caller, record, owner) of every `PUT /v1/subscriptions/{id}`."""
+        self.events: list[str] = []
+        """The order of the takeover's steps: `provider` (a password set), `store`, `check` (a device request)."""
         self.calls: list[tuple[str, str, str]] = []
         self.refuse_reveal = False
         self.conflicts = 0
+        """Moves refused as `version_conflict` before one is taken."""
+        self.put_conflicts = 0
+        """`PUT .../kas` refused as `version_conflict` before one is taken."""
+        self.kas_answer: Any = None
+        """In place of the answer of `GET .../kas`: an answer, or an exception to raise."""
+        self.gone: set[str] = set()
+        """Subscriptions the list names that are gone when read (`404`)."""
+        self.answers: dict[str, Json] = {}
+        """The device's answers of `mailbox.check` by request ID (`boundary`; default valid)."""
+        self.chosen: list[object] = []
+        """The organization each device choice of the takeover named (`boundary`)."""
 
     @property
     def epoch(self) -> int:
@@ -116,7 +136,11 @@ class Hub:
             records = [] if self.org_record is None else [{"kind": "kas", "record": self.org_record}]
             return {"subscriptions": rows, "program_records": records, "rotation_due": False}
         if (method, path) == ("POST", f"{base}/credentials/rotate"):
-            return self._rotate(body)
+            return self._rotate(caller, body)
+        if (method, path) == ("GET", "/v1/wraps"):
+            return {"wraps": [dict(item) for item in self.wraps if item["recipient_id"] == caller.actor]}
+        if method == "PUT" and path.startswith("/v1/subscriptions/"):
+            return self._put_subscription(caller, path.rsplit("/", 1)[1], body)
         if (method, path) == ("GET", "/v1/me/credentials/kas"):
             if caller.user_id not in self.own:
                 raise refused("not_found")
@@ -131,6 +155,8 @@ class Hub:
             return {"subscriptions": [self._meta(rid, rec, caller.user_id) for rid, rec in mine]}
         if method == "GET" and path.startswith("/v1/subscriptions/"):
             rid = path.rsplit("/", 1)[1]
+            if rid in self.gone:
+                raise refused("not_found")
             if rid in self.subs:
                 return {"owner_id": self.org, "primary": False, "record": self.subs[rid]}
             owner, record = self.own_subs[rid]
@@ -145,6 +171,10 @@ class Hub:
         stored = self.org_record
         version = 0 if stored is None else int(stored["header"]["version"])
         if (method, part) == ("GET", ""):
+            if isinstance(self.kas_answer, Exception):
+                raise self.kas_answer
+            if self.kas_answer is not None:
+                return dict(self.kas_answer)
             if stored is None:
                 raise refused("not_found")
             return {"record": stored, "updated_at": TS}
@@ -165,6 +195,9 @@ class Hub:
         header = body["record"]["header"]
         assert (header["owner"], header["kind"], header["epoch"]) == (self.org, "kas", self.epoch)
         if (method, part) == ("PUT", ""):
+            if self.put_conflicts:
+                self.put_conflicts -= 1
+                raise refused("version_conflict", expected=version)
             if body["expected_version"] != version:
                 raise refused("version_conflict", expected=version)
             assert header["version"] == version + 1
@@ -187,8 +220,27 @@ class Hub:
         del self.own[caller.user_id]
         return {"version": header["version"]}
 
-    def _rotate(self, body: Json) -> Json:
-        assert body["epoch"] == self.epoch + 1
+    def _put_subscription(self, caller: Person, rid: str, body: Json) -> Json:
+        """`PUT /v1/subscriptions/{id}`: the next version of a subscription under its current owner, as the hub keeps
+        it (the owner the header names must be the stored one, the version the next)."""
+        header = body["record"]["header"]
+        if rid in self.subs:
+            stored, owner = self.subs[rid], self.org
+        else:
+            owner, stored = self.own_subs[rid]
+        assert (header["owner"], header["version"]) == (owner, stored["header"]["version"] + 1), header
+        assert body["expected_version"] == stored["header"]["version"]
+        self.sub_puts.append((caller.label, rid, owner))
+        self.events.append("store")
+        if rid in self.subs:
+            self.subs[rid] = body["record"]
+        else:
+            self.own_subs[rid] = (owner, body["record"])
+        return {"version": header["version"]}
+
+    def _rotate(self, caller: Person, body: Json) -> Json:
+        if body["epoch"] != self.epoch + 1:
+            raise refused("version_conflict", expected=self.epoch + 1)
         for record in body["records"]:
             header = record["header"]
             if header["kind"] == "kas":
@@ -203,6 +255,7 @@ class Hub:
         for wrap in body["wraps"]:
             assert (wrap["scope"], wrap["scope_id"], wrap["epoch"]) == ("cred", self.org, body["epoch"])
             recipients.add(wrap["recipient_id"])
+            self.wraps.append({**wrap, "wrapped_by": caller.actor})
         assert self.admins <= recipients
         self.keys[body["epoch"]] = (self.drawn, recipients)
         return {"epoch": body["epoch"], "records": len(body["records"])}
@@ -244,8 +297,13 @@ class Person:
         assert org == self.hub.org
         return self.hub.log
 
-    def org_cred_keys(self, _org: str) -> dict[int, bytes]:
-        return {epoch: key for epoch, (key, readers) in self.hub.keys.items() if self.user_id in readers}
+    def wraps(self) -> list[Json]:
+        return cast(list[Json], self.hub.call(self, "GET", "/v1/wraps")["wraps"])
+
+    def org_cred_keys(self, org: str) -> dict[int, bytes]:
+        """The real rule (`Account.org_cred_keys`): each wrap to this person checked against the verified log
+        (`check_cred_wrap`: W1/W2 of the organization's `cred` scope) and unwrapped with the person's own key."""
+        return Account.org_cred_keys(cast(Any, self), org)
 
     def org_cred_key(self, org: str) -> tuple[int, bytes]:
         found = self.org_cred_keys(org)
@@ -431,14 +489,13 @@ def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
     assert hub.org_record is not None
     assert (hub.org_record["header"]["epoch"], hub.org_record["header"]["version"]) == (2, 2)
     assert orgkas.reveal(cast(Any, alice), _args())["password"] == SECRET
-    assert carol.org_cred_keys(hub.org) == {1: hub.keys[1][0]}  # the former admin holds the old epoch only
+    # the former admin received epoch 1 before it left, never epoch 2; its own tool no longer counts even its old wrap
+    assert carol.user_id in hub.keys[1][1]
+    assert carol.org_cred_keys(hub.org) == {}
     listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
     assert listed["program_subscriptions"] == []  # the KAS login is no subscription
-    assert listed["kas"] == {
-        "id": hub.org_record["header"]["id"],
-        "version": 2,
-        "show": "agent-platform credentials show-kas",
-    }
+    # ID and version only: no command is named, since `show-kas` is refused while the switch is off
+    assert listed["kas"] == {"id": hub.org_record["header"]["id"], "version": 2}
 
 
 def test_a_kas_login_whose_author_left_is_read_and_rotated_by_the_remaining_admin(hub: Hub) -> None:
@@ -526,7 +583,8 @@ def test_a_former_admin_cannot_sign_under_an_older_epoch_after_the_rotation(hub:
     orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
     assert hub.org_record is not None
     hub.org_record = _forged(hub, "carol", 1, int(hub.org_record["header"]["version"]) + 1)
-    assert 1 in carol.org_cred_keys(hub.org)  # the former admin holds the old epoch, never the new one
+    # the former admin received epoch 1 (it kept the key), never epoch 2
+    assert (carol.user_id in hub.keys[1][1], carol.user_id in hub.keys[2][1]) == (True, False)
     _all_refused(hub, alice)
     assert kas_api.calls == []
 
@@ -541,6 +599,40 @@ def test_a_device_that_was_a_reader_never_writes_the_kas_login(hub: Hub, kas_api
     hub.org_record = _forged(hub, "device", 1, 2)
     _all_refused(hub, alice)
     assert kas_api.calls == []
+
+
+def test_a_device_that_is_a_reader_now_never_writes_the_kas_login(hub: Hub) -> None:
+    """A device assigned to a workgroup is a reader of the organization's key, but no author of its KAS login: its
+    record is refused while it is assigned and after it was taken out."""
+    alice = person(hub, "alice")
+    store(alice)
+    assert v.pid("device") in cred_readers([hub.log.state], hub.org)
+    hub.org_record = _forged(hub, "device", 1, 2)
+    _all_refused(hub, alice)
+    hub.unassign_device()
+    _all_refused(hub, alice)
+
+
+def test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_leaves(hub: Hub) -> None:
+    """The key model's wrap rule (`check_cred_wrap`, W1/W2 of the organization's `cred` scope, vector
+    `cred_org_removed_admin_is_no_wrapper`): a wrap counts only while its signer is a reader or an admin now. When the
+    admin who made the epoch - and so signed every wrap of it - is demoted, every other reader's wrap of that epoch is
+    refused: the remaining admin holds no key, so it neither shows, reveals nor rotates the KAS login (nor any other
+    record of the organization). The pull request does not change this rule (ADR-1892, "Open questions")."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(carol)  # carol makes epoch 1 (its wraps signed by carol) and stores the login
+    assert set(alice.org_cred_keys(hub.org)) == {1}
+    assert orgkas.reveal(cast(Any, alice), _args())["password"] == SECRET
+    hub.demote("carol")
+    assert alice.org_cred_keys(hub.org) == {}  # carol's wrap to alice is refused now
+    for command in (orgkas.show, orgkas.reveal):
+        with pytest.raises(PlatformError) as no_key:
+            command(cast(Any, alice), _args())
+        assert no_key.value.fields["reason"] == "org_key_missing", command
+    with pytest.raises(PlatformError) as no_rotation:
+        orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert no_rotation.value.fields["reason"] == "org_key_missing"
+    assert hub.epoch == 1
 
 
 # --- the move ---
@@ -709,3 +801,335 @@ def test_a_second_admin_runs_the_dry_run_with_the_organizations_login(
     assert agent.value.fields["reason"] == "owner_only"
     for text in (json.dumps(answer), caplog.text, json.dumps(not_org.value.to_json())):
         assert PASSWORD not in text
+
+
+# --- the organization's takeover: provider, store, device check ---
+
+DEVICE_ID = "01930001-0000-7000-8000-0000000000d1"
+RUN = SimpleNamespace(id=None, all_missing=True, dry_run=False, wait=0, device=None, org=None)
+
+
+@pytest.fixture
+def boundary(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Json, object]]:
+    """The device boundary of the takeover: the device the hub prefers for the organization's key
+    (`subscriptions._device` with `org`) and its `mailbox.check` (`submit`, `wait`); each request is kept with the
+    organization it names, and the provider's password changes are put into the hub's order of events."""
+    sent: list[tuple[str, Json, object]] = []
+
+    def device(_account: Any, _device: Any, *, parallel: bool = False, org: object = None, **_rest: Any) -> Any:
+        assert parallel
+        hub.chosen.append(org)
+        return DEVICE_ID, "keys", True
+
+    def submit(_account: Any, target: Any, kind: str, body: Json, *_rest: Any, org: object = None) -> Json:
+        assert target == (DEVICE_ID, "keys")
+        sent.append((kind, dict(body), org))
+        hub.events.append("check")
+        return {"id": f"request-{len(sent)}"}
+
+    def wait(_account: Any, prepared: Json, _seconds: int, _steps: Any) -> Json:
+        return hub.answers.get(prepared["id"], {"step": "done", "valid": True})
+
+    original = kas.Kas.set_password
+
+    def set_password(self: Any, mail: Any, password: str) -> None:
+        hub.events.append("provider")
+        original(self, mail, password)
+
+    monkeypatch.setattr(subscriptions, "_device", device)
+    monkeypatch.setattr(kas_mailbox, "submit", submit)
+    monkeypatch.setattr(kas_mailbox, "wait", wait)
+    monkeypatch.setattr(kas.Kas, "set_password", set_password)
+    return sent
+
+
+def _org_body(hub: Hub, rid: str, reader: Person) -> Json:
+    """The organization's subscription as `reader` opens it with its key from its signed wraps."""
+    record = hub.subs[rid]
+    keys = reader.org_cred_keys(hub.org)
+    author = record["header"]["author"]
+    label = next(name for name in ("alice", "carol") if v.pid(name) == author)
+    plain = open_credential(keys[record["header"]["epoch"]], record, v.identity(label).sig_public())
+    return dict(json.loads(plain))
+
+
+def _transfer_back(hub: Hub, rid: str, who: Person) -> None:
+    """A concurrent transfer of the organization's subscription back to `who` (sealed under `who`'s `CK`)."""
+    version = int(hub.subs.pop(rid)["header"]["version"]) + 1
+    body = {"email": "ada@example.org", "kind": "oauth_login", "name": "ada"}
+    fields = new_header(id=rid, owner=who.user_id, kind=SUB, version=version, epoch=1, author=who.actor, ts=TS)
+    hub.own_subs[rid] = (who.user_id, seal_credential(who.ck[1], fields, body_json(body), who.signer.sig))
+
+
+def test_the_organizations_takeover_stores_the_mailbox_under_the_organizations_key(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A second admin takes the mailboxes of the organization's subscriptions over: the provider's password first, then
+    the own mailbox sealed under the organization's key (the hub's owner of the record), then the device's check that
+    names the organization; a refused password and a failed check end their subscription `failed`, the others are
+    done."""
+    caplog.set_level(logging.DEBUG)
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    done = kas_mailbox.from_kas(cast(Any, carol), RUN, cast(Any, None))
+    (row,) = done["subscriptions"]
+    assert (row["subscription_id"], row["result"], done["org_id"]) == (ada, "set_checked", hub.org)
+    assert hub.events == ["provider", "store", "check"]
+    assert hub.chosen == [hub.org]  # a device that holds the organization's key
+    assert boundary == [("mailbox.check", {"subscription_id": ada, "owner": hub.org}, hub.org)]
+    assert hub.sub_puts == [("carol", ada, hub.org)]
+    stored = _org_body(hub, ada, alice)  # the other admin opens it with the organization's key
+    assert stored["mailbox"] == {
+        "imap_host": f"{KAS_LOGIN}.kasserver.com",
+        "imap_port": 993,
+        "imap_user": "m0000001",
+        "imap_password": kas_api.passwords["m0000001"],
+        "email": "ada@example.org",
+    }
+    assert kas_api.passwords["m0000001"] not in json.dumps(done) + caplog.text
+    # a second run: the mailbox is there, nothing changes
+    hub.events.clear()
+    again = kas_mailbox.from_kas(cast(Any, carol), RUN, cast(Any, None))
+    assert (again["subscriptions"][0]["reason"], hub.events) == ("mailbox_present", [])
+
+
+def test_a_refused_password_and_a_failed_check_end_their_subscription_failed(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]]
+) -> None:
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    ben = _org_subscription(hub, alice, "ben@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org"), mail_account("m0000002", "ben@example.org")]
+    order = [
+        row["subscription_id"]
+        for row in kas_mailbox.from_kas(cast(Any, alice), _dry(), cast(Any, None))["subscriptions"]
+    ]
+    first, second = order
+    kas_api.faults["update_mailaccount"] = ["password_syntax_incorrect"]  # the first subscription's password
+    hub.answers["request-1"] = {"step": "done", "valid": False}  # the second one's check
+    with pytest.raises(PlatformError) as failed:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    rows = {row["subscription_id"]: row for row in _rows(failed.value)}
+    assert (failed.value.code, failed.value.fields["failed"]) == ("kas_incomplete", 2)
+    assert (rows[first]["reason"], rows[first]["password_replaced"]) == ("kas_password_syntax_incorrect", False)
+    assert (rows[second]["reason"], rows[second]["valid"]) == ("check_failed", False)
+    assert "mailbox" not in _org_body(hub, first, alice)
+    assert "mailbox" in _org_body(hub, second, alice)
+    assert hub.events == ["provider", "provider", "store", "check"]
+    assert {ada, ben} == {first, second}
+
+
+def _rows(error: PlatformError) -> list[Json]:
+    """The subscriptions of a `kas_incomplete` failure."""
+    return cast(list[Json], error.fields["subscriptions"])
+
+
+def _dry() -> Any:
+    return SimpleNamespace(id=None, all_missing=True, dry_run=True, wait=0, device=None, org=None)
+
+
+def test_a_transfer_back_before_the_password_changes_leaves_the_provider_untouched(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The subscription goes back to a user between the selection and the takeover: it is checked once more right
+    before the provider's password would change, so nothing is sent and nothing is written."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    original = kas.Kas.mail_accounts
+
+    def listed_then_moved(self: Any) -> Any:
+        found = original(self)
+        _transfer_back(hub, ada, carol)
+        return found
+
+    monkeypatch.setattr(kas.Kas, "mail_accounts", listed_then_moved)
+    done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert (done["subscriptions"][0]["result"], done["subscriptions"][0]["reason"]) == (
+        "unchanged",
+        "candidate_changed",
+    )
+    assert kas_api.passwords == {}
+    assert (hub.events, hub.sub_puts, boundary) == ([], [], [])
+
+
+def test_a_transfer_back_after_the_password_changed_writes_nothing_into_the_users_record(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The subscription goes back to a user right after the provider's password changed: the write is pinned to the
+    organization, so the user's record gets no mailbox; the result is `store_failed` with `password_replaced` true."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    original = kas.Kas.set_password
+
+    def set_then_moved(self: Any, mail: Any, password: str) -> None:
+        original(self, mail, password)
+        _transfer_back(hub, ada, carol)
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_then_moved)
+    with pytest.raises(PlatformError) as failed:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    (row,) = _rows(failed.value)
+    assert (row["result"], row["reason"], row["password_replaced"]) == ("failed", "store_failed", True)
+    assert "m0000001" in kas_api.passwords
+    assert (hub.sub_puts, boundary) == ([], [])
+    owner, record = hub.own_subs[ada]
+    assert owner == carol.user_id
+    assert "mailbox" not in json.loads(open_credential(carol.ck[1], record, carol.signer.sig_public()))
+
+
+def _org_mailbox(hub: Hub, rid: str, author: Person) -> None:
+    """The organization's subscription gets an own mailbox by another writer (its next version)."""
+    record = hub.subs[rid]
+    version = int(record["header"]["version"]) + 1
+    box = {"imap_host": "h", "imap_port": 993, "imap_user": "u", "imap_password": "p", "email": "ada@example.org"}
+    body = {"email": "ada@example.org", "kind": "oauth_login", "name": "ada", "mailbox": box}
+    fields = new_header(id=rid, owner=hub.org, kind=SUB, version=version, epoch=1, author=author.actor, ts=TS)
+    hub.subs[rid] = seal_credential(hub.keys[1][0], fields, body_json(body), author.signer.sig)
+
+
+@pytest.mark.parametrize("change", ["gone", "sealed_otherwise"])
+def test_a_candidate_gone_or_unreadable_before_the_password_changes_is_left_alone(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """`_still_candidate`: a subscription removed meanwhile, or one that no longer opens, is `candidate_changed`."""
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    original = kas.Kas.mail_accounts
+
+    def listed_then_changed(self: Any) -> Any:
+        found = original(self)
+        if change == "gone":
+            hub.gone.add(ada)
+        else:
+            hub.subs[ada] = {**hub.subs[ada], "ct": _forged(hub, "alice", 1, 9)["ct"]}
+        return found
+
+    monkeypatch.setattr(kas.Kas, "mail_accounts", listed_then_changed)
+    done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert done["subscriptions"][0]["reason"] == "candidate_changed"
+    assert kas_api.passwords == {}
+
+
+def test_a_mailbox_set_meanwhile_is_never_overwritten(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    original = kas.Kas.set_password
+
+    def set_then_boxed(self: Any, mail: Any, password: str) -> None:
+        original(self, mail, password)
+        _org_mailbox(hub, ada, alice)
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_then_boxed)
+    with pytest.raises(PlatformError) as failed:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    (row,) = _rows(failed.value)
+    assert (row["reason"], row["password_replaced"]) == ("store_failed", True)
+    assert _org_body(hub, ada, alice)["mailbox"]["imap_password"] == "p"  # the other writer's mailbox stays
+    assert hub.sub_puts == []
+
+
+def test_an_organizations_subscription_that_is_gone_or_does_not_open_is_listed_so(hub: Hub, kas_api: KasFake) -> None:
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    gone = _org_subscription(hub, alice, "gone@example.org")
+    broken = _org_subscription(hub, alice, "broken@example.org")
+    hub.gone.add(gone)
+    hub.subs[broken] = {**hub.subs[broken], "ct": _forged(hub, "alice", 1, 9)["ct"]}
+    kas_api.accounts = [mail_account("m0000001", "broken@example.org")]
+    answer = kas_mailbox.from_kas(cast(Any, alice), _dry(), cast(Any, None))
+    rows = {row["subscription_id"]: row for row in answer["subscriptions"]}
+    assert gone not in rows  # removed between the list and its read
+    assert (rows[broken]["result"], rows[broken]["reason"]) == ("unchanged", "unverifiable")
+    assert answer["unverifiable"] == [broken]
+
+
+# --- the tool's error branches of the organization's KAS login ---
+
+
+def test_a_refused_or_malformed_answer_of_the_hub_is_named(hub: Hub) -> None:
+    alice = person(hub, "alice")
+    store(alice)
+    hub.kas_answer = refused("unavailable")
+    with pytest.raises(PlatformError) as unavailable:
+        orgkas.show(cast(Any, alice), _args())
+    assert unavailable.value.fields["hub_error"] == "unavailable"
+    hub.kas_answer = {"record": "sealed", "updated_at": TS}
+    with pytest.raises(PlatformError) as malformed:
+        orgkas.show(cast(Any, alice), _args())
+    assert malformed.value.fields["reason"] == "response_invalid"
+    assert hub.org_record is not None
+    hub.kas_answer = {"record": {**hub.org_record, "header": {**hub.org_record["header"], "owner": OTHER_ORG}}}
+    with pytest.raises(PlatformError) as other_owner:
+        orgkas.show(cast(Any, alice), _args())
+    assert other_owner.value.fields["reason"] == "header_invalid"
+    fields = new_header(id=uuid7(), owner=hub.org, kind="kas", version=1, epoch=1, author=alice.actor, ts=TS)
+    no_login = seal_credential(hub.keys[1][0], fields, body_json({"login": "NOT A LOGIN"}), alice.signer.sig)
+    hub.kas_answer = {"record": no_login, "updated_at": TS}
+    with pytest.raises(PlatformError) as not_kas:
+        orgkas.show(cast(Any, alice), _args())
+    assert not_kas.value.fields["reason"] == "params_invalid"
+
+
+def test_set_kas_refuses_a_malformed_login_and_reads_again_once_after_a_conflict(hub: Hub) -> None:
+    alice = person(hub, "alice")
+    for login, password in (("W0", SECRET), (KAS_LOGIN, "")):
+        with pytest.raises(PlatformError) as malformed:
+            orgkas.store(cast(Any, alice), _args(login=login), password)
+        assert malformed.value.fields["reason"] == "kas"
+        assert password == "" or password not in json.dumps(malformed.value.to_json())
+    hub.put_conflicts = 1
+    assert store(alice)["version"] == 1  # a version written meanwhile: read again once
+    hub.put_conflicts = 2
+    with pytest.raises(PlatformError) as twice:
+        store(alice, "KASCANARY-other")
+    assert twice.value.fields["hub_error"] == "version_conflict"
+
+
+def test_the_move_names_an_own_record_that_does_not_open_and_a_second_conflict(hub: Hub) -> None:
+    alice = person(hub, "alice")
+    orgsubs.ensure_key(cast(Any, alice), hub.org)
+    # an own record that opens but holds no KAS login
+    fields = new_header(id=uuid7(), owner=alice.user_id, kind="kas", version=1, epoch=1, author=alice.actor, ts=TS)
+    hub.own[alice.user_id] = seal_credential(alice.ck[1], fields, body_json({"login": "x"}), alice.signer.sig)
+    with pytest.raises(PlatformError) as not_kas:
+        orgkas.move(cast(Any, alice), _args())
+    assert not_kas.value.fields["reason"] == "kas_unverifiable"
+    _own_record(alice)
+    alice.ck = {1: secrets.token_bytes(32)}  # the own record no longer opens on this computer
+    with pytest.raises(PlatformError) as sealed:
+        orgkas.move(cast(Any, alice), _args())
+    assert sealed.value.fields["reason"] == "kas_unverifiable"
+    _own_record(alice)
+    hub.conflicts = 2
+    with pytest.raises(PlatformError) as twice:
+        orgkas.move(cast(Any, alice), _args())
+    assert twice.value.fields["hub_error"] == "version_conflict"
+    assert alice.user_id in hub.own  # nothing moved
+
+
+def test_a_member_makes_no_key_and_an_admin_without_one_learns_that_it_exists(hub: Hub) -> None:
+    """`orgsubs.ensure_key`: a member is no admin (`not_admin`, nothing stored); an admin whose wraps have not
+    reached it yet finds the organization's epoch at the hub and gets `org_key_missing` (catch-up of another holder)."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    with pytest.raises(PlatformError) as member:
+        store(person(hub, "bob", role="member"))
+    assert member.value.code == "not_admin"
+    store(alice)
+    hub.wraps = [item for item in hub.wraps if item["recipient_id"] != carol.user_id]
+    with pytest.raises(PlatformError) as missing:
+        store(carol)
+    assert missing.value.fields["reason"] == "org_key_missing"
+    assert orgsubs.former_reader_key(hub.log, hub.org, None) is None

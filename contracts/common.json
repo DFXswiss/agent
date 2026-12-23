@@ -4160,6 +4160,86 @@
       ],
       "additionalProperties": false
     },
+    "credential_header_kas": {
+      "type": "object",
+      "description": "credential_header of a record of kind kas, the organization's KAS login (ADR-418 as amended on 2026-12-23): the routes /v1/orgs/{org}/kas take no other kind",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "alg": {
+          "type": "string",
+          "const": "A256GCM-HKDF"
+        },
+        "id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "owner": {
+          "$ref": "#/$defs/uuid"
+        },
+        "kind": {
+          "type": "string",
+          "const": "kas"
+        },
+        "version": {
+          "$ref": "#/$defs/positive"
+        },
+        "epoch": {
+          "$ref": "#/$defs/epoch"
+        },
+        "author": {
+          "$ref": "#/$defs/uuid"
+        },
+        "ts": {
+          "$ref": "#/$defs/time"
+        },
+        "salt": {
+          "$ref": "#/$defs/b64u_32"
+        },
+        "nonce": {
+          "$ref": "#/$defs/b64u_12"
+        }
+      },
+      "required": [
+        "v",
+        "alg",
+        "id",
+        "owner",
+        "kind",
+        "version",
+        "epoch",
+        "author",
+        "ts",
+        "salt",
+        "nonce"
+      ],
+      "additionalProperties": false
+    },
+    "credential_record_kas": {
+      "type": "object",
+      "description": "credential_record of kind kas (credential_header_kas): the organization's KAS login sealed under its credential key",
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/credential_header_kas"
+        },
+        "ct": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+          "minLength": 22,
+          "maxLength": 87382
+        },
+        "sig": {
+          "$ref": "#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "header",
+        "ct",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
     "vault_header": {
       "type": "object",
       "description": "vault item record header, exact key set (04-crypto.md section 4.4a)",

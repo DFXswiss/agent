@@ -1135,15 +1135,26 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
 # --- changes by the owner ---
 
 
-def change(account: Account, record_id: str, edit: Any, resigner: Resigner | None = None) -> dict[str, Any]:
+PINNED_ANY = object()
+"""`change(..., owner=PINNED_ANY)`: the record's current owner, whoever it is (the default)."""
+
+
+def change(
+    account: Account, record_id: str, edit: Any, resigner: Resigner | None = None, *, owner: object = PINNED_ANY
+) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
-    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well."""
+    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
+    the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
+    owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
         if answer.get("primary") is not False:
             raise PlatformError("invalid_argument", reason="primary")
+        # the pinned owner is compared before any key of the record's owner is read
+        if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
+            raise PlatformError("hub_refused", reason="owner_changed")
         org, keys = owner_keys(account, answer)
         try:
             header, body = open_own(account, record_id, answer, keys, resigner, org=org)

@@ -462,6 +462,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Only the person's own identity is shown the password of the organization's KAS login, never an agent or a "
         "session: the user runs `agent-platform credentials reveal-kas` with this tool signed in as the user."
     ),
+    ("hub_refused", "owner_changed"): (
+        "The subscription changed owner meanwhile (a transfer to or from the organization), so nothing was written to "
+        "it; see its owner with `agent-platform subscriptions list` or `agent-platform subscriptions org --org "
+        "<org_id>` and run the command again."
+    ),
+    ("hub_refused", "mailbox_present"): (
+        "The subscription got its own mailbox meanwhile, so nothing was written; see it with `agent-platform "
+        "subscriptions list` and run the command again if needed."
+    ),
     ("hub_refused", "kas_unverifiable"): (
         "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "
         "changed), so it was not moved. Rotate your credential key (`agent-platform credentials rotate`) and run the "

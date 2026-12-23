@@ -154,7 +154,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 
 - A client opens a record of the organization only when its author is a reader of `OCK` (ADR-1892 section 2).
   For the `kas` record alone the client accepts, besides a reader of the verified log's current state, a **former admin**: a principal that was an admin of the organization, or an agent of such an admin, in some earlier state of the organization's verified membership log, unless it is an agent revoked by the current state.
-  Never a device: no device writes this record, so a device that was a reader is no former author.
+  Never a device: no device writes this record, so a device is no author of it at all - neither one assigned now (a current reader of `OCK`) nor one that was a reader.
   Its signature is checked with the signing key it had in the newest such state (`agent_platform.orgsubs.former_reader_key`).
   A key of this path is valid **only for a record under the newest epoch of `OCK` the reading client holds** (`max` of its epochs); a record under an older epoch is `author_not_writer`.
   `opened_org_record` applies the rule with `former` for the kind `kas` only: in `credentials show-kas`, `reveal-kas`, `--from-kas` and the rotation's own read in `subscriptions org-rotate`; the web client mirrors it (`orgKasAuthorKey` in `web/src/core/credentials/orgkeys.ts`, applied by `openOrgKas`; every other record keeps `orgAuthorKey`).
@@ -186,6 +186,9 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - A further subscription of the user's own is no candidate then (`--id` of one is `kas_not_org`): the owner decided "the organization's login only", so it moves to the organization first (`subscriptions transfer`).
   Its mailbox still counts as `in_use`.
 - Every safety rule of section 2 stays: the dry run, the exact match, `in_use`, `shared`, `records_unverifiable`, `autologin_unknown`, the flood delay, the order of the writes and the person's own identity.
+- Against a concurrent transfer (`subscriptions transfer`, either direction): right before the provider's password changes, the subscription is read once more and must still belong to the owner it was selected for and have no own mailbox (else `unchanged` `candidate_changed`, nothing sent).
+  The own mailbox is then written only to a record of that owner, in every attempt of the write (`subscriptions.change` with the owner pinned); a record that changed owner or got a mailbox in between is `failed` `store_failed` with `password_replaced` true, and nothing is written into a record of another owner.
+- The key the remaining admins need: if the admin who made the current epoch of `OCK` leaves, every wrap of that epoch is refused and no admin opens the KAS login any more; see ADR-1892, "Open questions", for the finding and the safe order (rotate before the removal).
 
 ### Private organizations
 

@@ -264,6 +264,42 @@ def test_a_user_moves_its_own_record_to_the_organization(desk: Any) -> None:
     assert _owners(studio) == [(record_id, studio.org, "org", 2, 1)]
 
 
+NOT_CONTRACT = {"contract": False}
+
+
+def test_the_routes_take_only_a_well_formed_kas_record(desk: Any) -> None:
+    """The organization's routes refuse a record of another kind (the contract allows `kas` only), a version that is
+    not `expected_version` + 1, a new record under the ID of another stored record, and a move whose record names
+    another ID than the caller's own; nothing changes."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    other_kind = studio.desk.record(
+        studio.org_actor, "github", epoch=1, author=admin, key=studio.org_key(1), body={"login": "x"}
+    )
+    body = {"record": other_kind, "expected_version": 0}
+    put = admin.browser.put(_url(studio), json=body, extensions=NOT_CONTRACT)
+    assert (put.status_code, put.json()) == (400, {"error": "header_invalid"})
+    jumped = _put(admin, studio, _org_record(studio, uuid7(), 3, admin), 0)
+    assert (jumped.status_code, jumped.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/record/header/version"]}},
+    )
+    own = _own(studio, admin)  # another stored record: the admin's own KAS login from before
+    taken = _put(admin, studio, _org_record(studio, own["header"]["id"], 1, admin), 0)
+    assert (taken.status_code, taken.json()) == (409, {"error": "id_conflict"})
+    moved = {"record": _org_record(studio, uuid7(), 2, admin), "expected_version": 1}
+    other_id = admin.browser.post(_url(studio, "/move"), json=moved)
+    assert (other_id.status_code, other_id.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
+    )
+    move_kind = {"record": other_kind, "expected_version": 1}
+    refused_kind = admin.browser.post(_url(studio, "/move"), json=move_kind, extensions=NOT_CONTRACT)
+    assert (refused_kind.status_code, refused_kind.json()) == (400, {"error": "header_invalid"})
+    assert _owners(studio) == [(own["header"]["id"], admin.id, "user", 1, 1)]
+
+
 def test_switched_on_a_user_stores_no_kas_record_and_keeps_the_one_from_before(desk: Any) -> None:
     studio = Studio(desk)
     writer = studio.scene.writer

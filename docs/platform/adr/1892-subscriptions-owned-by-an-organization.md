@@ -196,4 +196,15 @@ What follows (the details in [ADR-418](418-subscription-mailboxes-from-kas.md), 
 
 ## Open questions for the owner
 
-None left of this ADR: the KAS login is answered above.
+The KAS login is answered above.
+Found on 2026-12-23 (#2192, Review 2), open:
+
+- **The admin who made an epoch of `OCK` leaves**:
+  a wrap of the organization's `cred` scope counts only while its signer is a reader or an active admin now (`check_cred_wrap`, `may_wrap_cred`; vector `cred_org_removed_admin_is_no_wrapper`, KM-35).
+  For `org` and `wg` scopes the log keeps a former holder's wraps valid (`log.epoch_holders`), but the epochs of `OCK` are no entries of the log, so there is no such rule for it.
+  The admin who makes an epoch (`org-rotate`, or the first epoch of a transfer or a KAS login) signs every wrap of it; when that admin is removed or demoted, every reader's wrap of that epoch - the remaining admins' and the devices' - is refused, and records under it, subscriptions and the KAS login alike, open for nobody.
+  The remaining admins then hold no key of the current epoch: `credentials show-kas`, `reveal-kas` and `subscriptions org-rotate` answer `org_key_missing`, the rotation cannot start (it must open every record first), and no catch-up helps (the stored wraps exist, signed by the former admin).
+  Shown by `tests/platform/tool/test_org_kas.py::test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_leaves`.
+- There is no working path for the remaining admins with today's tools: they would have to delete every record of the organization and make a new epoch, which `org-rotate` refuses without a key of the current one.
+  Until the owner decides, the safe order is: the admin who leaves (or another active admin while that admin is still one) runs `subscriptions org-rotate` before the removal or demotion is written, so that the current epoch is made and wrapped by an admin who stays.
+- Options for the decision: a rule for `cred` wraps like `epoch_holders` (accept the wrap of a former admin for an epoch it was a reader of, bounded like the rule of a former reader in ADR-418), or a recovery path that deletes the unreadable records and starts a new epoch; both change the key model (KM-35, the shared vectors) and are left to a change of their own.

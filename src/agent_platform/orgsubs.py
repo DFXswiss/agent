@@ -10,8 +10,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   with the organization's key, the organization's subscription of the second agent program (`program_subscriptions`,
   ADR-1882 as amended on 2026-12-21: kind, ID and version; its login is `agent-platform program login --org <org>`),
   `rotation_due`, and - only while the organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login
-  apart (`kas`: ID and version, the login itself with `credentials show-kas`); without one the answer is that of
-  before.
+  apart (`kas`: ID and version only, also while the switch `org_kas` is off, when no command shows it); without one
+  the answer is that of before.
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
@@ -111,7 +111,8 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         shown.append(entry)
     # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret; its
     # KAS login (ADR-418 as amended on 2026-12-23), listed among the same primary records, is no subscription: only
-    # its ID and version, its login with `credentials show-kas`
+    # its ID and version; no command is named, since `credentials show-kas` is refused while the switch `org_kas` is
+    # off, and a record stored while it was on stays listed for the rotation
     program: list[dict[str, Any]] = []
     kas: dict[str, Any] | None = None
     for item in rows_of(answer, "program_records") if "program_records" in answer else []:
@@ -119,11 +120,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         header = record.get("header") if isinstance(record, dict) else {}
         header = header if isinstance(header, dict) else {}
         if item.get("kind") == KAS:
-            kas = {
-                "id": header.get("id"),
-                "version": header.get("version"),
-                "show": "agent-platform credentials show-kas",
-            }
+            kas = {"id": header.get("id"), "version": header.get("version")}
             continue
         program.append(
             {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version"), "status": "logged_in"}
@@ -337,10 +334,13 @@ def opened_org_record(
     (`(org, excluded devices)`, only for the organization's `kas` record, ADR-418 as amended on 2026-12-23) also a
     former admin or admin's agent by `former_reader_key`, checked with the key it had then and only for a record under
     the newest epoch the caller holds (`max(keys)`, else `author_not_writer`): so the remaining admins read and rotate
-    the KAS login when its author left, and nothing a former admin signs under an older epoch opens."""
+    the KAS login when its author left, and nothing a former admin signs under an older epoch opens. With `former` no
+    device is an author at all, also not a current reader: no device writes the `kas` record (ADR-418 as amended)."""
     header = record.get("header") if isinstance(record, dict) else None
     author = header.get("author") if isinstance(header, dict) else None
     member = log.state.principals.get(author) if isinstance(author, str) else None
+    if former is not None and member is not None and member.kind == DEVICE:
+        raise subscriptions.Unverifiable("author_not_writer")
     sig = None if member is None or author not in readers else str(member.sig)
     newest_only = False
     if sig is None and former is not None:
