@@ -9,6 +9,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 §6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture.
 Until then this decision holds as written.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): the browser VM is requested with 4 cores and 8 GiB, named at the request site, and billed by its cores, not as size `standard`.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): §2 and §6: the idle teardown, the cap of the live picture and the search URL are the hub's `idle.browser_s`, `browser.live_max_kbps` and `browser.search_url` - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
 - Deviates from DESIGN.md: no

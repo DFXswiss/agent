@@ -15,7 +15,7 @@ Design: ADR-093 addendum HOT-38.
 2. **Idle does not work.**
    An outdated VM moves as soon as none of its sessions works: the switch pauses its idle main
    sessions itself (new optional retire hook `pause`, registered by the prompts area: `Deliverer.pause`, the same
-   guest `suspend` as after `SESSION_IDLE_SECONDS`), then stops the VM - which takes the final checkpoints
+   guest `suspend` as after `decisions.idle.session_s`), then stops the VM - which takes the final checkpoints
    (`flush_vm`) - and the sessions continue on the new VM at their next prompt.
    It pauses only when nothing else keeps
    the VM, so no session is paused for a switch that cannot happen.

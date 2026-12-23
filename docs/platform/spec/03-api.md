@@ -831,6 +831,20 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `?before=&limit=` (optional) → devices of the org and platform devices assigned to its workgroups: `{device_id,kind,state,online,last_seen_at,agent_version,capacity,assigned_wgs,assigned_org,vms:[{vm_id,wg_id,state,sessions}],retired}` (`assigned_org`: assigned to the whole organization, ADR-075 §5; `vms` only of workgroups the caller may read;
     `retired`: null, or `{at,by,reason}` for a device a platform operator retired, ADR-1006 - its row stays with `state: "removed"` and no VMs while it is still an active member of the org, and the clients leave it out of their device lists and show its owed removal to the org's admins); without paging at most 10 000 (`truncated`)
 
+- Endpoint: `PUT /v1/orgs/{org}/devices/{device}/operator-root` **(ADR-820, WP-00)**
+  - Right: org:admin
+  - Request → Response: `{guest_operator_root}` (true, false, or null to withdraw the override) →
+    `{field,scope,kind,device_id,value,changed}`: an admin of the organisation that owns the device sets whether the
+    runner account gets root in the guest VMs of that one device (ADR-465 section 6; the device state's
+    `decisions.guest_operator_root`, `hub.device_decision`); null lets the default of organisation devices (off) apply.
+    The same value again writes nothing (`changed: false`); a change writes the audit row `device.decision` and sends
+    the device a `reconcile` hint.
+    `403 forbidden` for anyone but an admin of the organisation, `404 not_found` for a
+    device that is no active device of the organisation (a platform device too), `409 decision_ignored` (pointer
+    `/device`) while the device's runner is below version 19, which ignores
+    `decisions` and keeps its own former setting, `400 request_invalid` for another value.
+    The hub's minimum runner version stays 6 (ADR-1932); a later release raises it to 19 once every device runs 19.
+
 ### 4.6 Tasks and sessions
 
 - Endpoint: `POST /v1/tasks`
@@ -3580,10 +3594,37 @@ row a reader does not see.
     The runner takes the VMs of `order` first, passes the `withheld` ones over and keeps its room check for every VM - no limit, no refusal, no VM started for the count alone (ADR-1872, 05-runner.md §3.3.3).
     It also names `test_rule`, the test programs whose `workvm_exec` the runner refuses so that they run in a test VM of `test.run` (null while the switch `tests_in_run_vm` is off; ADR-1594, 13-work-vm.md §12.1a).
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
+    It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
+    a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
     `400 request_invalid` for another value, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
+- Endpoint: `PUT /v1/platform/decisions` **(ADR-820, WP-00)**
+  - Right: platform:operator
+  - Request → Response: `{field,value,scope,kind?,device_id?}` → `{field,scope,kind,device_id,value,changed}`: a
+    platform operator sets one decision of the devices (a leaf of the device state's `decisions`, for example
+    `idle.session_s` or `guest_operator_root`) as the platform default (`scope: "platform"`), the default of one device
+    kind (`"kind"` with `kind` `platform` or `org`) or the override of one device (`"device"` with `device_id`);
+    `value` null withdraws a kind default or a device override, never the platform default nor the kind default of a
+    field that has no platform default (`guest_operator_root`).
+    The value has the form of its leaf
+    (`agent_hub.device.decisions.LEAVES`); `vm_size.memory_mib` and `vm_size.disk_gib` follow from the cores and the
+    class and are never stored.
+    The same value again writes nothing (`changed: false`); a change writes the audit row
+    `device.decision {field,scope,kind,value,value_sha256}` (a text by its SHA-256) and, for a device, sends it a
+    `reconcile` hint.
+    A size leaf (`vm_size.cpus`, `workvm.max_size`) takes only a size of the class table (rule E-84):
+    for a device override one its class offers (a device without a class: one every class offers), for a platform or
+    kind default one every class offers; any other number is `400 vm_size_invalid` with the pointer `/value`.
+    A device override is `409 decision_ignored` (pointer `/device_id`; the device lists show its running version)
+    while the device's runner is below version 19: such a runner ignores `decisions` and keeps its own former defaults.
+    While the minimum runner version is below 19 (it stays 6, ADR-1932; a later release raises it once every device runs
+    19), a platform or kind default takes only the former runner default (`agent_hub.device.decisions.FORMER_DEFAULTS`,
+    the seeded values): any other value is `409 decision_ignored` with the pointer `/value`, because the runners below 19
+    would keep the former one; setting the former default and withdrawing a kind default stay allowed.
+    `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
+    `400 request_invalid` for anything else.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
   - Right: platform:operator
   - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).
@@ -4352,6 +4393,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 - Method and path: `GET /v1/platform/github-hooks`
   - Auth, right: browser, `platform:admin`
   - Answer: `{hooks:[{id, owner, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`)
+    Since 2026-12-22 (the repair of V-PR2114 of `hub-call-inventory.md`) `deliveries` and `last_delivery_at` are read by key from `hub.github_hook_delivered`, which the feed's write keeps, not counted from the feed at each request; the answer is the same.
 - Method and path: `POST /v1/platform/github-hooks/{id}/retire`
   - Auth, right: browser, `platform:operator`
   - Answer: `{}` → `{id, retired:true}`; an unknown or ended hook `404 not_found`; audit `github_hook.retire {owner}`
@@ -6514,6 +6556,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: only with the hub's decision (the registration's answer names one of its tags, else `upstream_error`, `decision_missing`, nothing started);
     the branch's tip must still be the checked head (`rights_denied` otherwise; a run GitHub names is read back, and one of another head is cancelled and `rights_denied`);
     `POST /actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>` (never a bare name, which GitHub may resolve to a tag), `inputs` and `return_run_details: true`; `run_id` and `html_url` are the run GitHub names, without them (`204`) `run_id` is `null` with `note` and `html_url` the workflow's page; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`.
+    A run whose head GitHub does not name yet at the one read is not cancelled: `run_id` and `html_url` are that run's, with `note` `UNCONFIRMED`, and only the read of the tip held the head (ADR-1259 amendment of 2026-12-23).
     The run's status and conclusion: `github.get_job_logs` with `run_id`, or `github.get_checks` with `head_sha`
 - Type: `github.merge_base`
   - Params: `{repo,number,discard?,github_identity?}`
@@ -7005,8 +7048,9 @@ Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pai
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);
 the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`, `exists` (`POST /v1/tasks` with `orchestrator: true` while the user has a hosted orchestrator, ADR-763));
 `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2).
+Decisions of the devices (ADR-820, §4.5 and §4.11): `decision_ignored` (409) for a decision that runners below version 19, which ignore `decisions`, would not carry out: a device override of such a device (the pointer of the device), and, while the minimum runner version is below 19, a platform or kind default other than the former runner default (pointer `/value`).
 VM packages (`13-work-vm.md` §2): `vm_size_invalid` (400, `detail.reason` `cores_missing`, `cores_not_offered` or `size_name` with the pointer of the field) for a request that creates a workgroup or changes its session VM without one of the offered sizes (`sizes` of `contracts/vm/packages.json`: 1, 2, 4, 8 or 12 cores); `cores_out_of_range` is the former code of an older hub.
-Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
+Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`, `decision_missing` (the runner refuses work whose decision the hub has not sent: `decision_missing <field>`, ADR-820, `contracts/changes/ADR-820-DECISIONS.md`).
 All enumerations of this section are closed lists in `contracts/enums/` (`error-codes.json`, `operation-error-codes.json`, `session-failure-reasons.json`); every document and implementation references them.
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,
 `repo_not_accessible`, `branch_protected`, `branch_exists`, `non_fast_forward`, `path_invalid`, `secret_detected`,
@@ -7063,9 +7107,9 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend
-  - Value: 30 min (config `AGENT_RUNNER_SESSION_IDLE_SECONDS`)
+  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820)
 - Item: VM idle → stop
-  - Value: 30 min (config `AGENT_RUNNER_VM_IDLE_SECONDS`)
+  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820)
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)

@@ -1,0 +1,6 @@
+{
+  "field": "idle.vm_s",
+  "value": 900,
+  "scope": "device",
+  "device_id": "01a29a70-0000-7000-8000-000000000101"
+}

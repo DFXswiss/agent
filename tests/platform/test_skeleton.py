@@ -141,6 +141,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "contexts",
         "credentials",
         "crypto",
+        "decisions",
         "dfxdebug",
         "dfxkeys",
         "doctor",

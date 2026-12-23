@@ -394,7 +394,11 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
             before["mergeable_base_sha"],
             before["mergeable_pending_since"],
         )
-    current = last[1] == pull.head_sha and last[2] == pull.base_sha and last[0] is not None
+    # an answer without GitHub's merge state never makes the last one current again: the hand-off of a push to the base
+    # cleared it (`handoff._push`), while GitHub's recorded base (`baseRefOid`) does not follow the base branch's tip
+    # (ADR-1417 addendum of 2026-12-23)
+    kept = before is None or before["mergeable_current"] is not False
+    current = kept and last[1] == pull.head_sha and last[2] == pull.base_sha and last[0] is not None
     pending = (last[3] or now) if pull.state == "open" else None
     return last[0], last[1], last[2], current, pending
 

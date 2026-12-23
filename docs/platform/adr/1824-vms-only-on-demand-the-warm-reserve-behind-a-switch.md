@@ -1,6 +1,7 @@
 # ADR-1824: VMs only on demand; the warm reserve VMs behind a switch
 
 Status: Proposed (2026-12-19); amends [ADR-009](009-vm-start-under-ten-seconds.md) and its addendum (the fixed warm pool of one session VM per device) and the warm work VM pool of [13-work-vm.md section 7](../spec/13-work-vm.md).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the warm pools (`POOL_SIZE`, `WORKVM_POOL_SIZE`) are the hub's `pool.session` and `pool.workvm`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
