@@ -541,6 +541,146 @@ def test_a_pass_advances_and_takes_a_late_sample(keys: Keys) -> None:
     assert _without_time(_course(keys, query)["general"]["history"]) == expected[False]
 
 
+def _share(keys: Keys, record: str, owner: str) -> None:
+    """The record shared (a `hub.subscription_use` of its owner for every organization's pool): it has a series of
+    every sample (`courses.shared_series`)."""
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " VALUES (%s, %s, true, '[]', now())",
+        record,
+        owner,
+    )
+
+
+def _parts_of(keys: Keys, series: str) -> dict[int, tuple[bytes, bytes, bytes]]:
+    """The stored parts of `series` per step."""
+    rows = keys.rows("SELECT step, codes, general, fable FROM hub.subscription_course_series WHERE series = %s", series)
+    return {step: (bytes(codes), bytes(general), bytes(fable)) for step, codes, general, fable in rows}
+
+
+def test_the_series_of_every_sample_takes_what_was_stored_while_the_record_was_not_shared(keys: Keys) -> None:
+    """Review 2 of #2028 at 423a1fe4: the record is shared at the first pass, then no longer, and a changed sample of a
+    bucket 20 minutes back is stored; the pass after it reads that sample as stored since and advances the record's own
+    series, but not its series of every sample (the record is not shared). Shared again, the next pass would advance
+    that series from the step of its last preparation and never take the sample: it was not prepared by the last pass,
+    so the pass computes it over its whole window. Every sample of the record is its owner's, so both series hold the
+    same parts in every step, as at the first pass."""
+    user, records, _query = _records(keys)
+    record = records[0]
+    _share(keys, record, user)
+    run_pass(keys.hub)
+    assert _parts_of(keys, courses.shared_series(record)) == _parts_of(keys, courses.record_series(record))
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
+    reading, state, fable = keys.rows(
+        "SELECT reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s"
+        " ORDER BY bucket DESC LIMIT 1",
+        record,
+    )[0]
+    late = bucket_start(keys.hub.clock()) - timedelta(minutes=20)
+    keys.bill.meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        record,
+        user,
+        late,
+        late + timedelta(seconds=30),
+        Jsonb({**reading, "windows": [window("five_hour", 80, keys.bill.meter.time(3600))]}),
+        Jsonb(state),
+        Jsonb(fable),
+    )
+    keys.hub.clock.advance(300)
+    unshared = run_pass(keys.hub)
+    assert (unshared.filled, unshared.left) == (0, 0)
+    _settled(keys)  # no later pass reads the sample as stored since
+    _share(keys, record, user)
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert _parts_of(keys, courses.shared_series(record)) == _parts_of(keys, courses.record_series(record))
+    assert (again.filled, again.left) == (len(courses.STEPS), 0)  # the series of every sample, of every step
+    keys.hub.clock.advance(300)
+    run_pass(keys.hub)
+    assert _parts_of(keys, courses.shared_series(record)) == _parts_of(keys, courses.record_series(record))
+
+
+def test_a_token_file_takes_what_was_stored_while_its_user_was_no_operator(
+    keys: Keys, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same of a token file's series (Review 2 of #2028 at 423a1fe4): a changed sample of seat-b 20 minutes back is
+    stored while the writer is no operator, so the pass that reads it as stored since prepares no token file of the
+    writer; once the writer is an operator again, the next pass computes the writer's files over their whole windows,
+    and the course equals the one computed from every sample."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    run_pass(keys.hub)
+    files = keys.rows(
+        "SELECT count(*) FROM hub.subscription_course_series WHERE series LIKE %s", courses.file_series(writer.id, "%")
+    )[0][0]
+    assert files >= 2 * len(courses.STEPS)  # Seat-A and seat-b
+    device, entry = keys.rows(
+        "SELECT device_id, entry FROM hub.operator_sample WHERE label = 'seat-b' ORDER BY bucket DESC LIMIT 1"
+    )[0]
+    late = bucket_start(keys.hub.clock()) - timedelta(minutes=20)
+    keys.bill.meter.execute(
+        history.UPSERT_OPERATOR,
+        device,
+        "seat-b",
+        late,
+        late + timedelta(seconds=10),
+        Jsonb({**entry, "used_percent": 55, "state": "usable", "until": None}),
+    )
+    monkeypatch.setattr(summary, "operators", lambda _platform: [])
+    keys.hub.clock.advance(300)
+    run_pass(keys.hub)
+    monkeypatch.undo()
+    _settled(keys)
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    series = courses.file_series(writer.id, "seat-b")
+    found = _parts_of(keys, series)
+    # the same parts as a series computed from every sample (a first fill at the same now)
+    owner.execute("DELETE FROM hub.subscription_course_series WHERE series = %s", (series,))
+    run_pass(keys.hub)
+    assert found == _parts_of(keys, series)
+    _same_course(keys, writer.id, query)
+    assert (again.filled, again.left) == (files, 0)  # every token file of the writer, of every step
+
+
+def test_a_computation_left_on_a_series_no_pass_prepares_is_cleared(keys: Keys) -> None:
+    """A computation left on the series of every sample of a record (`redo_from`) that is no longer shared: the pass
+    does not prepare that series and clears it (`prepared.FORGET`), so the pass that prepares the series next computes
+    it over its whole window (it was not prepared by the last pass, `prepared._start`)."""
+    user, records, _query = _records(keys)
+    record = records[0]
+    _share(keys, record, user)
+    run_pass(keys.hub)
+    shared = courses.shared_series(record)
+    # a computation left on it from the step of its preparation: without the clearing the next pass would only advance
+    keys.execute("UPDATE hub.subscription_course_series SET redo_from = prepared_at WHERE series = %s", shared)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
+    keys.hub.clock.advance(300)
+    run_pass(keys.hub)
+    assert keys.rows("SELECT series FROM hub.subscription_course_series WHERE redo_from IS NOT NULL") == []
+    _share(keys, record, user)
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert (again.filled, again.left) == (len(courses.STEPS), 0)
+    assert _parts_of(keys, shared) == _parts_of(keys, courses.record_series(record))
+
+
+def test_the_series_keep_their_pages_without_a_vacuum(keys: Keys) -> None:
+    """Every pass updates every series: the table leaves half of each page free for the next versions of its rows
+    (`fillfactor` 50), so the update stays on the page and a later read of it removes the former versions without a
+    vacuum (V11: the pages of the table stay the same over passes with autovacuum off); autovacuum vacuums the table
+    and its TOAST table after a fixed number of updated rows."""
+    [(table, toast)] = keys.rows(
+        "SELECT c.reloptions, t.reloptions FROM pg_class c JOIN pg_class t ON t.oid = c.reltoastrelid"
+        " WHERE c.oid = 'hub.subscription_course_series'::regclass"
+    )
+    assert set(table) == {"fillfactor=50", "autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_threshold=10000"}
+    assert set(toast) == {"autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_threshold=10000"}
+
+
 def test_a_pass_after_a_long_gap_reads_what_was_stored_since_page_by_page(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -911,17 +1051,55 @@ def test_a_token_file_is_computed_again_when_a_device_lists_it(keys: Keys) -> No
 
 
 def test_discovery_and_the_prepared_series_are_read_page_by_page(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With pages of one row, the first pass finds both records with samples over several pages of `SAMPLED`, and the
-    next pass reads the prepared series over several pages of `KNOWN`; the course equals the computed one."""
+    """With pages of one row, the first pass finds both records with samples over several pages of `SAMPLED` and reads
+    their owners one record per statement (`OWNERS`), and the next pass reads the prepared series over several pages of
+    `KNOWN`; the course equals the computed one."""
     user, records, query = _records(keys)
-    monkeypatch.setattr(prepared, "PAGE", 1)
+    monkeypatch.setattr(prepared, "KNOWN_PAGE", 1)
+    monkeypatch.setattr(prepared, "OWNERS_PAGE", 1)
     monkeypatch.setattr(prepared, "DISCOVERY_PAGE", 1)
+    pages: list[int] = []
+    read = prepared._owner_page
+
+    def counted(context: Any, page: list[str]) -> list[tuple[Any, ...]]:
+        pages.append(len(page))
+        return read(context, page)
+
+    monkeypatch.setattr(prepared, "_owner_page", counted)
     first = run_pass(keys.hub)
     assert first.filled == len(records) * len(courses.STEPS)
+    assert pages == [1, 1]
     keys.hub.clock.advance(300)
     second = run_pass(keys.hub)
     assert (second.filled, second.advanced) == (0, len(records) * len(courses.STEPS))
     assert _without_time(_answered(keys, user, query)) == _computed(keys, user, query)[False]
+
+
+def test_the_owners_of_a_page_of_records_probe_each_use_once(keys: Keys) -> None:
+    """Review 2 of #2028 at 423a1fe4: `OWNERS` reads at most `OWNERS_PAGE` records per statement, each a row of
+    `hub.credential` and on a cold hub a page of the table (2,000 records up to 186.6 ms cold, 500 up to 55.0 ms; V11),
+    and probes the use of each record once (a `LIMIT 1` per record), never the whole of `hub.subscription_use` in a
+    hashed subplan."""
+    assert prepared.OWNERS_PAGE == 500
+    user, records, _query = _records(keys)
+    _share(keys, records[0], user)
+    with keys.hub.pool.connection() as connection:
+        [(found,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {prepared.OWNERS}", (records,)).fetchall()
+    document = json.loads(found) if isinstance(found, str) else found
+    uses: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    def walk(node: dict[str, Any], parent: dict[str, Any]) -> None:
+        if node.get("Relation Name") == "subscription_use":
+            uses.append((parent, node))
+        for child in node.get("Plans", []):
+            walk(child, node)
+
+    walk(document[0]["Plan"], {})
+    assert len(uses) == 1
+    parent, node = uses[0]
+    assert parent.get("Node Type") == "Limit", node
+    assert node["Actual Loops"] <= len(records), node
+    assert prepared._owners(keys.hub, records) == (dict.fromkeys(records, user), {records[0]})
 
 
 def test_a_statement_reads_token_files_within_the_same_budget() -> None:

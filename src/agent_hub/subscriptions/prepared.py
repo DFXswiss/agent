@@ -7,7 +7,10 @@ sample.
 sample was stored since the last pass for an earlier step (`stored_at` of `hub.subscription_sample` and
 `hub.operator_sample`, read back `LATE_SECONDS` further than the last pass, so a transaction that committed late is not
 missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however long the passes failed before): the
-steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days. A computation
+steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days. A series the
+last pass did not prepare (the series of every sample of a record not shared then, a token file of a user who was no
+operator then) is computed again over its whole window, since that pass read the samples stored meanwhile for every
+series (`_start`). A computation
 a pass leaves over its budget stays on its series (`redo_from`, `REDO`) and the pass moves on: the next pass computes
 those series from there, and what a pass did is done, so passes that each do part of a backlog finish it.
 
@@ -102,8 +105,9 @@ LATE_SECONDS = 2 * history.SAMPLE_SECONDS
 """How much further back than the last pass a pass looks for samples stored since (a transaction that began before
 that pass and committed after it)."""
 
-PASS = "SELECT seen_at, discovered FROM hub.subscription_course_pass WHERE id = 1"
-"""The database's time the last pass began (`stored_at` is on that clock) and whether it left no series unfilled."""
+PASS = "SELECT seen_at, discovered, prepared_at FROM hub.subscription_course_pass WHERE id = 1"
+"""The database's time the last pass began (`stored_at` is on that clock), whether it left no series unfilled, and its
+hub time (`prepared_at` of every series it prepared: an older one is a series it did not prepare, `_start`)."""
 PASSED = (
     "INSERT INTO hub.subscription_course_pass (id, prepared_at, seen_at, discovered, filled_at)"
     " VALUES (1, %(at)s, %(seen)s, %(discovered)s, CASE WHEN %(discovered)s THEN %(at)s END)"
@@ -118,6 +122,15 @@ KNOWN = (
 )
 """One page of the prepared series after a key, along the primary key (`_known`), with its scope (`file_scope`) and
 the step a pass left to compute again (`redo_from`)."""
+KNOWN_PAGE = 500
+"""The rows of one page of `KNOWN`: each is read from the table (its scope and times are in no index), a page of the
+table per row at most. Every pass updates every series, and the table keeps its pages without a vacuum (`fillfactor`
+50 of `20261222130258_subscription_course`: the update stays on the row's page, and a later read of the page removes
+the row's former versions), so a page reads about the same pages after any number of passes (V11)."""
+FORGET = "UPDATE hub.subscription_course_series SET redo_from = NULL WHERE series = %(series)s AND step = %(step)s"
+"""A computation left on a series (`REDO`) that a pass did not take up because it did not prepare the series at all
+(`_forget`; one row through the primary key): the series then is one the last pass did not prepare, which the next
+pass that prepares it computes again over its whole window (`_start`)."""
 REDO = (
     "UPDATE hub.subscription_course_series SET redo_from = least(coalesce(redo_from, %(from)s), %(from)s)"
     " WHERE series = %(series)s AND step = %(step)s"
@@ -156,19 +169,26 @@ SAMPLED = (
 )
 """One page of the records with a sample after `after`, by a loose scan of the samples' primary key: one probe per
 record with samples, never a read of the credentials without any (`_discovered`)."""
-PAGE = 2000
-"""The rows of one page of `KNOWN` and of the owners of records (`OWNERS`)."""
-DISCOVERY_PAGE = 500
+OWNERS_PAGE = 500
+"""The records of one statement of `OWNERS`: each is a row of `hub.credential` read through its primary key, on a hub
+with many credentials a page of the table each (cold, at 100,000 credentials, 2,000 records took up to 186.6 ms and
+1,000 up to 100.1 ms; 500 32.3 to 32.5 ms; V11)."""
+DISCOVERY_PAGE = 200
 """The records of one page of `SAMPLED`: each probe reads its key from the table while the page of its sample is not
-all-visible (a table never vacuumed or restored, V11), so a page reads at most this many rows of the table."""
+all-visible (a table never vacuumed or restored, V11), so a page reads at most this many rows of the table. The first
+pass after a load of the samples also sets the hint bits of each such row (a page of 500 took 105.5 ms right after
+2.3 million samples were loaded, 18.7 ms cold later; V11)."""
 SERIES = courses.READ
 OWNERS = (
-    "SELECT c.id, c.owner_id, c.kind = 'claude_subscription' AND NOT c.is_primary AND EXISTS (SELECT 1 FROM"
-    " hub.subscription_use u WHERE u.credential_id = c.id) FROM hub.credential c WHERE c.id = ANY(%s::uuid[])"
+    "SELECT c.id, c.owner_id, c.kind = 'claude_subscription' AND NOT c.is_primary AND u.used IS NOT NULL"
+    " FROM hub.credential c LEFT JOIN LATERAL (SELECT true AS used FROM hub.subscription_use s"
+    " WHERE s.credential_id = c.id LIMIT 1) u ON true WHERE c.id = ANY(%s::uuid[])"
 )
-"""The owners of a page of records (`_owners`), through the primary key: the scope of their own series; and whether a
-record is shared (a further record with a use, the only ones `agent_hub.subscriptions.shared` lets another owner's
-sessions use, through the primary key of `subscription_use`): only a shared record has a series of every sample."""
+"""The owners of a page of records (`_owners`, `OWNERS_PAGE`), through the primary key of `hub.credential`: the scope
+of their own series; and whether a record is shared (a further record with a use, the only ones
+`agent_hub.subscriptions.shared` lets another owner's sessions use): only a shared record has a series of every
+sample. The use is one probe per record (a `LIMIT 1` per row, which the planner cannot turn into a join that reads
+the whole table): through the primary key of `subscription_use` wherever that table is more than a page or two."""
 STORE = (
     "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable, scope)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
@@ -347,11 +367,19 @@ step a pass left to compute it again from (`REDO`, None: none)."""
 file_scope = courses.file_scope
 
 
-def _start(known: Known | None, dirty: datetime | None, window: history.Query, scope: str) -> datetime:
+def _start(
+    known: Known | None, dirty: datetime | None, window: history.Query, scope: str, last: datetime | None = None
+) -> datetime:
     """Where a series is computed again: the window's start without a preparation inside it or with another scope
-    (module docstring), else the step that held its last preparation or, earlier, the step of a sample stored since or
-    the step a pass left (`REDO`)."""
+    (module docstring), or when the last pass (`last`, its hub time) did not prepare it and left nothing on it: such a
+    pass read the samples stored since the pass before it for every series but advanced only the series it prepared (not
+    the series of every sample of a record not shared then, nor a token file of a user who was no operator or a file no
+    longer listed then), so no later pass reads them as stored since. Else the step that held its last preparation or,
+    earlier, the step of a sample stored since or the step a pass left (`REDO`: a pass that left a computation on a
+    series took the samples stored since into it; `_forget` clears it on a series a later pass does not prepare)."""
     if known is None or known[1] < window.since or known[2] != scope:
+        return window.since
+    if last is not None and known[1] < last and known[3] is None:
         return window.since
     start = _step_start(known[1], window.step)
     for moment in (dirty, known[3]):
@@ -373,14 +401,19 @@ def _discovered(context: Any) -> list[str]:
         after = page[-1]
 
 
+def _owner_page(context: Any, records: list[str]) -> list[tuple[Any, ...]]:
+    """One statement of `OWNERS`, in a transaction of its own."""
+    with transaction(context.pool) as connection:
+        return list(connection.execute(OWNERS, (records,)).fetchall())
+
+
 def _owners(context: Any, records: list[str]) -> tuple[dict[str, str], set[str]]:
-    """The owner of every record of `records` now, and the shared ones among them, `PAGE` records per statement
+    """The owner of every record of `records` now, and the shared ones among them, `OWNERS_PAGE` records per statement
     (`OWNERS`); a record that is gone is missing."""
     found: dict[str, str] = {}
     shared: set[str] = set()
-    for first in range(0, len(records), PAGE):
-        with transaction(context.pool) as connection:
-            page = connection.execute(OWNERS, (records[first : first + PAGE],)).fetchall()
+    for first in range(0, len(records), OWNERS_PAGE):
+        page = _owner_page(context, records[first : first + OWNERS_PAGE])
         found.update({str(record): str(owner) for record, owner, _shared in page})
         shared.update(str(record) for record, _owner, is_shared in page if is_shared)
     return found, shared
@@ -393,6 +426,15 @@ def _redo(context: Any, left: dict[tuple[str, int], datetime]) -> None:
         batch = keys[first : first + WRITE_BATCH]
         with transaction(context.pool) as connection, connection.cursor() as cursor:
             cursor.executemany(REDO, [{"series": key, "step": step, "from": left[(key, step)]} for key, step in batch])
+
+
+def _forget(context: Any, keys: list[tuple[str, int]]) -> None:
+    """Clear the computations left on series this pass did not prepare (`FORGET`), `WRITE_BATCH` series per
+    transaction: the samples stored since this pass's start are not in them."""
+    for first in range(0, len(keys), WRITE_BATCH):
+        batch = sorted(keys)[first : first + WRITE_BATCH]
+        with transaction(context.pool) as connection, connection.cursor() as cursor:
+            cursor.executemany(FORGET, [{"series": key, "step": step} for key, step in batch])
 
 
 def _page(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
@@ -429,9 +471,9 @@ def _known(connection: Any) -> dict[tuple[str, int], Known]:
     found: dict[tuple[str, int], Known] = {}
     after: tuple[str, int] = ("", 0)
     while True:
-        page = connection.execute(KNOWN, {"series": after[0], "step": after[1], "page": PAGE}).fetchall()
+        page = connection.execute(KNOWN, {"series": after[0], "step": after[1], "page": KNOWN_PAGE}).fetchall()
         found.update({(str(row[0]), int(row[1])): (row[2], row[3], str(row[4]), row[5]) for row in page})
-        if len(page) < PAGE:
+        if len(page) < KNOWN_PAGE:
             return found
         after = (str(page[-1][0]), int(page[-1][1]))
 
@@ -450,6 +492,16 @@ class _Scope:
     """An organization's samples of a piece and a few token files, read once per pass for every operator shown them."""
     left: dict[tuple[str, int], datetime] = field(default_factory=dict)
     """Per series and step the start of a computation the pass left over its budget (`REDO`)."""
+    last: datetime | None = None
+    """The hub time of the last pass (`PASS`): a series prepared before it was not prepared by it (`_start`)."""
+    taken: set[tuple[str, int]] = field(default_factory=set)
+    """The series and steps this pass prepares or leaves over its budget; a computation left on any other is
+    cleared (`_forget`)."""
+
+    def start(self, key: str, dirty: datetime | None, window: history.Query, scope: str) -> datetime:
+        """Where the series `key` of the step of `window` is computed from (`_start`), taken by this pass."""
+        self.taken.add((key, window.step))
+        return _start(self.known.get((key, window.step)), dirty, window, scope, self.last)
 
     def leave(self, keys: list[str], step: int, start: datetime) -> None:
         """The computations of the series `keys` from `start`, left over the budget: counted, and kept for a later
@@ -474,8 +526,7 @@ def _advance_records(
     by_start: dict[tuple[datetime, bool], list[str]] = {}
     for record, every in sorted(records):
         key = _series_of(record, every)
-        known = scope.known.get((key, window.step))
-        start = _start(known, records[(record, every)], window, _scope_of(record, every, owners))
+        start = scope.start(key, records[(record, every)], window, _scope_of(record, every, owners))
         by_start.setdefault((start, every), []).append(record)
     # the shortest spans first; a span longer than a piece (a first fill, a backlog, a late old sample) under the budget
     for start, every in sorted(by_start, key=lambda item: (-item[0].timestamp(), item[1])):
@@ -519,8 +570,8 @@ def _advance_files(
     for row in rows.rows:
         label = row.key.removeprefix("operator:")
         scopes[label] = file_scope(rows.orgs, scope.devices, label)
-        known = scope.known.get((courses.file_series(user, label), window.step))
-        by_start.setdefault(_start(known, dirty.get(label), window, scopes[label]), []).append(row)
+        start = scope.start(courses.file_series(user, label), dirty.get(label), window, scopes[label])
+        by_start.setdefault(start, []).append(row)
     for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
         group = by_start[start]
         seconds = (window.until - start).total_seconds()
@@ -560,7 +611,7 @@ def prepare_courses(context: Any) -> Pass:
         # the database's time: the clock of `stored_at`, which the next pass reads back from
         seen = connection.execute("SELECT now()").fetchone()
         found = connection.execute(PASS).fetchone()
-        last, discovered = (found[0], bool(found[1])) if found is not None else (None, False)
+        last, discovered, passed = (found[0], bool(found[1]), found[2]) if found is not None else (None, False, None)
         known = _known(connection)
         platform = platform_state(connection, context.config.platform_root_key)
         operators = [UUID(user) for user in summary.operators(platform)]
@@ -574,7 +625,7 @@ def prepare_courses(context: Any) -> Pass:
         records |= set(_discovered(context))
     owners, shared = _owners(context, sorted(records))
     records &= set(owners)  # a record that is gone has no row to show its series
-    scope = _Scope(began, now, known, done, devices)
+    scope = _Scope(began, now, known, done, devices, last=passed)
     for step in courses.STEPS:
         window = courses.window(step, now)
         units = [(record, False) for record in records] + [(record, True) for record in records & shared]
@@ -584,6 +635,9 @@ def prepare_courses(context: Any) -> Pass:
     # the computations left over the budget stay on their series (`REDO`), so the pass moves on: the next pass does them
     # without reading the samples that asked for them again, and what this pass did is done
     _redo(context, scope.left)
+    # a computation left on a series this pass did not take up misses what this pass read as stored since: cleared, so
+    # the pass that prepares the series next computes it over its whole window (`_start`)
+    _forget(context, [key for key, found in known.items() if found[3] is not None and key not in scope.taken])
     with transaction(context.pool) as connection:
         connection.execute(
             PASSED, {"at": now, "seen": seen[0] if seen is not None else now, "discovered": done.left == 0}

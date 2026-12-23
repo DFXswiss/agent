@@ -23,6 +23,12 @@
 -- late) but left over its budget, so a later pass does it without reading that sample again; null once done.
 -- Replaced by the next pass, derived from the samples, which
 -- stay (rule E-66: `agent_hub.storage.history.EXEMPT`, class 3c, as `task_attention`); in no export.
+-- Every pass updates every series. `fillfactor` 50 leaves room on each page for the next version of its rows, so the
+-- update stays on the page (no new index entry) and a later read of the page removes the versions before it, without
+-- a vacuum: the table keeps its pages over any number of passes, and the job's page of the series
+-- (`agent_hub.subscriptions.prepared.KNOWN`) and the request's read of its series read the same pages (V11). The
+-- thresholds vacuum the table and its TOAST table (the parts too long to stay in the row) after 10,000 updated rows,
+-- about one or two passes at 1,000 records, instead of a fifth of the table.
 --
 -- `subscription_course_pass`: one row: the hub's time of the last pass, the database's time it began (`seen_at`, the
 -- clock of `stored_at`), whether every series with samples was prepared, and the hub's time of the last pass that
@@ -49,6 +55,12 @@ CREATE TABLE hub.subscription_course_series (
   scope        text        NOT NULL,
   redo_from    timestamptz,
   PRIMARY KEY (series, step)
+) WITH (
+  fillfactor = 50,
+  autovacuum_vacuum_scale_factor = 0,
+  autovacuum_vacuum_threshold = 10000,
+  toast.autovacuum_vacuum_scale_factor = 0,
+  toast.autovacuum_vacuum_threshold = 10000
 );
 
 CREATE TABLE hub.subscription_course_pass (
