@@ -128,7 +128,7 @@ The owner decided on 2026-12-22, verbatim:
 - At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
 - The decision costs about 0.09 ms per candidate with warm signature checks and about 0.19 ms right after a restart (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization alike; that cost is not changed here.
   The pull request #1942 (the dates of a reading parsed by their places, the signature checks made at the write and by a job outside the request), merged before this one, makes it cheaper.
-  With it a new task of a private organization at 3 admin organizations of 60 released subscriptions each (180 candidates) was measured below 100 ms in the runs named below, also at the volume of V7, and over it in single requests later (`docs/platform/hub-call-inventory.md`, V7).
+  With it a new task of a private organization at 3 admin organizations of 60 released subscriptions each (180 candidates) was measured below 100 ms in the runs named below, also at the volume of V7, and over it in single requests later ([V7](../hub-call-inventory/V7.md) of the hub call inventory).
   #1942 is no full repair: at 1,000 candidates - a private organization whose admin organizations together release 1,000 subscriptions, as 5 of 200 - `POST /v1/tasks` of its new task does not hold 100 ms, neither right after a start before the job `subscriptions.warm_signatures` has run nor with every signature check made by that job before.
   Warm, on this pull request merged locally with #1942 at 3f6dc25 (one-core work VM, `verdict.warm` over all 1,000 records first, 20 single requests per run timed at the client, six runs): 3 of 120 requests at 100 ms or more (100.5, 105.3 and 120.5 ms).
   The slowest per run took 99.1, 120.5, 96.2, 100.5, 94.4 and 99.5 ms, the median per run 76 to 80 ms; inside them the decision took 49 to 50 ms at the median and up to 66.0 ms, the default access kind (`agents.defaults._pooled`) about 5 ms and up to 8.3 ms.
@@ -145,7 +145,7 @@ The owner decided on 2026-12-22, verbatim:
   At 1,000 candidates V7 does not hold (above); between them nothing is measured.
 - This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.
   No decision of the owner covers it; it is neither held nor granted.
-  It is recorded in `docs/platform/hub-call-inventory.md` under the calls that run the decision (V6, V7, V33) with its figures and its cause, the decision's cost per candidate (the verdict of each record).
+  It is recorded in the hub call inventory under the calls that run the decision ([V6](../hub-call-inventory/V6.md), [V7](../hub-call-inventory/V7.md), [V33](../hub-call-inventory/V33.md)) with its figures and its cause, the decision's cost per candidate (the verdict of each record).
   Its repair is option C, the precomputed candidate lists of a pull request of its own (#1963).
   Until that repair is merged, the switch must not be on in an environment where a private organization reaches that volume (Consequences).
 
