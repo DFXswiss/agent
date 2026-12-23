@@ -88,6 +88,7 @@ import psycopg
 from agent_hub.consumption.totals import context_share
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.arrays import entity_array, uuid_array
 from agent_hub.errors import HubError
 from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
@@ -373,12 +374,15 @@ def sample_json(
     return found
 
 
-def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm") -> str | None:
+def cpu_state(
+    sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm", *, stale: bool | None = None
+) -> str | None:
     """The CPU state of a VM or work VM (CPU-HEALTH): `ok`, `tight` or `full` from its newest sample (thresholds in the
     constants above; a work VM is judged on the busy share of its job limit, `cpu_job_busy_ratio`, when its runner
     sent it), null when that sample is stale or did not measure the CPU (`cpu_probe` not `ok`). `ok` needs a measured
-    busy share; without one only what the pressure shows alone counts (`full`, `tight`) - never a guess."""
-    if sample is None or is_stale(sample, now) or sample.get("cpu_probe") != "ok":
+    busy share; without one only what the pressure shows alone counts (`full`, `tight`) - never a guess. `stale`: the
+    caller's `is_stale` of the sample at `now` when it judged it already (`Staleness`), None to judge it here."""
+    if sample is None or (is_stale(sample, now) if stale is None else stale) or sample.get("cpu_probe") != "ok":
         return None
     busy, some = sample.get("cpu_busy_ratio"), sample.get("cpu_psi_some_avg10")
     if kind == "workvm" and sample.get("cpu_job_busy_ratio") is not None:
@@ -396,19 +400,32 @@ def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm")
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates, without the
-    disk reads (`FLEET_COLUMNS`: the overview lists thousands of entities, #1865)."""
-    wanted = sorted(set(ids))
-    if not wanted:
-        return {}
+    disk reads (`FLEET_COLUMNS`: the overview lists thousands of entities, #1865): `latest_samples_of` of one kind."""
+    return latest_samples_of(connection, {kind: ids})[kind]
+
+
+def latest_samples_of(
+    connection: Connection, wanted: Mapping[str, Iterable[str]]
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """`latest_samples` of several kinds at once (`wanted`: the IDs of each kind), by kind, in one statement: every
+    kind of `wanted` has its entry, empty without a sample. The overview asks for devices, VMs, sessions and work VMs
+    (V57, #2273: four statements before). The kinds and IDs go as two array literals (`entity_array`) instead of lists
+    psycopg dumps element by element (2,200 work VMs in one overview)."""
+    pairs = sorted({(kind, entity) for kind, ids in wanted.items() for entity in ids})
+    found: dict[str, dict[str, dict[str, Any]]] = {kind: {} for kind in wanted}
+    if not pairs:
+        return found
     width = len(FLEET_COLUMNS)
     rows = connection.execute(
-        f"SELECT e.id, s.ts, {latest_select('s', FLEET_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
-        " prev.net_tx_bytes FROM unnest(%s::text[]) AS e(id) CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample m"
-        " WHERE m.entity_kind = %s AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
+        f"SELECT e.kind, e.id, s.ts, {latest_select('s', FLEET_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
+        " prev.net_tx_bytes FROM unnest(%s::text[], %s::text[]) AS e(kind, id) CROSS JOIN LATERAL (SELECT * FROM"
+        " hub.metric_sample m WHERE m.entity_kind = e.kind AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
         + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts"),
-        (wanted, kind),
+        (entity_array(kind for kind, _ in pairs), entity_array(entity for _, entity in pairs)),
     ).fetchall()
-    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :], disk=False) for row in rows}
+    for row in rows:
+        found[str(row[0])][str(row[1])] = sample_json(row[2], row[3 : 3 + width], row[3 + width :], disk=False)
+    return found
 
 
 def memory_alarmed(items: Iterable[Mapping[str, Any]]) -> int:
@@ -424,6 +441,26 @@ def is_stale(latest: Mapping[str, Any] | None, now: datetime) -> bool:
     if latest is None:
         return True
     return (now - datetime.fromisoformat(latest["ts"])).total_seconds() > STALE_SECONDS
+
+
+class Staleness:
+    """`is_stale` of many samples against one clock `now` (the overview judges thousands of samples): the `ts` of a
+    sample is the hub's own `format_time` text, fixed in width and in UTC, so it orders as its moment does, and a `ts`
+    before the text of the moment `STALE_SECONDS` before `now` is stale, one after it is not - one comparison of texts
+    instead of parsing every `ts` again (V57, #2273). Only a `ts` equal to that text is judged by `is_stale` itself: the
+    text drops the microseconds of `now`."""
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+        self.cutoff = format_time(now - timedelta(seconds=STALE_SECONDS))
+
+    def __call__(self, latest: Mapping[str, Any] | None) -> bool:
+        if latest is None:
+            return True
+        ts = latest["ts"]
+        if ts != self.cutoff:
+            return bool(ts < self.cutoff)
+        return is_stale(latest, self.now)
 
 
 # --- visibility ---
@@ -553,7 +590,7 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     workvms = connection.execute(
         "SELECT entity_id, device_id::text, session_id::text FROM hub.metric_latest WHERE entity_kind = 'workvm'"
         " AND ts > %s AND session_id = ANY(%s::uuid[]) ORDER BY ts DESC, entity_id",
-        (now - SESSION_GRACE, [str(row[0]) for row in sessions]),
+        (now - SESSION_GRACE, uuid_array(str(row[0]) for row in sessions)),
     ).fetchall()
     total = int(sessions[0][5]) if sessions else 0
     alarmed: int | None = None
@@ -595,7 +632,7 @@ def usage_rows(connection: Connection, sessions: Iterable[str]) -> dict[str, dic
         return {}
     rows = connection.execute(
         f"SELECT session_id, {', '.join(USAGE_COLUMNS)} FROM hub.usage_counter WHERE session_id = ANY(%s::uuid[])",
-        (wanted,),
+        (uuid_array(wanted),),
     ).fetchall()
     found = {}
     for row in rows:
@@ -614,11 +651,21 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         # `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
         connection.execute("SET LOCAL jit = off")
         view = org_view(connection, org, user, now, online_seconds)
-        device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
-        vm_latest = latest_samples(connection, "vm", (vm[0] for vm in view.vms))
-        session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
-        workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
+        # the newest sample of every listed entity of the four kinds in one statement (V57, #2273: one each before)
+        found = latest_samples_of(
+            connection,
+            {
+                "device": [item["device_id"] for item in view.devices],
+                "vm": [vm[0] for vm in view.vms],
+                "session": [session[0] for session in view.sessions],
+                "workvm": [workvm[0] for workvm in view.workvms],
+            },
+        )
+        device_latest, vm_latest, session_latest = found["device"], found["vm"], found["session"]
+        workvm_latest = found["workvm"]
         usage = usage_rows(connection, (session[0] for session in view.sessions))
+    # every sample judged once against the hub clock (`Staleness`: a comparison of texts; V57, #2273)
+    is_old = Staleness(now)
     workvms_alarmed = view.workvms_alarmed
     if workvms_alarmed is None:
         # every visible session is listed, so `view.workvms` names every work VM of them within the grace (also one in
@@ -626,7 +673,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         # of `org_view` asks the database when the cap cut the sessions (a sample holds alarms only with the memory
         # inside its VM, `outbox.bodies`, which `sample_json` answers); 5 to 8 ms less at 2,200 work VMs
         workvms_alarmed = memory_alarmed(
-            {"latest": latest, "stale": is_stale(latest, now)}
+            {"latest": latest, "stale": is_old(latest)}
             for latest in (workvm_latest.get(workvm[0]) for workvm in view.workvms)
         )
     devices = []
@@ -638,13 +685,14 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "online": item["online"],
                 **{key: item[key] for key in CAPACITY_FIELDS},
                 "latest": latest,
-                "stale": is_stale(latest, now),
+                "stale": is_old(latest),
                 **({"name_hint": item["name_hint"]} if "name_hint" in item else {}),
             }
         )
     vms = []
     for vm_id, device_id, wg_id, state in view.vms:
         latest = vm_latest.get(vm_id)
+        old = is_old(latest)
         vms.append(
             {
                 "vm_id": vm_id,
@@ -652,8 +700,8 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "wg_id": wg_id,
                 "state": state,
                 "latest": latest,
-                "stale": is_stale(latest, now),
-                "cpu_state": cpu_state(latest, now),
+                "stale": old,
+                "cpu_state": cpu_state(latest, now, stale=old),
             }
         )
     sessions = []
@@ -674,7 +722,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                     if counted is None
                     else context_share(counted["context_used_tokens"], counted["context_window_tokens"])
                 ),
-                "stale": is_stale(latest, now),
+                "stale": is_old(latest),
             }
         )
     of_session = {session_id: (task_id, wg_id) for session_id, task_id, wg_id, _, _ in view.sessions}
@@ -686,6 +734,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
             # `org_view` read the list (each statement sees its own snapshot)
             continue
         task_id, wg_id = of_session[session_id]
+        old = is_old(latest)
         workvms.append(
             {
                 "workvm_id": workvm_id,
@@ -695,8 +744,8 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "wg_id": wg_id,
                 "state": latest["state"],
                 "latest": latest,
-                "stale": is_stale(latest, now),
-                "cpu_state": cpu_state(latest, now, "workvm"),
+                "stale": old,
+                "cpu_state": cpu_state(latest, now, "workvm", stale=old),
             }
         )
     listed = {device["device_id"] for device in devices}
