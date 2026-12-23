@@ -56,9 +56,9 @@ caller reads with REST at once, nobody waits).
 ADR-1298: a write that would take a pull request out of draft or open one (the GraphQL mutation
 `markPullRequestReadyForReview`, any GraphQL write whose query text names `createPullRequest`, a REST create without
 `draft: true`, a REST update with `draft` other than `true`; `ready_shapes`) is refused before it is sent
-(`ReadyRefused`), unless the Ready rule passed for exactly that pull request and its permit is active
-(`ready_rule.permit`), or, for the REST create of a release pull request of the CI controller only, its sealed release
-permit (`ready_shapes.release_create`). A GraphQL create is never permitted: the platform opens pull requests over REST.
+(`ReadyRefused`) - since WP-29b no runner path takes a pull request out of draft (the hub writes Ready, ADR-1939) -,
+except, for the REST create of a release pull request of the CI controller only, under its sealed release permit
+(`ready_shapes.release_create`). A GraphQL create is never permitted: the platform opens pull requests over REST.
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
@@ -539,6 +539,9 @@ class GitHubClient:
         self.account: int | None = None
         """The GitHub account ID of the token (the credential body's `user_id`, confirmed by the identity check of
         ADR-078 section 4), set by `ops.client_of`; None when the body names none."""
+        self.login: str | None = None
+        """The login of that account (the credential body's `login`), set by `ops.client_of`; None when the body names
+        none. `ready_target` names both to the hub as the account the operation acts as (WP-29b, ADR-1939)."""
         self.oauth_client_id: str | None = None
         self.app_slug: str | None = None
         """The OAuth App's client ID and the GitHub App's URL name of the settings (`GitHubSettings.client`), for the
