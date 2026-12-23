@@ -116,6 +116,7 @@ SPEC_OPERATION_ERRORS = (
     " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
     " runner_outdated"  # the hub's compatibility window (contracts/changes/RUNNER-OUTDATED.md)
     " params_lost"  # ADR-538 section 4b point 1, the hand-over of a registration (contracts/changes/ADR-538.md)
+    " question_needs_reason"  # ADR-2194, the question rule (contracts/changes/QUESTION-RULE.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -186,6 +187,7 @@ SPEC_OUTBOX_AUDIT = (
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
+    " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -464,6 +466,9 @@ SPEC_EVENT_MATRIX = [
     ("board.profile", "org", "user", "org_admin"),
     # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saves a rule (D-906-2)
     ("rule.profile", "org", "user", "org_admin"),
+    # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md): any member writes, a reader takes it
+    # only from an author who may open the record
+    ("subscription.address", "org", "user", "org_member"),
     # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
     ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
@@ -473,6 +478,8 @@ SPEC_EVENT_MATRIX = [
     ("milestone.item", "wg", "user", "wg_write"),
     # ADR-906 section 9 (contracts/changes/WM-16b.md)
     ("task.worklog", "wg", "user", "wg_write"),
+    # pull-request-records.md, "The to-do list of a task" (contracts/changes/TASK-TODOS.md)
+    ("task.todo", "wg", "user", "wg_write"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -540,7 +547,9 @@ SPEC_EVENT_KINDS = (
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
+    " task.todo"  # pull-request-records.md (contracts/changes/TASK-TODOS.md)
     " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
+    " subscription.address"  # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md)
 )
 
 
@@ -640,6 +649,9 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
+PR_LINK_SAME_AUDIT = "pr.same"
+"""contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
+the hub marked a link with the oldest link of that pull request."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
@@ -663,6 +675,9 @@ the free subscription quota of its organization was low, and released it."""
 ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 """The hub decided a case of the moved-target check, or a device reported its answer delivered or a matched turn end
 (ADR-1316 P9b, contracts/changes/ADR-1316-P9b.md)."""
+EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
+"""The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
+(#2194, contracts/changes/EARLY-STOP.md)."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""

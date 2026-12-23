@@ -443,7 +443,7 @@ class HubConfig:
     health_subscription_org: str | None = None
     """`AGENT_HUB_HEALTH_SUBSCRIPTION_ORG`: the ID (lower-case UUID) of the one organization whose subscriptions the job
     `health.subscription_state` counts for `GET /v1/health/subscriptions` (`agent_hub.health.subscriptions`): only the
-    subscriptions released for it, never another organization's or a member's private one. None = the job reads
+    subscriptions the organization owns itself, never a member's or another organization's. None = the job reads
     nothing and the route answers `404 not_found`. Set only together with `health_subscription_token_sha256`."""
     health_subscription_token_sha256: bytes | None = field(default=None, repr=False)
     """`AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`: the SHA-256 of the dedicated read-only token the route

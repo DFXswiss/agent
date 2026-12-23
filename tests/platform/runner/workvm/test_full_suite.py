@@ -17,8 +17,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.workvm import full_suite, op_prechecks
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
-from .kit import TASK, TASK_B, World, bundled, operation, review_body, reviewed, session
-from .test_public_ci import fetched, guest, request
+from .kit import TASK, TASK_B, World, bundled, guest, operation, request, review_body, reviewed, session
 
 REPO = "example-org/private-api"
 OTHER = "example-org/private-web"
@@ -210,13 +209,16 @@ def test_a_run_naming_two_bundled_repositories_needs_the_review_1_of_both(world:
         ({"cpus": 4, "kind": "unit", "command": RUN}, held()),
         ({"cpus": 4, "kind": "custom", "command": "cd /root/pr && agent a38 job commands --config x"}, held()),
         ({"cpus": 4, "kind": "unit", "command": "pytest tests/test_x.py"}, None),
+        # the A38 run of a public repository waits for Review 1 as well, its other runs are refused by nothing (ADR-552)
+        ({"cpus": 4, "kind": "unit", "command": f"{RUN.removesuffix('--private')}--public"}, held()),
+        ({"cpus": 4, "kind": "lint", "command": "cd repos/example-org/public-app && npm run lint"}, None),
+        ({"cpus": 4, "kind": "unit", "command": "npm test", "cwd": "/workspace/repos/example-org/public-app"}, None),
     ],
 )
 def test_a_test_run_of_a_full_suite_before_review_1_is_refused_by_its_precheck(
     world: World, params: dict[str, Any], refused: str | None
 ) -> None:
     async def body(vms: WorkVms) -> tuple[str, str | None] | None:
-        await fetched(vms, REPO, False, kind="github.bundle")
         await bundled(vms, REPO, HEAD)
         if refused is None:
             await op_prechecks.run_check(request(vms, params))
@@ -238,6 +240,10 @@ def test_a_test_run_of_a_full_suite_after_review_1_goes_on(world: World) -> None
     world.run(body)
 
 
+def test_the_precheck_is_registered_for_test_run() -> None:
+    assert {"test.run": op_prechecks.run_check} == op_prechecks.PRECHECKS
+
+
 # -- workvm_exec -------------------------------------------------------------------------------------------------------
 
 
@@ -247,7 +253,7 @@ def test_a_full_suite_in_the_work_vm_is_held_before_any_vm_until_review_1(world:
         await bundled(vms, REPO, HEAD)
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": RUN, "sync": "none"})
-        with pytest.raises(CallFailed) as job:  # one manifest job is held as well (no public check: not a report)
+        with pytest.raises(CallFailed) as job:  # one manifest job is held as well (not only the report)
             await vms.call(
                 None,
                 session(),

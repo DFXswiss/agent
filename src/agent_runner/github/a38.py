@@ -59,9 +59,14 @@ class GuardApi:
     """The synchronous GitHub interface the guard calls (`request`, `paginate`), answered through `client` on `loop`
     from a worker thread. A refusal with an HTTP status is returned as that status, as the guard's own client does."""
 
-    def __init__(self, client: GitHubClient, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(self, client: GitHubClient, loop: asyncio.AbstractEventLoop, pull_path: str | None = None) -> None:
         self.client = client
         self.loop = loop
+        # the path of the pull request the comment goes to: GitHub's answer of it is read once per check and handed to
+        # every later read of it within the same check (`kept`; ADR-2032 pull request B); the label decision after
+        # the check reads it again at that instant (`comments.label_wanted`)
+        self.pull_path = pull_path
+        self.kept: tuple[int, Any, dict[str, str]] | None = None
 
     def _call[T](self, make: Callable[[], Awaitable[T]]) -> T:
         async def run() -> T:
@@ -75,13 +80,19 @@ class GuardApi:
             raise
 
     def request(self, method: str, path: str, **_kwargs: object) -> tuple[int, Any, dict[str, str]]:
+        pull = method == "GET" and path == self.pull_path
+        if pull and self.kept is not None:
+            return self.kept
         try:
             answer = self._call(lambda: self.client.request(method, path))
         except GitHubError as error:
             if error.status is None:
                 raise GuardError(f"GitHub request failed: {error.kind}") from None
             return error.status, None, {}
-        return answer.status, answer.data, dict(answer.headers)
+        found = (answer.status, answer.data, dict(answer.headers))
+        if pull and answer.status == 200:
+            self.kept = found
+        return found
 
     def paginate(self, path: str, *, hard_limit: int) -> list[Any]:
         items = self._call(lambda: self.client.items(path, max_pages=MAX_PAGES))
@@ -142,7 +153,7 @@ async def check(ctx: OperationContext, client: GitHubClient, repo: str, number: 
     poster = await poster_id(client)
     account_done = time.monotonic()
     timings["account"] = _ms(account_done - began)
-    api = GuardApi(client, asyncio.get_running_loop())
+    api = GuardApi(client, asyncio.get_running_loop(), f"/repos/{repo}/pulls/{number}")
     posted_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     try:
         verdict = await asyncio.to_thread(

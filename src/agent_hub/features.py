@@ -158,6 +158,13 @@ OPEN_PULL_GUARD = "open_pull_guard"
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
 request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
+PULL_PAGE_LINK = "pull_page_link"
+"""The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
+"The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
+`github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; a job of the hub for a text
+opened or edited on GitHub itself follows as its own pull request. Off, the registration answers nothing of it. No route
+is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -222,8 +229,16 @@ for. Off, the job reads and writes nothing. No route is behind it."""
 E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 """KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
 repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
-read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
-writes nothing. No route is behind it."""
+read only from the Agent DB. The executor is unchanged. Off, the job reads and writes nothing. No route of its own:
+only while `pull_decision_read` is on too does the answer of one pull request carry the decision."""
+PULL_DECISION_READ = "pull_decision_read"
+"""The stored decision of a pull request in the Agent API (docs/platform/pull-request-records.md, "The Agent API";
+ADR-1869 part 1): while it and `e93_agent_db_authority` are both on, the answer of
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries the field `decision`, the row of `hub.core_pull_decision` of
+that pull request read by its key (`agent_hub.pulls.read.pull`), or null without one. A stored `merge` means that the
+pull request's own rules pass and no hub-wide gate is closed, never that a merge request would be merged. With either
+off, the answer has no `decision` and the route runs the same statement as before: with `e93_agent_db_authority` off
+nothing keeps the rows fresh, and no route reads the table (ADR-1869 section 2.3)."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -354,6 +369,12 @@ them with the pull reader's tables and counts each difference by cause, and the 
 `GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
+GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
+"""A head's check runs, statuses and workflow runs in the mirror (ADR-2032 package S4, `agent_hub.ghmirror.checks`):
+with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_run`, `status` and
+`workflow_run` into the mirror, which a consumer on the hub reads through `agent_hub.ghmirror.ci.head_checks`; no route
+is behind it. Off, these events are skipped as before, `head_checks` answers `unknown`, and the rows written while it
+was on stay; a rebuild of the mirror (`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
 GITHUB_OWNER_MAP = "github_owner_map"
 """The mapping of a GitHub owner to a platform organization (ADR-2032 S3b, `agent_hub.ghmirror.owners`): on, an admin of
 an organization asks for an owner (`PUT /v1/orgs/{org}/github-owners/{owner}`), a platform operator confirms it
@@ -366,6 +387,48 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+HUB_PULL_FACTS = "hub_pull_facts"
+"""The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
+request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
+which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
+GitHub as before. No route of its own and nothing recorded behind it."""
+ROUNDS_FROM_HUB = "rounds_from_hub"
+"""The devices' outcome round takes a covered link from the hub's state (ADR-2032, `agent_hub.contexts.watch`): on, the
+`pull` of an assignment item of `GET /v1/device/pr-watch` whose reader's row is current names `ended_at` (GitHub's time
+of a merge, else null) and `served_until` (the row's time plus `pulls.device_pull.FRESH_S`), which a device's outcome
+round takes until then instead of reading the pull request at GitHub. Off, the assignment's statement and item are
+those of before and every device reads as before."""
+PULL_RECORDS = "pull_records"
+"""Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
+extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
+`hub.pull_record` and `hub.pull_finding` and the storage of `agent_hub.records.store` exist; nothing calls it yet, no
+route and no operation is behind the switch, and off nothing reads or writes them."""
+TASK_TODOS = "task_todos"
+"""The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
+the switch: the operation types `task.todo_list`, `task.todo_add`, `task.todo_done` and `task.todo_drop`
+(`agent_hub.records.operations`), the routes of `agent_hub.records.routes`, the sealed kind `task.todo`, and the second
+condition of a finished task - an open to-do holds `task.complete` and the hub's own booking
+(`agent_hub.tasks.completion`). Off, the types are unknown, the routes do not exist, the kind is refused, and a task
+finishes as before; nothing reads or writes the to-dos."""
+FINDING_CLASSES = "finding_classes"
+"""The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
+classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
+condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+RECORDS_DECIDE = "records_decide"
+"""The record decides (docs/platform/pull-request-records.md, "Order of the work"): the hub takes reviews from records
+only and the light checks start on the record. Nothing is behind the switch yet; off, the hub reads reviews from
+comments as before."""
+WORK_THROUGH = "work_through"
+"""Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
+`human.approval` or `person.request` of a main session whose `reason` is not one of the rule's reasons with
+`question_needs_reason`, and the guest refuses `AskUserQuestion` of a main session with the same text instead of passing
+it on. The continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
+`GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
+`earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
+`question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
+writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -393,6 +456,7 @@ FEATURES = (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
     OPEN_PULL_GUARD,
+    PULL_PAGE_LINK,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
     WORK_VM_ONE_CORE,
@@ -411,6 +475,7 @@ FEATURES = (
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
+    PULL_DECISION_READ,
     PULLS_AGE_FILTER,
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
@@ -423,6 +488,14 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    HUB_PULL_FACTS,
+    ROUNDS_FROM_HUB,
+    PULL_RECORDS,
+    TASK_TODOS,
+    FINDING_CLASSES,
+    RECORDS_DECIDE,
+    WORK_THROUGH,
+    GITHUB_MIRROR_CHECKS_MODEL,
     GITHUB_OWNER_MAP,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
@@ -436,6 +509,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "board.profile": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
+        "task.todo": TASK_TODOS,
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
