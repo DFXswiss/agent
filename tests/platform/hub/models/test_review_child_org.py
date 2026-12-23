@@ -190,16 +190,20 @@ def test_the_subscription_of_another_organization_serves_no_session_of_this_one(
 ) -> None:
     """No access for another organization: a record of the family that another organization holds, whose key the
     scene's devices even hold, is no record of the task's organization - the reviewer of a member without an own record
-    is refused `combination_unavailable` (`credential`), and a pinned session never orders it."""
+    gets no session of the second program; since the ADR-1882 amendment "Review 2 falls back to the base's model" it
+    runs on the base's `review2_model` with the reason `credential`, and a pinned session never orders the record."""
     _accepted(monkeypatch, accepted=True)
-    _task, session, ops = _main(keys)
+    task, session, ops = _main(keys)
     other = str(new_id())
     foreign = _org_record(keys, other)
     _wrap(keys, keys.device, keys.issuer, org=other)
     _holds_key(keys)
-    operation, _answer = _review(ops, session, ASTRA)
-    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
     with keys.hub.pool.connection() as connection:
         assert access.org_record(connection, UUID(_desk(keys).org), KIND) is None
         assert access.org_record(connection, UUID(other), KIND) == UUID(foreign)
