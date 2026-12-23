@@ -322,7 +322,7 @@
             },
             {
               "type": "object",
-              "description": "the work was refused: no such to-do of the task or no listed core repository (not_found), the to-do is not open (params_invalid, reason todo_state), 200 open to-dos (limit_exceeded, reason open_todos_limit), or the parameters do not fit (params_invalid); for task.complete params_invalid with reason open_todos and open_todos",
+              "description": "the work was refused: no such to-do of the task or no listed and coordinated core repository of the organization (not_found), the to-do is not open (params_invalid, reason todo_state), 200 open to-dos (limit_exceeded, reason open_todos_limit), or the parameters do not fit (params_invalid); for task.complete params_invalid with reason open_todos and open_todos",
               "properties": {
                 "error": {
                   "type": "string",
