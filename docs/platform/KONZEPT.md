@@ -3784,6 +3784,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Workspace (= die Einstellung von DFX): Orchestrator `claude-fable-5-2`, Ausführender `claude-opus-5-5`,
      einzelne Session `claude-opus-5-5`.
      Ein Team kann sie ändern.
+     Changed by [E-99](#e-99): in DFX's setting the executor and the single session use `claude-opus-5-6`; the
+     orchestrator keeps `claude-fable-5-2`, and a team's own setting stays as it is.
 - **Wortlaut:** „When a task is created, the person decides between: 1.
   To-do only: just a task, nothing happens. 2.
   Give it to a session: one session works on it directly. 3.
@@ -4409,6 +4411,25 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
   Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
 - **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
+
+<a id="e-99"></a>
+
+### E-99 – The default model of a session without a chosen model is the 5.6 Opus model, never on a device whose program does not know it
+
+- **Datum:** 2026-12-23
+- **Rule:**
+  1. **The default.**
+     The platform's default for a session without a chosen model is `claude-opus-5-6`: the Opus model the first agent program takes for its own choice (`first_program_defaults.opus` of the catalog), and in DFX's setting the model of the executor and of the single session ([E-82](#e-82) point 3).
+     The value is the hub's ([E-76](#e-76)).
+  2. **An explicit choice stays.**
+     A model a person, a task or an organization chose explicitly stays as it is, and so does every model a task or session has stored.
+     The defaults of Sonnet, Haiku and Fable stay as they are.
+  3. **Never on a device whose program does not know it.**
+     The catalog names per model the guest change a VM's golden must hold for its program to know the model; the hub sends that rule to every device, and the runner passes such a model to no guest without the change: a required model fails the start visibly, and so does a role model, which the hub binds with the session's first order; only an unbound preference is left out.
+     Such a failure is the golden's, never the checkpoint's: a checkpoint the session restored is not refused for it, so the platform's next attempt continues the conversation.
+- **Relation:** Changes [E-82](#e-82) point 3 (DFX's setting of the executor and the single session) and decision 9 of [decisions/CLI-355.md](decisions/CLI-355.md) (its amendment).
+  Keeps [E-76](#e-76) (the hub decides; the runner applies the hub's rule to the VM, which only it knows) and [E-89](#e-89) (the minimum runner version does not rise for it, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+- **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
 
 <a id="regel-pull-request-records"></a>
 

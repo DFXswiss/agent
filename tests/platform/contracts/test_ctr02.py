@@ -239,8 +239,9 @@ SPEC_JOURNAL = {
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
     # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
-    # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md
-    "session.state": "harness_version stop_error details moved_target early_stop",
+    # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md;
+    # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310)
+    "session.state": "harness_version stop_error details moved_target early_stop question_rule",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
@@ -886,7 +887,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     "review.verdict": (
-        "repo number head_sha outcome summary evidence",
+        "repo number head_sha outcome summary evidence record",
         "verdict_id repo number head_sha outcome profile",
         "repo number head_sha session",
         2592000,

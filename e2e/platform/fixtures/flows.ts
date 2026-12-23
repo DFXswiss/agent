@@ -118,7 +118,6 @@ export const GITHUB_REST_SEQUENCE = [
   'POST /repos/{owner}/{repo}/git/refs',
   'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
-  'GET /repos/{owner}/{repo}/git/commits/{sha}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
   'POST /repos/{owner}/{repo}/git/blobs',
   'POST /repos/{owner}/{repo}/git/trees',

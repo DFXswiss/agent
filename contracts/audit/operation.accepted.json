@@ -63,6 +63,24 @@
         }
       ],
       "description": "the human the operation followed (KOR-47); missing on rows written before"
+    },
+    "review_record": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "not_core",
+        "not_kept"
+      ],
+      "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, else the reason it stored none (the verdict is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+    },
+    "task_todo": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "task.todo_list, task.todo_add and task.todo_done (PR-2322): the SHA-256 of the registration's clear field task_todo (its fields without null, keys sorted, compact JSON), which a repetition must carry unchanged (else 409 id_conflict); never the field itself; missing for every other type and on rows written before"
+    },
+    "task_todo_refused": {
+      "type": "boolean",
+      "description": "task.todo_list, task.todo_add and task.todo_done (PR-2322): whether the work this operation did in its registration was refused (its answer todo names an error), so a repetition answers what this operation did, not what another one did; written with task_todo, missing for every other type and on rows written before"
     }
   },
   "required": [
