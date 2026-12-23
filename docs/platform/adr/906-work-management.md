@@ -3812,20 +3812,20 @@ reused element of the web client a file of the package imports it and uses it be
 
 **Reused and added by WM-25a** (pull request #2181; places as on its branch).
 
-- Reused: the table's filters `ColumnFilter` and `RangeFilter` (`web/src/core/tasks/table.ts:122`, `:129`) and the columns the hub filters already `HUB_COLUMNS` (`web/src/core/tasks/table.ts:54`)
-- Changed: the check of a range `checkRange` (`web/src/core/tasks/table.ts:182`) takes the mode of the page: a day of a range the hub evaluates is one of the hub's years, `isDay` (`web/src/core/work/days.ts:16`)
+- Reused: the table's filters `ColumnFilter` and `RangeFilter` (`web/src/core/tasks/table.ts:123`, `:130`) and the columns the hub filters already `HUB_COLUMNS` (`web/src/core/tasks/table.ts:55`)
+- Changed: the check of a range `checkRange` (`web/src/core/tasks/table.ts:183`) takes the mode of the page: a day of a range the hub evaluates is one of the hub's years, `isDay` (`web/src/core/work/days.ts:16`)
 - Changed: the saving of a view `namedBody` (`web/src/core/tasks/views.ts:418`) checks with the mode of the person, `rangeMode` (`web/src/core/tasks/views.ts:46`) with the switch `workManagementOn` (`web/src/core/work/features.ts:33`)
   - For: which ranges have a bound the hub takes, so a range with a problem narrows nothing there either and the hub never refuses a bound the browser took
 - Changed: the zones the hub refused, `markRefused` (`web/src/core/work/zone.ts:55`), now tell the page; added `onRefused`, `refusedCount` and `ownZone` (`web/src/core/work/zone.ts:63`, `:71`, `:78`) and the hook `useRangeMode` (`web/src/ui/screens/tasks/hooks.ts:27`)
   - For: a day range sent only while the requests name the browser's own zone, and read again without it once the hub refused the zone
-- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) with its hub part, and the list key `withQuery` (`web/src/core/tasks/filters.ts:73`)
-  - For: the ranges joined with the query field's hub part into the one key of the list and of the counters
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) with its hub part, the list key `withQuery` (`web/src/core/tasks/filters.ts:73`) and the hub's parameter of a key `hubQueryOf` with `OPEN` (`web/src/core/tasks/filters.ts:213`, `:63`)
+  - For: the ranges joined with the query field's hub part into the one key of the list and of the counters, measured as sent
 - Reused: the list `listTarget` (`web/src/core/tasks/list.ts:59`), the counters `countsTarget` (`web/src/core/tasks/counts.ts:82`), the reader's zone `readWithZone` (`web/src/core/work/zone.ts:102`) and the switch `workManagementOn` (`web/src/core/work/features.ts:33`)
   - For: the ranges sent with the list's own order and the reader's zone while the switch is on, no target of its own
-- Added: `HUB_RANGE_FIELDS`, `hubRange`, `HubRangeMode`, `hubRangeMode`, `toHub`, `hubRangeClauses` and `withTableQuery` (`web/src/core/tasks/table.ts:328`, `:335`, `:340`, `:343`, `:347`, `:356`, `:379`)
-- Added: `TREE_TEXT_MAX`, `TREE_DEPTH_MAX`, `TREE_LEAVES_MAX`, `measure`, `joined`, `hubRangesFit` and `leftToHub` (`web/src/core/tasks/table.ts:388`, `:389`, `:390`, `:393`, `:406`, `:423`, `:436`)
+- Added: `HUB_RANGE_FIELDS`, `hubRange`, `HubRangeMode`, `hubRangeMode`, `toHub`, `hubRangeClauses` and `withTableQuery` (`web/src/core/tasks/table.ts:329`, `:336`, `:341`, `:344`, `:348`, `:357`, `:380`)
+- Added: `TREE_TEXT_MAX`, `TREE_DEPTH_MAX`, `TREE_LEAVES_MAX`, `measure`, `joined`, `hubRangesFit` and `leftToHub` (`web/src/core/tasks/table.ts:390`, `:391`, `:392`, `:395`, `:412`, `:435`, `:449`)
   - For: the ranges sent only within the bounds of a hub tree, else kept in the browser, the day ranges only in the browser's own zone, and a range of a day the hub does not take narrowing nothing
-- Changed: `OverviewScreen` (`web/src/ui/screens/tasks/OverviewScreen.tsx:257`), the mode of its ranges, its list key, whether the ranges are sent and the browser's filters (lines 391, 394, 396 and 403 of the file)
+- Changed: `OverviewScreen` (`web/src/ui/screens/tasks/OverviewScreen.tsx:257`), the mode of its ranges, its list key, whether the ranges are sent with "only open tasks" counted and the browser's filters (lines 391, 394, 397 and 404 of the file)
 - Changed: `TableView` (`web/src/ui/screens/tasks/TableView.tsx:1022`), its browser's filters (lines 1039 to 1055) and the mark of a range (lines 605 and 720)
   - For: a range the hub applies is filtered in the browser no more
 
