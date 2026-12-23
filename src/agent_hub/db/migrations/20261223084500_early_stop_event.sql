@@ -2,7 +2,7 @@
 --
 -- A main session works its task through (the owner's order of 2026-12-23). The guest of a main session applies the
 -- hub's text rule to the final text of each turn, and the runner carries an early stop - a question in plain text, an
--- announced next step or open work - as the outbox audit `session.stopped_early {rule, cause, at}`; the hub decides the
+-- announced next step or open work - as the outbox audit `session.stopped_early` (rule, cause, at); the hub decides the
 -- case from its own state and continues the session through its notices (`agent_hub.earlystop`), the pattern of the
 -- moved-target check (20261221212136_moved_target_event). `early_stop_event` is append-only, one row per step of a case:
 --
