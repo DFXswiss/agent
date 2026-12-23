@@ -145,12 +145,15 @@ What the request reads:
 - Two of them at once take the present read (above).
 
 Every count per person and per topic is read only over the workgroups the caller reads, the same `wgs` the present read takes ([ADR-906](906-work-management.md) invariant 2): a person's tasks of another workgroup are neither counted nor named.
+Part 2 adds no check of rights or scope of its own: the routes take `wgs` as before, from `agent_hub.attention.read.readable_workgroups`, one set-based statement per organization (`READABLE`, with no per-workgroup check of rights), and every read of part 2 restricts its rows with `wg_id = ANY(wgs)` in the same statement that counts them; a person's name comes only from those rows.
+The statements of a request do not grow with the workgroups it counts; #2239 measured it for a member who reads 1 of 400 workgroups and one who reads all 400 ([V67](../hub-call-inventory/V67.md)).
 The migration starts every workgroup again under its next generation (`building`): its requests take the present read until the job has counted it with the new dimensions.
 The guard against kept counts of another cluster covers the new tables: they are read only through the watermark of `hub.task_count_job`, a restart and the first step of a backfill set them to zero with the counts of part 1, and no export carries them.
 The rebuild of projections neither locks nor digests any of the kept tables (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder reads or writes them, and a lock would stop the job's steps for the time of a rebuild, and with them every request of a workgroup whose marks pass `READ_PENDING_MAX` meanwhile.
 The drift check reads the kept rows of the new tables in pages of its `REPEATABLE READ` transaction, so no statement of it reads every row of a large workgroup at once.
 A step writes up to a row of each dimension per task, so part 2 makes the steps smaller: `FOLD_BATCH` 250 tasks instead of 1,000 and the backfill's `BUILD_STEP` 500 instead of 2,000 (the full count of the drift check keeps reading `BUILD_BATCH` per statement); with the steps of part 1 a step took up to 179 ms at 5,000 tasks of 1,000 people.
-Bounds: a request with one value reads the rows of that value; `people=1` reads the `subject` rows of every counted workgroup, one per person and key, summed in the statement; the figures at 5,000 and 100,000 tasks and 1,000 people are in the inventory ([V67](../hub-call-inventory/V67.md)).
+Bounds: a request with one value reads the rows of that value.
+`people=1` reads the `subject` rows of every counted workgroup, one per person, key and workgroup, summed in the statement, so it grows with the workgroups a member reads (at 100,000 tasks of 1,000 people a median of 13.4 ms in one workgroup, 39.4 ms over 400, slowest 72.9 ms); the figures at 5,000 and 100,000 tasks and 1,000 people are in the inventory ([V67](../hub-call-inventory/V67.md)).
 
 ### 1a. The start page's situations as a filter
 The first design used the three coarse groups **In progress**, **Waiting for a question** and **No agent**.
