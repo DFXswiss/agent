@@ -1685,13 +1685,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-54"></a>
 
-### E-54 – Tests öffentlicher Repositories laufen auf GitHub Actions, nie auf Arbeits-VMs
+### E-54 – Die Pflichtprüfungen öffentlicher Repositories laufen auf GitHub Actions, eigene Tests einer Sitzung in Test-VMs
 
-- **Datum:** 2026-12-03
-- **Regel:** Tests und CI-Prüfungen eines Pull Requests in einem öffentlichen Repository laufen immer auf den Runnern
-  von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform; die Sitzung wartet auf diese Prüfungen und nimmt ihr
-  Ergebnis als Nachweis.
-  Für private Repositories bleibt es bei den Arbeits-VMs.
+- **Datum:** 2026-12-03, geändert am 2026-12-23
+- **Regel:** Die Pflichtprüfungen eines Pull Requests in einem öffentlichen Repository laufen auf den Runnern von GitHub
+  (GitHub Actions); die Sitzung wartet auf sie und nimmt ihr Ergebnis als Nachweis.
+  Eigene Tests, Lint und Formatprüfungen einer Sitzung laufen für öffentliche und private Repositories gleich: in einer
+  frischen Test-VM von `test.run`, nie in der Arbeits-VM.
+  Das frühere Verbot von Testläufen für öffentliche Repositories ist aufgehoben.
   Selbst gehostete Runner bleiben aus.
   Gilt für alle Organisationen.
 - **Wortlaut:** „Bei öffentlichen Repos laufen Tests und CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub
@@ -1699,10 +1700,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Alles andere wäre reine Verschwendung unserer Rechenleistung.
   Für
   private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“
-  (Vorgabe des Auftraggebers,
+  (Vorgabe des Auftraggebers vom 2026-12-03,
   in den Worten der Person, die sie weitergab)
-- **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36): der Testlauf in einer
-  Arbeits-VM gilt nur noch für private Repositories.
+  Am 2026-12-23 zum Verbot von Test-VMs für öffentliche Repositories: „ja, verbot vollständig entfernen“; am selben Tag:
+  „Formatprüfungen gehören immer in eine test vm und niemals in eine arbeits vm“.
+- **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36).
+  Wo eigene Tests laufen, regelt [E-90](#e-90).
   Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
   die aus bleiben.
 - **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
@@ -4127,8 +4130,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-18
 - **Regel:** Die Arbeit eines Agenten läuft in vier getrennten Umgebungen.
   1. **Steuerung:** die Session des Agenten (KI und Steuerung), ohne eigene Ausführung.
-  2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
-  3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
+  2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
+  3. **Tests:** jeder Test, jeder Lint und jede Formatprüfung, die ein Agent für ein öffentliches oder privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
   4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
   Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
   Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
@@ -4137,7 +4140,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (Auftrag vom 2026-12-18, über den Agenten erteilt.)
 - **Bezug:** Ändert [E-08](#e-08) für Tests: die Arbeits-VM erlaubt weiter alles ausser Tests, die die Plattform als solche erkennt; ändert die Auslegung [A6](#a-6) entsprechend.
   Ergänzt [E-84](#e-84) Punkt 2.
-  Die Tests eines öffentlichen Repositories laufen weiter auf GitHub Actions ([ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)); einen gezielten Test eines öffentlichen Repositories darf eine Session weiter in der Arbeits-VM untersuchen.
+  Seit dem 2026-12-23 gilt Punkt 3 auch für öffentliche Repositories und für Lint und Formatprüfungen; ihre Pflichtprüfungen laufen weiter auf GitHub Actions ([E-54](#e-54), [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
 - **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
 
 <a id="e-91"></a>

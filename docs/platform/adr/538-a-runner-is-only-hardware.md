@@ -634,8 +634,8 @@ changes.
       keeps what it needs to act on the VM (kind, size, scope, IDs, times, exit state).
     - The runner also **checks** this content today, and the same step of P7 moves each check into the session's
       guest, which reads the parameters and the workspace anyway; from then they are made only there: the size of the VM from the `agent-resources` declaration of the script in the workspace
-      ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the two refusals for a public repository
-      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`: a `test.run`
+      ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the two refusals for a public repository (withdrawn on 2026-12-23)
+      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), a `test.run`
       that concerns only public repositories, `repo_not_allowed`, and a `workvm_exec` of `agent a38 run` for one,
       `params_invalid`), the join of duplicate `test.run` requests by `kind`, `command`, `cwd`, `size`,
       `timeout_seconds` and the workspace digest (`workvm/testrun.py`; the guest hands a digest over these fields),

@@ -82,9 +82,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             ref = info.get("default_branch")
             if not branch_valid(ref):
                 raise ops.invalid()
-        # `public`: the repository's tests run on GitHub Actions, never in a work VM (ADR-552)
-        public = info.get("private") is False
-        data: dict[str, Any] = {"head_sha": await _resolve(github, repo, str(ref)), "public": public}
+        data: dict[str, Any] = {"head_sha": await _resolve(github, repo, str(ref))}
         base = request.params.get("base")
         if base is not None:
             data["base_sha"] = await _resolve(github, repo, str(base))

@@ -237,11 +237,11 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
 
 ### WP-19  Checks of work VM content: the declared size and the test-run holds are reported as metadata
 - items: WV-03, WV-38, WV-39, WV-42
-- files: `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/workvm/op_prechecks.py`, `src/agent_runner/workvm/public_ci.py`, `src/agent_runner/workvm/resources.py`, `src/agent_runner/workvm/sync.py`, `src/agent_hub/operations/holds.py` (new)
-- hub decides: the checks run where the content may be read (the guest, ADR-538 P7) and hand their outcome as metadata: the size of a script's `agent-resources` declaration, `public_repository` (the refusal of test runs and A38 runs), `review1_posted` (the hold of the full suite) and the workspace mirror's merge outcome;
+- files: `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/workvm/op_prechecks.py`, `src/agent_runner/workvm/a38_command.py`, `src/agent_runner/workvm/resources.py`, `src/agent_runner/workvm/sync.py`, `src/agent_hub/operations/holds.py` (new)
+- hub decides: the checks run where the content may be read (the guest, ADR-538 P7) and hand their outcome as metadata: the size of a script's `agent-resources` declaration, `review1_posted` (the hold of the full suite) and the workspace mirror's merge outcome;
   the hub decides from that metadata and sends the result with the operation (`operation.workvm.size`, `operation.hold`)
 - depends on: WP-00, WP-03, ADR-538 P7
-- acceptance: the device parses no script, keeps no `public` flag and reads no comment record to decide a hold; the same script gets the same size and the same hold on every device; an operation without the metadata is refused with `decision_missing operation.hold`;
+- acceptance: the device parses no script and reads no comment record to decide a hold; the same script gets the same size and the same hold on every device; an operation without the metadata is refused with `decision_missing operation.hold`;
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-19.json` and its `ceiling` is lowered by the same count
 
 ### WP-20  CI: the central side holds the open heads and hands a device single jobs

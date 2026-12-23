@@ -90,7 +90,7 @@ A dedicated Mac (ADR-325, ADR-1106) is a whole device booked for a workgroup, no
 - **Every hub request and every database statement stays within 100 ms** ([E-87](../KONZEPT.md#e-87), [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)), each one individually, and the stricter limits that exist stay.
   A transfer of a workspace or of results is no long hub request: it runs outside the request path, and its state is read through the Agent API.
 - The device decides nothing ([E-76](../KONZEPT.md#e-76)); the hub's coordination stays on the hub ([E-88](../KONZEPT.md#e-88)); a device below the minimum runner version gets no VM ([E-89](../KONZEPT.md#e-89)).
-- Tests of a private repository run in test VMs, tests of a public repository on GitHub Actions ([E-90](../KONZEPT.md#e-90), ADR-552).
+- A session's tests run in test VMs, the required checks of a public repository's pull request on GitHub Actions ([E-90](../KONZEPT.md#e-90), ADR-552).
 
 ### 5. Implementation gaps (built state at `develop` 0e570ae)
 

@@ -87,7 +87,7 @@ its head cannot be reused.
 `agent_runner.workvm.full_suite`:
 
 1. **What it holds** (`is_full_suite`): a command of the shell line that runs `agent a38 run` or `agent a38 job`, in
-   every form `public_ci.is_a38_run` recognises (now with the subcommands as a parameter).
+   every form `a38_command.is_a38_run` recognises (now with the subcommands as a parameter).
    These two produce or
    reproduce the A38 evidence and are recognised by what they run, not by a file name.
 2. **The head** (`bundle_heads`, `targets`): the A38 run of a platform session runs in a clone of the bundle the task

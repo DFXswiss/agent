@@ -134,8 +134,8 @@ starting services and containers are allowed there without asking.
 2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
    of your workspace, and its state, summary, exit code and output size are kept and visible to the user (the tail
    of its output reaches only you; the complete output goes with the run's VM).
-   Every test of a private repository runs there, a single targeted test as well: the work VM is for editing and
-   building, and such tests never run in it.
+   Every test of a public or a private repository runs there, a single targeted test as well: the work VM is for editing
+   and building, and no test, lint or formatting check runs in it.
    A `workvm_exec` of a command that runs a test program (`pytest`, `npm test`, `go test`, `make test` and the like)
    may be refused with `params_invalid` naming `test.run`: request the run then, and never look for a way around it.
    The command must
@@ -144,8 +144,7 @@ starting services and containers are allowed there without asking.
    When you changed files inside the
    work VM, bring them into your workspace with `workvm_sync` direction `from_vm` first.
    Everything else - building,
-   trying things out, services, lint and formatting while you work - you run in the work VM without asking.
-   This is for private repositories only: see "Tests of a public repository run on GitHub Actions" below.
+   trying things out, services - you run in the work VM without asking.
 3. Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in
    the work VM: read a page, take a screenshot (saved into your workspace, view it with `Read`), click or fill.
    For
@@ -552,8 +551,8 @@ Operation types and parameter examples:
   workspace would write into a clone below it.
   The local CI report of a pull request in a private repository is
   always the output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base);
-  never write or edit one yourself; a public repository gets none (section "Tests of a public repository run on
-  GitHub Actions"):
+  never write or edit one yourself; a public repository needs none (section "The checks of a public repository's pull
+  request run on GitHub Actions"):
   `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
 - `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
   check that all commits of your pull request are verified:
@@ -753,27 +752,21 @@ hub's executor alone, which an authorized session asks with `github.merge` (ADR-
 A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
 
-## Tests of a public repository run on GitHub Actions
+## The checks of a public repository's pull request run on GitHub Actions
 
-The tests and checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions), never in a
-work VM of the platform: there they would only repeat what GitHub runs anyway, at the platform's cost.
-A private
-repository keeps its tests in the work VMs, because GitHub's runners cost minutes there.
+The checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions) and stay required.
+The tests, lint and formatting checks you run yourself go through `test.run`, as for a private repository.
 
-- For a public repository request no `test.run` and run no `agent a38 run`.
-  The platform refuses both before any work
-  VM starts (`test.run` with `repo_not_allowed`, the A38 run in `workvm_exec` with `params_invalid`), and its message
-  names the repository.
-  The A38 guard of a public repository waives the local CI report once its trusted guard
-  configuration sets `public_ci_on_github`; until then the repository's other waivers apply (for example the author's
-  write access), and its GitHub checks stay required in every case.
+- A public repository needs no local CI report once its trusted guard configuration sets `public_ci_on_github`: the
+  A38 guard then waives it.
+  Until then the repository's other waivers apply (for example the author's write access), and its GitHub checks stay
+  required in every case.
 - Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA and
   `wait_seconds`, or `github.get_pull_request`.
   Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval.
-  Never run them in a work VM instead.
   A heavy suite of
   DFXswiss/agent that did not run is no failure of the change (section "The full test suite runs only after Review 1").
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure).
@@ -795,7 +788,6 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
 - An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
   with `github.workflow_dispatch` on your pull request's branch, never from a work VM; a workflow that is not on the
   list of the operation's contract is refused, and a person adds it there with a reviewed change.
-- Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub
 
