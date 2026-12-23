@@ -5,11 +5,13 @@
 // already: `exists`), a member who is no admin sees nothing, and with the switch off the section is as before. The
 // password is never in the page before the reveal or after hiding, and never on the console.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Profiler, type ProfilerOnRenderCallback } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
-import { REVEAL_MS } from '../../src/ui/settings/sections/credentials/OrgKas';
+import { KAS_ALL_PATH, OrgKasAllPage, REVEAL_MS } from '../../src/ui/settings/sections/credentials/OrgKas';
 import {
   KAS,
   kasWorld,
@@ -280,7 +282,11 @@ describe('the organization a KAS login moves to', () => {
     expect((await target(own.org)).closest('label')!.textContent).toMatch(/\(private\)$/);
     expect((await target(w.t.org)).closest('label')!.textContent).not.toMatch(/private/);
     expect(screen.getByTestId('credentials.item.kas.move')).toBeEnabled();
-    // the private organization's card says so
+    // the private organization's row and card say so (two organizations: each card opens from its row)
+    const rows = screen.getAllByTestId('orgkas.row');
+    expect(rows.find((row) => row.dataset.org === own.org)!.textContent).toMatch(/\(private\)/);
+    fireEvent.click(screen.getByTestId(`orgkas.open.${own.org}`));
+    fireEvent.click(screen.getByTestId(`orgkas.open.${w.t.org}`));
     const cards = await screen.findAllByTestId('orgkas.org');
     expect(cards.find((card) => card.dataset.org === own.org)).toHaveAttribute('data-private', 'true');
     expect(cards.find((card) => card.dataset.org === w.t.org)).toHaveAttribute('data-private', 'false');
@@ -750,25 +756,179 @@ describe("the card joins the section's refresh, and a reveal belongs to the reco
   });
 });
 
-describe('the organizations of the KAS login are a bounded overview', () => {
-  it('reads only the shown cards on entry, the further organizations through the shared picker', async () => {
+/** The reads of the organizations' KAS logins (`GET /v1/orgs/{org}/kas`), all or of one organization. */
+const kasReads = (w: KasWorld, org?: string): number =>
+  w.t.client.calls.filter((call) =>
+    org === undefined ? /^\/v1\/orgs\/[^/]+\/kas$/.test(call.target) : call.target === `/v1/orgs/${org}/kas`,
+  ).length;
+
+/** The pulls of the profile of `org` (its name, `GET /v1/scopes/{org}/events` with the profile kinds). */
+const profilePulls = (w: KasWorld, org: string): number =>
+  w.t.client.calls.filter((call) => call.target.startsWith(`/v1/scopes/${org}/events`)).length;
+
+/** `count` further organizations the user is an active admin of, their profiles not read yet. */
+async function manyOrgs(w: KasWorld, count: number): Promise<string[]> {
+  const orgs: string[] = [];
+  for (let index = 0; index < count; index += 1) orgs.push((await addOrg(w, false, `team ${index}`)).org);
+  return orgs;
+}
+
+/** The verified name of `org` as its profile's pull stores it (`org.profile`, read by `selectDirectory`). */
+function nameOrg(w: KasWorld, org: string, name: string): void {
+  const header = { id: `profile-${org}`, kind: 'org.profile' };
+  act(() =>
+    putEvents(w.t.store, org, [
+      {
+        org,
+        scopeId: org,
+        scopeSeq: 1,
+        receivedAt: null,
+        event: { header },
+        status: 'verified',
+        code: null,
+        header,
+        body: { name },
+      },
+    ]),
+  );
+}
+
+describe('the organizations of the KAS login: the shared overview and its full list (ADR-796 C2 to C4)', () => {
+  it('lists compact rows on the landing page, reads a card only when it is opened, and links the full list', async () => {
     const w = await kasWorld();
-    const further: string[] = [];
     // twelve organizations the user is an admin of: the world's and eleven more
-    for (let index = 0; index < 11; index += 1) further.push((await addOrg(w, false, `team ${index}`)).org);
-    const reads = () => w.t.client.calls.filter((call) => /^\/v1\/orgs\/[^/]+\/kas$/.test(call.target)).length;
+    const further = await manyOrgs(w, 11);
     show(w);
-    await waitFor(() => expect(screen.getAllByTestId('orgkas.org')).toHaveLength(OVERVIEW_LIMIT));
-    await waitFor(() => expect(reads()).toBe(OVERVIEW_LIMIT));
-    // the further ones only behind the closed disclosure, no card and no read of them
-    fireEvent.click(screen.getByTestId('orgkas.further.toggle'));
-    const sorted = [w.t.org, ...further].sort();
-    const rest = sorted.slice(OVERVIEW_LIMIT);
-    expect(rest).toHaveLength(2);
-    expect(reads()).toBe(OVERVIEW_LIMIT);
-    // choosing one shows its card, and reads it
-    fireEvent.click(screen.getByTestId(`orgkas.others.${rest[0]}`));
-    await waitFor(() => expect(screen.getAllByTestId('orgkas.org')).toHaveLength(OVERVIEW_LIMIT + 1));
-    await waitFor(() => expect(reads()).toBe(OVERVIEW_LIMIT + 1));
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row')).toHaveLength(OVERVIEW_LIMIT));
+    expect(screen.queryByTestId('orgkas.org')).toBeNull();
+    // nothing of a KAS login is read on entry: a card reads its record only while it is open
+    expect(kasReads(w)).toBe(0);
+    const all = screen.getByTestId('orgkas.overview.show-all');
+    expect(all).toHaveAttribute('href', KAS_ALL_PATH);
+    expect(all).toHaveAttribute('data-total', '12');
+    const first = screen.getAllByTestId('orgkas.row')[0]!.dataset.org!;
+    fireEvent.click(screen.getByTestId(`orgkas.open.${first}`));
+    expect(await screen.findByTestId('orgkas.org')).toHaveAttribute('data-org', first);
+    await waitFor(() => expect(kasReads(w)).toBe(1));
+    fireEvent.click(screen.getByTestId(`orgkas.open.${first}`));
+    expect(screen.queryByTestId('orgkas.org')).toBeNull();
+    // the names of every organization are read, not only of the rows shown
+    for (const org of [w.t.org, ...further]) expect(profilePulls(w, org)).toBeGreaterThan(0);
+  });
+
+  it('reaches every organization on the full list, also the last one whose name was not read before', async () => {
+    const w = await kasWorld();
+    // more than thirty organizations, their profiles not read before the page opens
+    const further = await manyOrgs(w, 30);
+    // and the user's private organization, found by the word "private"
+    const mine = (await addOrg(w, true, 'mine')).org;
+    const orgs = [w.t.org, ...further].sort();
+    mount(w.t, [{ path: KAS_ALL_PATH, element: <OrgKasAllPage /> }], KAS_ALL_PATH);
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row').length).toBeGreaterThan(0));
+    expect(screen.getByTestId('orgkas.all.count')).toHaveTextContent('32');
+    expect(kasReads(w)).toBe(0);
+    // the page reads the name of every organization, whether its row is shown or not
+    await waitFor(() => {
+      for (const org of orgs) expect(profilePulls(w, org)).toBeGreaterThan(0);
+    });
+    orgs.forEach((org, index) => nameOrg(w, org, `Firm ${String(index).padStart(2, '0')}`));
+    nameOrg(w, mine, 'Mine');
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'private' } });
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row').map((row) => row.dataset.org)).toEqual([mine]));
+    const last = orgs.at(-1)!;
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Firm 30' } });
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row').map((row) => row.dataset.org)).toEqual([last]));
+    fireEvent.click(screen.getByTestId(`orgkas.open.${last}`));
+    expect(await screen.findByTestId('orgkas.org')).toHaveAttribute('data-org', last);
+    await waitFor(() => expect(kasReads(w, last)).toBe(1));
+    // the full list joins the refresh of the subscription list: an open card reads its record again
+    returnToPage();
+    await waitFor(() => expect(kasReads(w, last)).toBe(2));
+    expect(screen.getByTestId('orgkas.all.back')).toHaveAttribute('href', '/subscriptions/access');
+  });
+
+  it("finds every target of the move by its name, also beyond the picker's rows", async () => {
+    const w = await kasWorld();
+    const targets = await manyOrgs(w, 22);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    const choice = await screen.findByTestId('credentials.item.kas.move.org');
+    // the shared picker shows twenty rows; the names of all targets are read, so its search reaches each of them
+    expect(within(choice).getAllByRole('radio')).toHaveLength(20);
+    await waitFor(() => {
+      for (const org of targets) expect(profilePulls(w, org)).toBeGreaterThan(0);
+    });
+    const orgs = [w.t.org, ...targets].sort();
+    orgs.forEach((org, index) => nameOrg(w, org, `Company ${String(index).padStart(2, '0')}`));
+    const last = orgs.at(-1)!;
+    expect(screen.queryByTestId(`credentials.item.kas.move.org.${last}`)).toBeNull();
+    fireEvent.change(screen.getByTestId('credentials.item.kas.move.targets.search'), {
+      target: { value: `company ${orgs.length - 1}` },
+    });
+    fireEvent.click(await target(last));
+    expect(screen.getByTestId('credentials.item.kas.move.org')).toHaveAttribute('data-chosen', last);
+    expect(within(choice).getAllByRole('radio')).toHaveLength(1);
+  });
+});
+
+describe('the revealed password belongs to the record it was asked for', () => {
+  it('is never committed beside a replacement, not even in the render that shows the replacement', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS);
+    const together: string[] = [];
+    // after every commit of the section: a password on the page beside the login of version 2 is the defect
+    const check: ProfilerOnRenderCallback = () => {
+      const stored = document.querySelector('[data-testid="orgkas.stored"]')?.textContent ?? '';
+      const shown = document.querySelector('[data-testid="orgkas.password"]');
+      if (stored.includes('version 2') && shown !== null) together.push(shown.textContent ?? '');
+    };
+    mount(
+      w.t,
+      [
+        {
+          path: '/settings',
+          element: (
+            <Profiler id="credentials" onRender={check}>
+              <CredentialsSection />
+            </Profiler>
+          ),
+        },
+      ],
+      '/settings',
+    );
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.password')).toHaveTextContent(KAS.password);
+    await seedOrgKas(w, OTHER_KAS, { version: 2 });
+    returnToPage();
+    await waitFor(() => expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2'));
+    expect(together).toEqual([]);
+    expect(screen.queryByTestId('orgkas.copy')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('keeps every space, tab and line break of a revealed password', async () => {
+    const w = await kasWorld();
+    const spaced = { login: KAS.login, password: 'two  spaces\tand\na line  ' };
+    await seedOrgKas(w, spaced);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    const shown = await screen.findByTestId('orgkas.password');
+    expect(shown.textContent).toBe(spaced.password);
+    expect(shown).toHaveClass('whitespace-pre-wrap');
+    expect(shown).toHaveClass('break-all');
+  });
+
+  it('formats a large version by the locale (C10)', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS, { version: 12345 });
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, version 12,345, changed`);
+    const de = await kasWorld();
+    await seedOrgKas(de, KAS, { version: 12345 });
+    document.body.innerHTML = '';
+    mount(de.t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings', 'de');
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(
+      `Login ${KAS.login}, Version 12.345, geändert`,
+    );
   });
 });

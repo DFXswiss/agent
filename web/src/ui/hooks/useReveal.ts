@@ -22,25 +22,27 @@ export interface RevealOptions {
 /** How a reveal ended: shown, failed with a code (`failure`), or stale (another reveal or `hide` came first). */
 export type RevealOutcome = 'shown' | 'failed' | 'stale';
 
-export interface Reveal {
+/** `T`: what a reveal shows - the value itself (the vault), or the value with what it belongs to (the KAS login's
+ *  password with the ID and version of its record, so the caller shows it only beside that record). */
+export interface Reveal<T = string> {
   /** The shown value, null while none is shown. */
-  readonly value: string | null;
+  readonly value: T | null;
   /** A reveal is on its way. */
   readonly pending: boolean;
   /** The code of the failure of the current reveal, null without one. */
   readonly failure: string | null;
   /** Starts a reveal: `load` fetches the value; only the current reveal's answer shows (module comment). */
-  readonly reveal: (load: () => Promise<string>) => Promise<RevealOutcome>;
+  readonly reveal: (load: () => Promise<T>) => Promise<RevealOutcome>;
   /** Hides the value, ends a pending reveal and clears its failure. */
   readonly hide: () => void;
 }
 
 const visible = (): boolean => document.visibilityState !== 'hidden';
 
-export function useReveal(options: RevealOptions = {}): Reveal {
+export function useReveal<T = string>(options: RevealOptions = {}): Reveal<T> {
   const { hideAfterMs, whileVisible = false } = options;
   const generation = useRef(0);
-  const [value, setValue] = useState<string | null>(null);
+  const [value, setValue] = useState<T | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const hide = useCallback(() => {
@@ -66,7 +68,7 @@ export function useReveal(options: RevealOptions = {}): Reveal {
     return () => clearTimeout(timer);
   }, [value, hideAfterMs, hide]);
   const reveal = useCallback(
-    async (load: () => Promise<string>): Promise<RevealOutcome> => {
+    async (load: () => Promise<T>): Promise<RevealOutcome> => {
       const asked = (generation.current += 1);
       setValue(null);
       setFailure(null);

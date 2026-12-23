@@ -638,3 +638,26 @@ describe("the move of the user's own KAS login", () => {
     expect(requestErrorCode(await failure(moveKasToOrg(w.t.context, w.t.org)))).toBe('not_found');
   });
 });
+
+describe('the reservation of a running takeover of the agent tool (contracts/credentials/kas.json `takeover`)', () => {
+  it('is kept by a store while it lasts, dropped once it ran out, and never part of the password', async () => {
+    const w = await kasWorld();
+    const now = w.t.context.now();
+    const run = '0190f000-0000-7000-8000-0000000000e1';
+    const live = { by: w.cara.id, run, until: new Date(now + 600_000).toISOString() };
+    await seedOrgKas(w, { ...KAS, takeover: live }, { author: w.cara });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login, version: 1 });
+    expect((await revealOrgKas(w.t.context, w.t.org)).password).toBe(KAS.password);
+    // a new login while the run holds the old one: the run keeps its reservation
+    await putOrgKas(w.t.context, w.t.org, OTHER_KAS);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual({ ...OTHER_KAS, takeover: live });
+    // one that ran out is dropped
+    const ended = { ...live, until: new Date(now - 1000).toISOString() };
+    await seedOrgKas(w, { ...KAS, takeover: ended }, { author: w.cara, version: 3 });
+    await putOrgKas(w.t.context, w.t.org, OTHER_KAS);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual(OTHER_KAS);
+    // a body whose reservation is malformed is no KAS login
+    await seedOrgKas(w, { ...KAS, takeover: { by: w.cara.id, until: live.until } }, { author: w.cara, version: 5 });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'params_invalid' });
+  });
+});

@@ -11,7 +11,9 @@
 //   change - never the password, which this function drops. `none` without a record, `unverifiable` with its code
 //   when it does not open here (its delete stays possible).
 // - `putOrgKas`: seals a body under the organization's newest epoch (author the user, version + 1, the stored record
-//   ID kept), `PUT /v1/orgs/{org}/kas` with `expected_version`; one retry after a concurrent write.
+//   ID kept), `PUT /v1/orgs/{org}/kas` with `expected_version`; one retry after a concurrent write. A reservation of
+//   a running takeover of the agent tool in the stored record (`takeover`, `contracts/credentials/kas.json`) is kept
+//   while its `until` lies ahead and dropped once it passed; it is never shown and never part of the password.
 // - `deleteOrgKas`: `DELETE /v1/orgs/{org}/kas` (`404` counts as done).
 // - `revealOrgKas`: opens the stored record, reports the reveal (`POST /v1/orgs/{org}/kas/reveal` with the opened
 //   record's ID and version: the hub writes `credential.reveal` without the value) and only after its answer returns
@@ -206,12 +208,34 @@ function signer(context: RequestsContext): {
   return { userId, identity, key: identity.sig.privateKey };
 }
 
-async function putOnce(context: RequestsContext, org: string, body: KasBody): Promise<number> {
+/** The reservation of a running takeover of the agent tool in the record a store replaces, while its `until` lies ahead
+ *  (`contracts/credentials/kas.json`, `takeover`): the new login keeps it, so the run that holds it is not overtaken by
+ *  a second one; one that ran out is dropped, and a record that does not open here keeps nothing. */
+async function keptTakeover(
+  context: RequestsContext,
+  org: string,
+  stored: Fetched,
+): Promise<Pick<KasBody, 'takeover'>> {
+  try {
+    const opened = await openOrgKas(context, org, stored.record, await orgKeys(context, org));
+    const held = opened.body.takeover;
+    return held !== undefined && Date.parse(held.until) > context.now() ? { takeover: held } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function putOnce(context: RequestsContext, org: string, given: KasBody): Promise<number> {
   const me = signer(context);
   const stored = await fetchOrgKas(context, org);
   // the stored ID and version as the hub holds them: the hub checks both (an update keeps the record ID)
   const header = stored !== null && isRecord(stored.record.header) ? stored.record.header : {};
   const expected = typeof header.version === 'number' ? header.version : 0;
+  const body: KasBody = {
+    login: given.login,
+    password: given.password,
+    ...(stored === null ? {} : await keptTakeover(context, org, stored)),
+  };
   const latest = await newestKey(context, org);
   const record = await sealRecord({
     id: typeof header.id === 'string' ? header.id : uuid7(context.now()),

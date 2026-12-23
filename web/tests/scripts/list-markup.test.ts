@@ -123,12 +123,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'one credential per supported kind (closed list)',
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
-  'src/ui/settings/sections/credentials/OrgKas.tsx': {
-    count: 1,
-    reason:
-      'the KAS login cards of the overview, at most OVERVIEW_LIMIT (ten) organisations; the further ones and the ' +
-      "choice of the move's target go through the shared Picker (ADR-418 as amended on 2026-12-23)",
-  },
   'src/ui/pulls/AutoMerge.tsx': {
     count: 1,
     reason: 'native <option>s of the three auto-merge settings of a link (on, off, as the task; ADR-695)',

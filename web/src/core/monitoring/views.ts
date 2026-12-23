@@ -80,6 +80,7 @@ export const VIEW_PATTERNS = {
     '/subscriptions/manage',
     '/subscriptions/manage/all',
     '/subscriptions/access',
+    '/subscriptions/access/kas',
     '/o/:org/billing',
     '/o/:org/skills',
     '/o/:org/settings/task-handling',

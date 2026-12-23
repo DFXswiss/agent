@@ -323,16 +323,39 @@ export const isDfxDebugBody = (value: unknown): value is DfxDebugBody =>
 export interface KasBody {
   readonly login: string;
   readonly password: string;
+  /** Only in an organization's record: the reservation of the login by one running takeover of the agent tool
+   *  (`subscriptions mailbox --from-kas`, ADR-418 as amended); no secret, never shown with the password. */
+  readonly takeover?: KasTakeover;
+}
+
+export interface KasTakeover {
+  readonly by: string;
+  readonly run: string;
+  readonly until: string;
 }
 
 /** The bounds of `contracts/credentials/kas.json`: the login's characters and the password's (code points). */
 export const KAS_LOGIN_MAX = 32;
 export const KAS_PASSWORD_MAX = 1024;
 const KAS_LOGIN_RE = new RegExp(`^[a-z0-9]{1,${KAS_LOGIN_MAX}}$`);
+const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/** The field `takeover` of `contracts/credentials/kas.json`. */
+const isKasTakeover = (value: unknown): value is KasTakeover =>
+  isRecord(value) &&
+  keysAre(value, ['by', 'run', 'until']) &&
+  typeof value.by === 'string' &&
+  UUID7_RE.test(value.by) &&
+  typeof value.run === 'string' &&
+  UUID7_RE.test(value.run) &&
+  typeof value.until === 'string' &&
+  TIME_RE.test(value.until) &&
+  Number.isFinite(Date.parse(value.until));
 
 export const isKasBody = (value: unknown): value is KasBody =>
   isRecord(value) &&
-  keysAre(value, ['login', 'password']) &&
+  (keysAre(value, ['login', 'password']) ||
+    (keysAre(value, ['login', 'password', 'takeover']) && isKasTakeover(value.takeover))) &&
   typeof value.login === 'string' &&
   KAS_LOGIN_RE.test(value.login) &&
   typeof value.password === 'string' &&

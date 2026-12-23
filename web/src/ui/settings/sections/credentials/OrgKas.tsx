@@ -27,6 +27,7 @@ import {
   type OrgKas,
   putOrgKas,
   revealOrgKas,
+  type ShownKas,
 } from '../../../../core/credentials/orgkas';
 import { isKasBody, KAS_LOGIN_MAX, KAS_PASSWORD_MAX } from '../../../../core/credentials/records';
 import { formatNumber } from '../../../../core/i18n';
@@ -34,11 +35,17 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { type Action, ActionGroup } from '../../../calm/ActionGroup';
 import { CopyButton } from '../../../calm/CopyButton';
 import { Disclosure } from '../../../calm/Disclosure';
+import { FullListPage } from '../../../calm/FullListPage';
 import { COPIED_MS } from '../../../calm/NameWithId';
-import { OVERVIEW_LIMIT } from '../../../calm/Overview';
+import { Overview, OverviewList } from '../../../calm/Overview';
 import { TimeSentence } from '../../../calm/TimeSentence';
 import { orgEntry } from '../../../../core/store/slices/orgs';
-import { selectDirectory } from '../../../../core/tasks/directory';
+import { PROFILE_KINDS, selectDirectory } from '../../../../core/tasks/directory';
+import { pullOnce } from '../../../../core/tasks/pull';
+import { CLOCK_MS } from '../../../calm/TimeLabel';
+import { useNow } from '../../../countdown/useNow';
+import { useFreshReload } from '../../../hooks/useFreshReload';
+import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
 import { Picker } from '../../../lists/Picker';
 import { useReveal } from '../../../hooks/useReveal';
 import { useStore } from '../../../hooks/useStore';
@@ -90,6 +97,17 @@ function RotateCommand({ org, code }: { readonly org: string; readonly code: str
       testId="orgkas.rotation.copy"
     />
   );
+}
+
+/** A revealed password with the record it belongs to: the ID and version the reveal was asked for. */
+interface Revealed extends ShownKas {
+  readonly password: string;
+}
+
+/** The revealed password while it belongs to the record the card shows (the same ID and version), else null. */
+function belongsTo(value: Revealed | null, shown: ShownKas | null): string | null {
+  if (value === null || shown === null) return null;
+  return value.recordId === shown.recordId && value.version === shown.version ? value.password : null;
 }
 
 type Load =
@@ -198,9 +216,9 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   const [own, setOwn] = useState(0);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
-  // the shared reveal (`hooks/useReveal`, as the vault's): hidden after `REVEAL_MS` and when the page is hidden
-  const revealing = useReveal({ hideAfterMs: REVEAL_MS, whileVisible: true });
-  const revealed = revealing.value;
+  // the shared reveal (`hooks/useReveal`, as the vault's): hidden after `REVEAL_MS` and when the page is hidden; the
+  // revealed value carries the ID and version of the record it was asked for
+  const revealing = useReveal<Revealed>({ hideAfterMs: REVEAL_MS, whileVisible: true });
   const revealFailure = revealing.failure;
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -222,18 +240,24 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   // on the card always belong to one record
   const shown = found?.status === 'stored' ? { recordId: found.recordId, version: found.version } : null;
   const shownKey = shown === null ? (found?.status ?? load.kind) : `${shown.recordId}:${shown.version}`;
+  // the password only beside the record it was asked for: a value of another record or version is excluded in this
+  // very render, so no committed render shows it (or offers its copy) beside a replacement (`belongsTo`)
+  const revealed = belongsTo(revealing.value, shown);
   const { hide, pending: revealPending } = revealing;
   useEffect(() => {
-    if (revealed !== null || revealPending) hide();
+    // the state follows: a value or a pending reveal of the record before is dropped (its answer shows nothing)
+    if (revealing.value !== null || revealPending) hide();
     // only a change of the displayed record ends a reveal, not the reveal's own state
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownKey]);
-  const reveal = async () => {
-    if (shown === null) return;
+  const reveal = async (record: ShownKas) => {
     // the hub records the reveal first (`revealOrgKas` returns the password only after its answer); the password reaches
     // the page only while this reveal is still the current one and the page is visible (`useReveal`); a stored record
     // other than the displayed one is `version_conflict`, and the card reads the record again
-    const outcome = await revealing.reveal(async () => (await revealOrgKas(app.tasks, org, shown)).password);
+    const outcome = await revealing.reveal(async () => {
+      const found = await revealOrgKas(app.tasks, org, record);
+      return { password: found.password, recordId: found.recordId, version: found.version };
+    });
     if (outcome === 'failed') reload();
   };
   const confirmDelete = async () => {
@@ -281,7 +305,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       label: t('credentials.orgkas.reveal'),
       testId: 'orgkas.reveal',
       disabled: revealing.pending,
-      onSelect: () => void reveal(),
+      onSelect: () => void reveal({ recordId: shown.recordId, version: shown.version }),
     };
   };
   return (
@@ -311,7 +335,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           {/* the time of the last change as the kit's label: the exact local time on demand (ADR-796 C7) */}
           <TimeSentence
             text={(time) =>
-              t('credentials.orgkas.stored', { login: found.login, version: String(found.version), time })
+              t('credentials.orgkas.stored', { login: found.login, version: formatNumber(found.version, locale), time })
             }
             at={Date.parse(found.updatedAt)}
             now={now}
@@ -338,8 +362,12 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           <span className="text-sm text-gray-700">
             {t('credentials.orgkas.revealed', { seconds: formatNumber(REVEAL_MS / 1000, locale) })}
           </span>
-          {/* a long password wraps instead of scrolling sideways (ADR-796 C12) */}
-          <code className="break-all rounded bg-gray-100 px-2 py-1 font-mono text-sm" data-testid="orgkas.password">
+          {/* a long password wraps instead of scrolling sideways (ADR-796 C12); every space, tab and line break of it
+              stays as it is (`whitespace-pre-wrap`, as the vault's `VaultReveal`) */}
+          <code
+            className="whitespace-pre-wrap break-all rounded bg-gray-100 px-2 py-1 font-mono text-sm"
+            data-testid="orgkas.password"
+          >
             {revealed}
           </code>
           <CopyButton
@@ -418,98 +446,154 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   );
 }
 
-/** An organization in a picker of this module (`Picker`): its ID, whether it is the user's private one, its name for
- *  the search (the directory's, empty while it is not known yet), and what choosing it does. */
+/** An organization in a list of this module (the overview, the full list, the move's `Picker`): its ID, whether it is
+ *  the user's private one, its name for the search (the directory's, empty while it is not known yet) with the word for
+ *  a private one, whether it is chosen (open), and what choosing it does. */
 interface OrgItem {
   readonly org: string;
   readonly own: boolean;
   readonly name: string;
+  readonly privateWord: string;
   readonly chosen: boolean;
   readonly disabled: boolean;
   readonly choose: () => void;
 }
 
-/** The names of `orgs` as the store's directories hold them (`selectDirectory`), in their order, as a stable value. */
-function useOrgNames(orgs: readonly string[]): readonly string[] {
+/** A row of the overview or the full list: the organization with what its open card reads with. */
+interface OrgRow extends OrgItem {
+  readonly round: number;
+  readonly now: number;
+}
+
+/** Each of `orgs` with its name as the store's directories hold it (`selectDirectory`, '' while it is not known), in
+ *  their order, as a stable value - for every one of them, not only the rows shown: the profiles of all of them are
+ *  pulled once, as the task dashboard names all organizations (`useDirectories`), so a search reaches every one. */
+function useOrgNames(orgs: readonly string[]): readonly (readonly [string, string])[] {
   const { app } = useAppEnv();
+  const key = orgs.join(',');
+  useEffect(() => {
+    for (const org of key === '' ? [] : key.split(',')) {
+      pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
+    }
+  }, [app, key]);
   const joined = useStore(
-    (state) => JSON.stringify(orgs.map((org) => selectDirectory(org)(state).orgName ?? '')),
+    (state) => JSON.stringify(orgs.map((org) => [org, selectDirectory(org)(state).orgName ?? ''])),
     app.store,
   );
-  return useMemo(() => JSON.parse(joined) as string[], [joined]);
+  return useMemo(() => JSON.parse(joined) as [string, string][], [joined]);
 }
 
 const orgKey = (item: OrgItem): string => item.org;
-const orgText = (item: OrgItem): string => item.name;
+/** The text a search of the organizations matches: the organization's name, and "private" for the user's own. */
+const orgText = (item: OrgItem): string => (item.own ? `${item.name} ${item.privateWord}` : item.name);
 
-/** One organization of the further ones, opened by choosing it. */
-function OrgChoiceRow({ item }: { readonly item: OrgItem }) {
+/** The full list of the organizations' KAS logins (ADR-796: the sub-page of its landing page `/subscriptions/access`). */
+export const KAS_ALL_PATH = '/subscriptions/access/kas';
+
+/** One organization of the overview or the full list: a compact row with its name that opens its card - which reads its
+ *  record only while it is open - and closes it again. */
+function OrgKasRow({ item }: { readonly item: OrgRow }) {
+  const { t } = useI18n();
   const label = useOrgLabel(item.org, item.own);
   return (
-    <button
-      type="button"
-      className={BUTTON}
-      aria-pressed={item.chosen}
-      onClick={item.choose}
-      data-testid={`orgkas.others.${item.org}`}
-    >
-      {label}
-    </button>
+    <div className="flex min-w-0 flex-col gap-2" data-testid="orgkas.row" data-org={item.org} data-open={item.chosen}>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 break-words font-medium">{label}</span>
+        <button
+          type="button"
+          className={BUTTON}
+          aria-expanded={item.chosen}
+          onClick={item.choose}
+          data-testid={`orgkas.open.${item.org}`}
+        >
+          {item.chosen ? t('credentials.orgkas.close') : t('credentials.orgkas.open')}
+        </button>
+      </div>
+      {item.chosen && <OrgKasCard org={item.org} round={item.round} now={item.now} />}
+    </div>
   );
 }
 
+/** The rows of the organizations whose KAS login the user manages: each with its name for the search and whether its
+ *  card is open; the only organization's card is open from the start (a row to open would be one click for nothing). */
+function useOrgRows(round: number, now: number): readonly OrgRow[] {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const orgs = useKasOrgs();
+  const own = useStore((state) => privateOrgIds(state).join(','), app.store);
+  const names = useOrgNames(orgs);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  return useMemo(() => {
+    const ownSet = new Set(own.split(','));
+    return names.map(([org, name]): OrgRow => ({
+      org,
+      own: ownSet.has(org),
+      name,
+      privateWord: t('orgs.private'),
+      chosen: names.length === 1 || opened.has(org),
+      disabled: false,
+      choose: () =>
+        setOpened((before) => {
+          const next = new Set(before);
+          if (!next.delete(org)) next.add(org);
+          return next;
+        }),
+      round,
+      now,
+    }));
+  }, [own, names, opened, round, now, t]);
+}
+
 /** The KAS login of the organizations the user is an active admin of (module comment); nothing for anybody else and
- *  while the switch is off. A bounded overview (calm rules C2 and C3): the cards of the first `OVERVIEW_LIMIT`
- *  organizations, each read when shown; the further ones only through the shared searchable `Picker` behind a closed
- *  disclosure, and a card - with its read - only for the one chosen there. `round` reads the shown cards again (the
+ *  while the switch is off. The shared overview of a calm landing page (ADR-796 C2 to C4): a compact row per
+ *  organization for the first `OVERVIEW_LIMIT`, each opening its card, which reads the record only while it is open, and
+ *  "Show all {n}" to the full list (`OrgKasAllPage`) when there are more. `round` reads the open cards again (the
  *  section's refresh, `useFreshReload`, and a move of the user's own record). */
 export function OrgKasLogins({ round, now }: { readonly round: number; readonly now: number }) {
-  const { t, locale } = useI18n();
-  const orgs = useKasOrgs();
-  const own = useStore((state) => privateOrgIds(state).join(','), useAppEnv().app.store);
-  const [opened, setOpened] = useState<string | null>(null);
-  const shown = orgs.slice(0, OVERVIEW_LIMIT);
-  const further = orgs.slice(OVERVIEW_LIMIT);
-  const names = useOrgNames(further);
-  const ownSet = useMemo(() => new Set(own.split(',')), [own]);
-  const items = useMemo(
-    () =>
-      further.map((org, index): OrgItem => ({
-        org,
-        own: ownSet.has(org),
-        name: names[index] ?? '',
-        chosen: org === opened,
-        disabled: false,
-        choose: () => setOpened(org),
-      })),
-    [further, names, ownSet, opened],
-  );
-  if (orgs.length === 0) return null;
-  const chosen = opened !== null && further.includes(opened) ? opened : null;
+  const { t } = useI18n();
+  const items = useOrgRows(round, now);
+  if (items.length === 0) return null;
   return (
-    <div className="flex flex-col gap-6" data-testid="orgkas">
-      {shown.map((org) => (
-        <OrgKasCard key={org} org={org} round={round} now={now} />
-      ))}
-      {further.length > 0 && (
-        <Disclosure
-          summary={t('credentials.orgkas.further', { count: formatNumber(further.length, locale) })}
-          testId="orgkas.further"
-        >
-          <div className="flex flex-col gap-2">
-            <Picker
-              items={items}
-              getKey={orgKey}
-              text={orgText}
-              Row={OrgChoiceRow}
-              testId="orgkas.others"
-              label={t('credentials.orgkas.search')}
-            />
-          </div>
-        </Disclosure>
-      )}
-      {chosen !== null && <OrgKasCard key={chosen} org={chosen} round={round} now={now} />}
-    </div>
+    <section className="flex min-w-0 flex-col gap-2" data-testid="orgkas">
+      <h3 className="font-semibold">{t('credentials.orgkas.list')}</h3>
+      <Overview total={items.length} allTo={KAS_ALL_PATH} testId="orgkas.overview">
+        <OverviewList
+          items={items}
+          getKey={orgKey}
+          Row={OrgKasRow}
+          label={t('credentials.orgkas.list')}
+          testId="orgkas.list"
+        />
+      </Overview>
+    </section>
+  );
+}
+
+/** The full list of the organizations' KAS logins (`KAS_ALL_PATH`; ADR-796 C3 and C4): every organization the user is
+ *  an active admin of as the row of the overview, in the shared `FullListPage` with its windowed list `settings.kas`
+ *  (a window, "Load more" on request) and a search over the names, which are read for every organization. The open
+ *  cards are read again with the subscription list's refresh, as on the landing page. */
+export function OrgKasAllPage() {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const [round, setRound] = useState(0);
+  const refresh = useCallback(() => setRound((value) => value + 1), []);
+  useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
+  const now = useNow(true, CLOCK_MS);
+  const items = useOrgRows(round, now);
+  return (
+    <FullListPage<OrgRow>
+      title={t('credentials.orgkas.all.title')}
+      back={{ to: '/subscriptions/access', label: t('credentials.orgkas.all.back') }}
+      listId="settings.kas"
+      items={items}
+      getKey={orgKey}
+      Row={OrgKasRow}
+      text={orgText}
+      searchLabel={t('credentials.orgkas.search')}
+      empty={<p data-testid="orgkas.all.none">{t('credentials.orgkas.all.none')}</p>}
+      testId="orgkas.all"
+    />
   );
 }
 
@@ -577,17 +661,18 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
   const own = useMemo(() => new Set(targets.private), [targets]);
   const items = useMemo(
     () =>
-      orgs.map((item, index): OrgItem => ({
+      names.map(([item, name]): OrgItem => ({
         org: item,
         own: own.has(item),
-        name: names[index] ?? '',
+        name,
+        privateWord: t('orgs.private'),
         chosen: item === org,
         disabled: busy,
         choose: () => setChosen(item),
       })),
     // `orgs` is built from `targets` on every render
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [targets, names, own, org, busy],
+    [targets, names, own, org, busy, t],
   );
   // "Move" is enabled only with a target (`org` not null)
   const move = async (target: string) => {
