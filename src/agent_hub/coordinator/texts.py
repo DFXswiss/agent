@@ -89,12 +89,13 @@ RECORD_PART = (
     " lane order and the findings in their order, each with its class and, for a merge blocker, the harm a merge would"
     " do. If you find any defect, give review.verdict rejected with that record and answer with the numbered list of"
     " the defects, each with its file and line, the rule or the failing behaviour and the fix you expect. Only after a"
-    " complete pass of both lanes without any defect, give review.verdict passed for exactly this head with that record"
-    " and no finding."
+    " complete pass of both lanes without any defect, give review.verdict passed for exactly this head with that"
+    " record, which then names no merge blocker; its to-dos and hints stay in it."
 )
 """The replacement of the comment's part of `REVIEW_PROMPT` while the record decides (`Order.records`, switch
 `records_decide`, docs/platform/pull-request-records.md, "When the comments end"): no comment is asked for, the
-record of `review.verdict` (`agent_runner.operations.review_record`) carries the result."""
+record of `review.verdict` (`agent_runner.operations.review_record`) carries the result. A passed record keeps its
+to-dos and hints (three classes: only a merge blocker holds the review, `CLASSES_RECORD`)."""
 REVIEW2_PROFILE = "review"
 """The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
 and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination,

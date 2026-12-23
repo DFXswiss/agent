@@ -499,6 +499,10 @@ def test_while_the_record_decides_the_review_jobs_ask_for_the_record() -> None:
     assert "comment" not in texts.CLASSES_RECORD
     assert "machine block" not in texts.CLASSES_RECORD
     assert texts.CLASSES_RECORD in texts.CLASSES_PROMPT.replace("never hold the comment", "never hold the review")
+    # a review with only a to-do or a hint passes and keeps them in its record: only a merge blocker holds it
+    assert "to-dos and hints never hold the review" in both
+    assert "names no merge blocker; its to-dos and hints stay in it." in both
+    assert "and no finding" not in both
     assert texts.run_prompt(1, REPO, 7, HEAD, "develop", classes=True).endswith(texts.CLASSES_PROMPT)  # off: as before
 
 
