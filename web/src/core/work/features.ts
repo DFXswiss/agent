@@ -35,6 +35,11 @@ export const workManagementOn = (state: StoreState): boolean => featureOn(state.
 /** `hidden` of a navigation entry of work management: hidden while the hub has it switched off. */
 export const workManagementOff = (state: StoreState): boolean => !workManagementOn(state);
 
+/** An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907):
+ *  on, the choice of the organizations a subscription is shared with says that a release to an organization also
+ *  serves the private organization of each of its admins (`AdminPrivateNote`). */
+export const ADMIN_PRIVATE_ACCESSES = 'admin_private_accesses';
+
 /** The token use per hour of a whole workspace on "My subscriptions" (ADR-896 section 8): on, the bar chart "Token use
  *  per hour" reads `GET /v1/orgs/{org}/usage/hours` of the active organization (`TokenUseChart`). */
 export const WORKSPACE_USAGE = 'workspace_usage';
