@@ -361,7 +361,9 @@ def _file_steps(
                 with transaction(context.pool) as connection:
                     scope.reads[key] = history.operator_label_rows(connection, org, labels, piece, parts)
             per_org.append(scope.reads[key])
-        course = summary.course_of(summary.Inputs(rows, [], per_org), piece)
+        # the later entries up to the end of the whole span, not of the piece: a reset at exactly the piece's end is the
+        # entry of its last step (`summary.course_of`)
+        course = summary.course_of(summary.Inputs(rows, [], per_org), piece, later_until=span.until)
         for label, columns in zip(
             labels, summary.series_steps(course, rows, piece, summary.ms_of(scope.now)), strict=True
         ):

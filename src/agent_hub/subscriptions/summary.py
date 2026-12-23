@@ -1821,10 +1821,14 @@ def org_requests(connection: Connection, user: UUID, platform: PlatformState | N
     return sum(len(org_owner_keys(connection, org, platform, now)) for org in orgowned.admin_orgs(connection, user))
 
 
-def course_of(inputs: Inputs, span: history.Query) -> Course:
+def course_of(inputs: Inputs, span: history.Query, *, later_until: datetime | None = None) -> Course:
     """The samples of the course, built from the database's rows (`Inputs.own` and `Inputs.files`, the reads of a piece
-    of the job that prepares the course, `agent_hub.subscriptions.prepared`; no rows, no samples)."""
-    per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
+    of the job that prepares the course, `agent_hub.subscriptions.prepared`; no rows, no samples). `later_until`: the
+    end of the whole span the piece `span` is part of, up to which a token file's later entries are built (default the
+    piece's end): a reset at exactly the end of a piece is the entry of the piece's last step, as in one computation
+    over the whole span."""
+    until = span.until if later_until is None else later_until
+    per_org = (history.operator_grouped(rows, until) for rows in inputs.files or ())
     return Course(_record_rows(inputs.own or ()), _file_samples(per_org, ms_of(span.since), span.step * 1000))
 
 
