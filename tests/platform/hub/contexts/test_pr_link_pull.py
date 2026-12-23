@@ -8,7 +8,6 @@ Red on develop: no `agent_hub.pulls.linked`, no `hub.pr_link_pull`; such a link 
 
 from __future__ import annotations
 
-import contextlib
 import itertools
 import json
 import random
@@ -37,6 +36,7 @@ from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
+from agent_hub.pulls.metrics import FAILURE_CODES
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
@@ -226,7 +226,7 @@ def test_a_read_error_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
     github, scope = GitHub(), scope_of(ops.scene.org, NAME)
     github.refusal = GitHubAppError("unavailable", 502)
     assert job(ops, github, scope) == 0
-    assert named(ops) == [(544, "device", None, "failed"), (614, "device", None, "failed")]
+    assert named(ops) == [(544, "device", None, "unavailable"), (614, "device", None, "unavailable")]
     # GitHub finds one of them and not the other: the missing one is no end either
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.refusal, github.answers = None, {614: ("CLOSED", at(ops))}
@@ -239,6 +239,76 @@ def test_a_read_error_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
     assert job(ops, github, scope) == 0
     assert named(ops)[0] == (544, "device", None, "rate_limited")
     assert open_list(ops)[0] == [544]
+
+
+@pytest.mark.parametrize(
+    ("raised", "recorded"),
+    [
+        *((code, code) for code in FAILURE_CODES if code not in linked.HOLDING),
+        ("something_new", "invalid_answer"),
+    ],
+)
+def test_a_failed_read_keeps_githubs_code(ops: Ops, core_org: CoreOrg, raised: str, recorded: str) -> None:
+    """Review 2 (preview) of 41613870, finding 3 (E-88: every read failure with GitHub's error): a failed query
+    records the App client's code as the reader records it (`FAILURE_CODES`; another code as `invalid_answer`), never
+    one code for all; the link stays open and the open list shows that code past the bound."""
+    close(ops, scene(ops, core_org))
+    github = GitHub()
+    github.refusal = GitHubAppError(raised, 502)
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert named(ops) == [(544, "device", None, recorded), (614, "device", None, recorded)]
+    ops.hub.clock.advance(watch.BOUND_S + 1)
+    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"))
+    assert status == 200, body
+    assert [item["untold"]["read"]["code"] for item in body["items"]] == [recorded, recorded]
+
+
+def test_an_adopted_link_of_a_closed_task_stays_the_watching_devices(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 (preview) of 41613870, finding 1 (ADR-608: an open task's links are the watching device's): a closed
+    task's link that an open task adopted (a working role, `watch.WATCHER`) is neither recorded without a read, nor
+    read, nor settled; the other link of the closed task is."""
+    close(ops, scene(ops, core_org))
+    _task, session = ops.session()  # a second task, open, pushes to the pull request of `TAG`
+    assert involve(ops, session, done(ops, session, "github.push"), "pushed", tag=TAG) == (200, {"replayed": False})
+    # without an App the job's own due rows show `not_configured`: not the adopted one
+    assert job(ops, None, scope_of(ops.scene.org, NAME)) == 0
+    assert named(ops) == [(544, "device", None, None), (614, "device", None, "not_configured")]
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github = GitHub()
+    github.answers = {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert github.asked == [(NAME, [614])]
+    assert named(ops) == [(544, "device", None, None), (614, "device", "closed", None)]
+    assert ops.desk.rows("SELECT tag, state FROM hub.pr_link_watch ORDER BY tag") == [(OTHER, "closed")]
+    assert open_list(ops)[0] == [544]
+    # a stored end of the adopted link (a delivery) settles nothing either
+    assert delivered(ops, 544, "merged", at(ops), at(ops)) == 1
+    assert job(ops, None, None) == 0
+    assert ops.desk.rows("SELECT tag, state FROM hub.pr_link_watch ORDER BY tag") == [(OTHER, "closed")]
+
+
+def test_a_members_rename_without_a_collector_still_opens_the_link_again(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 (preview) of 41613870, finding 2: `name` with a member's other number and no `renamed` list (only
+    `named_by_member` collects the renamed links) still replaces the name and sets the link's watch row back to
+    `checking`."""
+    close(ops, scene(ops, core_org, unnamed=(614,)))
+    link, org = (UUID(ops.scene.wg), 1, OTHER), ops.scene.org
+    for number in (614, 615):
+        with transaction(ops.hub.pool) as connection:
+            pull, by = (REPO, number), ops.scene.writer.id
+            result = linked.name(connection, link=link, org_id=org, pull=pull, source="member", by=by, now=at(ops))
+            assert result == "named"
+        if number == 614:
+            ops.desk.execute(
+                "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at) VALUES (%s, 1, %s,"
+                " 'closed', %s, %s)",
+                ops.scene.wg,
+                OTHER,
+                at(ops),
+                at(ops),
+            )
+    assert named(ops)[-1] == (615, "member", None, None)
+    assert ops.desk.rows("SELECT state FROM hub.pr_link_watch WHERE tag = %s", OTHER) == [("checking",)]
 
 
 def test_a_repository_without_an_installation_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
@@ -469,10 +539,10 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
         # the repository GitHub does not find: no end
         ({"repository": None}, [("NOT_FOUND", ("repository",))], ["not_found", "not_found"]),
         # no repository without GitHub's word why, or no field at all: an answer of another form
-        ({"repository": None}, [], ["failed", "failed"]),
-        ({}, [], ["failed", "failed"]),
+        ({"repository": None}, [], ["invalid_answer", "invalid_answer"]),
+        ({}, [], ["invalid_answer", "invalid_answer"]),
         # an item of another form
-        ({"repository": {"p544": ["OPEN"], "p614": "MERGED"}}, [], ["failed", "failed"]),
+        ({"repository": {"p544": ["OPEN"], "p614": "MERGED"}}, [], ["invalid_answer", "invalid_answer"]),
         # an unknown state, a missing, invalid or zoneless updatedAt
         (
             {
@@ -482,7 +552,7 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
                 }
             },
             [],
-            ["failed", "failed"],
+            ["invalid_answer", "invalid_answer"],
         ),
         (
             {
@@ -492,13 +562,13 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
                 }
             },
             [],
-            ["failed", "failed"],
+            ["invalid_answer", "invalid_answer"],
         ),
         # a partial error other than NOT_FOUND: no end, and not taken for a missing pull request
         (
             {"repository": {"p544": None, "p614": None}},
             [("FORBIDDEN", ("repository", "p544")), ("INTERNAL", ("repository", "p614"))],
-            ["failed", "failed"],
+            ["invalid_answer", "invalid_answer"],
         ),
     ],
 )
@@ -723,10 +793,11 @@ def test_before_github_named_the_installation_s_repositories_the_cause_is_shown(
     assert open_list(ops)[0] == [544]
 
 
-def test_an_unconfigured_job_shows_not_installed(ops: Ops, core_org: CoreOrg) -> None:
+def test_an_unconfigured_job_shows_its_cause(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of 71576f03, defect 1: without an App and without an installation scope the job reads nothing, but
-    every due row shows `not_installed` (every organization's without a scope, the scope's own without an App); a
-    stored end never settles meanwhile, and a delivery's answer clears the cause and settles."""
+    every due row shows its cause (`not_installed` for every organization's without a scope, `not_configured` for the
+    scope's own without an App, Review 2 (preview) of 41613870, finding 3); a stored end never settles meanwhile, and a
+    delivery's answer clears the cause and settles."""
     close(ops, scene(ops, core_org))
     earlier = at(ops, -60)
     ops.desk.execute(
@@ -739,7 +810,7 @@ def test_an_unconfigured_job_shows_not_installed(ops: Ops, core_org: CoreOrg) ->
     assert open_list(ops)[0] == [544, 614]
     ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = NULL, tried_at = NULL")
     assert job(ops, None, scope_of(ops.scene.org, NAME)) == 0
-    assert [row[3] for row in named(ops)] == ["not_installed", "not_installed"]
+    assert [row[3] for row in named(ops)] == ["not_configured", "not_configured"]
     assert open_list(ops)[0] == [544, 614]
     assert delivered(ops, 614, "closed", at(ops), at(ops)) == 1
     assert named(ops)[1] == (614, "device", "closed", None)
@@ -896,7 +967,7 @@ def test_a_member_renames_a_link_whose_read_was_held(ops: Ops, core_org: CoreOrg
 REFUSALS = {
     "forbidden": GitHubAppError("forbidden", 403),
     "not_found": GitHubAppError("not_found", 404),
-    "failed": GitHubAppError("unavailable", 502),
+    "unavailable": GitHubAppError("unavailable", 502),
     "not_installed": None,
 }
 
@@ -1087,7 +1158,7 @@ def delivered(ops: Ops, number: int, state: str, github_at: datetime, now: datet
 
 
 @pytest.mark.parametrize("offset", [-5, 0, 1])
-@pytest.mark.parametrize("failure", ["failed", "rate_limited"])
+@pytest.mark.parametrize("failure", ["unavailable", "rate_limited"])
 def test_a_failure_or_a_hold_never_hides_an_answer_that_arrived_after_the_claim(
     ops: Ops, core_org: CoreOrg, failure: str, offset: int
 ) -> None:
@@ -1102,7 +1173,7 @@ def test_a_failure_or_a_hold_never_hides_an_answer_that_arrived_after_the_claim(
     async def late(query: str, variables: dict[str, Any]) -> GraphQLAnswer:
         # GitHub's delivery of the merge commits while the pass reads; then the read fails or is held
         assert delivered(ops, 614, "merged", at(ops), at(ops, offset)) == 1
-        github.refusal = GitHubAppError("unavailable", 502) if failure == "failed" else GitHubAppError(failure, 403)
+        github.refusal = GitHubAppError(failure, 502 if failure == "unavailable" else 403)
         return await original(query, variables)
 
     github.graphql = late  # type: ignore[method-assign]
@@ -1353,23 +1424,23 @@ def concurrently(
     first: Callable[[psycopg.Connection[Any]], Any],
     second: Callable[..., Any],
 ) -> tuple[Any, list[BaseException]]:
-    """Run `first` on a plain connection; once it holds its first naming row (`linked._named`), start `second` on
-    another plain connection and go on only once `second` waits for a lock or has ended (`Side`). Plain connections:
-    their waits for each other are the test's own scene, not hub statements the statement budget measures. `first`'s
-    result and every failure of both (a deadlock aborts one of them)."""
+    """Run `first` (a member's request) on a plain connection; once it holds its naming rows (`linked._named_all`),
+    start `second` on another plain connection and go on only once `second` waits for a lock or has ended (`Side`).
+    Plain connections: their waits for each other are the test's own scene, not hub statements the statement budget
+    measures. `first`'s result and every failure of both (a deadlock aborts one of them)."""
     dsn = dsn_of(ops)
     failures: list[BaseException] = []
-    original, calls = linked._named, []
+    original, calls = linked._named_all, []
     other = Side(dsn, second, failures)
 
-    def holding(connection: Any, link: Any, *, lock: bool = False) -> Any:
-        found = original(connection, link, lock=lock)
-        calls.append(link)
-        if len(calls) == 1:  # the first item holds its row (or is the first new one): the second starts now
+    def holding(connection: Any, wg_id: Any, items: Any) -> Any:
+        found = original(connection, wg_id, items)
+        calls.append(items)
+        if len(calls) == 1:  # the request holds its naming rows (and the names lock): the second starts now
             other.start_and_wait()
         return found
 
-    monkeypatch.setattr(linked, "_named", holding)
+    monkeypatch.setattr(linked, "_named_all", holding)
     result = None
     try:
         with psycopg.connect(dsn) as connection, connection.transaction():
@@ -1378,7 +1449,7 @@ def concurrently(
     except BaseException as caught:
         failures.append(caught)
     other.join()
-    monkeypatch.setattr(linked, "_named", original)
+    monkeypatch.setattr(linked, "_named_all", original)
     return result, failures
 
 
@@ -1631,41 +1702,33 @@ def test_every_writer_of_the_naming_rows_holds_the_names_lock(
     user, wg, org, now = UUID(ops.scene.writer.id), UUID(ops.scene.wg), ops.scene.org, at(ops)
     github = GitHub()
     github.guard.hold(at(ops, 600).timestamp())
-    dsn = dsn_of(ops)
 
-    @contextlib.contextmanager
-    def plain() -> Iterator[psycopg.Connection[Any]]:
-        # a plain connection: the test pool's statement budget may run a statement again on a connection of its own,
-        # which holds none of the transaction's locks
-        with psycopg.connect(dsn) as connection, connection.transaction():
-            yield connection
-
-    try:
-        with plain() as connection:  # a device's name: a new row
+    try:  # each writer in a transaction of its own on the hub's pool, as the hub runs it
+        with transaction(ops.hub.pool) as connection:  # a device's name: a new row
             linked.name(connection, link=(wg, 1, TAG), org_id=org, pull=(REPO, 544), source="device", by=None, now=now)
-        with plain() as connection:  # a member's first name, then its rename
+        with transaction(ops.hub.pool) as connection:  # a member's first name, then its rename
             linked.named_by_member(connection, user, wg, [linked.Naming(1, OTHER, REPO, 614)], now=now)
-        with plain() as connection:
+        with transaction(ops.hub.pool) as connection:
             linked.named_by_member(connection, user, wg, [linked.Naming(1, OTHER, REPO, 615)], now=now)
-        with plain() as connection:  # the job's claim and a failure of its read
+        with transaction(ops.hub.pool) as connection:  # the job's claim and a failure of its read
             mark = uuid4()
             assert linked.claim(connection, org, now, mark=mark)
-        with plain() as connection:
+        with transaction(ops.hub.pool) as connection:
             linked.store_reads(connection, org, NAME, [linked.Read(544, error="failed")], now, mark=mark)
-        with plain() as connection:  # a hold of the same claim
+        with transaction(ops.hub.pool) as connection:  # a hold of the same claim
             linked.hold_reads(connection, org, [(NAME, [544, 615])], cast(GitHubApp, github), now, mark=mark)
-        with plain() as connection:  # an answer
+        with transaction(ops.hub.pool) as connection:  # an answer
             linked.store_reads(connection, org, NAME, [linked.Read(615, "open", now)], now, mark=mark)
-        with plain() as connection:  # a delivery
+        with transaction(ops.hub.pool) as connection:  # a delivery
             stamp = at(ops, 60).isoformat()
             payload = {"pull_request": {"number": 544, "state": "closed", "merged": True, "updated_at": stamp}}
             assert linked.from_delivery(connection, [org], REPO, payload, now) == 1
-        with plain() as connection:  # the scene: the renamed row becomes another organization's
+        with transaction(ops.hub.pool) as connection:  # the scene: the renamed row becomes another organization's
             linked.lock_names(connection)
             connection.execute(
                 "UPDATE hub.pr_link_pull SET org_id = %s, tried_at = NULL WHERE tag = %s", (new_id(), OTHER)
             )
-        with plain() as connection:  # `unreadable` on another organization's row
+        with transaction(ops.hub.pool) as connection:  # `unreadable` on another organization's row
             causes: list[linked.Link] = []
             linked.unreadable(connection, org, "not_installed", now, own=False, causes=causes)
             assert len(causes) == 1

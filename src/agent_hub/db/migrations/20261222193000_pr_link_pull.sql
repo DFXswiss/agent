@@ -18,7 +18,9 @@
 -- The hub's own state of the pull request, written only by the hub's synchronizer (KONZEPT E-93): `state` (`open`,
 -- `merged`, `closed`) with GitHub's `updated_at` of it (`github_at`, a later read or delivery never sets an older one)
 -- and the hub's time of that read or delivery (`read_at`); both null while the hub never read it. A read that failed
--- keeps the last state and records only `read_error` (a code, never GitHub's text) and `tried_at`: a failed read is never
+-- keeps the last state and records only `read_error` (a code, never GitHub's text: the App client's code as the reader
+-- records it in `hub.core_repo.read_failure`, `not_installed`, `not_configured` without an App, `failed` before GitHub
+-- named the installation's repositories once) and `tried_at`: a failed read is never
 -- taken as an end, and while `read_error` is set a stored `merged` or `closed` does not count either (it may be
 -- outdated; a stored `open` still counts, it only opens a settled link again). A read a hold of the budget kept from
 -- GitHub records `rate_limited` with the time the budget reads again (`read_reset_at`). A pass's claim leaves its own
@@ -50,7 +52,8 @@ CREATE TABLE hub.pr_link_pull (
   github_at  timestamptz NULL,
   read_at    timestamptz NULL,
   read_error text        NULL
-    CHECK (read_error IN ('not_installed', 'not_found', 'forbidden', 'failed', 'rate_limited')),
+    CHECK (read_error IN ('unauthorized', 'forbidden', 'not_found', 'rate_limited', 'unavailable', 'timeout',
+      'unreachable', 'invalid_answer', 'refused', 'not_installed', 'not_configured', 'failed')),
   tried_at   timestamptz NULL,
   read_reset_at timestamptz NULL CHECK (read_reset_at IS NULL OR read_error = 'rate_limited'),
   claim_id   uuid        NULL,

@@ -6870,7 +6870,7 @@
             },
             "read": {
               "$ref": "#/$defs/auto_merge_read_detail",
-              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub; for a closed task's link (ADR-1316 D-2) the hub's own read of its named pull request: code not_installed, not_found, forbidden, failed or rate_limited (a hold of the budget, with reset_at), at the time of that read"
+              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub; for a closed task's link (ADR-1316 D-2) the hub's own read of its named pull request: the App client's code as the reader records it (invalid_answer also for an answer of another form), not_installed, not_configured without an App, failed before GitHub named the installation's repositories once, or rate_limited (also a hold of the budget, with reset_at), at the time of that read"
             }
           },
           "required": [

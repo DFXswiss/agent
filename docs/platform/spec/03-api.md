@@ -784,7 +784,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     the hub then settles a closed task's link by its own read once the pull request ended (ADR-608 §4 amendment of 2026-12-22).
     A tag of no link of the workgroup is `no_link`; a device's other name of the tag stays (`kept`); a member's earlier name is replaced and read afresh; the same name again is `unchanged`.
     Nothing is deleted.
-    The request takes the audit lock before any naming row.
+    The request locks its links in key order, then takes the audit lock and the names lock (`linked.NAMES_LOCK`) before any naming row.
     Audit `pr.named {epoch}` per name stored, the tag as target
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write

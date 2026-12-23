@@ -229,7 +229,7 @@
   "auto-merge.detail.code.not_configured": "the hub has no App to read with",
   "auto-merge.detail.code.not_installed": "the App is not installed on the repository",
   "auto-merge.detail.code.alias_unmapped": "the repository's alias names no repository",
-  "auto-merge.detail.code.failed": "GitHub's answer could not be read",
+  "auto-merge.detail.code.failed": "GitHub has not named the installation's repositories yet",
   "auto-merge.detail.code.other": "another error",
   "auto-merge.detail.code.server_error": "server error",
   "auto-merge.detail.code.conflict": "conflict",

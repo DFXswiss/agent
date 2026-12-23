@@ -699,7 +699,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_link_pull` **(new, ADR-1316 D-2)**
   - Columns: (`wg_id`,`epoch`,`tag`) PK (no FK: a tag may be named before a link has it), `org_id`, `repo` text (`owner/name` in lower case), `number` int (> 0), `source` text (`device`, `member`), `named_by` uuid NULL (the session, or the user), `named_at`,
     `state` text NULL (`open`, `merged`, `closed`), `github_at` NULL (GitHub's `updated_at` of that state), `read_at` NULL (the hub's time of the read or delivery; the three all or none),
-    `read_error` text NULL (`not_installed`, `not_found`, `forbidden`, `failed`, `rate_limited` for a hold of the budget; while set, a stored `merged` or `closed` does not count, a stored `open` still does), `tried_at` NULL, `read_reset_at` NULL (the time a held budget reads again, only with `rate_limited`),
+    `read_error` text NULL (the App client's codes of `core_repo.read_failure`, `rate_limited` also for a hold of the budget;
+    `not_installed`; `not_configured` without an App; `failed` before GitHub named the installation's repositories once; while set, a stored `merged` or `closed` does not count, a stored `open` still does), `tried_at` NULL, `read_reset_at` NULL (the time a held budget reads again, only with `rate_limited`),
     `claim_id` uuid NULL (the mark of the claim that reads the row: an accepted answer removes it, a failure or hold of that claim writes only while it is there);
     index `pr_link_pull_number` (`repo`, `number`); writer grants SELECT, INSERT, UPDATE; history trigger `pr_link_pull_history` (bump columns `read_at`, `tried_at`, `claim_id`: an update that moves only them keeps nothing)
   - Notes: the pull request of a tag in the clear (hub migration `20261222193000_pr_link_pull`, contracts/changes/PR-LINK-PULLS.md, `agent_hub.pulls.linked`):

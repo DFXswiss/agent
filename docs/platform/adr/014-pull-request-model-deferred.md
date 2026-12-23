@@ -83,6 +83,8 @@ Its first part (contracts/changes/PR-LINK-PULLS.md) adds one named exception for
 `hub.pr_link_pull` keeps, per opaque tag of a link, the repository (`owner/name` in lower case) and the number, and
 the hub's own read of whether that pull request is open, merged or closed.
 No title, branch, head, path, URL or text of a pull request is kept there.
+The same part keeps the names of the repositories the installation reaches in `hub.installation_reach` (no pull request
+data; it is no pull request table).
 Everything else stays as above; `test_no_pull_request_table` names the table and allows exactly these two columns.
 
 ## Alternatives considered

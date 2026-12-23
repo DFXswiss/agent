@@ -42,8 +42,9 @@ decides whether the pull request ended.
   takes the reader's state (`hub.core_pull`, ADR-1137) - only while the reader keeps that repository current (the rule
   of the watch's `_PULL_STATE`: no read error or failure, reader `ok`); it is never read here.
 - Every other one is read by this job (`read_pass`), only while it matters: its link has no outcome and belongs to a
-  closed task, it is not known merged (a stored `merged` whose newest read failed does not count, so it is read again),
-  and the watch does not hold it `merged`. Due when never tried or tried `RECHECK_OPEN_S` ago (`RECHECK_CLOSED_S` for
+  closed task that no open task watches (an adopted link is the watching device's, ADR-608: `watch.WATCHER`), it is
+  not known merged (a stored `merged` whose newest read failed does not count, so it is read again), and the watch does
+  not hold it `merged`. Due when never tried or tried `RECHECK_OPEN_S` ago (`RECHECK_CLOSED_S` for
   one known closed, which may be reopened, unless its newest read failed). Per pass at most
   `REPOS_PER_PASS` repositories, each with one GraphQL query of at most `PULLS_PER_QUERY` pull requests (`state`,
   `updatedAt`), with a client of the core organization's installation bound to every repository it reaches
@@ -51,12 +52,14 @@ decides whether the pull request ended.
   where the pull reader stretches its reconciliation, ADR-1137 section 3), so it never takes the reader's points. The
   pass claims what it reads first (`claim`, under the transaction lock `LOCK_KEY`) and holds no connection while GitHub
   answers. A `pull_request` delivery (`agent_hub.pulls.handoff`, ADR-2032) writes the state at once (`from_delivery`).
-- Every named pull request the hub cannot read has a visible cause (`read_error`), never an end: a code GitHub gave
-  (`not_found`, `forbidden`, `failed` for an answer of another form), `rate_limited` while the budget holds it (with
-  the time it reads again), and without a request to GitHub (`unreadable`, at most `UNREAD_MAX` rows a pass for every
-  other organization's rows and at most `UNREAD_MAX` more for the job's own, the rest due in the next pass)
-  `not_installed` for a repository the installation does not reach, for every other organization's row and for the
-  job's own while it has no App, and `failed` before GitHub has named the installation's repositories once. While a
+- Every named pull request the hub cannot read has a visible cause (`read_error`), never an end: the code of the App
+  client's error as the reader records it (`agent_hub.pulls.metrics.FAILURE_CODES`: `not_found`, `forbidden`,
+  `unavailable`, `timeout`, ...; `invalid_answer` also for an answer of another form), `rate_limited` while the budget
+  holds it (with the time it reads again), and without a request to GitHub (`unreadable`, at most `UNREAD_MAX` rows a
+  pass for every other organization's rows and at most `UNREAD_MAX` more for the job's own, the rest due in the next
+  pass) `not_installed` for a repository the installation does not reach and for every other organization's row,
+  `not_configured` for the job's own while it has no App, and `failed` before GitHub has named the installation's
+  repositories once (no answer yet). While a
   code is recorded a stored `merged` or `closed` does not count (`_STATE`; a stored `open` still does, it only opens a
   settled link again); an accepted answer clears it. The open list shows it with the link as a core link's reader
   cause (`agent_hub.contexts.watch.untold`, reason `reader` with `read`).
@@ -112,13 +115,16 @@ a later one:
 
 The settling (`_SETTLE`) and the bound's pass (`watch.untold_link`) lock only with `SKIP LOCKED` after whatever they
 hold, so they never wait for a row and close no cycle. The job holds the names lock only for one short statement group
-(a claim, one repository's result, a hold), never while GitHub answers; a delivery and a device's report hold it only
-for their own few rows.
+(a claim, one repository's result, a hold, one call of `unreadable`), never while GitHub answers; a delivery and a
+device's report hold it only for their own few rows, a member's request for a few set-wide statements
+(`named_by_member`). Every writer that waits for the lock behind its longest holder stays within 100 ms at the volume
+of `tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2).
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -129,10 +135,11 @@ from uuid import UUID, uuid4
 import psycopg
 
 from agent_hub import github_access
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.metrics import FAILURE_CODES
 from agent_hub.pulls.tasks import NAMED_RE
 from agent_hub.sessions.effects import Effects
 
@@ -167,7 +174,11 @@ NUMBER_MAX = 2**31 - 1
 SOURCES = ("device", "member")
 HELD = "rate_limited"
 """The code of a pull request whose read a hold of the budget kept from GitHub (with the time it reads again)."""
-READ_ERRORS = ("not_installed", "not_found", "forbidden", "failed", HELD)
+UNANSWERED = "failed"
+"""The code of the job's own pull requests before GitHub has named the installation's repositories once."""
+READ_ERRORS = (*FAILURE_CODES, "not_installed", "not_configured", UNANSWERED)
+"""Every code of `read_error`: the App client's as the reader records them (`FAILURE_CODES`, `HELD` among them),
+`not_installed`, `not_configured` and `UNANSWERED` (module docstring, "The state")."""
 HOLDING = frozenset({"throttled", "rate_limited"})
 NAMED = "pr.named"
 """The audit action of a member's name of a link (`named_by_member`)."""
@@ -298,6 +309,93 @@ links `FOR KEY SHARE` before any watch row) wait for the request, or the request
 later lock."""
 
 
+_TASKS: LiteralString = (
+    "SELECT epoch, tag, task_id FROM hub.pr_link WHERE wg_id = %s"
+    " AND (epoch, tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
+)
+"""The task of each of a member's request's links (`_LINKS` holds them already)."""
+_NAMED_ALL: LiteralString = (
+    "SELECT epoch, tag, repo, number, source FROM hub.pr_link_pull WHERE wg_id = %s"
+    " AND (epoch, tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
+    ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR UPDATE'
+)
+"""The names of a member's request's tags, `FOR UPDATE` in key order, in one statement (under the names lock)."""
+_INSERT_ALL: LiteralString = (
+    "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
+    " SELECT %s, k.e, k.t, %s, k.r, k.n, 'member', %s, %s FROM unnest(%s::int[], %s::text[], %s::text[], %s::int[])"
+    " AS k(e, t, r, n)"
+)
+_RENAMED_ALL: LiteralString = (
+    "UPDATE hub.pr_link_pull p SET org_id = %s, repo = k.r, number = k.n, named_by = %s, named_at = %s,"
+    " state = NULL, github_at = NULL, read_at = NULL, read_error = NULL, tried_at = NULL, read_reset_at = NULL,"
+    " claim_id = NULL FROM unnest(%s::int[], %s::text[], %s::text[], %s::int[]) AS k(e, t, r, n)"
+    " WHERE p.wg_id = %s AND p.epoch = k.e AND p.tag = k.t"
+)
+"""Another member's name of the same tags (`name`, the same columns): the new one is read afresh."""
+_REOPENED_ALL: LiteralString = (
+    "UPDATE hub.pr_link_watch SET state = 'checking', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
+    " reason = NULL, told_key = NULL, told_at = NULL, told_session_id = NULL, repo_id = NULL, number = NULL,"
+    " text_codes = NULL, text_at = NULL"
+    " WHERE wg_id = %s AND (epoch, tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
+)
+"""`_REOPENED` for all renamed links of a member's request at once."""
+
+
+def _named_all(connection: Connection, wg_id: UUID, items: Sequence[Naming]) -> list[tuple[Any, ...]]:
+    """`(epoch, tag, repo, number, source)` of every name of the items' tags, locked (`_NAMED_ALL`)."""
+    keys = ([item.epoch for item in items], [item.tag for item in items])
+    return [tuple(row) for row in connection.execute(_NAMED_ALL, (wg_id, *keys)).fetchall()]
+
+
+@dataclass
+class _Plan:
+    """A member's request's names, decided item by item in the request's order as `name` decides one (a device's name
+    stays, a member's other number replaces a member's name), written at the end in one statement each."""
+
+    stored: dict[tuple[int, str], tuple[str, int, str]]
+    original: frozenset[tuple[int, str]]
+    renamed: list[tuple[int, str]] = field(default_factory=list)
+
+    @classmethod
+    def of(cls, connection: Connection, wg_id: UUID, items: Sequence[Naming]) -> _Plan:
+        rows = _named_all(connection, wg_id, items)
+        stored = {(int(row[0]), str(row[1])): (str(row[2]), int(row[3]), str(row[4])) for row in rows}
+        return cls(stored, frozenset(stored))
+
+    def name(self, key: tuple[int, str], pull: tuple[str, int]) -> str:
+        found = self.stored.get(key)
+        if found is None:
+            self.stored[key] = (*pull, "member")
+            return "named"
+        if found[:2] == pull:
+            return "unchanged"
+        if found[2] != "member":
+            return "kept"
+        self.stored[key] = (*pull, "member")
+        if key not in self.renamed:
+            self.renamed.append(key)
+        return "named"
+
+    def write(self, connection: Connection, wg_id: UUID, org_id: UUID, user: UUID, now: datetime) -> None:
+        def columns(keys: Sequence[tuple[int, str]]) -> tuple[list[int], list[str], list[str], list[int]]:
+            return (
+                [key[0] for key in keys],
+                [key[1] for key in keys],
+                [self.stored[key][0] for key in keys],
+                [self.stored[key][1] for key in keys],
+            )
+
+        new = sorted((key for key in self.stored if key not in self.original), key=lambda key: (key[0], key[1]))
+        changed = [key for key in self.renamed if key in self.original]
+        if new:
+            connection.execute(_INSERT_ALL, (wg_id, org_id, user, now, *columns(new)))
+        if changed:
+            connection.execute(_RENAMED_ALL, (org_id, user, now, *columns(changed), wg_id))
+        if self.renamed:
+            reopened = ([key[0] for key in self.renamed], [key[1] for key in self.renamed])
+            connection.execute(_REOPENED_ALL, (wg_id, *reopened))
+
+
 def named_by_member(
     connection: Connection,
     user: UUID,
@@ -311,7 +409,10 @@ def named_by_member(
     """`POST /v1/workgroups/{wg}/pr-links/pulls` (module docstring, "Naming"; `wg:write` checked by the route): the
     counts `{named, unchanged, kept, no_link}` of the items. Its locks in the one order (module docstring, "Locks"):
     the request's links `FOR UPDATE` in key order in one statement (`_LINKS`, as a person's unlink locks its link
-    before the audit lock), then the audit lock, then the names lock (`name`), then the items in the request's order.
+    before the audit lock), their tasks and the form of every name read and checked, then the audit lock, then the
+    names lock, then the naming rows `FOR UPDATE` in key order in one statement (`_Plan`); the items are decided in
+    the request's order as `name` decides one, and written with one statement each for the new names, the renames,
+    their watch rows and the audit rows (`append_audits`), so the names lock is held for a few statements only.
     A rename sets the link's watch row `checking` again and clears the old pull request's cause: its `pr_watch` frame,
     with the link's `untold` as the list shows it (`watch.untold`, `online_seconds` its device presence), goes into
     `effects`, sent after the commit."""
@@ -319,34 +420,27 @@ def named_by_member(
     if found is None:
         raise HubError("not_found")
     org_id = cast(UUID, found[0])
-    connection.execute(_LINKS, (wg_id, [item.epoch for item in items], [item.tag for item in items]))
+    keys = ([item.epoch for item in items], [item.tag for item in items])
+    connection.execute(_LINKS, (wg_id, *keys))
+    # everything that needs no naming row is read and checked before the names lock, so the lock is held only for the
+    # few set-wide statements below (ADR-1191 section 2: a writer that waits for it waits for them alone)
+    tasks = {(int(row[0]), str(row[1])): row[2] for row in connection.execute(_TASKS, (wg_id, *keys)).fetchall()}
+    linked_items = [item for item in items if (item.epoch, item.tag) in tasks]
+    pulls = [(repo_name(item.repo), item.number) for item in linked_items]
+    if any(repo is None or not 1 <= number <= NUMBER_MAX for repo, number in pulls):
+        raise HubError("request_invalid", detail={"pointers": ["/items"]})
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-    counts = {"named": 0, "unchanged": 0, "kept": 0, "no_link": 0}
-    renamed: list[tuple[UUID | str, int, str]] = []
-    for item in items:
-        task = connection.execute(
-            "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s",
-            (wg_id, item.epoch, item.tag),
-        ).fetchone()
-        if task is None:
-            counts["no_link"] += 1
-            continue
-        result = name(
-            connection,
-            link=(wg_id, item.epoch, item.tag),
-            org_id=org_id,
-            pull=(item.repo, item.number),
-            source="member",
-            by=user,
-            now=now,
-            renamed=renamed,
-        )
-        if result == "invalid":
-            raise HubError("request_invalid", detail={"pointers": ["/items"]})
+    counts = {"named": 0, "unchanged": 0, "kept": 0, "no_link": len(items) - len(linked_items)}
+    if not linked_items:
+        return counts
+    lock_names(connection)
+    plan = _Plan.of(connection, wg_id, linked_items)
+    audits: list[AuditRow] = []
+    for item, (repo, number) in zip(linked_items, pulls, strict=True):
+        result = plan.name((item.epoch, item.tag), (cast(str, repo), number))
         counts[result] += 1
         if result == "named":
-            append_audit(
-                connection,
+            audits.append(
                 AuditRow(
                     at=now,
                     actor_kind="user",
@@ -355,12 +449,16 @@ def named_by_member(
                     result="ok",
                     org_id=org_id,
                     wg_id=wg_id,
-                    task_id=task[0],
+                    task_id=tasks[(item.epoch, item.tag)],
                     target_kind="pr_link",
                     target_id=item.tag,
                     detail={"epoch": item.epoch},
-                ),
+                )
             )
+    plan.write(connection, wg_id, org_id, user, now)
+    if audits:
+        append_audits(connection, audits)
+    renamed = [(wg_id, epoch, tag) for epoch, tag in plan.renamed]
     if effects is not None and renamed:
         from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
 
@@ -469,7 +567,8 @@ _DUE_ROW: LiteralString = (
     " FROM hub.pr_link_pull p"
     " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag AND l.outcome IS NULL"
     " JOIN hub.task t ON t.id = l.task_id AND t.state = 'closed'"
-    " WHERE (p.state IS DISTINCT FROM 'merged' OR p.read_error IS NOT NULL)"
+    " {watcher}"
+    " WHERE {unwatched} AND (p.state IS DISTINCT FROM 'merged' OR p.read_error IS NOT NULL)"
     " AND (p.tried_at IS NULL OR p.tried_at <= CASE WHEN p.state = 'closed' AND p.read_error IS NULL"
     " THEN %(closed)s ELSE %(open)s END)"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = p.org_id AND r.full_name = p.repo"
@@ -479,8 +578,9 @@ _DUE_ROW: LiteralString = (
 )
 """The due naming rows `p` (module docstring, "The state"): a pull request not known merged, or known merged by a
 state that does not count while its newest read failed (so such a row heals), of a closed task's link without an
-outcome, in a repository without a listed core row, whose watch does not hold it `merged`; tried `RECHECK_OPEN_S`
-ago or never, a known `closed` one `RECHECK_CLOSED_S` ago unless its newest read failed."""
+outcome that no open task watches (`{watcher}` and `{unwatched}`, `_sql`), in a repository without a listed core
+row, whose watch does not hold it `merged`; tried `RECHECK_OPEN_S` ago or never, a known `closed` one
+`RECHECK_CLOSED_S` ago unless its newest read failed."""
 _DUE: LiteralString = (
     "SELECT p.repo, array_agg(DISTINCT p.number ORDER BY p.number)" + _DUE_ROW + " AND p.org_id = %(org)s"
     " GROUP BY p.repo ORDER BY min(COALESCE(p.tried_at, '-infinity'::timestamptz)), p.repo LIMIT %(repos)s"
@@ -522,6 +622,18 @@ stored state too) still clears the cause. The rows written, and whether their ca
 the time a hold reads again; their frame, `watch.unread_frames` - a failure that only repeats the cause sends none)."""
 
 
+@functools.cache
+def _sql(template: str) -> LiteralString:
+    """`_DUE`, `_UNREACHED` or `_SETTLE` with the watch's own rule of an adopted link: the open task a closed task's
+    link is watched for (`watch.WATCHER`, `i`, joined as `{watcher}`) and the condition that no open task watches it
+    (`NOT watch.WATCHED_OPEN` as `{unwatched}`), so the job never reads, records or settles a link a device watches
+    (ADR-608), by the same SQL the watch and the open list use. Imported at the first call: the contexts area imports
+    the pulls area."""
+    from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
+
+    return template.replace("{watcher}", watch.WATCHER).replace("{unwatched}", f"NOT {watch.WATCHED_OPEN}")
+
+
 _CLAIMED = (
     "WITH old AS MATERIALIZED (SELECT wg_id, epoch, tag FROM hub.pr_link_pull"
     " WHERE repo = %(repo)s AND number = ANY(%(numbers)s) AND org_id = %(org)s"
@@ -552,7 +664,7 @@ def claim(connection: Connection, org_id: str, now: datetime, *, mark: UUID) -> 
 def due(connection: Connection, org_id: str, now: datetime) -> list[tuple[str, list[int]]]:
     """The due pull requests of the organization, by repository (module docstring)."""
     rows = connection.execute(
-        _DUE,
+        _sql(_DUE),
         {
             "org": org_id,
             "open": now - timedelta(seconds=RECHECK_OPEN_S),
@@ -589,7 +701,7 @@ def unreadable(
         "closed": now - timedelta(seconds=RECHECK_CLOSED_S),
         "max": UNREAD_MAX,
     }
-    rows = connection.execute(_UNREACHED, params).fetchall()
+    rows = connection.execute(_sql(_UNREACHED), params).fetchall()
     if causes is not None:
         causes.extend((cast(UUID, row[0]), int(row[1]), str(row[2])) for row in rows if row[3])
 
@@ -606,8 +718,8 @@ def query(numbers: Sequence[int]) -> str:
 
 def parse(numbers: Sequence[int], data: Mapping[str, Any], issues: Sequence[Any]) -> list[Read]:
     """What a query's answer says of each number: its state, or `not_found` where GitHub names none (a pull request,
-    or the repository, GitHub does not find), `failed` for an answer of another form. Never an end without GitHub's
-    word for it."""
+    or the repository, GitHub does not find), `invalid_answer` for an answer of another form (as the reader records
+    one). Never an end without GitHub's word for it."""
     repository = data.get("repository")
     missing = {str(step) for issue in issues if issue.type == "NOT_FOUND" for step in issue.path}
     found: list[Read] = []
@@ -616,23 +728,26 @@ def parse(numbers: Sequence[int], data: Mapping[str, Any], issues: Sequence[Any]
         item = repository.get(alias) if isinstance(repository, dict) else None
         if not isinstance(item, dict):
             gone = alias in missing or (repository is None and "repository" in missing)
-            found.append(Read(number, error="not_found" if gone else "failed"))
+            found.append(Read(number, error="not_found" if gone else "invalid_answer"))
             continue
         state, updated = _GITHUB_STATES.get(str(item.get("state"))), _time(item.get("updatedAt"))
-        found.append(Read(number, error="failed") if state is None or updated is None else Read(number, state, updated))
+        found.append(
+            Read(number, error="invalid_answer") if state is None or updated is None else Read(number, state, updated)
+        )
     return found
 
 
 async def read_repo(app: GitHubApp, repo: str, numbers: Sequence[int]) -> list[Read]:
-    """Read the state of `numbers` of `repo` in one query (`query`, `parse`); a refusal of the repository is the code
-    of every number. A hold of the budget (`throttled`, `rate_limited`) is raised: the pass ends."""
+    """Read the state of `numbers` of `repo` in one query (`query`, `parse`); a failure of the query is the App client's
+    code of every number, as the reader records it (`FAILURE_CODES`, another code as `invalid_answer`). A hold of the
+    budget (`throttled`, `rate_limited`) is raised: the pass ends."""
     owner, _, name_ = repo.partition("/")
     try:
         answer = await app.graphql(query(numbers), {"owner": owner, "name": name_})
     except GitHubAppError as error:
         if error.code in HOLDING:
             raise
-        code = error.code if error.code in ("not_found", "forbidden") else "failed"
+        code = error.code if error.code in FAILURE_CODES else "invalid_answer"
         return [Read(number, error=code) for number in numbers]
     return parse(numbers, answer.data, answer.issues)
 
@@ -714,7 +829,8 @@ def _settle_sql() -> LiteralString:
         "WITH links AS (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
         " JOIN hub.pr_link_pull p0 ON p0.wg_id = l.wg_id AND p0.epoch = l.epoch AND p0.tag = l.tag"
         + _PULL.format(**first)
-        + " WHERE t.state = 'closed' AND l.outcome IS NULL AND w0.state IS DISTINCT FROM 'merged' AND ("
+        + " {watcher} WHERE t.state = 'closed' AND l.outcome IS NULL AND {unwatched}"
+        " AND w0.state IS DISTINCT FROM 'merged' AND ("
         + _CHANGES.format(s=state0, w="w0")
         + ') ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" LIMIT %(max)s FOR KEY SHARE OF l SKIP LOCKED),'
         # 2. their naming rows, `FOR UPDATE` in key order without waiting (a member's rename is left to the next pass);
@@ -757,7 +873,8 @@ def _settle_sql() -> LiteralString:
 
 
 _SETTLE: LiteralString = _settle_sql()
-"""Settle the links of closed tasks by the state of their named pull request (module docstring, "Settling"): the
+"""Settle the links of closed tasks that no open task watches (`_sql`) by the state of their named pull request
+(module docstring, "Settling"): the
 reader's for a repository the hub keeps current, the hub's own read for every other one; at most `SETTLE_MAX`. Its
 locks (module docstring, "Locks"): the links `FOR KEY SHARE`, their naming rows `FOR UPDATE`, their existing watch rows
 `FOR UPDATE`, the links without a watch row `FOR UPDATE`, each in key order and `SKIP LOCKED`; it updates only the watch
@@ -767,7 +884,7 @@ holds or inserts."""
 
 def settle(connection: Connection, now: datetime) -> list[tuple[UUID, int, str, str]]:
     """One settling statement (module docstring, "Settling"); the links written with their new state."""
-    rows = connection.execute(_SETTLE, {"now": now, "max": SETTLE_MAX}).fetchall()
+    rows = connection.execute(_sql(_SETTLE), {"now": now, "max": SETTLE_MAX}).fetchall()
     return [(cast(UUID, row[0]), int(row[1]), str(row[2]), str(row[3])) for row in rows]
 
 
@@ -906,9 +1023,9 @@ def read_pass(
     Every due row the job cannot read gets a visible cause without a request to GitHub (`unreadable`, at most
     `UNREAD_MAX` rows for every other organization's and as many more for the own a pass): every other organization's
     `not_installed` (the hub holds only the installation of its scope's organization; without a scope that is every
-    row); the scope's own `not_installed` while the job has no App, and
-    `failed` before GitHub has named the installation's repositories once. A hold of the budget records `rate_limited`
-    on what it claims. None of these ends a link (`_STATE`), and a later accepted answer clears each (`_STORE`)."""
+    row); the scope's own `not_configured` while the job has no App, and `UNANSWERED` before GitHub has named the
+    installation's repositories once. A hold of the budget records `rate_limited` on what it claims. None of these ends
+    a link (`_STATE`), and a later accepted answer clears each (`_STORE`)."""
     now, mark = context.clock(), uuid4()
     own = None if scope is None else scope.org_id
     with transaction(context.pool) as connection:
@@ -916,7 +1033,7 @@ def read_pass(
     if app is None or scope is None:
         if scope is not None:
             with transaction(context.pool) as connection:
-                unreadable(connection, scope.org_id, "not_installed", now, own=True, causes=causes)
+                unreadable(connection, scope.org_id, "not_configured", now, own=True, causes=causes)
         return 0
     if not _spare(app, now):  # the due pull requests wait for the budget: their cause is shown, not an old state
         with transaction(context.pool) as connection:
@@ -930,7 +1047,7 @@ def read_pass(
         STATE.kept = (scope.answers, scope.failures)
     if not scope.known:  # before GitHub has answered once no repository is known to be out of reach: no answer yet
         with transaction(context.pool) as connection:
-            unreadable(connection, scope.org_id, "failed", now, own=True, causes=causes)
+            unreadable(connection, scope.org_id, UNANSWERED, now, own=True, causes=causes)
         return 0
     with transaction(context.pool) as connection:
         work = claim(connection, scope.org_id, now, mark=mark)
