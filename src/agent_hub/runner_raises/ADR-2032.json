@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner never asks the hub for the facts of a write and reads a pull request at GitHub for every step of an update, also after its write"}
