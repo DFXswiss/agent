@@ -8,7 +8,7 @@ A concept only: nothing is built and no rule changes until the owner takes the d
 - Summary: A release tag of an allowed app repository becomes an order "iOS build" at the hub, which places it on any runner device with room; the launcher starts a macOS VM from one central image with Xcode, and the VM builds, signs, uploads to TestFlight and is deleted.
   The VM receives the signing secrets for this one order only, into its memory, never onto the device's disk or into the image; no device is prepared for iOS and none has a role; pull request code never runs in such a VM; a failed device only means the hub orders the same build on another one.
   Delivering the signing key into the VM contradicts [E-78](../KONZEPT.md#e-78) point 5 and [ADR-538](538-a-runner-is-only-hardware.md) section 4c, so it is built only after the owner's change of E-78 point 5 in KONZEPT (E-78 point 8) and the amendment of ADR-538 section 4c (D-2240-2); no ADR text grants an exception.
-  Where the secrets are kept is open in D-2240-2; E-92, E-93 point 10 and ADR-538 section 4c point 11 point to the per-device secrets socket of the central executor's own device, not to a central record.
+  Where the secrets are kept is open in D-2240-2; E-92 and E-93 point 10 point to the per-device secrets socket of the central executor's own device, the socket ADR-538 section 4c point 11 uses for the external image rules, not to a central record.
   The ADR answers the technical, licence and resource questions from sources and lists what only the owner decides, above all that rule change and the conflict with E-96 if Lima cannot run macOS guests unattended.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -284,8 +284,10 @@ No legal advice.
 - **Where the secrets live.**
   The secrets are the signing certificate with its private key, the provisioning profile and the App Store Connect API key, DFX's own credentials.
   Where they are kept is **open** and part of D-2240-2.
-  [E-92](../KONZEPT.md#e-92) (its closing paragraph "Es bleibt"), [E-93](../KONZEPT.md#e-93) point 10 and [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11 keep DFX's own credentials only in the per-device process: age files for the device's YubiKey behind its secrets socket, no vault.
-  For keys the central executor uses, section 4c point 11 names the secrets socket of the executor's own device and forbids any fallback to a central secret held by the hub; so the signing secrets would sit in that socket, not in a central record of the hub or the executor.
+  [E-92](../KONZEPT.md#e-92) (its closing paragraph "Es bleibt") and [E-93](../KONZEPT.md#e-93) point 10 keep DFX's own credentials only in the per-device process: age files for the device's YubiKey behind its secrets socket, no vault; [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11 does the same for the credentials of the external image rules.
+  Point 11 takes those values only from the secrets socket of the executor's own device and never falls back to a central secret.
+  The branch rules of its point 1 still use central secrets sealed to the executor, whose ciphertext the hub stores.
+  By E-92 and E-93 point 10 the signing secrets, being DFX's own credentials, would sit in that socket, not in a central record.
   That socket does not exist yet: section 4c point 11 records the gap that the executor's device has no per-device secrets entry, no ciphertexts and no socket (runbooks/central-executor.md section 9a; Q-open 15).
   At rest the secrets are never on a runner device, never in an image and never in GitHub.
   They leave that place only by the per-order release of Decision point 4, into the memory of one VM for the time of one order; [ADR-101](101-agent-vault.md) as amended by ADR-904 decision 3 is the precedent of a secret delivered into one VM for one job.
@@ -365,10 +367,10 @@ No legal advice.
     For it: no secret ever reaches a runner device, which keeps E-78 point 5 literally and follows ADR-538 section 4c (a build VM without credentials).
     Against it: `rcodesign` is not Apple's tool, its iOS signing is not documented by its author and differs from Apple's tooling in details (Q7); no part of Xcode may run on the executor's Linux host (Q3), so every step there must do without Apple's tools.
     Open check: Q-open 6, one TestFlight upload of a DFX app signed this way, with its extensions and frameworks.
-  - Option (c), where the secrets are kept: the secrets stay in the central executor's per-device secrets socket ([ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11); the hub orders a per-order release from there.
+  - Option (c), where the secrets are kept: the secrets stay in the central executor's per-device secrets socket, the one [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11 uses for the external image rules; the hub orders a per-order release from there.
     For it: it is the place [E-92](../KONZEPT.md#e-92), [E-93](../KONZEPT.md#e-93) point 10 and ADR-538 section 4c point 11 name for DFX's own credentials, and the hub holds no secret.
     For it: it keeps the runner devices interchangeable, because the socket is on the central executor's device, not on a runner device, and any runner device can take the order.
-    Against it: the socket does not exist yet (the gap of section 4c point 11, Q-open 15).
+    Against it: the socket does not exist yet (the gap of section 4c point 11, Q-open 15), and point 11 serves only the external image rules today, so the signing secrets would be a new use of it.
     With (a) the key still enters a VM on a runner device, so (c) does not replace the owner's change of E-78 point 5 and of ADR-538 section 4c; with (b) the executor signs from the socket and no rule changes.
   - Recommendation for the owner: (c) in every case, once the executor's device is enrolled (Q-open 15).
     With it, (a) as ordered, for the first releases, because it works with Apple's tools today, together with the owner's change of E-78 point 5 and of ADR-538 section 4c that (a) needs; and the check of (b) in MV-01, because if App Store Connect accepts it, (b) needs no rule change and removes the key from the runner devices entirely.
@@ -428,7 +430,7 @@ Each with the check that settles it.
     Check: MV-02 extracts one `.aea` with `archiveutil extractXcodeAEA`, records which signature or key check it offers and what it reports for a changed byte, and checks the code signature of the extracted Xcode.
 14. Does `xcodes` download the `.aea` of an Xcode release after 27.3?
     Check: MV-02 downloads the first Xcode release after 27.3 with `xcodes` and records the format it receives; if it gets none, the person downloads it in a browser.
-15. Is the central executor's device enrolled with a per-device secrets entry, the age ciphertexts of the signing secrets and a secrets socket, the gap of ADR-538 section 4c point 11?
+15. Is the central executor's device enrolled with a per-device secrets entry, the age ciphertexts of the signing secrets and a secrets socket, the gap ADR-538 section 4c point 11 records for the external image rules?
     Check: the hub host's enrollment by the steps of section 9a of [central-executor.md](../runbooks/central-executor.md), and its read-only check there listing the names of the values on the socket.
 
 ## Work packages for a later implementation
