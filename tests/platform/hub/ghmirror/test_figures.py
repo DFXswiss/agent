@@ -5,6 +5,7 @@ switch `github_mirror` is on."""
 from __future__ import annotations
 
 import dataclasses
+import json
 from datetime import timedelta
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from agent_hub.features import GITHUB_MIRROR, Switches
 from agent_hub.ghmirror import figures
 from agent_hub.scheduler import settings
 from agent_hub.storage import textfile
+from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import Connection, Sent, deliver, double, pull, stored, stored_body
 
@@ -77,6 +79,30 @@ def test_the_figures_never_go_below_zero_and_count_only_open_reasons(writer: Con
         " NULL, NULL)"
     )
     assert figures.measure(writer, NOW).reasons == (("pull", "tie", 1),)
+
+
+@pytest.mark.parametrize(
+    ("counted", "truncated"), [(figures.MAX_DELIVERIES, False), (figures.MAX_DELIVERIES + 1, True)]
+)
+def test_the_operator_page_shows_at_most_max_deliveries_outcomes_by_name(counted: int, truncated: bool) -> None:
+    """A skipped delivery is counted by the name of any event GitHub sends, so the operator page cuts the outcomes by
+    name and says so; the textfile names every one."""
+    found = figures.Figures(0, 0, 0.0, tuple(("skipped", f"event_{n:03d}", 1) for n in range(counted)), (), (), (), ())
+    shown = found.as_dict()
+    assert len(shown["deliveries"]) == min(counted, figures.MAX_DELIVERIES)
+    assert shown["deliveries"][0] == {"outcome": "skipped", "name": "event_000", "count": 1}
+    assert shown["deliveries_truncated"] is truncated
+    named = [line for line in figures.lines(found) if line.startswith("agent_hub_github_mirror_deliveries_total")]
+    assert len(named) == counted  # the textfile names every one
+
+
+def test_the_cut_is_the_contract_s_bound() -> None:
+    """The route's contract bounds the outcomes by name with the same number (`GET /v1/platform/github-mirror`)."""
+    contract = json.loads((CONTRACTS / "api" / "platform-github-mirror.response.json").read_text(encoding="utf-8"))
+    mirror = contract["properties"]["mirror"]["properties"]
+    assert mirror["deliveries"]["maxItems"] == figures.MAX_DELIVERIES == 100
+    assert mirror["rebuild"]["enum"] == list(figures.REBUILD_STATES)
+    assert mirror["deliveries"]["items"]["properties"]["outcome"]["enum"] == list(figures.DELIVERY_OUTCOMES)
 
 
 @pytest.mark.parametrize(

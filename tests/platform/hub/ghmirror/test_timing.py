@@ -75,7 +75,9 @@ SHA = "lpad(to_hex(n), 40, '0')"
 DIGEST = "sha256(n::text::bytea)"
 
 
-def _seed(owner: psycopg.Connection[Any]) -> None:
+def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
+    """The volume of the module docstring; `raw` False leaves out the stored deliveries, for a test that seeds its own
+    (the route's timing test of `tests/platform/hub/monitoring/test_delivery_ledger_timing.py`)."""
     per = PULLS // REPOS
     owner.execute(
         "INSERT INTO hub.gh_repo (id, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
@@ -129,12 +131,13 @@ def _seed(owner: psycopg.Connection[Any]) -> None:
         " FROM generate_series(0, %s) d, unnest(ARRAY['projected', 'skipped']) o, generate_series(1, 40) e",
         (NOW, DAYS - 1),
     )
-    owner.execute(
-        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
-        " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', '{}', '{}'::bytea, 2, sha256('{}'::bytea),"
-        " %s::timestamptz - (%s - n) * interval '500 milliseconds' FROM generate_series(1, %s) n",
-        (ORG, NOW, RAW, RAW),
-    )
+    if raw:
+        owner.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+            " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', '{}', '{}'::bytea, 2, sha256('{}'::bytea),"
+            " %s::timestamptz - (%s - n) * interval '500 milliseconds' FROM generate_series(1, %s) n",
+            (ORG, NOW, RAW, RAW),
+        )
     owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (RAW - 100,))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) SELECT"

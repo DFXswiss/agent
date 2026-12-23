@@ -759,6 +759,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   Amended on 2026-12-23 (#2110): a difference of a row whose object has an open reason `tie` has the cause `tie` of its own, so a known tie is not counted as a defect of a projection.
   S1's list of deliveries tells `delivery_missing` from `delivery_late` once both are on `develop`.
 - Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
+  Amended on 2026-12-23 (#2110): #2090 merged first, so #2110 adds them: the route answers them as `mirror` while `github_mirror` is on, and leaves the key out while it is off (03-api.md section 4.17).
 
 ### S4: checks, statuses, workflow runs and jobs
 

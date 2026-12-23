@@ -25,7 +25,9 @@ pauses, so `agent_hub_github_mirror_differences` keeps its values from before th
 
 The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull` or `review`, and the
 projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The operator page
-`GET /v1/platform/github-mirror` of package S1 shows the same `Figures` once both are on `develop` (`as_dict`).
+`GET /v1/platform/github-mirror` of package S1 shows the same `Figures` as its field `mirror` while the switch
+`github_mirror` is on (`as_dict`, `agent_hub.deliveryledger.routes`); there the outcomes by name are cut at
+`MAX_DELIVERIES` (`deliveries_truncated`), since a skipped delivery is counted by the name of any event GitHub sends.
 """
 
 from __future__ import annotations
@@ -58,6 +60,9 @@ DIFFERENCES = (
 STATEMENTS = (POSITION, COUNTS, REASONS, DIFFERENCES)
 DELIVERY_OUTCOMES = ("projected", "skipped", "failed", "unreadable")
 SUBJECTS = ("pull", "review")
+MAX_DELIVERIES = 100
+"""The outcomes by name the operator page shows at most (`Figures.as_dict`), in the order of `COUNTS`; the textfile
+names every one."""
 
 
 @dataclass(frozen=True)
@@ -76,12 +81,13 @@ class Figures:
     """The state of a rebuild, one of `REBUILD_STATES`."""
 
     def as_dict(self) -> dict[str, Any]:
-        """The figures as the operator page shows them."""
+        """The figures as the operator page shows them, the outcomes by name cut at `MAX_DELIVERIES`."""
         return {
             "position": self.position,
             "behind": self.behind,
             "lag_seconds": self.lag_seconds,
-            "deliveries": [{"outcome": o, "name": n, "count": c} for o, n, c in self.deliveries],
+            "deliveries": [{"outcome": o, "name": n, "count": c} for o, n, c in self.deliveries[:MAX_DELIVERIES]],
+            "deliveries_truncated": len(self.deliveries) > MAX_DELIVERIES,
             "ties": [{"table": t, "count": c} for t, c in self.ties],
             "reasons": [{"kind": k, "cause": c, "count": n} for k, c, n in self.reasons],
             "differences": [{"subject": s, "cause": c, "count": n} for s, c, n in self.differences],
