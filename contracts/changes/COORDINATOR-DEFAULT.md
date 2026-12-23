@@ -5,6 +5,8 @@ The decision is recorded in [ADR-1417](../../docs/platform/adr/1417-coordinator-
 
 Additive contract change (ADR-027 section 3) behind the feature switch `coordinator_default` (`src/agent_hub/features.json`, ADR-906 section 11).
 The switch goes on in an environment only after the hand-back of ADR-1417 addendum "The chosen default", its own pull request, is merged.
+That pull request is DFXswiss/agent#2144, ADR-1417 addendum "The hand-back".
+The hand-back adds the job kind `hand_back` and the step `handed_back` to the audit `task.mode_driver` (contracts/changes/ADR-1417.md, "The hand-back"); it changes no route of this change.
 While the switch is off the web client behaves exactly as before.
 The agent tool creates the same tasks as before, with one more request: `task create` reads the switch also while it is off, unless `--no-coordinator` is given.
 

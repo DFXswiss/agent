@@ -1,0 +1,8 @@
+{
+  "run_id": 49433518364,
+  "html_url": "https://github.com/example-org/example-repo/actions/runs/49433518364",
+  "workflow": "visual-update.yml",
+  "ref": "feature/x",
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "note": "GitHub started run 49433518364, whose head GitHub did not name yet; it was not cancelled. Its checks count for the head they name, which github.get_checks on head_sha shows."
+}

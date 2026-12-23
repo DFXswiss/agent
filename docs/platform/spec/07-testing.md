@@ -520,7 +520,7 @@ and the agent tool.
   - Pass criterion: 20 first tasks in new orgs, runner device: p95 `first_working_at − created_at` < 10 s, max < 10 s; plus 10 runs "new workgroup in an existing org" with the same bounds
 - ID: PERF-02
   - Name: Time to working, clone fallback
-  - Pass criterion: pool held empty (the runner's pool is fixed at 1; the suite holds it empty with `AGENT_RUNNER_TEST_POOL_EMPTY=1` in test mode, ADR-009 addendum), 10 runs: max < 10 s and p95 < 10 s
+  - Pass criterion: pool held empty (the suite holds it empty with the hub's decision `pool.session` 0 of the runner device, ADR-820), 10 runs: max < 10 s and p95 < 10 s
 - ID: PERF-03
   - Name: Event latency
   - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
@@ -934,7 +934,7 @@ All jobs run on GitHub-hosted runners (this repository is public: its tests run 
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
 tests of every test file on one shard, the files dealt out by their measured seconds in
-`tests/platform/shard_seconds.json`, the longest first to the shard with the fewest seconds, and with
+`tests/platform/shard_seconds/` (one file per test file), the longest first to the shard with the fewest seconds, and with
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
@@ -997,14 +997,14 @@ starts only the jobs that decide something about it: `platform-static`, which th
 For a feature PR `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`).
 A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the JSON, Markdown and platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
 The release head gets those commands in the jobs `web`, `vitest` and `e2e static` of `platform-web.yml`, which the release suites call on `staging` and the release gate requires before `main`.
-The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds.json` so the slow repository scans can start early.
+The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds/` so the slow repository scans can start early.
 The order changes no test selection, including the individual node IDs in the light list.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
 The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 360 measured worker-seconds of
-`tests/platform/shard_seconds.json`, at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
+`tests/platform/shard_seconds/`, at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
 worker-second on 14 December, 504 s with the longest setup seen, 7 % below the 9 minutes).
 `plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
 shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
@@ -1034,7 +1034,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
     every test but those marked `linux`, `live` or `timing`, uploads `.coverage.*`;
-    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds.json` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
+    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts

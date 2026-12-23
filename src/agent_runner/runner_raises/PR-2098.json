@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner ignores ci_placements and runs no CI check another device's controller handed to the hub; the hub places none on it, since it does not announce ci.placed_check."}

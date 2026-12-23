@@ -119,6 +119,8 @@ async def client_of(
     client.source = source if isinstance(source, str) else "device_flow"  # the kind of connection (`reach`, KOR-65)
     account = body.get("user_id")
     client.account = account if isinstance(account, int) and not isinstance(account, bool) else None
+    login = body.get("login")
+    client.login = login if isinstance(login, str) and LOGIN_RE.fullmatch(login) else None
     del token
     async with client:
         yield client

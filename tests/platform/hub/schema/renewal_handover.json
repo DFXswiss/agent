@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["device_id", "uuid"],
+    ["executor_id", "uuid"],
+    ["executor_seq", "bigint"],
+    ["subscription_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["base_version", "bigint"],
+    ["sealed", "bytea"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"],
+    ["confirmed_at", "timestamp with time zone"],
+    ["confirmed_by", "uuid"],
+    ["outcome", "text"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the pending renewals handed to a central executor (ADR-538 section 6, migration 20261211140635_renewal_handover)"
+    ],
+    "primary_key": [
+      "ADR-538 section 6, step P2 (20261211140635_renewal_handover)"
+    ]
+  }
+}

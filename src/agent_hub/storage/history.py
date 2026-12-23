@@ -247,6 +247,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
+        # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
+        "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),
         # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
         "device_presence": (
             Kept(
@@ -376,16 +379,54 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
-        # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
-        # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged
-        # again loses its grant time with its grant (`granted_at`, #1855), which the history keeps as well
-        # (20261222143700_work_start_history_granted_at); it changes only together with `target`, so no more
-        # updates fire
+        # kept; the trigger fires only for a change of what it watches (`changed`), so a poll that only renews the lease
+        # or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged again loses
+        # its grant time with its grant (`granted_at`, #1855, 20261222143700_work_start_history_granted_at); a grant, a
+        # placement or a new judgement overwrites the wait reason and the size, which the history keeps as well
+        # (20261222151509_work_start_history_reason, ADR-1776)
         "work_start": (
             Kept(
                 (("session", "session_id"),),
                 ("seq",),
-                watched=("target", "closed_at", "granted_at"),
+                watched=("target", "closed_at", "granted_at", "reason", "memory_mib"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        # the attempts of a placed test run (ADR-1776, 20261219103000_run_placement): a change of state or target keeps
+        # their old values; a renewed lease or a report that changes neither calls no trigger function; never deleted
+        "run_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("state", "target"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        # the minimal VM launcher (ADR-2020, ML-03, 20261222201830_launcher_orders): an order ends once (its state), and
+        # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
+        # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
+        # never the moving figures the next report carries again; the hub deletes no row of either
+        "launcher_order": (
+            Kept(DEVICE, ("id",), excluded=("boot",), watched=("state",), events="UPDATE", changed=True),
+        ),
+        "launcher_report": (
+            Kept(
+                DEVICE,
+                ("device_id",),
+                watched=("version", "instances", "images", "evidence"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
+        # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row
+        "ci_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("target_id", "state", "cancel"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -637,7 +678,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at")),),
+        # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
+        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        "core_pull": (
+            Kept(
+                ORG,
+                ("id",),
+                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+            ),
+        ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
@@ -784,6 +833,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "device_decision_carry": (
+            "additive",
+            "one row per device that reported a former operator root; the job only sets decided_at once, the decision"
+            " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
+        ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -806,7 +860,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "metric_latest": (
             "3c",
-            "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
+            "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"
+            " newer sample;"
             " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
         ),
         "metric_rollup_2h": (
@@ -1016,6 +1071,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "github_hook_delivered": (
+            "additive",
+            "an update only adds a delivery and raises the newest time (20261222203238_github_hook_delivered)",
+        ),
         "github_delivery_relay": (
             "cursor",
             "the relay's position in the stored GitHub deliveries, moved forward only; the deliveries it passed stay in"
@@ -1024,12 +1083,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_word": (
             "cursor",
             "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"
-            " each minute's lowest remaining (20261212160512_github_budgets)",
+            " each minute's limit and remaining of the word with the most used (20261212160512_github_budgets)",
         ),
         "github_budget_count": (
             "additive",
-            "an update only adds counts and holds and takes the longer hold or the lower remaining"
-            " (20261212160512_github_budgets)",
+            "an update only adds counts and holds and takes the longer hold and the limit and remaining of the word"
+            " with the most used (20261212160512_github_budgets)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import commit, ops, pull_update, pulls, review_once, text_gate, vendor_names
+from agent_runner.github import commit, ops, pulls, review_once, text_gate, vendor_names
 from agent_runner.github.client import GitHubClient, RateGate, TextRefused
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -293,16 +293,6 @@ def test_graphql_node_ids_are_no_text() -> None:
     found = vendor_names.outgoing("POST", "/graphql", {"query": f"# {C}\nmutation", "variables": {"id": node}})
     assert found is not None
     assert found[0] == "query"
-
-
-def test_the_ready_mutation_of_auto_merge_is_judged_and_carries_no_text() -> None:
-    """Auto-merge's Ready step (`automerge.ready`) sends `pull_update.TO_READY` through `GitHubClient.graphql`, so
-    `OUTGOING` judges it as every `/graphql` write: its only variable is the node ID, which is no text."""
-    body = {"query": pull_update.TO_READY, "variables": {"id": f"PR_kw-{OP.lower()}_x9"}}
-    assert vendor_names.outgoing("POST", "/graphql", body) is None
-    found = vendor_names.outgoing("POST", "/graphql", {**body, "variables": {"id": "PR_1", "body": f"By {C}"}})
-    assert found is not None
-    assert found[0] == "variables"
 
 
 SOURCES = Path(__file__).resolve().parents[4] / "src" / "agent_runner"

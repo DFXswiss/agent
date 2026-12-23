@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["device_id", "uuid"],
+    ["cost_micro_usd", "bigint"]
+  ],
+  "primary_key": ["org_id", "day", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "platform spend per org and UTC day (HUB-14, migration 0006)"
+    ]
+  }
+}

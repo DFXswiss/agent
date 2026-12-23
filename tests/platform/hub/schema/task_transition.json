@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["seq", "integer"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["at", "timestamp with time zone"],
+    ["by_id", "uuid"]
+  ],
+  "primary_key": ["task_id", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "task_id": {"uuid": "new"},
+    "seq": 1,
+    "state": "scheduling",
+    "reason": null,
+    "at": {"time": "now"},
+    "by_id": null
+  }
+}

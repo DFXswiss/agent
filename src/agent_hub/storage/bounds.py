@@ -278,9 +278,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " last contact time, never deleted",
         ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
+        "device_decision": (
+            "latest",
+            "one row per decision field and scope (the platform, a device kind, a device): its newest value (ADR-820)",
+        ),
+        "device_decision_carry": (
+            "latest",
+            "one row per device that reported a former operator root: whether the job carried it over (ADR-820)",
+        ),
         "metric_latest": (
             "latest",
-            "one row per sampled device, VM, session and work VM: the key of its newest sample",
+            "one row per sampled device, VM, session and work VM: the key and six figures of its newest sample",
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "session_open_count": (
@@ -757,7 +765,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " section 4.8)",
         ),
         "github_delivery_relay": ("latest", "one row: how far the relay handed the stored deliveries on (ADR-1937)"),
+        "hub_start": (
+            "record",
+            "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
+            " agent_hub.health.restarts), append-only",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "github_hook_delivered": (
+            "latest",
+            "one row per GitHub hook with a row in the feed: its deliveries and newest one, kept by the feed's write",
+        ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
@@ -877,10 +894,33 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
             " never deleted; its overwritten grants and closes are kept in row_history (WORK-START, E-66)",
         ),
+        "run_placement": (
+            "record",
+            "one per attempt of a test run the hub placed on a device (ADR-1776), ended and never deleted; its changes"
+            " of state and target are kept in row_history (E-66)",
+        ),
+        "launcher_order": (
+            "record",
+            "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
+            " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
+            " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
+            " the queued orders of one device (index launcher_order_queued)",
+        ),
+        "launcher_report": (
+            "latest",
+            "one row per device: the newest report of its minimal VM launcher (ML-03), replaced by the next every 15 s;"
+            " a replaced version, instances, images or evidence snapshot is kept in row_history, the moving figures of"
+            " capacity and health are not",
+        ),
         "ci_handover": (
             "record",
             "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
             " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
+        ),
+        "ci_placement": (
+            "record",
+            "one per CI check the hub placed on a device with room (ML-20, 20261222190103_ci_placement): metadata and"
+            " two sealed parts of at most 16 and 32 KiB, never code; ended, never deleted (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

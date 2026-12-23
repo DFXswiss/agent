@@ -5,7 +5,9 @@
 for every task with a session placed on the device that has not ended, in a workgroup the device is assigned to, each
 with the driver state last reported (`driver`, null before the first report, and always null for a mode without a
 device driver, whose state the hub keeps for itself, `catalog.driven`) and the turn rules of a mode whose next turn the
-hub gives (`turns`, `agent_hub.coordinator.turns`; null for every other mode). The runner gives the session the brief
+hub gives (`turns`, `agent_hub.coordinator.turns`; null for every other mode, and for a task in the mode
+`coordinator` that keeps a hand-back while the machine drives no open pull request of it, ADR-1417 addendum "The
+hand-back"). The runner gives the session the brief
 of each mode and runs its drivers; a device that takes a task over goes on from the reported state (ADR-087). A task
 without a mode is not listed. The section's presence tells a runner that this hub knows modes.
 """
@@ -15,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.coordinator import turns
+from agent_hub.coordinator import store, turns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.modes import catalog
@@ -23,17 +25,24 @@ from agent_hub.modes import catalog
 API = 1
 
 
+MODES = (
+    "SELECT m.task_id, m.mode, m.version, m.chosen_by, m.way, m.changed_at, m.driver_state,"
+    # the hand-back (ADR-1417 addendum "The hand-back"): read only for a row of the mode coordinator
+    " CASE WHEN m.mode = %s THEN " + store.normal_turns("m.task_id", "m.driver_state") + " ELSE false END"
+    " FROM hub.task_mode m"
+    " WHERE m.state = 'on' AND m.task_id IN (SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
+    " AND s.state NOT IN ('stopped', 'failed') AND s.wg_id = ANY(%s::uuid[])) ORDER BY m.task_id, m.mode"
+)
+"""The modes that are on for the tasks of the device's sessions, each with whether a task in the mode `coordinator`
+gets the turn rules of a task without the mode (`coordinator.store.normal_turns`, `turns.of`)."""
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `task_modes` for the device of `request` (module docstring)."""
     wgs = [wg for _org, wg in request.view.assigned()]
-    rows = request.connection.execute(
-        "SELECT m.task_id, m.mode, m.version, m.chosen_by, m.way, m.changed_at, m.driver_state FROM hub.task_mode m"
-        " WHERE m.state = 'on' AND m.task_id IN (SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
-        " AND s.state NOT IN ('stopped', 'failed') AND s.wg_id = ANY(%s::uuid[])) ORDER BY m.task_id, m.mode",
-        (request.device_id, wgs),
-    ).fetchall()
+    rows = request.connection.execute(MODES, (turns.MODE, request.device_id, wgs)).fetchall()
     tasks: dict[str, list[dict[str, Any]]] = {}
-    for task_id, mode, version, chosen_by, way, changed_at, driver in rows:
+    for task_id, mode, version, chosen_by, way, changed_at, driver, normal in rows:
         tasks.setdefault(str(task_id), []).append(
             {
                 "mode": mode,
@@ -43,8 +52,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 "changed_at": format_time(changed_at),
                 # a mode the hub runs itself keeps its state at the hub (ADR-1417): the device gets none
                 "driver": driver if catalog.driven(mode) else None,
-                # the turn rules of a mode whose next turn the hub gives (ADR-1417 addendum of 2026-12-21)
-                "turns": turns.of(mode),
+                # the turn rules of a mode whose next turn the hub gives (ADR-1417 addendum of 2026-12-21), none for a
+                # task whose hand-back no job of the hub continues (addendum "The hand-back")
+                "turns": turns.of(mode, normal=bool(normal)),
             }
         )
     return {"task_modes": {"api": API, "tasks": tasks}}

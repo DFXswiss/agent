@@ -14,8 +14,18 @@ transaction (`counts`):
 - every run handed to the device that has not ended (`hub.ci_handover`, `booked` or `running`; none is handed since
   the ADR-631 addendum of 2026-12-12, so this counts only rows of before).
 
-Work VMs, test runs and the CI VMs of a session start on the session's device (ADR-059 decision 11, a required
+- every placed test run whose VM the device holds while its lease lives (`hub.run_placement` `accepted` or `running`,
+  ADR-1776; an attempt nobody reports on any more counts no longer, like an open grant whose lease ran out): the hub
+  places a run's VM by itself, so it counts on the device it runs on; until the target accepts it its ticket's open
+  grant counts it there (the `hub.work_start` rows above), which the ticket gives back with `accepted`
+  (`runplace.store.ACCEPTED`), so the device's one start at a time is free while the workspace streams.
+- every CI check the hub placed on the device that has not ended (`hub.ci_placement`, `placed` or `running`, ML-20,
+  `agent_hub.ciplace`).
+
+Work VMs and the CI VMs a session starts itself start on the session's device (ADR-059 decision 11, a required
 affinity): they are part of their session's unit and never placed by the hub on their own, so they count through it.
+The one exception is a CI check the hub placed on another device with room (ML-20, spec 16 section 18.1a): it counts
+on its target through `hub.ci_placement` (above), not through its session.
 
 **Reserved work and herding.** A placement and the write of its device happen in one transaction; `counts` takes the
 global audit lock first (`LOCK` is `agent_hub.audit.chain.AUDIT_LOCK`, `pg_advisory_xact_lock`), so a second placement
@@ -76,6 +86,8 @@ BUILD_STATES = ("building", "upload")
 """The states of a central build that runs on its device (`agent_hub.centralbuilds.loop`)."""
 HANDED_STATES = ("booked", "running")
 """The states of a handed run that has not ended (`hub.ci_handover`)."""
+PLACED_STATES = ("placed", "running")
+"""The states of a placed CI check that has not ended (`hub.ci_placement`, ML-20)."""
 
 
 def _literals(states: Sequence[str]) -> str:
@@ -93,18 +105,23 @@ COUNTS = (
     " AND s.release_closed_at IS NULL AND s.state NOT IN ('stopped', 'failed')"
     " UNION ALL SELECT w.target FROM hub.work_start w WHERE w.target = ANY(%(devices)s::uuid[])"
     " AND w.closed_at IS NULL AND w.expires_at > transaction_timestamp()"
+    " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
+    " AND p.state IN ('accepted', 'running') AND p.expires_at > transaction_timestamp()"
     " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
     f" AND b.state IN ({_literals(BUILD_STATES)})"
     " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"
     " UNION ALL SELECT h.target_id FROM hub.ci_handover h WHERE h.target_id = ANY(%(devices)s::uuid[])"
     f" AND h.state IN ({_literals(HANDED_STATES)})"
+    " UNION ALL SELECT p.target_id FROM hub.ci_placement p WHERE p.target_id = ANY(%(devices)s::uuid[])"
+    f" AND p.state IN ({_literals(PLACED_STATES)})"
     ") u(device_id) GROUP BY u.device_id"
 )
 """The work units of the devices that have any (module docstring), in one read of each table for all devices: the
 sessions through `session_device_occupying`, the builds through `central_build_device` (both partial indexes of
 migration `20261216220500_central_build_device`, only the rows that count) with the primary key for a newer row of a
-build, the handed runs through `ci_handover_target`. The volume test measured the earlier form of one subquery per
-device and table at 9.4 ms in a placement of 42 devices (`docs/platform/hub-call-inventory.md`, V7)."""
+build, the handed runs through `ci_handover_target`, the placed CI checks through `ci_placement_target`. The volume
+test measured the earlier form of one subquery per device and table at 9.4 ms in a placement of 42 devices
+(`docs/platform/hub-call-inventory.md`, V7)."""
 
 
 def lock(connection: Connection) -> None:
