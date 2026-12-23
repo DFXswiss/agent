@@ -2259,9 +2259,7 @@ class Controller:
         found = answer.get("starts")
         return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else []
 
-    async def _starts(
-        self, repository: Repository, pulls: Sequence[Pull], starts: Sequence[Mapping[str, Any]]
-    ) -> None:
+    async def _starts(self, repository: Repository, pulls: Sequence[Pull], starts: Sequence[Mapping[str, Any]]) -> None:
         """Take the hub's open starts of the repository (step 2b of the module docstring): a start of the current head
         of an open pull request whose names are heavy checks of the base's definition becomes a pending command exactly
         as a comment's (`pending`, saved in the ledger at once), and only then is ended `taken` at the hub; a refusal of

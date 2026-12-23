@@ -155,12 +155,12 @@ from psycopg.rows import dict_row
 
 from agent_runner import bulkio, vm_size
 from agent_runner.admission import CI, REASONS
+from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.github import ARCHIVE_MAX, REF
-from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG

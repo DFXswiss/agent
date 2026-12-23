@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.ci.controller import START_WAIT_S, Controller
-from agent_runner.link import LinkRefused
+from agent_runner.ci.link import LinkRefused
 
 from .kit import REPO, SHA
 from .test_controller import HEAVY_DEFINITION, NEW, FakeLink, _controller, _tick
