@@ -2,8 +2,16 @@
 of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1).
 
 Only the user's own identity runs it (`vnc.human_only`, reason `owner_only`): it replaces passwords at the provider.
-The KAS login comes from the user's `kas` credential (`credentials set-kas`, sealed like every credential); without
-one the command is `invalid_argument` with `reason: kas_missing`.
+
+Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switch `org_kas` is on the KAS
+login is the organization's (`agent_platform.orgkas`; `--org`, else the caller's only team organization), every active
+admin runs the command alike, and the candidates are the organization's subscriptions only, each opened with the
+organization's key; their mailboxes are stored and checked as the organization's (the check names it). A further
+subscription of the user's own is no candidate then (`--id` of one is `invalid_argument` `kas_not_org`): the owner
+decided that the organization's login serves the organization's subscriptions only, so such a subscription moves to the
+organization first (`subscriptions transfer`). Its own mailbox still counts as in use. While the switch is off the KAS
+login is the user's `kas` credential and the candidates are the user's own subscriptions, as before. Without a login
+the command is `invalid_argument` with `reason: kas_missing`.
 
 1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
    A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and
@@ -49,13 +57,14 @@ import string
 from collections import Counter
 from typing import Any
 
-from agent_platform import mailboxes, subscriptions, vnc
+from agent_platform import mailboxes, orgkas, subscriptions, vnc
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.devicereq import submit, wait
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import uuid_argument
+from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.hub import segment
 from agent_platform.kas import Kas, KasError, MailAccount
 
 IMAP_PORT = subscriptions.IMAP_PORT
@@ -81,31 +90,73 @@ def imap_host(login: str) -> str:
     return f"{login}.{IMAP_DOMAIN}"
 
 
-def _credential(account: Account) -> Kas:
-    _record, body = read_record(account, "kas")
+def _credential(account: Account, org: str | None) -> Kas:
+    """The KAS login: the user's own record, or with `org` the organization's (module docstring)."""
+    if org is None:
+        _record, body = read_record(account, "kas")
+    else:
+        found = orgkas.fetch(account, org)
+        if found is None:
+            raise PlatformError("invalid_argument", reason="kas_missing")
+        _version, _header, body = orgkas.opened(account, org, found["record"])
     if body is None or not valid_kas(body):
         raise PlatformError("invalid_argument", reason="kas_missing")
-    found = Kas(body["login"], body["password"])
+    login = Kas(body["login"], body["password"])
     body.clear()
-    return found
+    return login
 
 
-def _selected(account: Account, args: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Every subscription of `subscriptions list` and the ones the command names (module docstring point 1)."""
-    entries = subscriptions.overview(account, named=False)["subscriptions"]
+def _org_entries(account: Account, org: str) -> list[dict[str, Any]]:
+    """The organization's subscriptions as the candidates of point 1 (module docstring): each opened with the
+    organization's key (`subscriptions.open_own`), with its address and own mailbox; one that does not open is
+    `unverifiable`."""
+    keys = account.org_cred_keys(org)
+    entries = []
+    for row in rows_of(account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions"), "subscriptions"):
+        record_id = str(row.get("id"))
+        entry: dict[str, Any] = {"id": record_id, "primary": False, "status": "unverifiable", "name": None}
+        entry.update(email=None, mailbox=None)
+        found = subscriptions.fetch(account, record_id)
+        if found is None:
+            continue
+        try:
+            _header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
+        except subscriptions.Unverifiable:
+            entries.append(entry)
+            continue
+        entry.update(status="verified", name=body.get("name"), email=body.get("email"))
+        entry["mailbox"] = body["mailbox"]["email"] if "mailbox" in body else None
+        body.pop("mailbox", {}).clear()
+        body.clear()
+        entries.append(entry)
+    return entries
+
+
+def _selected(
+    account: Account, args: Any, org: str | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The subscriptions every mailbox in use is read from, the candidates of the command (module docstring point 1)
+    and the ones it names: the user's own (`subscriptions list`), or with `org` the organization's - beside the
+    user's own, whose mailboxes are in use as well."""
+    own = subscriptions.overview(account, named=False)["subscriptions"]
+    entries = own if org is None else _org_entries(account, org)
+    every = own if org is None else [*entries, *own]
     if args.id is None:
-        return entries, [entry for entry in entries if not entry["primary"]]
+        return every, entries, [entry for entry in entries if not entry["primary"]]
     wanted = uuid_argument(args.id)
     chosen = [entry for entry in entries if entry["id"] == wanted]
+    if not chosen and org is not None and any(entry["id"] == wanted for entry in own):
+        # the KAS login is the organization's: the user's own subscription is no candidate (module docstring)
+        raise PlatformError("invalid_argument", reason="kas_not_org")
     if not chosen:
         raise PlatformError("not_found")
-    return entries, chosen
+    return every, entries, chosen
 
 
 def _in_use(account: Account, entries: list[dict[str, Any]]) -> tuple[set[str], list[str]]:
-    """The addresses (lower case) of every own mailbox already stored - of a subscription (`subscriptions list`) or of
-    a mailbox record (`mailboxes.overview`, the list of `mailbox list`) - and the IDs of the records that do not open
-    here, whose mailbox is unknown (module docstring point 2)."""
+    """The addresses (lower case) of every own mailbox already stored - of a subscription (`subscriptions list`, and
+    the organization's) or of a mailbox record (`mailboxes.overview`, the list of `mailbox list`) - and the IDs of the
+    records that do not open here, whose mailbox is unknown (module docstring point 2)."""
     found = {str(entry["mailbox"]).lower() for entry in entries if entry.get("mailbox") is not None}
     unknown = [entry["id"] for entry in entries if entry["status"] == "unverifiable"]
     for box in mailboxes.overview(account)["mailboxes"]:
@@ -144,10 +195,16 @@ def _match(entry: dict[str, Any], accounts: list[MailAccount], used: set[str]) -
     return "autologin_unknown" if found[0].autologin is None else found[0]
 
 
-def _check(account: Account, target: tuple[str, Any], record_id: str, seconds: int) -> dict[str, Any]:
-    """`mailbox.check` of the new own mailbox: `set_checked`, or `failed` with its reason (module docstring)."""
+def _check(
+    account: Account, target: tuple[str, Any], record_id: str, seconds: int, org: str | None = None
+) -> dict[str, Any]:
+    """`mailbox.check` of the new own mailbox (of the organization's subscription with `org`, which the request names):
+    `set_checked`, or `failed` with its reason (module docstring)."""
+    request: dict[str, Any] = {"subscription_id": record_id}
+    if org is not None:
+        request["owner"] = org
     try:
-        prepared = submit(account, target, "mailbox.check", {"subscription_id": record_id})
+        prepared = submit(account, target, "mailbox.check", request, org=org)
         found = wait(account, prepared, seconds, subscriptions.STEPS)
     except PlatformError as error:
         return {"result": "failed", "reason": "check_failed", "error": error.code}
@@ -162,7 +219,14 @@ def _check(account: Account, target: tuple[str, Any], record_id: str, seconds: i
 
 
 def _take_over(
-    account: Account, kas: Kas, target: tuple[str, Any], entry: dict[str, Any], *, mail: MailAccount, seconds: int
+    account: Account,
+    kas: Kas,
+    target: tuple[str, Any],
+    entry: dict[str, Any],
+    *,
+    mail: MailAccount,
+    seconds: int,
+    org: str | None = None,
 ) -> dict[str, Any]:
     """Point 4 of the module docstring for one subscription."""
     password = new_password()
@@ -189,7 +253,18 @@ def _take_over(
         return {"result": "failed", "reason": "store_failed", "error": error.code, "password_replaced": True}
     finally:
         box.clear()
-    return _check(account, target, entry["id"], seconds)
+    return _check(account, target, entry["id"], seconds, org)
+
+
+def _org(account: Account, args: Any) -> str | None:
+    """The organization whose KAS login and subscriptions the command takes while the switch `org_kas` is on
+    (`orgkas.resolve_org`), None while it is off (the user's own as before; `--org` is then refused)."""
+    given = getattr(args, "org", None)
+    if orgkas.org_kas_on(account):
+        return orgkas.resolve_org(account, given)
+    if given is not None:
+        raise PlatformError("hub_refused", reason="org_kas_off")
+    return None
 
 
 def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -198,21 +273,22 @@ def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if (args.id is None) == (not args.all_missing):
         raise PlatformError("invalid_argument", reason="kas_target")
     subscriptions._wait_option(args)
-    kas = _credential(account)
+    org = _org(account, args)
+    kas = _credential(account, org)
     try:
-        return _run(account, args, kas)
+        return _run(account, args, kas, org)
     finally:
         kas.password = ""
         kas.token = None
 
 
-def _run(account: Account, args: Any, kas: Kas) -> dict[str, Any]:
-    entries, chosen = _selected(account, args)
+def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, Any]:
+    every, _candidates, chosen = _selected(account, args, org)
     try:
         accounts = kas.mail_accounts()
     except KasError as error:
         raise PlatformError("kas_refused", reason=error.code) from None
-    used, unknown = _in_use(account, entries)
+    used, unknown = _in_use(account, every)
     rows: list[dict[str, Any]] = []
     matched: list[tuple[dict[str, Any], dict[str, Any], MailAccount]] = []
     for entry in chosen:
@@ -233,15 +309,17 @@ def _run(account: Account, args: Any, kas: Kas) -> dict[str, Any]:
             work.append((entry, row, mail))
         else:
             row.update(result="unchanged", reason=reason)
-    extra = {"unverifiable": unknown} if unknown else {}
+    extra: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
+    if org is not None:
+        extra["org_id"] = org
     if args.dry_run:
         for _entry, row, _mail in work:
             row["result"] = "planned"
         return {"dry_run": True, "kas_login": kas.login, "subscriptions": rows, **extra}
     if work:
-        device, keys, _side = subscriptions._device(account, args.device, parallel=True)
+        device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
         for entry, row, mail in work:
-            row.update(_take_over(account, kas, (device, keys), entry, mail=mail, seconds=args.wait))
+            row.update(_take_over(account, kas, (device, keys), entry, mail=mail, seconds=args.wait, org=org))
     failed = sum(row["result"] == "failed" for row in rows)
     if failed:
         raise PlatformError("kas_incomplete", failed=failed, subscriptions=rows)

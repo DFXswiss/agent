@@ -1,0 +1,301 @@
+"""The organization's KAS login (ADR-418 and ADR-1892 as amended on 2026-12-23; at the hub `credentials.orgkas`).
+
+The KAS login of the mail provider belongs to the organization, not to a person: an organization holds one `kas`
+record sealed under its credential key, which every active admin reads (and the admins' agents, ADR-1892). While the
+hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub without the field counts as off), the
+commands below address that record; while it is off, `credentials set-kas` stores the user's own record as before and
+the other commands answer `hub_refused` with `org_kas_off`.
+
+The organization (`--org`): without it the caller's only team organization (not its private one); among several the
+only one the caller is an admin of; else `invalid_argument` `kas_org_ambiguous` (several) or `kas_org_missing` (none).
+A private organization is taken only when `--org` names it; the hub treats it like any organization.
+
+- `credentials set-kas --login <login> [--org <org>]`: the password from stdin only. The record is sealed under the
+  organization's newest key epoch (an admin creates the first epoch when the organization has none yet,
+  `orgsubs.ensure_key`) and stored with `PUT /v1/orgs/{org}/kas` (one retry after `409 version_conflict`).
+- `credentials show-kas [--org]`: the login, version, author and time of the last change, never the password
+  (`not_found` `org_kas_missing` without a record).
+- `credentials reveal-kas [--org]`: the password, for the person's own identity only - never an agent with its own
+  identity (`invalid_argument` `owner_only`, checked here first) and never a session (`agent_platform.relay`
+  refuses the command; the hub refuses an agent as well, `human_only`). The tool opens the record, asks the hub to
+  record the reveal (`POST /v1/orgs/{org}/kas/reveal` with the version it opened; the hub's audit row
+  `credential.reveal` holds no value) and prints the password only after that answered, only in this command's answer
+  on standard output; an error never carries it.
+- `credentials move-kas [--org]`: the caller's own `kas` record from before moves to the organization without the
+  password being typed again: the tool opens it with the caller's `CK` and seals the same body under the
+  organization's key (same ID, the next version), `POST /v1/orgs/{org}/kas/move`. The hub swaps the owner in one
+  statement, so nothing is lost. While the organization holds a record already nothing changes (`hub_refused`
+  `org_kas_exists`: compare the two with `show-kas` and `credentials list`, then remove the own one with
+  `credentials delete --kind kas` or the organization's with `delete-kas` and move again); a version written meanwhile
+  is read again once; without an own record the answer says so (`moved` false, and the organization's record when it
+  has one), so a repeat after a lost answer is safe.
+- `credentials delete-kas [--org]`: removes the organization's record (`not_found` `org_kas_missing` without one).
+- While the switch is on and the caller still holds an own `kas` record, `credentials list`, `set-kas`, `show-kas` and
+  `subscriptions mailbox --from-kas` name it (`own_kas`) and the command that moves it.
+
+A `404 not_found` of the organization's routes means no record, or that the caller is no active admin of the
+organization (the hub answers both alike), or a hub before the routes.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from agent_platform import orgsubs, subscriptions, vnc
+from agent_platform.account import Account, unverified
+from agent_platform.credentials import read_record, valid_kas
+from agent_platform.errors import PlatformError
+from agent_platform.eventio import uuid_argument
+from agent_platform.hub import segment
+from agent_platform.reader import excluded
+from agent_runner.crypto.credential import new_header, seal_credential
+from agent_runner.crypto.encoding import body_json, format_time
+from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.wraps import cred_readers
+
+KIND = "kas"
+FEATURE = "org_kas"
+MOVE = "agent-platform credentials move-kas"
+
+
+def org_kas_on(account: Account) -> bool:
+    """Whether the hub has the switch `org_kas` on (`features.org_kas` of its signed `GET /v1/config`)."""
+    features = account.call("GET", "/v1/config").get("features")
+    return isinstance(features, dict) and features.get(FEATURE) is True
+
+
+def require_on(account: Account) -> None:
+    if not org_kas_on(account):
+        raise PlatformError("hub_refused", reason="org_kas_off")
+
+
+def resolve_org(account: Account, given: str | None) -> str:
+    """The organization of a command (module docstring)."""
+    if given is not None:
+        return uuid_argument(given)
+    team = [item for item in account.me().get("orgs", []) if isinstance(item, dict) and item.get("private") is not True]
+    if len(team) > 1:
+        team = [item for item in team if item.get("role") == "admin"]
+    if not team:
+        raise PlatformError("invalid_argument", reason="kas_org_missing")
+    if len(team) > 1:
+        raise PlatformError("invalid_argument", reason="kas_org_ambiguous")
+    return str(team[0]["org_id"])
+
+
+def _url(org: str, part: str = "") -> str:
+    return f"/v1/orgs/{segment(org)}/kas{part}"
+
+
+def _hub_reason(error: PlatformError) -> str | None:
+    """The reason of a hub refusal's detail (`org_owned`, `human_only`, `exists`), else None."""
+    found = error.detail.get("reason")
+    return found if isinstance(found, str) else None
+
+
+def fetch(account: Account, org: str) -> dict[str, Any] | None:
+    """`GET /v1/orgs/{org}/kas`; None without a record (or for a caller who is no active admin)."""
+    try:
+        answer = account.call("GET", _url(org))
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "not_found":
+            return None
+        raise
+    if not isinstance(answer.get("record"), dict):
+        raise unverified("response_invalid")
+    return answer
+
+
+def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """`(version, header, body)` of the organization's record: its header names the organization and the kind, its
+    author is a reader of the organization's key in the verified log (`orgsubs.opened_org_record`), a key epoch the
+    caller holds opens it and the body is a KAS login; `unverifiable` with the code otherwise."""
+    header = record.get("header") if isinstance(record, dict) else None
+    if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, KIND):
+        raise unverified("header_invalid")
+    keys = account.org_cred_keys(org)
+    if not keys:
+        raise unverified("org_key_missing")
+    log = account.org_log(org)
+    readers = cred_readers([log.state], org, excluded(account, log))
+    try:
+        version, body = orgsubs.opened_org_record(log, readers, keys, record)
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
+    if not valid_kas(body):
+        body.clear()
+        raise unverified("params_invalid")
+    return version, header, body
+
+
+def own_kas(account: Account) -> dict[str, Any] | None:
+    """The caller's own `kas` record from before, as `{version, next}` naming the move (None without one)."""
+    record, body = read_record(account, KIND)
+    if body is not None:
+        body.clear()
+    if record is None:
+        return None
+    header = record.get("header")
+    version = header.get("version") if isinstance(header, dict) else None
+    return {"version": version, "next": MOVE}
+
+
+def _hint(account: Account) -> dict[str, Any]:
+    found = own_kas(account)
+    return {} if found is None else {"own_kas": found}
+
+
+def _seal(account: Account, org: str, record_id: str, version: int, body: dict[str, Any]) -> dict[str, Any]:
+    """`body` sealed as the organization's `kas` record of `version` under its newest key epoch, by the caller."""
+    epoch, key = orgsubs.ensure_key(account, org)
+    fields = new_header(
+        id=record_id,
+        owner=org,
+        kind=KIND,
+        version=version,
+        epoch=epoch,
+        author=account.actor,
+        ts=format_time(datetime.now(UTC)),
+    )
+    return seal_credential(key, fields, body_json(body), account.signer.sig)
+
+
+def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
+    found = fetch(account, org)
+    header = None if found is None else found["record"].get("header")
+    version = int(header["version"]) if isinstance(header, dict) else 0
+    record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
+    record = _seal(account, org, record_id, version + 1, body)
+    answer = account.call("PUT", _url(org), {"record": record, "expected_version": version})
+    return {"stored": True, "version": answer.get("version")}
+
+
+def store(account: Account, args: Any, password: str) -> dict[str, Any]:
+    """`credentials set-kas` (module docstring); while the switch is off the user's own record as before."""
+    from agent_platform import creds  # noqa: PLC0415 - creds registers the commands of this module
+
+    if not org_kas_on(account):
+        return creds.set_kas(account, args, password)
+    org = resolve_org(account, getattr(args, "org", None))
+    body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
+    if not valid_kas(body):
+        body.clear()
+        raise PlatformError("invalid_argument", reason="kas")
+    login = body["login"]
+    try:
+        try:
+            result = _store(account, org, body)
+        except PlatformError as error:
+            if error.fields.get("hub_error") != "version_conflict":
+                raise
+            result = _store(account, org, body)
+    except PlatformError as error:
+        raise _refusal(error) from None
+    finally:
+        body.clear()
+    return {**result, "kind": KIND, "org_id": org, "login": login, **_hint(account)}
+
+
+def _refusal(error: PlatformError) -> PlatformError:
+    """A hub refusal of the organization's routes with its own reason (module docstring), else the refusal itself."""
+    reason = _hub_reason(error)
+    if error.fields.get("hub_error") == "not_found":
+        return PlatformError("not_found", reason="org_kas_missing")
+    if reason == "exists":
+        return PlatformError("hub_refused", hub_error="conflict", reason="org_kas_exists")
+    if reason in ("org_owned", "human_only"):
+        return PlatformError("hub_refused", hub_error="forbidden", reason=reason)
+    return error
+
+
+def show(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials show-kas` (module docstring): never the password."""
+    require_on(account)
+    org = resolve_org(account, getattr(args, "org", None))
+    found = fetch(account, org)
+    if found is None:
+        raise PlatformError("not_found", reason="org_kas_missing")
+    version, header, body = opened(account, org, found["record"])
+    login = body["login"]
+    body.clear()
+    shown = {"login": login, "version": version, "author": header.get("author"), "updated_at": found.get("updated_at")}
+    return {"org_id": org, "kas": shown, **_hint(account)}
+
+
+def reveal(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials reveal-kas` (module docstring): the password, after the hub recorded the reveal."""
+    vnc.human_only(account, reason="owner_only")
+    require_on(account)
+    org = resolve_org(account, getattr(args, "org", None))
+    found = fetch(account, org)
+    if found is None:
+        raise PlatformError("not_found", reason="org_kas_missing")
+    version, _header, body = opened(account, org, found["record"])
+    try:
+        account.call("POST", _url(org, "/reveal"), {"version": version})
+    except PlatformError as error:
+        body.clear()
+        raise _refusal(error) from None
+    login, password = body["login"], body["password"]
+    body.clear()
+    return {"org_id": org, "login": login, "version": version, "password": password}
+
+
+def delete(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials delete-kas` (module docstring)."""
+    require_on(account)
+    org = resolve_org(account, getattr(args, "org", None))
+    try:
+        account.call("DELETE", _url(org))
+    except PlatformError as error:
+        raise _refusal(error) from None
+    return {"org_id": org, "kind": KIND, "deleted": True}
+
+
+def _move_once(account: Account, org: str) -> dict[str, Any] | None:
+    """One move of the caller's own record (module docstring); None without an own record."""
+    record, body = read_record(account, KIND)
+    if record is None:
+        return None
+    header = record.get("header")
+    if body is None or not isinstance(header, dict) or not valid_kas(body):
+        if body is not None:
+            body.clear()
+        raise unverified("kas_unverifiable")
+    version = int(str(header["version"]))
+    try:
+        sealed = _seal(account, org, str(header["id"]), version + 1, body)
+        login = body["login"]
+    finally:
+        body.clear()
+    answer = account.call("POST", _url(org, "/move"), {"record": sealed, "expected_version": version})
+    return {"moved": True, "org_id": org, "version": answer.get("version"), "login": login}
+
+
+def move(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials move-kas` (module docstring)."""
+    require_on(account)
+    org = resolve_org(account, getattr(args, "org", None))
+    for attempt in range(2):
+        try:
+            result = _move_once(account, org)
+        except PlatformError as error:
+            if error.fields.get("hub_error") == "version_conflict" and attempt == 0:
+                continue
+            raise _refusal(error) from None
+        if result is not None:
+            return result
+        found = fetch(account, org)
+        header = None if found is None else found["record"].get("header")
+        stored = {"version": header.get("version")} if isinstance(header, dict) else None
+        return {"moved": False, "org_id": org, "reason": "no_own_kas", "kas": stored}
+    raise PlatformError("hub_refused", hub_error="version_conflict")
+
+
+def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
+    """`credentials list`: the user's own `kas` record names the move while the switch is on (module docstring)."""
+    rows = [entry for entry in entries if entry.get("kind") == KIND]
+    if rows and org_kas_on(account):
+        for entry in rows:
+            entry.update(must_move=True, next=MOVE)

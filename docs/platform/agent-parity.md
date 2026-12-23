@@ -191,6 +191,26 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: jobs (CK re-wrap)
   - Command: `credentials rotate`
   - State: done
+- Action: org-kas-store
+  - Screen: screens/subscriptions, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`)
+  - Command: `credentials set-kas --login --org`
+  - State: done
+- Action: org-kas-show
+  - Screen: screens/subscriptions, the organization's KAS login: login, version, last change
+  - Command: `credentials show-kas --org`
+  - State: done
+- Action: org-kas-reveal
+  - Screen: screens/subscriptions, "Show password" of the organization's KAS login (the person's own identity, audited)
+  - Command: `credentials reveal-kas --org`
+  - State: done
+- Action: org-kas-move
+  - Screen: screens/subscriptions, "Move to the organization" of an own KAS login from before
+  - Command: `credentials move-kas --org`
+  - State: done
+- Action: org-kas-delete
+  - Screen: screens/subscriptions, removing the organization's KAS login
+  - Command: `credentials delete-kas --org`
+  - State: done
 - Action: model-credential-list
   - Screen: settings/credentials ("Further model access" while the hub has `multi_agent` on: per kind of the families `openai` and `google` stored or not, its version and whether a central executor can use it now; ADR-1027)
   - Command: `credentials provider list`
@@ -1514,6 +1534,16 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-hours
 - Route: `GET /v1/orgs/{org}/subscriptions`
   - Actions: subscriptions-org
+- Route: `GET /v1/orgs/{org}/kas`
+  - Actions: org-kas-show, org-kas-reveal
+- Route: `PUT /v1/orgs/{org}/kas`
+  - Actions: org-kas-store
+- Route: `DELETE /v1/orgs/{org}/kas`
+  - Actions: org-kas-delete
+- Route: `POST /v1/orgs/{org}/kas/reveal`
+  - Actions: org-kas-reveal
+- Route: `POST /v1/orgs/{org}/kas/move`
+  - Actions: org-kas-move
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
@@ -2098,6 +2128,9 @@ Every request is audited with its agent for its user.
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
+- Actions: org-kas-reveal, org-kas-move (`credentials reveal-kas`, `credentials move-kas`)
+  - Hosted orchestrator: refused (`not_in_session`); the hub refuses the reveal's audit route to every agent (`403 forbidden`, `human_only`)
+  - Reason: ADR-418 as amended on 2026-12-23: the password of the organization's KAS login is shown to the person only, and an own login moves with the person's own key
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys

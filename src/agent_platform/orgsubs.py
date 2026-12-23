@@ -9,7 +9,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions`, each row with its label and address opened
   with the organization's key, the organization's subscription of the second agent program (`program_subscriptions`,
   ADR-1882 as amended on 2026-12-21: kind, ID and version; its login is `agent-platform program login --org <org>`),
-  and `rotation_due`.
+  its KAS login apart (`kas`: ID and version, ADR-418 as amended on 2026-12-23; the login itself with `credentials
+  show-kas`), and `rotation_due`.
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
@@ -20,8 +21,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
-  again under it - its subscriptions, its subscription of the second program and its company GitHub records; run it
-  when `subscriptions org` says `rotation_due` (an admin was removed or demoted).
+  again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
+  records, all or nothing; the answer counts them by kind (`kinds`). Run it when `subscriptions org` says
+  `rotation_due` (an admin was removed or demoted).
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
 
 KIND = subscriptions.KIND
+KAS = "kas"
 ORG = "org"
 DOMAIN_MAX = 253
 
@@ -104,12 +107,21 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         except subscriptions.Unverifiable as error:
             entry["unverifiable"] = error.code
         shown.append(entry)
-    # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret
-    program = []
+    # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret; its
+    # KAS login (ADR-418 as amended on 2026-12-23), listed among the same primary records, is no subscription: only
+    # its ID and version, its login with `credentials show-kas`
+    program, kas = [], None
     for item in rows_of(answer, "program_records") if "program_records" in answer else []:
         record = item.get("record")
         header = record.get("header") if isinstance(record, dict) else {}
         header = header if isinstance(header, dict) else {}
+        if item.get("kind") == KAS:
+            kas = {
+                "id": header.get("id"),
+                "version": header.get("version"),
+                "show": "agent-platform credentials show-kas",
+            }
+            continue
         program.append(
             {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version"), "status": "logged_in"}
         )
@@ -117,6 +129,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         "org_id": org,
         "subscriptions": shown,
         "program_subscriptions": program,
+        "kas": kas,
         "rotation_due": answer.get("rotation_due") is True,
     }
 
@@ -149,7 +162,7 @@ def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
     return found
 
 
-def _ensure_key(account: Account, org: str) -> tuple[int, bytes]:
+def ensure_key(account: Account, org: str) -> tuple[int, bytes]:
     """The organization's newest key the caller holds; the first epoch when the organization has none yet (an admin
     creates it, `POST /v1/orgs/{org}/credentials/rotate` with no record)."""
     if account.org_cred_keys(org):
@@ -208,7 +221,7 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     movable = [item for item in matching if "unverifiable" not in item]
     if args.dry_run or not movable:
         return {"org_id": org, "domain": domain, "dry_run": bool(args.dry_run), "subscriptions": matching}
-    _ensure_key(account, org)
+    ensure_key(account, org)
     job = uuid7()
     body = {
         "id": job,
@@ -253,9 +266,10 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
 
 
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
-    """Every record of the organization opened with its key: its subscriptions, its subscription of the second agent
-    program (`program_records`, ADR-1882 as amended on 2026-12-21) and its company GitHub records, as
-    `(kind, version, body)` with the record ID in `body["__id"]`."""
+    """Every record of the organization opened with its key: its subscriptions, its primary records of
+    `program_records` - its subscription of the second agent program (ADR-1882 as amended on 2026-12-21) and its KAS
+    login (kind `kas`, ADR-418 as amended on 2026-12-23) - and its company GitHub records, as `(kind, version, body)`
+    with the record ID in `body["__id"]`."""
     found: list[tuple[str, int, dict[str, Any]]] = []
     answer = account.call("GET", f"{_base(org)}/subscriptions")
     for row in rows_of(answer, "subscriptions"):
@@ -270,7 +284,7 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
         header = record.get("header") if isinstance(record, dict) else None
         if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, item.get("kind")):
             raise subscriptions.Unverifiable("header_invalid")
-        version, opened = _opened_org_record(log, readers, keys, record)
+        version, opened = opened_org_record(log, readers, keys, record)
         found.append((str(item["kind"]), version, {**opened, "__id": str(header.get("id"))}))
     identities, _defaults = list_identities(account)
     for meta in identities:
@@ -278,12 +292,12 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
             continue
         identity = fetch_identity(account, meta.id)
         stored = None if identity is None else identity.get("record")
-        version, opened = _opened_org_record(log, readers, keys, stored)
+        version, opened = opened_org_record(log, readers, keys, stored)
         found.append(("github", version, {**opened, "__id": meta.id}))
     return found
 
 
-def _opened_org_record(
+def opened_org_record(
     log: Any, readers: frozenset[str], keys: dict[int, bytes], record: Any
 ) -> tuple[int, dict[str, Any]]:
     """The version and body of a record of the organization, after the check of its author: a reader of the
@@ -336,13 +350,17 @@ def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]
         opened = _org_records(account, org, keys)
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
+    kinds: dict[str, int] = {}
+    for kind, _version, _body in opened:
+        kinds[kind] = kinds.get(kind, 0) + 1
     try:
         epoch, _key = _rotate(account, org, max(keys) + 1, opened)
     finally:
         for _kind, _version, body in opened:
             body.pop("mailbox", {}).clear()
             body.clear()
-    return {"org_id": org, "epoch": epoch, "records": len(opened)}
+    # every record sealed again, counted by kind: the KAS login as `kas`, never as a subscription
+    return {"org_id": org, "epoch": epoch, "records": len(opened), "kinds": dict(sorted(kinds.items()))}
 
 
 def register(tree: Tree, group: Any) -> None:

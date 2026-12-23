@@ -297,7 +297,12 @@ def test_the_rotation_seals_every_record_under_the_next_epoch(account: Account) 
         account.ok[1], fields, body_json({"login": "acme"}), account.signer.sig
     )
     rotated = orgsubs.org_rotate(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
-    assert rotated == {"org_id": account.org, "epoch": 2, "records": 2}
+    assert rotated == {
+        "org_id": account.org,
+        "epoch": 2,
+        "records": 2,
+        "kinds": {"claude_subscription": 1, "github": 1},
+    }
     header = account.hub.records[rid]["header"]
     assert (header["epoch"], header["version"]) == (2, 3)
     assert _opened(account, rid, account.ok[2])["email"] == "d@example.com"
@@ -355,14 +360,14 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
     shown = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     assert shown["program_subscriptions"] == [{"kind": PROGRAM, "id": None, "version": None, "status": "logged_in"}]
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
-    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 1}
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 1, "kinds": {PROGRAM: 1}}
     sealed = account.hub.program[rid]
     assert (sealed["header"]["epoch"], sealed["header"]["version"]) == (2, 2)
     assert json.loads(open_credential(account.ok[2], sealed, account.signer.sig_public()))["token"] == "t"
     # a hub before the field: the list and the rotation as before
     account.hub.program_rows = None
     assert orgsubs.org_list(account, SimpleNamespace(org=account.org), None)["program_subscriptions"] == []  # type: ignore[arg-type]
-    assert _rotate(account) == {"org_id": account.org, "epoch": 3, "records": 0}
+    assert _rotate(account) == {"org_id": account.org, "epoch": 3, "records": 0, "kinds": {}}
 
 
 @pytest.mark.parametrize(
@@ -420,7 +425,7 @@ def test_the_list_names_a_subscription_that_is_gone_or_does_not_open(account: Ac
         **{"id": uuid7(), "owner_id": account.user_id, "owner_kind": "user", "primary": True},
         **{"version": 1, "epoch": 1, "created_at": TS, "updated_at": TS},
     }
-    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 0}
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 0, "kinds": {}}
 
 
 def test_refused_arguments_and_a_missing_key(account: Account) -> None:

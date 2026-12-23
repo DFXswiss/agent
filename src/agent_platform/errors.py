@@ -403,16 +403,61 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "own."
     ),
     ("invalid_argument", "kas_missing"): (
-        "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
-        "set-kas --login <login>`, then run the command again."
+        "No KAS login is stored (on a hub with `org_kas` on: none of the organization): store it once with `printf "
+        "'%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login>`, or move your own one to the "
+        "organization with `agent-platform credentials move-kas`, then run the command again."
     ),
     ("invalid_argument", "kas_target"): (
-        "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
+        "`--all-missing`, `--dry-run` and `--org` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
         "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
     ),
     ("invalid_argument", "kas"): (
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
         "stdin."
+    ),
+    ("invalid_argument", "kas_org_missing"): (
+        "The KAS login belongs to an organization, and you are in no team organization: name one with `--org "
+        "<org_id>` (`agent-platform org list`)."
+    ),
+    ("invalid_argument", "kas_org_ambiguous"): (
+        "You are an admin of several team organizations (or of none of them): name the organization of the KAS login "
+        "with `--org <org_id>` (`agent-platform org list`)."
+    ),
+    ("invalid_argument", "kas_not_org"): (
+        "The KAS login is the organization's, so `--from-kas` takes the organization's subscriptions only. Move your "
+        "own subscription to the organization first (`agent-platform subscriptions transfer --org <org_id> --domain "
+        "<domain>`), or give it its own mailbox by hand (`agent-platform subscriptions mailbox --id <id> "
+        "--mailbox-password-stdin ...`)."
+    ),
+    ("not_found", "org_kas_missing"): (
+        "The organization holds no KAS login, or you are no active admin of it (the hub answers both alike). An admin "
+        "stores it with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login>`, or moves "
+        "an own one there with `agent-platform credentials move-kas`."
+    ),
+    ("hub_refused", "org_kas_off"): (
+        "The organization's KAS login is switched off on this hub (`org_kas`), or the hub does not have it yet; "
+        "nothing was changed. Until it is switched on the KAS login is your own as before: `agent-platform "
+        "credentials set-kas` and `credentials list`."
+    ),
+    ("hub_refused", "org_kas_exists"): (
+        "The organization holds a KAS login already, so your own one was not moved and stays as it is. Compare them "
+        "(`agent-platform credentials show-kas`, `agent-platform credentials list`), then remove your own with "
+        "`agent-platform credentials delete --kind kas`, or the organization's with `agent-platform credentials "
+        "delete-kas` and move again."
+    ),
+    ("hub_refused", "org_owned"): (
+        "The KAS login belongs to the organization now, so no own KAS login is stored any more. Store the "
+        "organization's with this version of the tool (`agent-platform credentials set-kas --login <login>`, password "
+        "on stdin) and move an own one with `agent-platform credentials move-kas`."
+    ),
+    ("hub_refused", "human_only"): (
+        "Only the person's own identity is shown the password of the organization's KAS login, never an agent or a "
+        "session: the user runs `agent-platform credentials reveal-kas` with this tool signed in as the user."
+    ),
+    ("hub_refused", "kas_unverifiable"): (
+        "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "
+        "changed), so it was not moved. Rotate your credential key (`agent-platform credentials rotate`) and run the "
+        "command again, or store the organization's login anew with `agent-platform credentials set-kas`."
     ),
     ("invalid_argument", "cloudflare_pages"): (
         "The Cloudflare Pages token comes on stdin (1 to 4096 printable characters, no space), `--account` is the "

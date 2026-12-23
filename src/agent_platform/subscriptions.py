@@ -1100,7 +1100,7 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
         from agent_platform import kas_mailbox  # noqa: PLC0415 - kas_mailbox builds on this module
 
         return kas_mailbox.from_kas(account, args, context)
-    if args.all_missing or args.dry_run:
+    if args.all_missing or args.dry_run or getattr(args, "org", None) is not None:
         raise PlatformError("invalid_argument", reason="kas_target")
     if args.id is None:
         raise PlatformError("invalid_argument", reason="mailbox")
@@ -1792,6 +1792,11 @@ def _register_mailbox(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--all-missing", action="store_true", help="with --from-kas: every subscription without one")
     sub.add_argument("--dry-run", action="store_true", help="with --from-kas: only list what would change")
+    sub.add_argument(
+        "--org",
+        help="with --from-kas: the organization whose KAS login and subscriptions it takes (default: your only team "
+        "organization; only on a hub with org_kas)",
+    )
     sub.add_argument("--device", help="the platform device of the check (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")
 

@@ -87,6 +87,10 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
     ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
     ("vnc",): "takes over a screen: only the user's own identity (ADR-106 section 1)",
+    # the organization's KAS login (ADR-418 as amended on 2026-12-23): its password is shown to the person only, and
+    # the own record moves with the person's own key
+    ("credentials", "reveal-kas"): "shows the password of the organization's KAS login: only the person's own identity",
+    ("credentials", "move-kas"): "moves the person's own KAS login with the person's own key: only the person",
     # the computer the tool runs on: in a session the guest's account that holds the agent's keys
     ("claude",): "the Claude Code login and service of this computer: the session's guest has none of its own",
     ("program", "login"): "a program login of this computer: the session's guest has none of its own",
