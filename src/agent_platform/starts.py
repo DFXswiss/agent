@@ -89,7 +89,9 @@ def _session(value: object) -> dict[str, Any] | None:
     parent, model = value["parent_session_id"], value["model_id"]
     if not is_uuid7(str(value.get("task_id"))) or not (parent is None or is_uuid7(str(parent))):
         return None
-    if not (model is None or (isinstance(model, str) and MODEL_ID.fullmatch(model))) or not _time(value.get("created_at")):
+    if not (model is None or (isinstance(model, str) and MODEL_ID.fullmatch(model))):
+        return None
+    if not _time(value.get("created_at")):
         return None
     return value
 
