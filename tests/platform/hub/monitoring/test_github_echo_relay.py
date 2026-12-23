@@ -12,6 +12,7 @@ import asyncio
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 
 from agent_doubles.github import webhooks as gh
@@ -181,6 +182,23 @@ def test_another_relay_s_delivery_before_a_pass_that_relays_nothing_makes_the_wr
     assert github_echo.ECHO.writes() == {("dfx_app", "comment", "unseen"): 1}
     with transaction(watch.hub.pool) as connection:  # nothing waits: the position it read
         assert relay.relay_one(connection, watch.hub.clock()) == relay.Idle(2)
+
+
+def test_without_its_position_row_the_relay_is_idle_at_zero_and_the_echo_decides_nothing(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """The migration writes the relay's one position row; a database without it hands nothing on (`Idle(0)`), and a
+    position below the echo's last `seq` is no other process's work."""
+    hook = switched_on(watch)
+    pushed(watch, hook)
+    with client() as writer:
+        writer.post("/repos/DFX-Org/Agent/issues/12/comments", json={"body": "x"})
+    owner.execute("DELETE FROM hub.github_delivery_relay")  # the writer may not delete it; its owner may
+    with transaction(watch.hub.pool) as connection:
+        assert relay.relay_one(connection, watch.hub.clock()) == relay.Idle(0)
+    watch.hub.clock.advance(61)
+    assert relayed(watch) == 0
+    assert (github_echo.ECHO.writes(), github_echo.ECHO.open_count()) == ({}, 1)
 
 
 def failing(stage: str, done: list[str] | None = None) -> Any:

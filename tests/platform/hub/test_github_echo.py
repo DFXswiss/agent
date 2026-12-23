@@ -681,6 +681,7 @@ def test_waiting_deliveries_and_identities_end_after_their_time() -> None:
     found = echo()
     heard(found, 0, KEY_5, owner=None, same="x")  # one without a repository names no owner
     found.judge(at(github_echo.EARLY_SECONDS + 1), caught_up=True)
+    assert found._senders == {}  # a forgotten delivery leaves nothing of its key behind in the index (the bound)
     found.record("dfx_app", COMMENT_5, at(-1))  # the delivery that would have echoed it waits no more
     assert found.open_count() == 1
     found.record("dfx_app", COMMENT_5, at(github_echo.MAX_AGE_SECONDS))
@@ -864,7 +865,6 @@ SENDER_CASES = [
     (Write("check_run", R, ("id:8",)), (("check_run", R, "id:8"),)),
     (Write("dispatch", R, ("ci.yml@dev",)), (("dispatch", R, "ci.yml@dev"),)),
     (Write("run", R, ("9:requested",)), (("run", R, "9:requested"),)),
-    (Write("run", R, ("9:cancelled",)), (("run", R, "9:cancelled"),)),
 ]
 
 
@@ -938,6 +938,76 @@ def test_a_position_past_the_last_relayed_seq_makes_the_open_writes_unseen() -> 
     assert found.open_count() == 1
     found.judge(at(10), caught_up=True, position=7)
     assert found.open_count() == 1
+
+
+def test_a_cancel_is_settled_whoever_its_echo_names_as_sender() -> None:
+    """The echo of a cancel, the run `completed` as `cancelled`, may name the run's starter as its sender."""
+    found = echo()
+    found.actor("dfx_app", "dfx-agent[bot]")
+    cancel = classify("POST", REPO + "/actions/runs/9/cancel", b"", None)
+    assert cancel is not None
+    assert cancel.any_sender
+    assert not Write("run", R, ("9:requested",)).any_sender
+    assert not Write("ref", R, ("refs/heads/x:cancelled",)).any_sender  # only a run's cancel
+    found.record("dfx_app", cancel, T0)
+    heard(found, 1, *keys_of("workflow_run", "completed", R, flow(conclusion="cancelled")), sender="the-starter")
+    assert found.writes() == {("dfx_app", "run", ECHOED): 1}
+    # a waiting one as well
+    heard(found, 2, *keys_of("workflow_run", "completed", R, flow(conclusion="cancelled")), sender="the-starter")
+    found.record("dfx_app", cancel, at(1))
+    assert found.writes() == {("dfx_app", "run", ECHOED): 2}
+
+
+@pytest.mark.parametrize(
+    ("method", "raw", "body_of", "push"),
+    [
+        ("PATCH", "refs/heads/f%C3%BCr", {"sha": SHA}, {"ref": "refs/heads/für", "after": SHA}),
+        ("PATCH", "refs/heads/a%23b", {"sha": SHA}, {"ref": "refs/heads/a#b", "after": SHA}),
+        ("DELETE", "refs/heads/a%2523b", {}, {"ref": "refs/heads/a%23b", "after": "0" * 40, "deleted": True}),
+    ],
+)
+def test_a_ref_in_the_raw_path_is_decoded_exactly_once(
+    method: str, raw: str, body_of: dict[str, Any], push: dict[str, Any]
+) -> None:
+    found = echo()
+    url = "https://api.github.test" + REPO + "/git/" + raw
+    found.sent("dfx_app", httpx.Request(method, url, content=body(body_of)), httpx.Response(200, content=b"{}"), T0)
+    assert found.open_count() == 1
+    heard(found, 1, *keys_of("push", None, R, push))
+    assert found.writes() == {("dfx_app", "ref", ECHOED): 1}
+
+
+def test_another_account_s_waiting_delivery_never_replaces_the_own_one() -> None:
+    """The own `edited` waits for its write's answer; a person's `edited` of the same object arrives before the answer;
+    the answer comes: the own delivery still settles the write."""
+    found = echo()
+    found.actor("dfx_app", "dfx-agent[bot]")
+    edited = keys_of("pull_request", "edited", R, pull("edited"))
+    heard(found, 2, *edited, sender="dfx-agent[bot]")
+    heard(found, 3, *edited, sender="a-person")
+    write = classify("PATCH", REPO + "/pulls/5", body({"title": "t"}), None)
+    assert write is not None
+    found.record("dfx_app", write, T0)
+    assert found.writes() == {("dfx_app", "text", ECHOED): 1}
+    assert f'{SECONDS_NAME}_sum{{family="text"}} 2.0' in found.lines()
+    # the person's still waits, and settles no further write of the actor
+    found.record("dfx_app", write, at(1))
+    assert found.open_count() == 1
+
+
+def test_an_exit_learns_its_actor_from_its_comment_s_answer_and_from_get_app_only() -> None:
+    found = echo()
+    comment = request("POST", REPO + "/issues/5/comments")
+    answer = httpx.Response(201, content=body({"id": 6, "user": {"login": "Merger"}}))
+    found.sent("merge_writer", comment, answer, T0)
+    heard(found, 1, ("comment", R, "id:6"), sender="a-person")  # not the comment's own account
+    assert found.open_count() == 1
+    # a GET other than `GET /app` names no actor, whatever its answer holds
+    repo = httpx.Request("GET", "https://api.github.test" + REPO)
+    found.sent("reader", repo, httpx.Response(200, content=body({"slug": "not-an-app"})), T0)
+    found.record("reader", Write(COMMENT, R, ("id:7",)), T0)
+    heard(found, 2, ("comment", R, "id:7"), sender="a-person")
+    assert found.writes() == {("reader", COMMENT, ECHOED): 1}
 
 
 def test_the_process_has_one_echo_that_starts_off() -> None:

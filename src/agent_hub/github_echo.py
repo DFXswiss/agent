@@ -32,24 +32,31 @@ What a write and a delivery are matched by - what both of them name (`classify`,
 - a dispatch by the workflow (its file or ID) and the branch, only for a run of the event `workflow_dispatch`; a re-run
   by the run with the action `requested`, a cancel by the run `completed` as `cancelled`.
 
-A label's name is compared without its case (GitHub matches labels so and sends the repository's spelling), and a
-label in a request's path is taken from the raw path and decoded once (`area%2Fhub` is the label `area/hub`). Where
-GitHub's answer names no ID (a body that is no JSON object), a comment falls back to its issue's number.
+A label's name is compared without its case (GitHub matches labels so and sends the repository's spelling). A write
+is read from its request's raw path, and every part taken from it is decoded exactly once: a label's name
+(`area%2Fhub` is the label `area/hub`) and a ref's name (`heads/f%C3%BCr` is `heads/für`, `heads/a%23b` is
+`heads/a#b`); every other part is digits, a hexadecimal SHA or a workflow file of `[A-Za-z0-9._-]`, which holds no
+encoded character. Where GitHub's answer names no ID (a body that is no JSON object), a comment falls back to its
+issue's number.
 
 Whose delivery: a delivery settles a write only when its `sender` is the account the write's exit writes as, its
 actor (`Echo.actor`), so another account's action on the same object settles nothing. The hub learns an exit's actor
 without a request of its own, from answers it gets anyway: `GET /app` of the provider's verification names the App's
 slug, whose bot `<slug>[bot]` is the actor of the exit `dfx_app`; a comment's answer names its `user` and a status's
-answer its `creator`, the actor of the exit that wrote it. Without a known actor the sender is not compared, in these
-cases exactly:
+answer its `creator`, the actor of the exit that wrote it. The sender is not compared in these cases exactly:
 
 - a write of an exit that has answered none of these since the hub started (or since the switch went on): today the
   exit `merge_writer`, whose merges and merge queue mutations name no actor in their answers - a merge's echo, the
   `closed` with `merged`, comes once per pull request, so no other account's delivery can be its echo - and every write
   of `dfx_app` before its first verification;
-- a delivery without a `sender`.
+- a delivery without a `sender`;
+- a cancel of a run: its echo, the run `completed` as `cancelled`, may name the run's starter as its sender rather than
+  the account that cancelled it (`Write.any_sender`).
 
-An exit writes as one actor; one that wrote as two accounts would be compared with the one it learned last.
+An exit writes as one actor; one that wrote as two accounts would be compared with the one it learned last. That the
+echo's sender is the account that wrote is not verified for every family yet (V13 of
+`github-request-inventory/webhook-facts.md`). A delivery that waits for its write's answer waits beside the deliveries
+of other senders with the same key, so another account's delivery never pushes the own one out.
 
 Which deliveries: the job `webhooks.relay` builds a delivery's arrival in the transaction of its step, from the payload
 the relay parses there anyway, guarded so that a failure is counted and never reaches the step
@@ -204,6 +211,12 @@ class Write:
     def owner(self) -> str | None:
         return None if self.repo is None else self.repo.split("/", 1)[0]
 
+    @property
+    def any_sender(self) -> bool:
+        """A cancel: its echo, the run `completed` as `cancelled`, may name the run's starter as its sender, not the
+        account that cancelled it, so the sender is not compared (module docstring)."""
+        return self.family == RUN and any(key.endswith(":cancelled") for key in self.keys)
+
 
 @dataclass(frozen=True)
 class Arrival:
@@ -348,7 +361,7 @@ def _ref_write(method: str, rest: str, body: Mapping[str, Any]) -> tuple[str, tu
     sha = _text(body.get("sha"))
     if (found := _REF.fullmatch(rest)) and method in ("PATCH", "DELETE"):
         after = "deleted" if method == "DELETE" else sha and sha.lower()
-        return REF, () if after is None else (f"{found.group(1)}@{after}",)
+        return REF, () if after is None else (f"{unquote(found.group(1))}@{after}",)
     if rest == "/git/refs" and method == "POST":
         ref = _text(body.get("ref"))
         return REF, (f"{ref}@{sha.lower()}",) if ref and sha else ()
@@ -510,7 +523,8 @@ class Echo:
         self._open: list[_Open] = []
         self._pending = 0
         self._by_key: dict[Key, list[_Open]] = {}
-        self._early: OrderedDict[Key, tuple[datetime, str | None]] = OrderedDict()
+        self._early: OrderedDict[tuple[Key, str | None], datetime] = OrderedDict()
+        self._senders: dict[Key, dict[str | None, None]] = {}
         self._actors: dict[str, str] = {}
         self._seen: OrderedDict[str, datetime] = OrderedDict()
         self._owners: OrderedDict[str, datetime] = OrderedDict()
@@ -603,10 +617,28 @@ class Echo:
             if self.on:
                 self._actors[exit_name] = login.lower()
 
-    def _from(self, exit_name: str, sender: str | None) -> bool:
-        """Whether a delivery of `sender` may echo a write of `exit_name`: its actor's own, or either is not known."""
+    def _from(self, exit_name: str, write: Write, sender: str | None) -> bool:
+        """Whether a delivery of `sender` may echo `write` of `exit_name`: its actor's own, or the actor or the sender
+        is not known, or the write is a cancel (`Write.any_sender`)."""
         actor = self._actors.get(exit_name)
-        return actor is None or sender is None or sender == actor
+        return actor is None or sender is None or sender == actor or write.any_sender
+
+    def _wait(self, key: Key, sender: str | None, at: datetime) -> None:
+        """A delivery of `sender` with `key` that settled nothing waits `EARLY_SECONDS`, beside those of other senders
+        with the same key; at most `MAX_EARLY` wait, the oldest forgotten first."""
+        found = (key, sender)
+        self._early.pop(found, None)
+        self._early[found] = at
+        self._senders.setdefault(key, {})[sender] = None
+        if len(self._early) > MAX_EARLY:
+            self._forget(next(iter(self._early)))
+
+    def _forget(self, found: tuple[Key, str | None]) -> None:
+        del self._early[found]
+        senders = self._senders[found[0]]
+        del senders[found[1]]
+        if not senders:
+            del self._senders[found[0]]
 
     def record(self, exit_name: str, write: Write, at: datetime) -> None:
         """One write of `exit_name` sent at `at`: counted `none` when it expects no echo, settled at once by the
@@ -618,14 +650,15 @@ class Echo:
                 self._count(exit_name, write.family, NONE)
                 return
             entry = _Open(exit_name, write, at)
-            early = []
-            for key in write.matches:
-                found = self._early.get(key)
-                if found is not None and found[0] >= at and self._from(exit_name, found[1]):
-                    early.append((found[0], key))
+            early = [
+                (self._early[(key, sender)], (key, sender))
+                for key in write.matches
+                for sender in self._senders.get(key, ())
+                if self._early[(key, sender)] >= at and self._from(exit_name, write, sender)
+            ]
             if early:
-                when, key = min(early)
-                del self._early[key]
+                when, found = min(early, key=lambda item: item[0])
+                self._forget(found)
                 self._settle(entry, when)
                 return
             if self._pending >= self._max_open:
@@ -669,16 +702,15 @@ class Echo:
                 self._seen.popitem(last=False)
         for key in arrival.keys:
             if not self._match(key, at, arrival.sender):
-                self._early.pop(key, None)
-                self._early[key] = (at, arrival.sender)
-                if len(self._early) > MAX_EARLY:
-                    self._early.popitem(last=False)
+                self._wait(key, arrival.sender, at)
 
     def _match(self, key: Key, at: datetime, sender: str | None) -> bool:
         """Settle, of the open writes of `key` sent by `at` whose actor `sender` may be (`_from`), the one sent
         first."""
         candidates = [
-            entry for entry in self._by_key.get(key, ()) if entry.sent_at <= at and self._from(entry.exit, sender)
+            entry
+            for entry in self._by_key.get(key, ())
+            if entry.sent_at <= at and self._from(entry.exit, entry.write, sender)
         ]
         if not candidates:
             return False
@@ -748,8 +780,8 @@ class Echo:
                     self._overdue[entry.write.family] = self._overdue.get(entry.write.family, 0) + 1
             self._open = [entry for entry in self._open if not entry.done]
             waited = frontier - timedelta(seconds=EARLY_SECONDS)
-            while self._early and next(iter(self._early.values()))[0] < waited:
-                self._early.popitem(last=False)
+            while self._early and next(iter(self._early.values())) < waited:
+                self._forget(next(iter(self._early)))
             kept = frontier - timedelta(seconds=MAX_AGE_SECONDS)
             while self._seen and next(iter(self._seen.values())) < kept:
                 self._seen.popitem(last=False)

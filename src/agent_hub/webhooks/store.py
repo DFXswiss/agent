@@ -17,7 +17,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
 - `store_raw`: stores an accepted delivery of any event completely, in the clear, in one statement (ADR-1937 section
   4.4, `hub.github_delivery_raw`): `seq` one above the highest under `RAW_LOCK`, so commit order is `seq` order and the
   relay never passes a row committed later; a known delivery ID is a replay (None). Append-only (E-66).
-- `next_raw`, `advance`: the relay's next stored delivery after its position and the move of that position
+- `next_step`, `advance`: the relay's next stored delivery after its position and the move of that position
   (`hub.github_delivery_relay`, `agent_hub.webhooks.relay`); `relay_lock` keeps two relays from handing one delivery
   on twice, without waiting.
 - `record`: stores a delivery of `deliveries.EVENTS` once in the feed of the platform devices (`seq` one above the
@@ -29,7 +29,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`), and a relayed one
   the relay did not hand to the pull reader on purpose (`HANDOFF_SKIPPED`) per UTC day and reason (`SKIP_REASONS`,
   migration `20261222181539_github_hook_kind`).
-- `next_step`, `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads
+- `next_step`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads
   the row, and its own position in it as well, also when no row waits (ADR-2032 S1b).
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret), its figures read by key (`LISTED_HOOKS`), with each hook's
@@ -122,7 +122,7 @@ def body_digest(body: bytes) -> bytes:
 
 @dataclass(frozen=True)
 class Stored:
-    """A stored delivery the relay hands on (`next_raw`): its `seq`, IDs, event, body, time of arrival and the kind of
+    """A stored delivery the relay hands on (`next_step`): its `seq`, IDs, event, body, time of arrival and the kind of
     the hook it came through."""
 
     seq: int
@@ -196,11 +196,6 @@ def next_step(connection: Any) -> tuple[int, Stored | None]:
     return int(position), Stored(
         int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind)
     )
-
-
-def next_raw(connection: Any) -> Stored | None:
-    """The first stored delivery after the relay's position, None when it has handed on every one (`next_step`)."""
-    return next_step(connection)[1]
 
 
 def advance(connection: Any, seq: int, now: datetime) -> None:

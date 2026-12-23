@@ -135,3 +135,7 @@ def test_the_relay_keeps_its_statements_and_the_echo_holds_its_bound(
     over = {name: [round(v * 1000, 1) for v in values if v >= BOUND_SECONDS] for name, values in spent.items()}
     assert not any(over.values()), over
     within(found, "webhooks.relay", {})
+    # leave the machine as quiet as `quiet` makes it before a measurement: the seeded deliveries vacuumed, no autovacuum
+    # worker left running on them and their pages written back, so the next timing test in this process does not
+    # measure next to the write-back of this one's seed
+    quiet(migrated_db, "hub.github_delivery_raw")
