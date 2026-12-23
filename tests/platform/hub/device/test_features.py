@@ -89,6 +89,19 @@ def test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole(monkey
     assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))
 
 
+BEFORE_PLACED_CHECK_MAX = 52
+"""`MAX_FEATURES` of the hub release before `ci.placed_check` (ML-20)."""
+
+
+def test_a_hub_of_the_bound_before_ml20_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mixed versions of ML-20: a hub still on the bound of 52 keeps all 49 tokens of a runner that also announces
+    `ci.placed_check`, so neither order of release nor a downgrade of the hub loses a feature."""
+    largest = (*FULL, runner_ws.PLACED_CHECK)
+    assert len(set(largest)) == len(largest) == 49
+    monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_PLACED_CHECK_MAX)
+    assert features.parse_features(",".join(largest)) == tuple(sorted(largest))
+
+
 def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
     """Malformed, oversized, empty and repeated tokens around the largest announcement are dropped before the bound is
     applied, so every valid token stays."""
@@ -97,11 +110,11 @@ def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
 
 
 def test_the_bound_takes_the_longest_valid_header_whole_and_cuts_only_beyond_it() -> None:
-    """At the bound: 52 tokens of 32 characters (1,715 bytes of header value) are kept whole; a 53rd valid token is cut,
+    """At the bound: 56 tokens of 32 characters (1,847 bytes of header value) are kept whole; a 57th valid token is cut,
     always the same one (the tokens are sorted first), never a token of a shorter list."""
     longest = [f"{i:02d}" + "x" * 30 for i in range(features.MAX_FEATURES)]
     header = ",".join(longest)
-    assert (len(header), features.MAX_FEATURES) == (1715, 52)
+    assert (len(header), features.MAX_FEATURES) == (1847, 56)
     assert features.parse_features(header) == tuple(longest)
     extra = "zz" + "x" * 30
     assert features.parse_features(",".join([extra, *longest])) == tuple(longest)
