@@ -242,11 +242,12 @@ def _io_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         for name, (read, hit) in after["relations"].items()
     }
     top = sorted(relations.items(), key=lambda item: -item[1][0])[:10]
+    zero = [0.0] * 6
     backends = {
         kind: dict(
             zip(
                 ("reads", "read_ms", "writes", "write_ms", "evictions", "fsyncs"),
-                (round(value - before["backends"].get(kind, [0.0] * 6)[index], 1) for index, value in enumerate(values)),
+                (round(value - before["backends"].get(kind, zero)[index], 1) for index, value in enumerate(values)),
                 strict=True,
             )
         )
