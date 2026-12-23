@@ -1658,6 +1658,43 @@ async def replaced(found: FKit, kind: str, version: int) -> None:
         await cache._store(conn, ALICE, kind, version, found.env.hub.records[(ALICE, kind)])
 
 
+async def suspended_before_own(found: FKit, former: str) -> tuple[str, dict[str, Any], str, str]:
+    """A main session whose gateway holds another access than its owner's own first-program one - a pool entry
+    (`pool`), nothing (`empty`, `HELD_NONE`) or the own subscription (`kind`) -, suspended, and the hub's order of the
+    own access it resumes onto: `(session ID, order, credential kind of the ordered record, its secret)`."""
+    store_record(found.env, "anthropic_api_key", api_key_body())
+    if former == "pool":
+        sid = await started(found, 1, on_file("a"))
+        wanted, kind, held = order(2), "claude_subscription", TOKEN
+    elif former == "empty":
+        sid = await started(found, 1, order(1))
+        restart(found)
+        await access.keep_held(found.kit.session_env, sid, access.HELD_NONE)
+        wanted, kind, held = order(2), "claude_subscription", TOKEN
+    else:
+        sid = await started(found, 1, order(1))
+        wanted, kind, held = order(2, "api_key"), "anthropic_api_key", API_KEY
+    await found.state(sid, "suspended")
+    found.set_desired(obeying(listed(1, wanted)))
+    found.guest.calls.clear()
+    return sid, wanted, kind, held
+
+
+async def gone_without_delivery(found: FKit, sid: str, outcome: str, names: list[str]) -> None:
+    """A resume whose record was purged (or replaced) while the guest created the session: it ended without any
+    delivery, failed the session `model_access_unavailable`, stopped the new guest session after its creation and left
+    no stamp (`prompts.resume.Resumer._record_gone`)."""
+    assert outcome == "ended"
+    assert "put_credential" not in names  # neither A nor B
+    assert (await found.stored(sid)).state == "failed"
+    assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+    stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
+    assert stops
+    assert all(i > names.index("create_session") for i in stops)
+    assert sid not in access.provisions(found.context).stamps
+    assert f"resume_record_gone session_id={sid}" in found.log()
+
+
 @pytest.mark.parametrize("after", ["kept", "purged", "replaced_same_version", "replaced_newer_version"])
 @pytest.mark.parametrize("former", ["pool", "empty", "kind"])
 def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached(
@@ -1675,22 +1712,7 @@ def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_i
     cached it delivers it and installs its stamp."""
 
     async def body(found: FKit) -> None:
-        env = found.kit.session_env
-        store_record(found.env, "anthropic_api_key", api_key_body())
-        if former == "pool":
-            sid = await started(found, 1, on_file("a"))
-            wanted, kind, held = order(2), "claude_subscription", TOKEN
-        elif former == "empty":
-            sid = await started(found, 1, order(1))
-            restart(found)
-            await access.keep_held(env, sid, access.HELD_NONE)
-            wanted, kind, held = order(2), "claude_subscription", TOKEN
-        else:
-            sid = await started(found, 1, order(1))
-            wanted, kind, held = order(2, "api_key"), "anthropic_api_key", API_KEY
-        await found.state(sid, "suspended")
-        found.set_desired(obeying(listed(1, wanted)))
-        found.guest.calls.clear()
+        sid, wanted, kind, held = await suspended_before_own(found, former)
         kept = access.provisions(found.context)
         create = found.guest.create_session
 
@@ -1711,15 +1733,7 @@ def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_i
         assert "create_session" in names
         assert sid not in kept.proposed
         if after != "kept":
-            assert outcome == "ended"
-            assert "put_credential" not in names  # neither A nor B
-            assert (await found.stored(sid)).state == "failed"
-            assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
-            stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
-            assert stops
-            assert all(i > names.index("create_session") for i in stops)
-            assert sid not in kept.stamps
-            assert f"resume_record_gone session_id={sid}" in found.log()
+            await gone_without_delivery(found, sid, outcome, names)
         else:
             assert outcome == "resumed"
             delivered = [credential for session, credential in found.credentials() if session == sid]
