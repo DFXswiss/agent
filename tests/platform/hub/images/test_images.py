@@ -197,7 +197,7 @@ def test_a_start_order_names_the_current_image_only_with_an_address(bench: Bench
             "size_bytes": SIZE,
             "address": f"https://archive.example/archive/v1/images/{SHA}",
         }
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="unknown image kind"):
             store.start_image(connection, "browser")
 
 
@@ -215,7 +215,7 @@ def test_a_start_order_carries_the_address_in_its_signed_parameters() -> None:
         "boot": "I2Nsb3VkLWNvbmZpZwo",
     }
     assert orders.checked_params("start", params)["image"] == image
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="order parameters out of the contract"):
         orders.checked_params("start", {**params, "image": {**image, "address": "http://archive.example/x"}})
 
 

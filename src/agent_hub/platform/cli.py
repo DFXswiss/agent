@@ -997,20 +997,21 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
-    elif command in ("central", "secret", "build-rule", "central-builds"):
+    elif command in ("central", "secret", "build-rule", "central-builds", "image-build", "images"):
         central_command(operator, args, out)
-    elif command == "image-build":
-        order_image(operator, args, out)
-    elif command == "images":
-        show_images(operator, out)
     else:
         roles(operator, args, out)
     return EXIT_OK
 
 
 def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
-    """`central`, `secret`, `build-rule` and `central-builds` (ADR-538 sections 1, 4c and 5)."""
-    if args.platform_command == "central":
+    """`central`, `secret`, `build-rule` and `central-builds` (ADR-538 sections 1, 4c and 5), and `image-build` and
+    `images` (ADR-2020 D-2020-8, ML-05)."""
+    if args.platform_command == "image-build":
+        order_image(operator, args, out)
+    elif args.platform_command == "images":
+        show_images(operator, out)
+    elif args.platform_command == "central":
         certify_central(operator, args.device, out)
     elif args.platform_command == "build-rule":
         put_build_rule(operator, args, out)
@@ -1125,6 +1126,16 @@ def _rule_command(rules: argparse.ArgumentParser) -> None:
     )
 
 
+def _image_command(image: argparse.ArgumentParser) -> None:
+    """The arguments of `image-build` (`order_image`, ML-05)."""
+    image.add_argument("--kind", choices=["golden", "work"], required=True)
+    image.add_argument("--commit", type=commit_text, required=True, help="the commit of this repository")
+    image.add_argument("--task", type=uuid_text, required=True, help="the fixed task the build VM is billed to")
+    image.add_argument("--cpus", type=int, default=None, help="cores of the build VM (default 4)")
+    image.add_argument("--timeout-seconds", type=int, default=None, help="time limit (default 3600)")
+    image.add_argument("--max-bytes", type=int, default=None, help="size limit of the image (default 16 GiB)")
+
+
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     """Add `agent-hub platform <command>`."""
     parser = subparsers.add_parser("platform", help="operator commands of the platform log (root key)")
@@ -1170,13 +1181,7 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     named_central.add_argument("--device", type=uuid_text, required=True)
     _secret_command(command("secret", "import a secret of the operator sealed to every central executor (ADR-538 §5)"))
     _rule_command(command("build-rule", "sign and store a build rule of the image builds (ADR-538 section 4c)"))
-    image = command("image-build", "order the build of an image of the VMs of a commit (ADR-2020 D-2020-8, ML-05)")
-    image.add_argument("--kind", choices=["golden", "work"], required=True)
-    image.add_argument("--commit", type=commit_text, required=True, help="the commit of this repository")
-    image.add_argument("--task", type=uuid_text, required=True, help="the fixed task the build VM is billed to")
-    image.add_argument("--cpus", type=int, default=None, help="cores of the build VM (default 4)")
-    image.add_argument("--timeout-seconds", type=int, default=None, help="time limit (default 3600)")
-    image.add_argument("--max-bytes", type=int, default=None, help="size limit of the image (default 16 GiB)")
+    _image_command(command("image-build", "order the build of an image of the VMs of a commit (ADR-2020 D-2020-8)"))
     command("images", "list the newest images of the VMs by digest and the newest builds (ML-05)")
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)

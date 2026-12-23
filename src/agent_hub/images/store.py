@@ -137,10 +137,7 @@ _SUPERSEDE = (
 )
 _OPEN = f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE ended_at IS NULL ORDER BY created_at, id LIMIT %s"
 """The open builds of a pass, read without a lock (the index `vm_image_build_open`)."""
-_CLAIM = (
-    "SELECT 1 FROM hub.vm_image_build WHERE id = %s AND state = %s AND placements = %s"
-    " FOR UPDATE SKIP LOCKED"
-)
+_CLAIM = "SELECT 1 FROM hub.vm_image_build WHERE id = %s AND state = %s AND placements = %s FOR UPDATE SKIP LOCKED"
 """A pass's claim of one build it changes, at its end: the row only while no report holds it and it is still the row
 the pass read (state and placements; every change of a build changes one of them or ends it)."""
 _TASK = "SELECT id, org_id, wg_id FROM hub.task WHERE id = %s"
@@ -370,7 +367,9 @@ def _again(connection: Connection, build: Build, reason: str, now: datetime) -> 
 def _publish(connection: Connection, build: Build, now: datetime) -> Build:
     """The executor keeps exactly the reported image: its row of `hub.vm_image`, and the build `published`; an image
     another build published already ends the build `failed` with `DUPLICATE_IMAGE` (module docstring)."""
-    assert build.sha256 is not None and build.size_bytes is not None and build.executor_id is not None
+    assert build.sha256 is not None
+    assert build.size_bytes is not None
+    assert build.executor_id is not None
     inserted = connection.execute(
         _PUBLISH, (build.sha256, build.kind, build.size_bytes, build.id, build.source_commit, build.executor_id, now)
     ).fetchone()
@@ -399,7 +398,7 @@ def report(
     own = build.state in LIVE and build.device_id == device
     keeps = build.state in LIVE and build.executor_id == device
     if not own and not keeps:
-        if build.device_id == device or build.executor_id == device:
+        if device in (build.device_id, build.executor_id):
             unchanged()  # a late or repeated report of a build that moved on: its state, nothing changes
             return {"state": build.state}
         raise HubError("not_found")
@@ -433,21 +432,58 @@ def _on_report(
     now: datetime,
 ) -> Build | None:
     """The build's next row for a report, or None when the report does not fit its state."""
-    if own and event == "started" and build.state == PLACED:
+    found = None
+    if own:
+        found = _on_device(connection, build, event=event, reason=reason, sha256=sha256, size_bytes=size_bytes, now=now)
+    if found is None and keeps:
+        found = _on_executor(
+            connection, build, event=event, reason=reason, sha256=sha256, size_bytes=size_bytes, now=now
+        )
+    return found
+
+
+def _on_device(
+    connection: Connection,
+    build: Build,
+    *,
+    event: str,
+    reason: str | None,
+    sha256: str | None,
+    size_bytes: int | None,
+    now: datetime,
+) -> Build | None:
+    """The build's next row for a report of its device (`started`, `built`, `failed`), or None."""
+    if event == "started" and build.state == PLACED:
         return _write(connection, build, state=STARTED, reason=None)
-    if own and event == "built" and build.state in (PLACED, STARTED) and sha256 is not None and size_bytes:
+    if event == "built" and build.state in (PLACED, STARTED) and sha256 is not None and size_bytes:
         if size_bytes > build.max_bytes:
             return _write(connection, build, state=FAILED, reason="oversized", ended_at=now)
         return _write(connection, build, state=BUILT, reason=None, sha256=sha256, size=size_bytes)
-    if own and event == "failed" and reason in DEVICE_REASONS:
+    if event == "failed" and reason in DEVICE_REASONS:
         if reason == REFUSED and build.state == PLACED:
             return _again(connection, build, REFUSED, now)
         return _write(connection, build, state=FAILED, reason=reason, ended_at=now)
-    if keeps and event == "stored" and build.state == BUILT:
+    return None
+
+
+def _on_executor(
+    connection: Connection,
+    build: Build,
+    *,
+    event: str,
+    reason: str | None,
+    sha256: str | None,
+    size_bytes: int | None,
+    now: datetime,
+) -> Build | None:
+    """The build's next row for a report of its executor (`stored`, `refused`), or None."""
+    if build.state != BUILT:
+        return None
+    if event == "stored":
         if (sha256, size_bytes) != (build.sha256, build.size_bytes):
             return _write(connection, build, state=FAILED, reason="image_mismatch", ended_at=now)
         return _publish(connection, build, now)
-    if keeps and event == "refused" and build.state == BUILT and reason in EXECUTOR_REASONS:
+    if event == "refused" and reason in EXECUTOR_REASONS:
         return _write(connection, build, state=FAILED, reason=reason, ended_at=now)
     return None
 
@@ -572,7 +608,16 @@ def place_pass(connection: Connection, *, root_key: bytes, now: datetime, online
         wg = tasks.get(build.task_id)
         if wg is None:
             continue
-        device = ranked_device(connection, wg, build.cpus, DEVICE_FEATURE, now, online_seconds, taken, refused=refused)
+        device = ranked_device(
+            connection,
+            wg,
+            build.cpus,
+            DEVICE_FEATURE,
+            now=now,
+            online_seconds=online_seconds,
+            placed=taken,
+            refused=refused,
+        )
         if device is None or not _claim(connection, build):
             continue
         _write(

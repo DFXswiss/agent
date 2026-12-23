@@ -448,7 +448,14 @@ def device_for(
     if row is None:
         return None
     return ranked_device(
-        connection, row[0], int(rule.field("cpus")), DEVICE_FEATURE, now, online_seconds, placed, refused=refused
+        connection,
+        row[0],
+        int(rule.field("cpus")),
+        DEVICE_FEATURE,
+        now=now,
+        online_seconds=online_seconds,
+        placed=placed,
+        refused=refused,
     )
 
 
@@ -457,10 +464,10 @@ def ranked_device(
     wg_id: UUID | str,
     cores: int,
     feature: str,
+    *,
     now: datetime,
     online_seconds: int,
     placed: Mapping[str, tuple[int, int]] | None = None,
-    *,
     refused: frozenset[str] = frozenset(),
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
