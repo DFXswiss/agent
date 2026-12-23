@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["head_sha", "text"],
+    ["kind", "text"],
+    ["workflow", "text"],
+    ["name", "text"],
+    ["status", "text"],
+    ["conclusion", "text"],
+    ["github_id", "bigint"],
+    ["started_at", "timestamp with time zone"],
+    ["completed_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["heavy", "boolean"],
+    ["read_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_check_changed", "O", ["row", "insert", "update"], "core_pull_changed_by"]
+  ],
+  "notes": {
+    "triggers": [
+      "and the time of the newest change of a core pull request: set before an insert or update of the pull request, and",
+      "after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration",
+      "20261215213012_core_pull_facts; 4 = insert, 16 = update)"
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["responsible_id", "uuid"],
+    ["target_day", "date"],
+    ["target_time", "time without time zone"],
+    ["target_zone", "text"],
+    ["due_at", "timestamp with time zone"],
+    ["reached_at", "timestamp with time zone"],
+    ["cancelled_at", "timestamp with time zone"],
+    ["cancelled_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["created_by", "uuid"],
+    ["updated_at", "timestamp with time zone"],
+    ["updated_by", "uuid"]
+  ],
+  "indexes": [
+    "(org_id, due_at, id) WHERE ((reached_at IS NULL) AND (cancelled_at IS NULL))",
+    "(org_id, updated_at DESC, id DESC) WHERE ((reached_at IS NOT NULL) OR (cancelled_at IS NOT NULL))"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "milestones (ADR-1049 section 1, migration 20261212151830_milestones): IDs, times, codes and counts; title, goal",
+      "and item texts are sealed events"
+    ],
+    "indexes": [
+      "ADR-1049 section 1, migration 20261212151830_milestones"
+    ]
+  }
+}

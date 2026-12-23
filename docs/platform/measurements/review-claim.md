@@ -86,7 +86,7 @@ So the new lock adds no wait of its own to the call; the waits for `AUDIT_LOCK` 
 
 ## Reproduce
 
-In a work VM of 2 CPUs (Ubuntu 24.04), PostgreSQL 16 with the superuser password `bench`, the repository's Python in `/root/venv` (`pip install -e ".[platform,hub,platform-test]"`), a clone of the commit in `/root/pr`, run as an unprivileged user:
+In a work VM (Ubuntu 24.04; 2 CPUs for the figures above, one core today), PostgreSQL 16 with the superuser password `bench`, the repository's Python in `/root/venv` (`pip install -e ".[platform,hub,platform-test]"`), a clone of the commit in `/root/pr`, run as an unprivileged user:
 
 ```bash
 cp docs/platform/measurements/review-claim/measure_review_claim.py \
@@ -98,3 +98,6 @@ AGENT_HUB_TEST_POSTGRES=postgresql://postgres:bench@127.0.0.1:5432/postgres BENC
 
 For the commit before #1842, the same in its own clone with `PYTHONPATH=<clone>/src:<clone>` in front.
 The fill takes about five minutes on two cores (the audit rows four and a half), the measurement under a minute; the volumes and counts can be set with `BENCH_OPERATIONS`, `BENCH_CLAIMS`, `BENCH_AUDIT`, `BENCH_RUNS` and `BENCH_PAIRS`.
+The figures above were taken with `BENCH_AUDIT=12000000`.
+A work VM now has one core, 2 GiB RAM and 15 GiB disk ([ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md)), about 7 GiB of it free: the 12 million audit rows do not fit there (`DiskFull` during their fill, also with the WAL settings above, run of 2026-12-23), so the script declares one core and 2 GiB and its default is `BENCH_AUDIT=2000000`.
+A repetition at production's audit volume needs a host with more free disk.

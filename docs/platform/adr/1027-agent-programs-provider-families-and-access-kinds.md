@@ -187,7 +187,7 @@ Every other triple is refused (`400 request_invalid`).
 ### 6. Pinned for the task's whole life, and placement
 
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) for one case: the Review 2 subagent of a first-program task that names the preferred Review 2 model of an accepted program runs that program with its own combination; every other session keeps the task's pin.
-Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: that reviewer exists only while the preferred model is in effect, that is while every device the hub gives work also takes the decision.
+Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: that reviewer exists only while the preferred model is in effect, that is while every device the hub gives gate work also takes the decision.
 
 - The combination is stored with the task and copied to every session of it: main sessions, resumes, restarts,
   re-placements, failover successors (`failover_of`) and subagents.
@@ -663,6 +663,8 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor ([ADR-538](538-a-runner-is-only-hardware.md) §1: the central executor runs on the hub host).
    Reason: decision A below covers only the opening of the two kinds on the direct path, login and renewal, and allows no further extension of the deviation (condition 4).
    The hub refuses a reading of the family from any other device (`agent_hub.usage.binding.family_refused`).
+   *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
+   an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
    The access takes the first program's
    dual path:

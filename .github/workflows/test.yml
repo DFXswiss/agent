@@ -30,6 +30,9 @@ jobs:
     # four keep every job well within its 7.
     name: pytest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     timeout-minutes: 7
     strategy:
       fail-fast: false
@@ -73,6 +76,39 @@ jobs:
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
+      # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
+      - name: Report the dispatched run as a commit status
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: test (workflow_dispatch)
+          RESULT: pending
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -89,10 +125,46 @@ jobs:
           path: .coverage.shard*
           include-hidden-files: true
           if-no-files-found: error
+      # a cancelled run leaves no pending status where this job ran (ADR-2111)
+      - name: Report the cancelled run as a commit status
+        if: cancelled() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: test (workflow_dispatch)
+          RESULT: cancelled
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
 
   timing:
     # wall-clock bounds run without coverage tracing, which slows the measured code
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     timeout-minutes: 7
     services:
       postgres:
@@ -112,6 +184,39 @@ jobs:
     env:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
     steps:
+      # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
+      - name: Report the dispatched run as a commit status
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: test (workflow_dispatch)
+          RESULT: pending
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -122,6 +227,39 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]"
       - run: pytest -m timing
+      # a cancelled run leaves no pending status where this job ran (ADR-2111)
+      - name: Report the cancelled run as a commit status
+        if: cancelled() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: test (workflow_dispatch)
+          RESULT: cancelled
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
 
   pytest:
     # every shard, the timing tests and the coverage floor; it runs also when a job before it did not pass, and then
@@ -129,6 +267,9 @@ jobs:
     needs: [shard, timing]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     timeout-minutes: 2
     steps:
       - name: Every shard and the timing tests passed
@@ -149,3 +290,36 @@ jobs:
           merge-multiple: true
       - run: coverage combine
       - run: coverage report
+      # the suite's result as its commit status (ADR-2111); a failed post fails the job
+      - name: Report the result of the dispatched run as a commit status
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: test (workflow_dispatch)
+          RESULT: ${{ job.status }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1

@@ -13,6 +13,7 @@
 `src/agent_runner/contexts/prlinks.py` | CT-21
 `src/agent_runner/contexts/involvement.py` | CT-22
 `src/agent_runner/contexts/outcomes.py` | CT-23
+`src/agent_runner/contexts/obligations.py` | CT-44
 `src/agent_runner/contexts/session_request.py` | none - registers the amender
 `src/agent_runner/contexts/restore.py` | CT-14, CT-15, CT-16, CT-17, CT-18, CT-19, DV-04
 `src/agent_runner/contexts/session_state.py` | CT-01, CT-16
@@ -96,6 +97,7 @@
 - why: the hub should send the period and the trigger states with the desired state (or order each checkpoint); the device only takes the export.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.context.interval_s`; `CONTEXT_INTERVAL_SECONDS` is not read.
 
 ### CT-02  Export and worker concurrency, loop poll
 - where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (617); `src/agent_runner/contexts/offload.py` `pool` (127); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (160)
@@ -123,6 +125,7 @@
 - why: the hub should send one set of limits (platform or workgroup) with the desired state; the device passes them to the guest.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.context.workspace_mib` and `decisions.context.transcript_mib`; the two settings are not read.
 
 ### CT-04  Export retry schedule and giving up
 - where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342)
@@ -270,6 +273,7 @@
 - why: the hub sees when the source's final checkpoint is committed and should start the new session only then, naming the object; no wait and no timeout on the device.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.context.wait_s`; `CONTEXT_WAIT_SECONDS` is not read.
 
 ### CT-15  Choosing the checkpoint to restore
 - where: `src/agent_runner/contexts/restore.py` `order_key` (466), `choose` (474), `Restorer.amend` (576-668), `candidates` (755); `src/agent_runner/contexts/store.py` `objects_of_task` (524)
@@ -670,6 +674,20 @@
 - adr538: P7
 - risk: low
 
+### CT-44  When the instruction of a merge obligation is handed to a session
+- where: `src/agent_runner/contexts/obligations.py` `ACTIVE` (54), `_waits` (228-239), `_vm` (242-259), `notify` (262-290)
+- names: `agent_runner.contexts.obligations:ACTIVE`, `agent_runner.contexts.obligations:_waits`, `agent_runner.contexts.obligations:_vm`, `agent_runner.contexts.obligations:notify`
+- kind: admit, schedule, local-state
+- decides: when the instruction of a merge obligation the hub orders is handed to the session: only while the session is `idle` or `suspended` (resumed for it, a VM start), never while a credit or model pause holds it, after any person's waiting or coming prompt (`HOLD_S`), never waiting for the deliverer's lock; otherwise a later round hands it while the hub still orders it.
+- inputs: the session's state on this device, its prompt queue, the deliverer's lock and wish, the pause state.
+- hub knows today: the obligation, the session it names and whether the instruction reached it (`instructed`); not why a round did not hand it.
+- two devices differ: versions differ in when a session is woken for the instruction.
+- verdict: moves
+- why: at the base 647f014 these were the branch keeper's hand-over (`keeper._vm`, `keeper.notify`; GA-39, GA-42); ADR-1316 P9a (#1965) removed the keeper and kept only this hand-over for the obligation's instruction.
+  The hub should order "hand this instruction to this session now" (as GB-47 for a conflict); checking that the session's VM runs and delivering stay on the device.
+- adr538: none (the timing of a notice, as GB-47)
+- risk: medium
+
 ## Notes
 
 - **Three clusters cover most of the group.** (a) Checkpoint and restore (CT-01, 03, 04, 05, 12 to 18) form one work package: the hub needs a checkpoint ledger per session (due, attempts, committed, complete, pinned, failed starts) and should send period, limits and the object to restore.
@@ -688,3 +706,5 @@
 - **CT-28 holds two parts under one verdict:** the retention stays; the one-time purge of recordings can be removed.
 - **Not verified:** the hub files were read only by their function and constant names, not line by line, so "hub knows today" names the file where the matching rule lives but not its exact behaviour.
   Nothing was executed.
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

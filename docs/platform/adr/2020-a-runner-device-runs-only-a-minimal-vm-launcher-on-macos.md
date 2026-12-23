@@ -66,8 +66,66 @@ It is the runner with its 42 daemon tasks and about 49 processes, its own Postgr
 Beside it run a root watcher of the packet filter every 2 seconds and a root maintenance daemon, with sudo rules, wrapper scripts, an APFS volume with an `fstab` entry and, outside this repository, the operator's own scripts.
 Many of these start processes as other accounts (`sudo -n -u <slot account>`) or look accounts up by name (`id -u`, `pwd`, `grp`, `dscl`), and each such process asks the directory service.
 
-The root-cause analysis and the first fix are in pull request #2019 (no directory lookup and bounded process creation on the host per VM call); this decision does not repeat them.
+The root-cause analysis from the code and the first fix are in pull request #2019 (no directory lookup and bounded process creation on the host per VM call); this decision does not repeat them.
+What the data of the device itself prove follows below.
 A fix of today's runner lowers the risk, but it cannot make a blockage of macOS impossible as long as a large program with many tasks runs there: the owner decided that it does not.
+
+### What the device data prove
+
+The data were read from the device after its power cycle, read-only, on 2026-12-22.
+Times in this section are UTC; local time was one hour later, so the stall began at 23:22:38 UTC on 2026-12-21.
+No spindump and no sysdiagnose of the stall exist.
+Each statement about the runner was checked against its code on `develop`; the device ran an older release, before #2019, whose line numbers differ slightly.
+
+Proven:
+
+1. **The process table was not exhausted.**
+   Processes were still created during the stall: launchd's `xpcproxy` for the runner at 23:26:39, the operator's interval jobs every 15 seconds, and the process IDs 3728, 3738 and 3739 within 40 seconds.
+   A full table (`kern.maxproc` 8000) refuses every new process.
+2. **The order of events.**
+   - Until 23:22:28 the process IDs advanced by about 500 every 20 seconds; after it they almost stopped.
+   - At 23:22:34 to 23:22:35 the runner's outcome round wrote 26 of its 36 `runner.contexts` lines of 23:19 to 23:23; each line follows reads of the runner's store, so its event loop and its store still answered then.
+   - At 23:22:38.951 `opendirectoryd` answered its last lookup (`kauth_map_identifier`, asked by a `bash` that launchd had just started for a 15-second interval job of the operator).
+   - From about 23:22:37 a metrics round of the runner did not end: its look at the volume of the slot homes (`diskutil list -plist`, limit 30 seconds) gave no answer it could read (`runner.alert workvm_volume problem=unreadable`), and the alarm that followed waited for a connection of the store (`runner.alert metrics_stalled after_s=60`, at `contextlib` `__aenter__` in `device_alert`).
+   - These lines were written from 23:23:37.555 on, beside a `limactl delete` that ran into its limit (`lima_timeout`), a failed connection to the hub (`hub_unreachable`, `ws_failed`) and one read of the central approval policy file on the event loop that took 1.7 seconds (`loop_stalled` in `approval_policy` `load`).
+   - At 23:26:39 the runner ended itself with exit 75 (`supervisor.EXIT_RESTART`, a self-restart).
+   - Its restart ended in `xpcproxy` with exit 78 after 291837 ms, waiting on `opendirectoryd` for the plist's `UserName` (its resolution or `initgroups`, D-2020-16).
+   - The requests the unified log names from 23:29:31 on had begun 290 to 310 seconds earlier, the one of `python3.12` at about 23:24:39; the operator's interval jobs then took 285 to 311 seconds each instead of under one second.
+3. **The alarm and the outcome round the log names create no process and look up no account.**
+   `device_alert` (`workvm/service.py`, the frames of `metrics_stalled`) writes one audit row into the store's outbox: it waited for a connection of the store.
+   The other two lines of the runner's own work start one process each with a time limit: the look at the volume (`volume.keep_in_place`, `/usr/sbin/diskutil` through `spawner.run`, 30 seconds; a remount would run `sudo -n`, itself a directory lookup) and the deletion of a work VM (`limactl`, `lima_timeout`).
+   The outcome round (`contexts/outcomes.py`, the lines `pr_outcome_unread` and `pr_reviews_unread` with `identity_github_not_connected`) runs every 300 seconds, reads at most 20 pull requests per round and the review facts only of merged pull requests the hub asked for, and here failed in the identity resolution before any request to GitHub.
+   So 26 lines in half a second are the failures of one round, not a loop without a bound; the round moves to the hub with package P8 of [runner-coordination-inventory.md](../runner-coordination-inventory.md).
+   No other line of the log shows a loop that repeats fast: the task wipe waits up to an hour between attempts (`taskwipe/wipe.py` `RETRY_MAX_S`, so `attempts=253` counts about ten days of retries), and `runner.sync`, `runner.alert` and `runner.pings` wrote 25 lines in four minutes together.
+4. **`opendirectoryd` itself failed.**
+   Beside `ODErrorPluginOperationTimeout` it logged `excessive time in seconds` and `requests finish called more than once`, an error inside the service, not only callers waiting in a queue.
+
+Consistent with the data, not proven:
+
+- The HOT-61 key did not lower the machine's limits on this device; the candidate of D-2020-12 is not supported, but not refuted.
+  After the reboot of 2026-12-22 12:11 UTC, with the runner's plist still carrying `SoftResourceLimits.NumberOfFiles` (10240 to 33792), `sysctl` read `kern.maxfiles` 245760, `kern.maxfilesperproc` 122880, `kern.maxproc` 8000 and `kern.maxprocperuid` 5333, the defaults of macOS.
+  That shows the documented effect did not happen after that boot; it does not show what the install's `launchctl bootstrap` set before the stall, and it was not recorded whether the runner's job was loaded when `sysctl` was read.
+  The check that settles it: on a test device, bootstrap a daemon with the key and read `kern.maxfiles` before and after, and again after a reboot.
+  Removing every launchd limit key (ML-02, #2031) stays right either way, because launchd.plist(5) documents the machine-wide effect.
+- The exit 75 was the restart the metrics watchdog asks for after three stalled rounds of 60 seconds (from about 23:22:37 to 23:25:37).
+  The code ends with exit 75 for other reasons too (`metrics_stuck`, the self-check's `threads`, `open_files` or `memory`, `vm_class`), and the runner log of the data ends at 23:23.
+  The 62 seconds from 23:25:37 to 23:26:39 are longer than the stop's 10 seconds; the line `runner.alert self_restart reason=...` of the log after 23:23 decides it.
+- `kauth_map_identifier` is a request of the kernel to `opendirectoryd` (an identity or a group membership the kernel resolves, for example for the access check of a file the process opens), not a call of the program's own code.
+  The `python3.12` request and the 1.7 seconds of one file read fit it.
+  A program that launchd starts with a `UserName` runs after `initgroups`, which lets the kernel resolve its group memberships through `opendirectoryd`; the launcher's `setgroups` with an empty list (D-2020-16) is meant to leave that out, and the rehearsal of L10 checks it on a device.
+- The runner ended at 23:26:39, yet a `python3.12` request was still active at 23:29:31: either `opendirectoryd` kept it past its caller, or it came from another Python process (the root maintenance daemon is one); the process ID of that log line decides it.
+
+Open:
+
+1. **Whose processes the about 500 per 20 seconds were.**
+   By its code the runner created about 210 per 20 seconds with six work VMs (#2019); the operator's 15-second jobs and every other program are not counted.
+   Needed on today's devices: the unified log of process starts of those minutes (`log show` with the predicate of `exec` events) or the gap of process IDs between two process tables.
+   A snapshot of D-2020-17 shows only the processes alive at its moment, with parent, numeric user and start time, which covers long-lived processes and their spawners but not short-lived ones, and it comes only with the launcher (ML-04).
+2. **Why `opendirectoryd` broke.**
+   About ten lookups a second from the runner (#2019) are no load for a directory service, and the plugin that timed out is not named.
+   Needed: a spindump or `log collect` during a stall, the search path (`dscl /Search -read / CSPSearchPath`) and the lines of the plugin.
+3. **Why the connection to the hub failed at 23:23:37.**
+   The data do not say whether name resolution, the network or the waiting process failed it.
 
 ## Decision
 
@@ -113,6 +171,7 @@ That is all.
 The launcher decides nothing (E-76): it does not choose, queue, retry, time out a VM by its own rule, clean up by its own rule or stop a VM because the hub is unreachable.
 A VM keeps running until the hub orders its stop or delete; while the hub is unreachable the launcher keeps its VMs as they are and keeps trying to report.
 It measures only by these system calls of the kernel, never by starting a program: `sysctl` (cores, memory size), `host_statistics` (CPU and memory use), `statfs` (the free space and size of the volume of its Lima home), `fstatat` (the allocated blocks of each VM's disk) and `proc_pid_rusage` (its own children).
+Its evidence snapshot (D-2020-17) also reads `sysctl` `KERN_PROC_ALL` and `kern.num_files`, `kern.maxfiles`, `kern.maxproc` and `kern.maxprocperuid`, only when its watchdog fires or a `limactl` call hits its deadline (L4).
 
 ### 4. Interface to the hub
 
@@ -170,7 +229,8 @@ Each limit names the mechanism that enforces it and the test that proves it; the
 - **L7 A watchdog that needs no login.**
   - Mechanism: the main loop beats every second; a separate watchdog ends the process when the beat stops for 30 seconds, and launchd's `KeepAlive` starts it again; the hub sees the missing report and gives the device's new work to another device (E-78 point 6).
     The restart needs no directory lookup either: the job names no `UserName` (L1, D-2020-16), so `xpcproxy` resolves no account before the launcher runs.
-  - Test: `launcher/internal/watchdog/watchdog_test.go` (a stalled loop ends the process within the limit) and `tests/platform/launcher/test_plist.py` (`KeepAlive`, `RunAtLoad`, `AbandonProcessGroup`).
+    Before it ends the process, and when a `limactl` call runs into its deadline (L4), the watchdog writes one snapshot of the machine into its log, by system calls only (D-2020-17).
+  - Test: `launcher/internal/watchdog/watchdog_test.go` (a stalled loop ends the process within the limit), `launcher/internal/watchdog/evidence_test.go` (D-2020-17) and `tests/platform/launcher/test_plist.py` (`KeepAlive`, `RunAtLoad`, `AbandonProcessGroup`).
 - **L8 A closed surface.**
   - Mechanism: no listening socket, the three order kinds of section 3, a closed report, and the network of the VMs as open decision O-2020-2 sets it, loaded once at the installation and never changed by a process at run time.
   - Test: `tests/platform/launcher/test_closed_surface.py` and `launcher/internal/orders/orders_test.go` (an unknown kind, an unsigned order and an order outside the schema are refused).
@@ -235,7 +295,7 @@ The owner may reverse each of them.
   The deadline of L4 still kills the group of a stalled short call; a host agent ends only by a stop or delete order.
   No plist of the platform names a launchd limit key (`SoftResourceLimits`, `HardResourceLimits`).
   launchd.plist(5) documents that in a system daemon `NumberOfFiles` and `NumberOfProcesses` also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine, so a value too low blocks all of macOS.
-  Pull request #2031 (ML-02, open) removes every such key from today's plists, the runner's `NumberOfFiles` of HOT-61 included, a candidate contributor to the stall.
+  Pull request #2031 (ML-02) removes every such key from today's plists, the runner's `NumberOfFiles` of HOT-61 included; it was a candidate contributor to the stall, which the device data do not support for that stall (Context, "What the device data prove").
   At its start the launcher lowers its own `RLIMIT_NPROC`, `RLIMIT_NOFILE` and `RLIMIT_CORE` (0) with `setrlimit`, soft and hard alike; that changes only its own process and the processes it starts.
   `RLIMIT_NPROC` counts every process of the real user ID, so its value is the host agents of every VM the class table of the device allows plus the 4 short calls and a fixed margin.
   `RLIMIT_NOFILE` holds per process and is inherited, so it is sized for one Lima host agent as well as for the launcher, because Lima's Go programs raise their soft limit to the inherited hard one.
@@ -280,6 +340,18 @@ The owner may reverse each of them.
   launchd therefore starts it as root, and its first act is `setgroups` with an empty list, `setgid` and then `setuid` to the fixed numeric IDs of its configuration, process-wide on macOS; only then does it lower its limits (D-2020-12), read its key and open its connection, and it never regains root.
   No name is resolved anywhere: not by launchd, not by the launcher, not at a restart by `KeepAlive` (L1, L6, L7); the rehearsal of L10 restarts the launcher while the directory service is stopped.
   Reason: a launcher that needs the directory service to start would fail exactly like the runner did, and its restart by the watchdog would be the restart that stalls.
+- **D-2020-17 The watchdog keeps the evidence of a stall, without a login, a program or a lookup.**
+  When the beat of L7 stops for its limit, before it ends the process, and when a `limactl` call runs into its deadline (L4), the watchdog writes one snapshot into its log (L9).
+  The snapshot is the process table read with `sysctl` `KERN_PROC_ALL` (process ID, parent, numeric real and effective user ID, start time and command name of each process, and their counts per user and per parent) and the kernel's counts and limits of files and processes (`kern.num_files`, `kern.maxfiles`, `kern.maxproc`, `kern.maxprocperuid`).
+  These are system calls that start no program and resolve no account (L1); numeric IDs stay numbers.
+  A snapshot shows only the processes alive at its moment: long-lived processes and their spawners, not the short-lived ones of a storm, which the unified log or the gap of process IDs between two snapshots shows.
+  At most one snapshot a minute and a fixed size each (the largest entries first, the rest counted), so a repeated stall cannot fill the log.
+  The minute survives the restart of L7: at its start the launcher reads the time of the newest snapshot from its own log (L9), the only state L5 leaves it besides its key and configuration, and writes none while that time is less than a minute old.
+  `spindump` and `log collect` need root, which the launcher gives up at its start (L1, L6), and section 1 excludes a further program with root.
+  So they stay with the operator after the fact (the unified log of a stall can be collected after a reboot, as on 2026-12-22) and with O-2020-3; a spindump during a stall needs a person on the machine.
+  Test: `launcher/internal/watchdog/evidence_test.go` (a stalled loop writes one snapshot of bounded size, a second stall within the minute writes none, also in a new process started after the first one ended, and the snapshot code starts no process and calls no directory function).
+  Not in today's runner: it is an open deviation that section 1 point 4 forbids to extend, and `spindump` would need `sudo`, a directory lookup itself.
+  Reason: on 2026-12-22 the data could not say whose processes were created at about 500 every 20 seconds (Context, "Open"); the process table with parent, numeric user and start time shows the living processes and their spawners at that moment, also when nobody can log in, and with the unified log it narrows down the short-lived ones.
 
 ### 9. Open decisions for the owner
 

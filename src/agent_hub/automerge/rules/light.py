@@ -1,7 +1,8 @@
-"""The light-check rule of every merge for auto-merge (ADR-1316 P5, ADR-1153 decision 10): a copy of
-`agent_runner.github.checks_rule` without its reads (`PREFIX`, `CODES`, `Light`, `light_of`, `judge`, `code_of`,
+"""The light-check rule of every merge for auto-merge (ADR-1316 P5, ADR-1153 decision 10): a copy of the device's
+former `agent_runner.github.checks_rule` without its reads (`PREFIX`, `CODES`, `Light`, `light_of`, `judge`, `code_of`,
 `refusal_text` and the form of a workflow run of `workflow_runs` as `workflow_run_of`), the device's words kept,
-compared with it by `tests/platform/hub/automerge/rules/test_light_parity.py`.
+compared by `tests/platform/hub/automerge/rules/test_light_parity.py` with its frozen copy `checks_rule_original`
+(the module left the runner with #2106).
 
 The light checks of a pull request are those its repository's trusted `.github/pr-guard.json` names (`light_of`): the
 workflows and checks the `lifecycle` requires, which need a run on the head (in DFXswiss/agent `platform-pr-check` and

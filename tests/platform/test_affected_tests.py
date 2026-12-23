@@ -5,7 +5,6 @@ old state: there was no such selection, every develop merge into a branch was fo
 from __future__ import annotations
 
 import importlib.util
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -52,7 +51,7 @@ def test_paths_map_to_the_tests_of_their_package(tmp_path: Path) -> None:
     # any file of a package: the package's tests (its registries reach every area), and the tests that read every
     # source file of the package (no `SELECT *` in the hub and runner; the agent tool's third-party imports)
     runner = [IMAGES, MIGRATIONS, "tests/platform/runner", top]
-    assert selects("src/agent_runner/github/keeper.py") == runner
+    assert selects("src/agent_runner/github/watch.py") == runner
     assert selects("src/agent_runner/cli.py", "src/agent_runner/data.json") == runner
     assert selects("src/agent_hub/db/migrations/0001_x.sql") == ["tests/platform/hub", MIGRATIONS, top]
     assert selects("src/agent_doubles/x.py") == ["tests/platform/doubles", top]
@@ -292,7 +291,7 @@ def test_the_shards_of_a_pull_request_follow_the_measured_seconds(tmp_path: Path
     (root / "tests/platform/hub/test_short.py").write_text("")
     # one measured file longer than every shard together: a shard of its own, the other file in a second one
     table = {"files": {"hub/test_long.py": SCRIPT.SHARD_SECONDS * SCRIPT.MAX_SHARDS, "hub/test_short.py": 1.0}}
-    (root / "tests/platform/shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    SCRIPT.SHARD_PLUGIN.write_seconds(root / SCRIPT.TESTS / SCRIPT.SHARD_TABLE, table["files"])
     SCRIPT.importers.cache_clear()
     assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 2
     found = SCRIPT._test_files(root, ["tests/platform/hub/test_long.py", "tests/platform/absent"])
@@ -330,7 +329,7 @@ def test_a_suite_beyond_the_most_shards_is_named(tmp_path: Path) -> None:
     for name in names:
         (root / "tests/platform" / name).write_text("")
     table = {"files": dict.fromkeys(names, SCRIPT.SHARD_SECONDS)}
-    (root / "tests/platform/shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    SCRIPT.SHARD_PLUGIN.write_seconds(root / SCRIPT.TESTS / SCRIPT.SHARD_TABLE, table["files"])
     assert SCRIPT.whole_suite_shards(root) == SCRIPT.MAX_SHARDS
     assert [note for note in SCRIPT.budget_notes([SCRIPT.TESTS], root) if "MAX_SHARDS" in note]
 
@@ -393,7 +392,7 @@ def test_the_timing_parts_deal_their_files_by_measured_seconds(tmp_path: Path) -
     ]
     limit = SCRIPT.TIMING_SECONDS
     measured = {"hub/test_slow.py": limit, "hub/test_module.py": limit / 2, "test_half.py": limit / 2}
-    (tests / SCRIPT.TIMING_TABLE).write_text(json.dumps({"files": measured}))
+    SCRIPT.SHARD_PLUGIN.write_seconds(tests / SCRIPT.TIMING_TABLE, measured)
     assert SCRIPT.timing_parts(tmp_path, ["tests/platform"]) == [
         ["tests/platform/hub/test_slow.py"],
         ["tests/platform/hub/test_module.py", "tests/platform/test_half.py"],

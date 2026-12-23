@@ -487,6 +487,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: when a session gives up its place is a platform policy; the hub should hold the idle time (it sees the `idle` transition) and order the suspend, with the device reporting "terminal attached".
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.session_s`; `SESSION_IDLE_SECONDS` is not read.
 
 ### SE-28  The device switches a running session to another model
 - where: `src/agent_runner/prompts/deliver.py` `Deliverer._new_model`, `_switch_target`, `_send_ready` (642-710)
@@ -704,11 +705,11 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-44  Waiting for GitHub's quota, and background work gives way
-- where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166), `github_waiting` (823)
-- names: agent_runner.operations.pipeline:Pipeline._noted_check, agent_runner.operations.pipeline:Pipeline._quota_wait, agent_runner.operations.pipeline:Pipeline._quota_until, agent_runner.operations.pipeline:Pipeline.github_waiting, agent_runner.operations.pipeline:QUOTA_HOLD_S, agent_runner.operations.pipeline:QUOTA_MARGIN_S, agent_runner.operations.pipeline:QUOTA_MIN_WAIT_S,
+- where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166); `github_waiting` (823) was removed by ADR-1316 work package P9a (pull request #1965), its only caller was the branch keeper
+- names: agent_runner.operations.pipeline:Pipeline._noted_check, agent_runner.operations.pipeline:Pipeline._quota_wait, agent_runner.operations.pipeline:Pipeline._quota_until, agent_runner.operations.pipeline:QUOTA_HOLD_S, agent_runner.operations.pipeline:QUOTA_MARGIN_S, agent_runner.operations.pipeline:QUOTA_MIN_WAIT_S,
   agent_runner.operations.pipeline:UNAVAILABLE_RECHECK_S, agent_runner.operations.pipeline:TRANSIENT_CODES, agent_runner.operations.pipeline:GITHUB_WAITS
 - kind: retry-policy, schedule, threshold, local-state
-- decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt), is checked again 30 s after GitHub failed, and that the branch keeper leaves GitHub alone meanwhile.
+- decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt) and is checked again 30 s after GitHub failed; until ADR-1316 P9a also that the branch keeper left GitHub alone meanwhile.
 - inputs: the quota note of this device's GitHub client, the device wall clock, a map in the daemon's memory.
 - hub knows today: the earliest end of a session's quota wait (`session_wait`, when the hub takes it); not the rule.
 - two devices differ: two devices using the same GitHub account each wait and retry by their own view of one shared quota; after a daemon restart the map is empty.
@@ -1049,3 +1050,5 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 - Whether the hub already receives the device's catalog version or abilities (relevant for SE-42).
 - The exact hub file of the 30-minute expiry of an accepted operation: found by search (`src/agent_hub/operations/jobs.py`), not read.
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-run-placements-report.request.json",
+  "title": "POST /v1/device/run-placements/report request",
+  "description": "The target's report of an attempt of a placed test run (03-api.md section 6.1, ADR-1776): accepted, refused with a reason, alive (its lease), started with a fresh 32-hex token, ended with the run's outcome.",
+  "type": "object",
+  "properties": {
+    "placement_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "refused",
+        "alive",
+        "started",
+        "ended"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      ]
+    },
+    "token": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      ]
+    },
+    "outcome": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "error",
+            "timed_out",
+            "cancelled"
+          ]
+        }
+      ]
+    }
+  },
+  "required": [
+    "placement_id",
+    "event"
+  ],
+  "additionalProperties": false
+}

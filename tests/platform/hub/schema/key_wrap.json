@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["epoch", "integer"],
+    ["recipient_id", "uuid"],
+    ["wrap", "bytea"],
+    ["wrapped_by", "uuid"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["scope", "scope_id", "epoch", "recipient_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

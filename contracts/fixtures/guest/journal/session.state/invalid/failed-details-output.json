@@ -1,0 +1,10 @@
+{
+  "state": "failed",
+  "reason": "agent_exited",
+  "details": {
+    "exit_status": 1,
+    "run_seconds": 60,
+    "last_output": "text of the agent's pane"
+  },
+  "at": "2026-12-22T19:38:44.000Z"
+}

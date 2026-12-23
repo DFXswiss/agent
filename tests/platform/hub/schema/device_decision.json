@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["device_id", "uuid"],
+    ["device_kind", "text"],
+    ["field", "text"],
+    ["value", "jsonb"],
+    ["updated_at", "timestamp with time zone"],
+    ["updated_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the former device settings the hub decides (ADR-820, WP-00, migration 20261221211500_device_decision)"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, ADR-820, migration 20261221211500_device_decision)"
+    ]
+  }
+}

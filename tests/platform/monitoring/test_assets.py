@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ import yaml
 from agent_monitoring import assets, sample
 from agent_monitoring import rules as agent_rules
 
+from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_runner import threads
 from agent_runner.metrics import textfile
@@ -203,8 +205,11 @@ SPEC_RULES = {
     "agent-runner-task-wipe-failed": "0m",  # ADR-776: the runner retries at least hourly; the window is two hours
     "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
+    "agent-hub-restarts-unclean": "0m",  # task 01a29f27: the hub counts the 24 hours of its starts itself
     "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
-    "agent-hub-github-budget-person-held": "0m",  # ADR-1051: one hold of a step a person waits for is enough
+    # ADR-1914: every wait for a GitHub quota is a defect, one is enough (replaces agent-hub-github-budget-person-held)
+    "agent-hub-github-quota-wait": "0m",
+    "agent-hub-github-quota-wait-background": "0m",
     "agent-hub-github-app-events-missing": "0m",  # ADR-1051: the App's own word, read hourly
     "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
     "agent-hub-github-handoff-failed": "0m",  # ADR-1137: one failed hand-off within 15 minutes is enough
@@ -462,6 +467,17 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
 
 
+def test_the_restart_rule_reads_what_the_hub_writes() -> None:
+    """Task 01a29f27: the hub's starts after a process that ended without its orderly stop, as
+    `agent_hub.health.restarts` writes them into `agent_hub.prom`; two within 24 hours fire."""
+    found = rules(alert_doc())["agent-hub-restarts-unclean"]["data"]
+    assert " ".join(found[0]["model"]["expr"].split()) == 'max by (server) (agent_hub_unclean_starts{window="24h"})'
+    assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [1]}
+    now = datetime(2026, 12, 22, 20, 0, tzinfo=UTC)
+    state = restarts.State(starts=((now, False),), started=True)
+    assert 'agent_hub_unclean_starts{window="24h"} 1' in restarts.prom_lines(state, now)
+
+
 def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> None:
     """ADR-776: the rule `agent-runner-task-wipe-failed` and its threshold."""
     found = rules(alert_doc())["agent-runner-task-wipe-failed"]["data"]
@@ -586,8 +602,10 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-github-identity-foreign",
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
+        "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
-        "agent-hub-github-budget-person-held",
+        "agent-hub-github-quota-wait",
+        "agent-hub-github-quota-wait-background",
         "agent-hub-github-app-events-missing",
         "agent-hub-github-hook-silent",
         "agent-hub-github-handoff-failed",

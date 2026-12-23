@@ -112,7 +112,9 @@ def test_a_resting_task_shows_the_open_question_of_its_failed_session(situation:
     stopped (`suspended` `device_restart`) and the guest reported its agent gone (`agent_exited`). With nothing open
     below it the task rests (`idle`) and its record shows the question (rule 3a); the task did not fail, so the owner
     has the question's `task.attention` and neither `task.failed` nor `task.idle`. With a subagent still at work below
-    it the task is `failed` once the child ended; its record still shows the question and `task.failed` is sent."""
+    it the hub starts the main session again with its last instruction (ADR-371 addendum of 2026-12-22, task 01a29fc0):
+    the task is `scheduling`, also once the child ended, its record still shows the question and no `task.failed` is
+    sent."""
     task, session = situation.started()
     situation.desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     situation.hub.clock.advance(30)  # long enough working for a task.idle
@@ -146,7 +148,7 @@ def test_a_resting_task_shows_the_open_question_of_its_failed_session(situation:
     if below == "nothing":
         assert (state, failed) == ("idle", [])
     else:
-        assert (state, failed) == ("failed", [task])
+        assert (state, failed) == ("scheduling", [])
 
 
 def test_workgroup_wide_causes_notify_once_while_unread(situation: Situation) -> None:

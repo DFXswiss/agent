@@ -69,7 +69,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-1027 (contracts/changes/ADR-1027.md): a model outside the combination a task is pinned to
     " combination_fixed"
     # ADR-1027 section 8: a combination of another program named while the switch `multi_agent` is off
-    " combination_unavailable",
+    " combination_unavailable"
+    # ADR-820 (contracts/changes/ADR-820-DECISIONS.md): a decision that runners below version 19 would ignore
+    " decision_ignored",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -78,7 +80,10 @@ SPEC_ERRORS: dict[int, str] = {
     " backup_unhealthy",
 }
 SPEC_SIZE_EXCEEDED = [400, 413]  # listed under 400 and 413 in 03-api.md section 11
-SPEC_CLIENT_ONLY = "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
+SPEC_CLIENT_ONLY = (
+    "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
+    " decision_missing"  # ADR-820, WP-00 (contracts/changes/ADR-820-DECISIONS.md)
+)
 # 04-crypto.md section 8, complete (every code must be in error-codes.json).
 SPEC_CRYPTO = (
     "non_ascii header_invalid signature_invalid decrypt_failed prf_length prf_missing recovery_code_length hpke_short"
@@ -589,6 +594,7 @@ def test_outbox_audit_actions() -> None:
 
 DEVICE_RETIRE_AUDIT = "device.retire"
 DEVICE_CLASS_AUDIT = "device.vm_class"
+DEVICE_DECISION_AUDIT = "device.decision"  # ADR-820, WP-00 (contracts/changes/ADR-820-DECISIONS.md)
 """The device classes of the owner decision of 2026-12-14 (contracts/changes/VM-PACKAGES.md): a platform operator
 set the class of a device."""
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
@@ -645,6 +651,8 @@ the free subscription quota of its organization was low, and released it."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
+ADR1776_AUDIT = "run_stream.connect run_stream.close"
+"""contracts/changes/ADR-1776.md: the stream of a placed run (rule E-92)."""
 ADR1759_AUDIT = "github.installation"
 """An admin of the organization chose or cleared the installation of the GitHub App its company record holds (ADR-1759
 section 1)."""
@@ -657,10 +665,16 @@ for the central builds' head read (ADR-1778 section 9)."""
 ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 """A member creates, re-staffs or retires a deploy target, the hub stores an entry of its sealed mailbox, and refuses a
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
+ADR1914_AUDIT = "github.quota_wait"
+"""Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
+contracts/changes/ADR-1914.md)."""
 # ADR-1892: the transfer of subscriptions between a user and an organization
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
+ML03_LAUNCHER_AUDIT = "device.launcher_order"
+"""An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
+(ADR-2020 section 4, contracts/changes/ML-03.md)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

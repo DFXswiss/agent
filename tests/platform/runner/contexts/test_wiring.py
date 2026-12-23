@@ -19,6 +19,7 @@ from agent_runner.contexts.env import ContextEnv, contexts_for, existing
 from agent_runner.crypto import context as crypto
 from agent_runner.sessions.extensions import request_amenders, state_observers
 from agent_runner.sync.http import HubRefusal
+from tests.platform.runner import decided
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
@@ -37,24 +38,32 @@ def test_the_area_is_registered_at_its_extension_points() -> None:
 
 
 def test_the_settings_have_generous_defaults_and_bounds(tmp_path: Path) -> None:
+    """The interval and the limits of a checkpoint are the hub's decisions (`context`, ADR-820); only the size cap of
+    the local cache, a bound of the device's own disk, stays a setting."""
     config = load_config({}, platform="darwin", require=frozenset(), expand_user=lambda _p: str(tmp_path))
     assert (config.context_interval_seconds, config.context_cache_mib) == (600, 20_480)
     assert (config.context_workspace_mib, config.context_transcript_mib) == (4096, 4096)
     assert config.context_wait_seconds == 180
     assert config.contexts_dir == config.home / "contexts"
+    decided.install({"context.interval_s": 60})
     custom = load_config(
-        {"AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS": "60", "AGENT_RUNNER_CONTEXT_CACHE_MIB": "0"},
+        {"AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS": "5", "AGENT_RUNNER_CONTEXT_CACHE_MIB": "0"},
         platform="darwin",
         require=frozenset(),
         expand_user=lambda _p: str(tmp_path),
     )
-    assert (custom.context_interval_seconds, custom.context_cache_mib) == (60, 0)
+    assert (custom.context_interval_seconds, custom.context_cache_mib, custom.moved) == (
+        60,
+        0,
+        ("CONTEXT_INTERVAL_SECONDS",),
+    )
     from agent_runner.config import environment  # noqa: PLC0415
     from agent_runner.errors import RunnerError  # noqa: PLC0415
 
-    assert environment(custom)["AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS"] == "60"
+    assert "AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS" not in environment(custom)
+    assert environment(custom)["AGENT_RUNNER_CONTEXT_CACHE_MIB"] == "0"
     with pytest.raises(RunnerError):
-        load_config({"AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS": "5"}, platform="darwin", require=frozenset())
+        load_config({"AGENT_RUNNER_CONTEXT_CACHE_MIB": "x"}, platform="darwin", require=frozenset())
 
 
 class Manager:

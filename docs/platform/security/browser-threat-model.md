@@ -68,7 +68,7 @@ about the VM boundary holds for a browser VM, which is a work VM of scope `brows
   - Verified by: hub tests of the stream, E2E-66 foreign task
 - #: B11
   - Threat: A3 makes a device stream (bandwidth abuse)
-  - Control: Watching needs `task:read`; a lease is per watched session and bounded to 3 per stream; the device caps the rate (`BROWSER_LIVE_MAX_KBPS`, 5 frames per second)
+  - Control: Watching needs `task:read`; a lease is per watched session and bounded to 3 per stream; the device caps the rate (`decisions.browser.live_max_kbps`, 5 frames per second)
   - Verified by: hub and runner tests
 - #: B12
   - Threat: A device posts frames of a session it does not run, or into another workgroup

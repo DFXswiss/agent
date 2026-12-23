@@ -24,7 +24,8 @@ It follows [ADR-820](820-a-device-decides-nothing.md): the hub decides the order
   Older samples showed out-of-memory failures around 22 and 25 open.
   Memory per session: working 274 MiB in the median, heavy about 400-450 MiB, idle 219 MiB.
 - Rule E-76 (ADR-820): a device decides nothing - no choice, ranking, fallback or policy threshold on the runner.
-- The hub already stores what the decision needs: the VMs of each device (`hub.vm`), their occupying sessions (`hub.session`, index `session_vm_occupying`) and the newest sample of every VM and session, with the memory inside a VM (`guest_mem_available_bytes`, `mem_reserve_bytes`, PSI, `load1`) and the memory of each session (`hub.metric_latest`, `hub.metric_sample`).
+- The hub already stores what the decision needs: the VMs of each device (`hub.vm`), their occupying sessions (`hub.session`, index `session_vm_occupying`) and the newest sample of every VM and session, with the memory inside a VM (`guest_mem_available_bytes`, `mem_reserve_bytes`, PSI, `load1`) and the memory of each session (`hub.metric_sample`).
+  Since migration `20261223013000_metric_latest_values` these figures are also kept with the newest sample of each entity in `hub.metric_latest`.
 
 ## Decision
 
@@ -98,7 +99,8 @@ These are figures of a synthetic model; the PR claims no measured saving of the 
 
 ## Bounds
 
-- One statement per device state of a device with a session, by the device's VMs (`vm_device`), the counts through `session_vm_occupying` and the samples by the primary keys of `metric_latest` and `metric_sample`; no request to a guest and no statement per VM (ADR-1191: the route and each statement within 100 ms, measured at the hub).
+- One statement per device state of a device with a session, by the device's VMs (`vm_device`), the counts through `session_vm_occupying` and the figures of the newest samples by the primary key of `metric_latest`; no request to a guest and no statement per VM (ADR-1191: the route and each statement within 100 ms, measured at the hub).
+  It reads no raw sample of `metric_sample` (migration `20261223013000_metric_latest_values`).
 - The decision is as fresh as the device state the runner holds and the samples behind it (15 s); the runner's room check measures the VM again before every placement, so a stale order can only order, never place a session below the reserve.
 
 ## Version and rollout

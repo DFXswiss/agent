@@ -1,6 +1,7 @@
 # ADR-636: A session's agent acts as the agent of its task; the person of a turn is named only in the audit
 
 Status: Accepted (2026-12-05)
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper and its App merge commit are gone; the background reads of a task are the conflict watch, the moved-target check and the outcome reads, and the statements below about the keeper are history.
 
 - [KONZEPT](../KONZEPT.md): [E-72](../KONZEPT.md#e-72), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

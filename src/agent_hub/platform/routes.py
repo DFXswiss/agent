@@ -11,7 +11,7 @@
 - `POST /v1/platform/invites`, `GET /v1/platform/invites` (optional `before`/`limit`), `POST
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
-  only (`agent_hub.platform.fleet`);
+  only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`);
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
@@ -36,7 +36,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Query, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from agent_hub import signals, vm_size
 from agent_hub.agents import orchestrator
@@ -45,9 +45,11 @@ from agent_hub.agents.notify import account_change
 from agent_hub.auth.fields import B64u64, Uuid7
 from agent_hub.capacity import starts
 from agent_hub.db.pool import transaction
+from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.features import DEVICE_RETIREMENT
+from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
@@ -118,6 +120,24 @@ class VmClassRequest(Closed):
         if not vm_size.is_class(value):
             raise ValueError("vm_class is no class of the catalogue")
         return value
+
+
+class DecisionValueRequest(Closed):
+    """A value of a decision of the devices (`agent_hub.device.decisions.set_value`, ADR-820): the field (a leaf of
+    `decisions.LEAVES`), its value (null withdraws a kind default or a device override) and the scope - the platform,
+    one device kind or one device."""
+
+    field: StrictStr = Field(pattern=r"^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31})?$")
+    value: StrictBool | StrictInt | StrictStr | None
+    scope: Literal["platform", "kind", "device"]
+    kind: Literal["platform", "org"] | None = None
+    device_id: Uuid7 | None = None
+
+
+class OperatorRootRequest(Closed):
+    """Whether the runner account gets root in the guest VMs of the device; null: the kind default (off) applies."""
+
+    guest_operator_root: StrictBool | None
 
 
 class RetireRequest(Closed):
@@ -329,6 +349,8 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
             orgs={**work_orgs, **device_orgs},
             hidden=hidden,
         )
+        # the hub's own starts, counted from the memory of the process (agent_hub.health.restarts, no statement)
+        body["hub_starts"] = restarts.STATE.served(now)
         return fleet.encode(body)
 
     return await asyncio.to_thread(answer)
@@ -387,6 +409,49 @@ async def put_device_vm_class(
     if answer["changed"]:
         # after commit: the waiting sessions of the device's workgroups are placed by the new class
         signals.emit("device.pause", device_id=device_id)
+    return answer
+
+
+@router.put("/v1/platform/decisions", auth="browser", right="platform:operator")
+async def put_platform_decision(
+    body: DecisionValueRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """A platform operator sets a decision of the devices for the platform, a kind or a device (ADR-820)."""
+    now = context.clock()
+    user = user_of(principal)
+    device_id = None if body.device_id is None else UUID(body.device_id)
+    answer = await in_transaction(
+        context,
+        lambda c: decisions.set_value(
+            c,
+            user,
+            field=body.field,
+            value=body.value,
+            scope=body.scope,
+            kind=body.kind,
+            device_id=device_id,
+            now=now,
+        ),
+    )
+    if answer["changed"] and device_id is not None:
+        publish(Audience(kind="device", id=device_id), "reconcile", {})  # the device takes it at once
+    return answer
+
+
+@router.put("/v1/orgs/{org}/devices/{device}/operator-root", auth="browser", right="org:admin")
+async def put_device_operator_root(
+    org: str, device: str, body: OperatorRootRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """An organisation's admin sets operator root in the guest VMs of one device of the organisation (ADR-820)."""
+    now = context.clock()
+    user = user_of(principal)
+    org_id, device_id = path_id(org), path_id(device)
+    answer = await in_transaction(
+        context,
+        lambda c: decisions.set_operator_root(c, user, org_id, device_id, body.guest_operator_root, now=now),
+    )
+    if answer["changed"]:
+        publish(Audience(kind="device", id=device_id), "reconcile", {})
     return answer
 
 

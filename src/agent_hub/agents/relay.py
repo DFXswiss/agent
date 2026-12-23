@@ -6,10 +6,11 @@ session of that family reaches its model only through the central model relay of
 executor runs. The runner never opens, checks, stores or provisions such a credential.
 
 The family `openai` is no relayed family any more (the owner decision of 2026-12-14, recorded in ADR-1027 and
-ADR-538): the second agent program runs exactly like the first, its records are the owner's records under `CK`, and
-its access order walks `own` over them (`agent_hub.models.access`). The relay serves its sessions as it serves the
-first program's - only while a central executor serves it online (`agent_hub.central.relay`) -; nothing of this module
-decides its access.
+ADR-538): the second agent program runs exactly like the first, its records are the organization's subscription
+under its credential key (ADR-1882 as amended on 2026-12-21) and the owner's records under `CK`, and its access order
+takes the organization's first and walks `own` over the owner's after it (`agent_hub.models.access`). The relay serves
+its sessions as it serves the first program's - only while a central executor serves it online
+(`agent_hub.central.relay`) -; nothing of this module decides its access.
 
 **The protocol is the relay's** (`agent_hub.central.relay`; this module builds none of it): a valid central executor
 that announced `CENTRAL_FEATURE` lists the live sessions of platform devices whose runner announced `RUNNER_FEATURE`,
