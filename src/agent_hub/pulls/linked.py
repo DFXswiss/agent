@@ -159,9 +159,8 @@ The job holds the names lock only for one short statement group (a claim, one re
 `unreadable`, the insert of `spread`), never while GitHub answers; a delivery and a device's report hold it only for
 their own few rows, a member's request for a few set-wide statements (`named_by_member`). Every writer that waits for
 the lock behind its longest holder stays within 100 ms at the volume of
-`tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2); the cases of `spread` there (its
-statements, and the writers behind its insert) are not measured at head b7d0f020, a follow-up next to V-PR2102
-(M-PR2102).
+`tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2), also behind the insert of `spread`,
+whose statements look a group up by key, never with an OR over its root and its marks (M-PR2102).
 """
 
 from __future__ import annotations
@@ -512,12 +511,6 @@ def named_by_member(
     return counts
 
 
-_GROUP: LiteralString = (
-    "m.wg_id = {u}.wg_id AND ((m.epoch = {u}.root_epoch AND m.tag = {u}.root_tag)"
-    " OR (m.same_epoch = {u}.root_epoch AND m.same_tag = {u}.root_tag))"
-)
-"""The links `m` of the group whose root `{u}` names (`root_epoch`, `root_tag`), as `agent_hub.contexts.same` reads a
-group: the root and every link marked with it."""
 _SPREAD_FOUND: LiteralString = (
     # the closed task's links without a name and without an outcome that belong to a group marked same (marked with
     # another link, or another link marked with them), each with its group's root
@@ -527,13 +520,16 @@ _SPREAD_FOUND: LiteralString = (
     " WHERE m.wg_id = l.wg_id AND m.same_epoch = l.epoch AND m.same_tag = l.tag)) AND NOT EXISTS (SELECT 1"
     " FROM hub.pr_link_pull n WHERE n.wg_id = l.wg_id AND n.epoch = l.epoch AND n.tag = l.tag))"
     # the names of the other links of each group: taken only where they all name one pull request of one organization;
-    # the first name stored gives the source and the namer
+    # the first name stored gives the source and the namer. The links `m` of a group, as `agent_hub.contexts.same`
+    # reads one: its root and every link marked with it, two lookups by key (an OR over both took 121 ms for 200)
     " SELECT u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag, min(p.org_id::text), min(p.repo), min(p.number),"
     ' (array_agg(p.source ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1],'
     ' (array_agg(p.named_by ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] FROM unnamed u'
-    " JOIN hub.pr_link m ON "
-    + _GROUP.format(u="u")
-    + " JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch AND p.tag = m.tag"
+    " JOIN LATERAL (SELECT r.wg_id, r.epoch, r.tag FROM hub.pr_link r WHERE r.wg_id = u.wg_id"
+    " AND r.epoch = u.root_epoch AND r.tag = u.root_tag UNION ALL SELECT s.wg_id, s.epoch, s.tag FROM hub.pr_link s"
+    " WHERE s.wg_id = u.wg_id AND s.same_epoch = u.root_epoch AND s.same_tag = u.root_tag"
+    " AND s.same_tag IS NOT NULL) m ON true"
+    " JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch AND p.tag = m.tag"
     " GROUP BY u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag"
     " HAVING count(DISTINCT (p.org_id, p.repo, p.number)) = 1"
     ' ORDER BY u.wg_id, u.epoch, u.tag COLLATE "C" LIMIT %(max)s'
@@ -545,11 +541,14 @@ _SPREAD: LiteralString = (
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(root_epochs)s::int[],"
     " %(root_tags)s::text[], %(orgs)s::uuid[], %(repos)s::text[], %(numbers)s::int[], %(sources)s::text[],"
     " %(namers)s::uuid[]) AS k(wg_id, epoch, tag, root_epoch, root_tag, org_id, repo, number, source, named_by)"
-    # under the names lock: still no other name in the group (a name stored since the read is seen here)
-    " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link m JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch"
-    " AND p.tag = m.tag WHERE "
-    + _GROUP.format(u="k")
-    + " AND (p.org_id, p.repo, p.number) IS DISTINCT FROM (k.org_id, k.repo, k.number))"
+    # under the names lock: still no other name in the group (a name stored since the read is seen here), the root's
+    # name and the names of the links marked with it in two lookups by key
+    " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = k.wg_id AND p.epoch = k.root_epoch"
+    " AND p.tag = k.root_tag AND (p.org_id, p.repo, p.number) IS DISTINCT FROM (k.org_id, k.repo, k.number))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link m JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch"
+    " AND p.tag = m.tag WHERE m.wg_id = k.wg_id AND m.same_epoch = k.root_epoch AND m.same_tag = k.root_tag"
+    " AND m.same_tag IS NOT NULL"
+    " AND (p.org_id, p.repo, p.number) IS DISTINCT FROM (k.org_id, k.repo, k.number))"
     ' ORDER BY k.wg_id, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
     " RETURNING wg_id, epoch, tag"
 )

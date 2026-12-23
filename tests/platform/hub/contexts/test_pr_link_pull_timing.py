@@ -252,21 +252,32 @@ def test_the_jobs_statements_within_100_ms(checkpoints: Checkpoints, seeded: str
     assert took[-1] <= BUDGET_MS
 
 
-def groups(checkpoints: Checkpoints, above: int = 0) -> list[str]:
-    """`linked.SETTLE_MAX` open links of closed tasks whose pull request's number is above `above`, marked same, each
-    with a named link that ended (the test's own SQL, untimed), their names removed: the most `linked.spread` names in a
-    pass; their tags."""
+def unname(database: HubDatabase, wg: str, tags: list[str]) -> None:
+    """The naming rows of `tags` removed as the test database's superuser (the test's own SQL, untimed): the hub's own
+    role has no DELETE on `hub.pr_link_pull`, and gets none for a test."""
+    with database.admin() as admin:
+        admin.execute("DELETE FROM hub.pr_link_pull WHERE wg_id = %s AND tag = ANY(%s)", (wg, tags))
+
+
+def groups(
+    checkpoints: Checkpoints, database: HubDatabase, above: int = 0, leave_out: list[str] | None = None
+) -> list[str]:
+    """`linked.SETTLE_MAX` open links of closed tasks whose pull request's number is above `above` and whose tag is not
+    in `leave_out`, marked same, each with a named link that ended (the test's own SQL, untimed), their names removed:
+    the most `linked.spread` names in a pass; their tags."""
     desk, wg = checkpoints.outbox.desk, checkpoints.scene.wg
     desk.execute(
         'WITH u AS (SELECT l.epoch, l.tag, row_number() OVER (ORDER BY l.tag COLLATE "C") AS n FROM hub.pr_link l'
         " JOIN hub.task t ON t.id = l.task_id JOIN hub.pr_link_pull p ON p.wg_id = l.wg_id AND p.epoch = l.epoch"
-        " AND p.tag = l.tag WHERE l.wg_id = %s AND t.state = 'closed' AND l.outcome IS NULL AND p.number > %s),"
+        " AND p.tag = l.tag WHERE l.wg_id = %s AND t.state = 'closed' AND l.outcome IS NULL AND p.number > %s"
+        " AND l.tag <> ALL(%s::text[])),"
         ' r AS (SELECT l.tag, row_number() OVER (ORDER BY l.tag COLLATE "C") AS n FROM hub.pr_link l'
         " WHERE l.wg_id = %s AND l.outcome IS NOT NULL)"
         " UPDATE hub.pr_link l SET same_epoch = 1, same_tag = r.tag FROM u JOIN r ON r.n = u.n"
         " WHERE l.wg_id = %s AND l.epoch = u.epoch AND l.tag = u.tag AND u.n <= %s",
         wg,
         above,
+        leave_out or [],
         wg,
         wg,
         linked.SETTLE_MAX,
@@ -275,19 +286,19 @@ def groups(checkpoints: Checkpoints, above: int = 0) -> list[str]:
         str(row[0]) for row in desk.rows("SELECT tag FROM hub.pr_link WHERE wg_id = %s AND same_tag IS NOT NULL", wg)
     ]
     assert len(tags) == linked.SETTLE_MAX
-    desk.execute("DELETE FROM hub.pr_link_pull WHERE wg_id = %s AND tag = ANY(%s)", wg, tags)
+    unname(database, wg, tags)
     desk.execute("ANALYZE hub.pr_link")
     desk.execute("ANALYZE hub.pr_link_pull")
     return tags
 
 
 @pytest.mark.timing
-def test_spread_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
+def test_spread_within_100_ms(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> None:
     """`linked.spread` (Review 1 of cfcaa94e): a pass that names `SETTLE_MAX` links of groups marked same (the read of
     its candidates without a lock, then the insert under the names lock), and the steady state with nothing to name
     (the read alone), each in its own transaction, begin to the end of its commit."""
-    hub, desk, wg = checkpoints.outbox.hub, checkpoints.outbox.desk, checkpoints.scene.wg
-    tags = groups(checkpoints)
+    hub, wg = checkpoints.outbox.hub, checkpoints.scene.wg
+    tags = groups(checkpoints, migrated_db)
     named: list[int] = []
 
     def spread() -> None:
@@ -296,7 +307,7 @@ def test_spread_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
 
     def unnamed() -> None:
         # the names a call stored, removed again (the test's own SQL, untimed)
-        desk.execute("DELETE FROM hub.pr_link_pull WHERE wg_id = %s AND tag = ANY(%s)", wg, tags)
+        unname(migrated_db, wg, tags)
 
     took = measured(spread, unnamed)
     assert set(named) == {linked.SETTLE_MAX}
@@ -726,8 +737,8 @@ class Writers:
     """Every writer of the naming rows of `test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms`, as
     the hub runs it: the holders take a connection of their transaction (`Contention.once`), the waiters run whole."""
 
-    def __init__(self, checkpoints: Checkpoints, ops: Ops) -> None:
-        self.scene, self.hub, self.ops = checkpoints.scene, checkpoints.outbox.hub, ops
+    def __init__(self, checkpoints: Checkpoints, ops: Ops, database: HubDatabase) -> None:
+        self.scene, self.hub, self.ops, self.database = checkpoints.scene, checkpoints.outbox.hub, ops, database
         self.job = Job(checkpoints)
         self.user, self.wg, self.org = UUID(self.scene.writer.id), UUID(self.scene.wg), str(self.scene.org)
         rows = checkpoints.outbox.desk.rows(
@@ -752,13 +763,15 @@ class Writers:
         assert linked.spread(connection, self.hub.clock()) == linked.SETTLE_MAX
 
     def unspread(self) -> None:
-        # the groups made at the first call, none of the members' links, and the names `spread` stored removed again
-        # before every call (the test's own SQL, untimed); `spread` holds last, so the other holders and waiters run on
-        # every closed task's link named, and its last call leaves them named
+        # the groups made at the first call, none of the members' links (left out by tag: the renames gave them numbers
+        # from 100000 on), and the names `spread` stored removed again before every call (the test's own SQL, untimed);
+        # `spread` holds last, so the other holders and waiters run on every closed task's link named, and its last
+        # call leaves them named
         if self.grouped is None:
-            self.grouped = groups(self.checkpoints, above=HELD_BY_MEMBERS)
+            members = [str(tag) for tag, _repo in [*self.held, *self.asked]]
+            self.grouped = groups(self.checkpoints, self.database, above=HELD_BY_MEMBERS, leave_out=members)
             return
-        self.desk.execute("DELETE FROM hub.pr_link_pull WHERE wg_id = %s AND tag = ANY(%s)", self.wg, self.grouped)
+        unname(self.database, str(self.wg), self.grouped)
 
     def rename(self, connection: Any) -> None:
         """The longest request: a member's request renaming 50 links, each with its watch row."""
@@ -872,7 +885,7 @@ class Writers:
 
 @pytest.mark.timing
 def test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms(
-    checkpoints: Checkpoints, members: str, ops: Ops, monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints, members: str, ops: Ops, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     """ADR-1191 section 2 (every wait inside the hub counts): every request and job transaction that takes the names
     lock, started the moment a real holder holds it, at this volume; the holders are the longest of each kind - a
@@ -883,7 +896,7 @@ def test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms(
     three waiters at once behind the member's rename: a device's report, a delivery and the job's `unreadable` - one of
     each writer that runs on its own schedule (the devices, the relay, the job); more members' requests at the same
     moment are not realistic (a member runs `pr name` once per workgroup)."""
-    writers, lock = Writers(checkpoints, ops), Contention(checkpoints, monkeypatch)
+    writers, lock = Writers(checkpoints, ops, migrated_db), Contention(checkpoints, monkeypatch)
     for holder, hold, waiter, wait, before in writers.pairs():
         lock.held.clear()
         took = lock.measured(hold, wait, before)

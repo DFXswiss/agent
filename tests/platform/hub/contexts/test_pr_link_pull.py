@@ -1371,7 +1371,9 @@ def test_a_devices_row_with_pull_and_aliases_ends_the_older_unnamed_link_as_well
     assert named(ops) == [(4212, "device", "closed", None)] * 2
 
 
-def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(ops: Ops, core_org: CoreOrg) -> None:
+def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(
+    ops: Ops, core_org: CoreOrg, migrated_db: HubDatabase
+) -> None:
     """The reverse order: the second link is named (a device's row with `pull`, without `aliases`) and settled closed
     while the first, unnamed link of the same pull request is not marked with it, so that one stays open. Once a member
     marks the two same (`pr same`), the next pass names the first link too and settles it: the same end as above. An
@@ -1390,7 +1392,8 @@ def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(ops
     ended_once(ops, 1)
     assert named(ops) == [(4212, "device", "closed", None)] * 2
     # an unnamed link takes the group's name as stored, once
-    ops.desk.execute("DELETE FROM hub.pr_link_pull WHERE epoch = 1")
+    with migrated_db.admin() as admin:  # the hub's role has no DELETE on the naming rows
+        admin.execute("DELETE FROM hub.pr_link_pull WHERE epoch = 1")
     ops.desk.execute("UPDATE hub.pr_link_pull SET number = 4213 WHERE epoch = 2")
     with transaction(ops.hub.pool) as connection:
         assert linked.spread(connection, at(ops)) == 1
@@ -2206,7 +2209,7 @@ def test_every_writer_of_the_naming_rows_holds_the_names_lock(
             assert len(causes) == 1
         assert named(ops) == [(544, "device", "merged", None), (615, "member", "open", "not_installed")]
         # the scene: the second link loses its name and is marked same with the first, then `spread` names it
-        ops.desk.execute("DELETE FROM hub.pr_link_pull WHERE tag = %s", OTHER)
+        owner.execute("DELETE FROM hub.pr_link_pull WHERE tag = %s", (OTHER,))  # the hub's role has no DELETE there
         ops.desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", TAG, OTHER)
         with transaction(ops.hub.pool) as connection:
             assert linked.spread(connection, now) == 1
