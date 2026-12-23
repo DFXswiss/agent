@@ -714,12 +714,11 @@ class Starter:
         if "relay" in credential and not await relay.answered(self.env, session_id, answer):
             # the guest's control process started again between the answer and the provisioning: a new key, a new grant
             raise StartFailed(access.UNAVAILABLE)
-        # the guest confirmed the delivery: its holder is kept with the session (`access.keep_held`), which a renewal
+        # the guest took the delivery: its holder is kept with the session (`access.keep_held`), which a renewal
         # whose stamp a restart of the daemon lost compares with (`model.gateways._same_holder_kept`)
-        context = getattr(self.env, "context", None)
-        stamp = None if context is None else access.provisions(context).stamps.get(session_id)
-        if stamp is not None:
-            await access.keep_held(self.env, session_id, access.holder_of(stamp))
+        stamp = access.provisions(self.env.context).stamps.get(session_id)
+        assert stamp is not None  # every start's provisioning stored its stamp (`model.ordered._resolved`)
+        await access.keep_held(self.env, session_id, access.holder_of(stamp))
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):

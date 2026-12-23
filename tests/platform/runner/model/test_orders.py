@@ -1046,7 +1046,8 @@ def test_a_refused_or_withdrawn_order_takes_the_token_away_at_once(
 
 
 async def held_holder(found: FKit, sid: str) -> str | None:
-    """The holder of the session's last confirmed delivery as its row keeps it (`runner.session.held_holder`)."""
+    """The holder of the last delivery the guest confirmed or may have taken, as the session's row keeps it
+    (`runner.session.held_holder`)."""
     async with found.env.pool.connection() as conn:
         row = await (await conn.execute("SELECT held_holder FROM runner.session WHERE id = %s", (sid,))).fetchone()
     assert row is not None
@@ -1078,7 +1079,7 @@ def test_after_a_restart_a_refused_delivery_of_another_holder_withdraws_the_acce
     """Review of #2311 at a22a5fe9: the session's start confirmed the delivery of the pool's entry `a`, kept with the
     session (`held_holder` `entry:a`, `access.keep_held`). The daemon restarts (its stamps are gone), the hub orders
     entry `b`, `_ordered_entry` binds it (`operator.bind`, which rewrites `model_key`) and the guest refuses its
-    credential: the holder of the last confirmed delivery is another one, so the access is withdrawn at once and the
+    credential: the holder of the last delivery it took is another one, so the access is withdrawn at once and the
     withdrawal, which the guest takes, leaves it holding nothing."""
 
     async def body(found: FKit) -> None:
@@ -1099,7 +1100,7 @@ def test_after_a_restart_a_refused_delivery_of_another_holder_withdraws_the_acce
 
 def test_after_a_restart_a_short_failure_of_the_same_holder_keeps_the_session(store_dsn: str, tmp_path: Path) -> None:
     """The same restart with the same order: the guest refuses the delivery of entry `a` once, whose holder is the one
-    of the last confirmed delivery - nothing of another holder is live, so the session stays and the next renewal
+    of the last delivery it took - nothing of another holder is live, so the session stays and the next renewal
     delivers it."""
 
     async def body(found: FKit) -> None:
@@ -1168,6 +1169,43 @@ def test_a_delivery_whose_answer_was_lost_counts_as_taken(store_dsn: str, tmp_pa
         await renew(found, sid)
         assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
         assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_undelivered_change_whose_withdrawal_is_not_confirmed_fails_the_session_and_stops_its_guest(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Over the real store: the gateway holds entry `a`, the order names entry `b`, and the guest refuses every
+    credential - the change of holder is not delivered (`UNDELIVERED`), and the withdrawal is not confirmed either. The
+    session is never paused (its guest may still hold `a`): it ends `failed` and its guest is stopped."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        found.guest.fail["put_credential"] = GuestRefused("put_credential", 409, "credential_refused")
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert secret(found.credentials()[-1][1]) == "withdrawn"  # tried, refused as well
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+        assert await found.pause_row(sid) is None
+        assert f"guest_stop session_id={sid}" in found.log()
+        assert await held_holder(found, sid) == "entry:a"  # the withdrawal was not taken: `a` may still be held
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_noted_refusals_of_ended_sessions_are_dropped(store_dsn: str, tmp_path: Path) -> None:
+    """`gateways.refresh_all` drops the state it keeps for sessions that no longer live, the explicit refusals of a
+    put (`Provisions.put_refused`) as well."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        gone = session_id(9)
+        access.provisions(found.context).put_refused.update({sid, gone})
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert gone not in access.provisions(found.context).put_refused
 
     case(store_dsn, tmp_path, body)
 

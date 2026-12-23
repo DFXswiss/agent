@@ -1068,7 +1068,7 @@ def _purge_world(
         done.append((session.id, cause))
         context.withdrawn_access[session.id] = session.model_access
 
-    # the holder of a session's last confirmed delivery (`access.keep_held`, `access.held`): this world has no store,
+    # the holder of a session's last delivery (`access.keep_held`, `access.held`): this world has no store,
     # so the session's row is a dict of the context
     context.held = {}
 

@@ -158,7 +158,7 @@ TABLES = {
         "failure_reason",
         "failure_detail",
         "retry_decided",
-        # 20261223180457_session_held_holder (ADR-1882 amendment): the holder of the last confirmed delivery
+        # 20261223180457_session_held_holder (ADR-1882 amendment): the holder of the last delivery the guest may hold
         "held_holder",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts

@@ -3527,18 +3527,18 @@ Otherwise the runner provisions the direct form:
   program's switch between the own subscription and the pool -, `model.gateways.changes_holder`) whose credential the
   guest refuses or does not confirm withdraws the access at once (`credential_undelivered`): the former login never
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
-  Without a stamp in the daemon (after its restart) the holder of the session's last confirmed delivery decides
-  (`model.gateways._same_holder_kept`): `runner.session.held_holder` (runner migration
-  `20261223180457_session_held_holder`, `model.access.keep_held`), written once the guest confirmed a delivery - the
-  start's or resume's, a renewal, a reprovisioning - as the pool's entry, or the owner with a further family's
-  record, never a secret; it is empty once the guest provably holds none (`credential_missing`, a taken withdrawal).
+  Without a stamp in the daemon (after its restart) the holder of the last delivery the guest confirmed or may have
+  taken decides (`model.gateways._same_holder_kept`): `runner.session.held_holder` (runner migration
+  `20261223180457_session_held_holder`, `model.access.keep_held`), kept for each delivery - the start's or resume's,
+  a renewal, a reprovisioning - as the pool's entry, or the owner with a further family's record, never a secret; it
+  is empty only when the guest provably holds nothing (`credential_missing`, a taken withdrawal).
   While it is empty, a delivery keeps the holder it brings before the attempt (`model.gateways._deliver`), so the
   guest holds nothing or exactly that holder - also after a lost answer or a stop of the daemon in between; only the
   guest's explicit refusal (`GuestRefused`) empties it again.
   A failed delivery of the holder it names, or while it is empty, keeps the session and the next renewal tries again;
   another holder is withdrawn.
   An unknown holder (NULL: a session provisioned before this change) is withdrawn as well - a one-time limit of the
-  roll-out, which ends with the next confirmed delivery of each session.
+  roll-out, which ends with the next delivery of each session.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it

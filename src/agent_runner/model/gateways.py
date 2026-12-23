@@ -581,9 +581,8 @@ async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -
     """`PUT .../credential` to the session's guest; False when it could not be delivered now. An explicit refusal of
     the guest (`GuestRefused`) is noted (`access.Provisions.put_refused`): the guest provably did not take it, unlike a
     put without an answer, which it may have taken (`_deliver`)."""
-    refused = None if env.context is None else provisions(env.context).put_refused
-    if refused is not None:
-        refused.discard(session.id)
+    refused = provisions(env.context).put_refused
+    refused.discard(session.id)
     row = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
     if row is None or row.state != "running":
         return False
@@ -599,8 +598,7 @@ async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -
             without = {name: value for name, value in budget.items() if name != "journal_through"}
             return await put(env, session, {**body, "budget": without})
         _line(env, f"credential_refused session_id={session.id} error={exc.error}")
-        if refused is not None:
-            refused.add(session.id)
+        refused.add(session.id)
         return False
     except (GuestError, RunnerError) as exc:
         _line(env, f"credential_unreachable session_id={session.id} code={exc.code}")
@@ -763,7 +761,7 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
     the organization's, or another record of the same owner (`Stamp.record`). Never a renewal of the same entry or
     record, nor the relay form (`Stamp.grant`, which holds no secret). Without a stamp (nothing provisioned in this
     daemon, for example after its restart) nothing is known here: `_same_holder_kept` decides from the holder of the
-    session's last confirmed delivery."""
+    last delivery the guest confirmed or may have taken."""
     if known is None or known.grant is not None or stamp.grant is not None:
         return False
     entry = None if known.operator is None else known.operator[0]
@@ -779,11 +777,11 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
 async def _same_holder_kept(env: SessionEnv, session: LocalSession, stamp: Stamp) -> bool:
     """Without a stamp in this daemon (the stamps live in its memory only; a restart empties them): whether a failed
     delivery of `stamp` may keep the session - the holder the session's row keeps (`access.held`,
-    `runner.session.held_holder`: a delivery the guest confirmed, or one it may have taken, `_deliver`) is the one
+    `runner.session.held_holder`: the last delivery the guest confirmed or may have taken, `_deliver`) is the one
     `stamp` names, or the guest provably holds nothing (`access.HELD_NONE`, after `credential_missing`, a taken
     withdrawal or an explicit refusal): nothing of another holder is live then, and the next renewal tries again.
-    Another holder, and an unknown one (a session
-    provisioned before the holder was kept, a one-time limit of the roll-out), are not kept: the access is withdrawn.
+    Another holder, and an unknown one (a session provisioned before the holder was kept, a one-time limit of the
+    roll-out), are not kept: the access is withdrawn.
     Not `runner.session.model_key`, which `operator.bind` rewrites before a delivery, and which names no owner of a
     further family's login."""
     found = await access.held(env, session.id)
@@ -814,7 +812,8 @@ async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dic
     what the gateway holds and the next run tries again. A change of the holder (`changes_holder`) whose delivery the
     guest refused or did not confirm is fail-closed: the session's access is withdrawn at once (`UNDELIVERED`), so the
     former owner's or record's credential never stays live under an order that no longer names it. Without a stamp in
-    this daemon (after its restart) the holder of the last confirmed delivery decides (`_same_holder_kept`): the same
+    this daemon (after its restart) the holder of the last delivery the guest confirmed or may have taken decides
+    (`_same_holder_kept`): the same
     holder, or none, keeps the session and the next renewal tries again; another or an unknown holder withdraws. The
     delivery keeps its holder (`_deliver`)."""
     found = provisions(env.context)
@@ -856,6 +855,7 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     for stale in [sid for sid in found.stamps if sid not in keep]:
         del found.stamps[stale]
     found.refused &= keep | {s.id for s in live}
+    found.put_refused &= keep
     done_at = reprovisions(env.context).done_at
     for stale in [sid for sid in done_at if sid not in keep]:
         del done_at[stale]

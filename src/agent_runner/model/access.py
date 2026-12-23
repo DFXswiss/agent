@@ -488,8 +488,9 @@ def holder_of(stamp: Stamp) -> str:
 
 async def keep_held(env: Any, session_id: str, holder: str) -> None:
     """Keep the holder of the credential the session's guest holds (`runner.session.held_holder`, the runner migration
-    `20261223180457_session_held_holder`): `holder_of` of a delivery the guest confirmed, or `HELD_NONE` once it
-    provably holds none. It survives a restart of the daemon, whose stamps live in memory only."""
+    `20261223180457_session_held_holder`): `holder_of` of the last delivery the guest confirmed or may have taken, or
+    `HELD_NONE` only when it provably holds nothing. It survives a restart of the daemon, whose stamps live in memory
+    only."""
     async with store_session(env.context.pool) as conn:
         await conn.execute("UPDATE runner.session SET held_holder = %s WHERE id = %s", (holder, session_id))
 

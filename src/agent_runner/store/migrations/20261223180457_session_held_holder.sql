@@ -1,7 +1,7 @@
--- 20261223180457_session_held_holder: the holder of a session's last confirmed delivery of its credential (ADR-1882 amendment)
+-- 20261223180457_session_held_holder: the holder of the last delivery of a session's credential its guest confirmed or may have taken (ADR-1882 amendment)
 --
--- `runner.session.held_holder`: who holds the credential the session's guest took last - written once the guest
--- confirmed a delivery (the start's or resume's `PUT .../credential`, a renewal, a reprovisioning;
+-- `runner.session.held_holder`: who holds the credential the session's guest took last - written once a delivery
+-- succeeded (the start's or resume's `PUT .../credential`, a renewal, a reprovisioning;
 -- `model.access.keep_held`), and while it is empty also before a delivery (`model.gateways._deliver`: the guest holds
 -- nothing or exactly that holder after it): `entry:<name>` for an entry of the organization's pool, `owner:<owner ID>`
 -- for an owner's record of the first program, `owner:<owner ID>:<record ID>` for a further family's login, `relay` for
