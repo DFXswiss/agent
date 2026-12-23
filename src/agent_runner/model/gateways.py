@@ -760,8 +760,8 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
     program's switch between the own subscription and the organization's -, a move between the owner's own login and
     the organization's, or another record of the same owner (`Stamp.record`). Never a renewal of the same entry or
     record, nor the relay form (`Stamp.grant`, which holds no secret). Without a stamp (nothing provisioned in this
-    daemon, for example after its restart) nothing is known here: `_same_holder_kept` decides from the holder of the
-    last delivery the guest confirmed or may have taken."""
+    daemon, for example after its restart) nothing is known here: `_same_holder_kept` decides from the holder the
+    session's row keeps."""
     if known is None or known.grant is not None or stamp.grant is not None:
         return False
     entry = None if known.operator is None else known.operator[0]
@@ -777,8 +777,8 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
 async def _same_holder_kept(env: SessionEnv, session: LocalSession, stamp: Stamp) -> bool:
     """Without a stamp in this daemon (the stamps live in its memory only; a restart empties them): whether a failed
     delivery of `stamp` may keep the session - the holder the session's row keeps (`access.held`,
-    `runner.session.held_holder`: the last delivery the guest confirmed or may have taken, `_deliver`) is the one
-    `stamp` names, or the guest provably holds nothing (`access.HELD_NONE`, after `credential_missing`, a taken
+    `runner.session.held_holder`: written once a delivery succeeded and, while empty, also before one, `_deliver`) is
+    the one `stamp` names, or the guest provably holds nothing (`access.HELD_NONE`, after `credential_missing`, a taken
     withdrawal or an explicit refusal): nothing of another holder is live then, and the next renewal tries again.
     Another holder, and an unknown one (a session provisioned before the holder was kept, a one-time limit of the
     roll-out), are not kept: the access is withdrawn.
@@ -812,8 +812,8 @@ async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dic
     what the gateway holds and the next run tries again. A change of the holder (`changes_holder`) whose delivery the
     guest refused or did not confirm is fail-closed: the session's access is withdrawn at once (`UNDELIVERED`), so the
     former owner's or record's credential never stays live under an order that no longer names it. Without a stamp in
-    this daemon (after its restart) the holder of the last delivery the guest confirmed or may have taken decides
-    (`_same_holder_kept`): the same
+    this daemon (after its restart) the holder the session's row keeps decides (`_same_holder_kept`; written once a
+    delivery succeeded and, while empty, also before one): the same
     holder, or none, keeps the session and the next renewal tries again; another or an unknown holder withdraws. The
     delivery keeps its holder (`_deliver`)."""
     found = provisions(env.context)

@@ -126,6 +126,10 @@ RESTART_LINE = (
 )
 
 
+class Withdrawn(Exception):
+    """A withdrawal ended the session while its resume created the guest session (`Resumer._withdrawn`)."""
+
+
 def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
     """The raw entry of the session in the last desired state, None when it is not listed (`lifetime.entry`)."""
     return lifetime.entry(env.desired, session_id)
@@ -319,6 +323,12 @@ class Resumer:
             if isinstance(placed, Exception):
                 raise placed
             await self._resume(session, desired, placed, amend, made)
+        except Withdrawn:
+            # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest; that
+            # cause is never overwritten
+            env.line(f"resume_withdrawn session_id={sid}")
+            self.attempts.pop(sid, None)
+            return ENDED
         except (StartFailed, OrderPending) as exc:
             return await self._not_resumed(session, exc)
         except PoolTimeout:
@@ -425,11 +435,29 @@ class Resumer:
                 )
             made.append(row.id)
             reported = await self._create(guest, session, request)
-            fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
-            async with env.transaction() as conn:
-                await records.update(conn, session.id, **fields)
-            await self.starter._provision(guest, session.id, credential, reported)
+            # the check and the delivery under the session's lock (`Provisions.lock`, the lock of `gateways._withdraw`):
+            # a withdrawal that ended the session while `_create` ran (its login deleted, `gateways.on_purge`) is seen
+            # here, and none can end it between the check and the delivery
+            async with access.provisions(env.context).lock(session.id):
+                if await self._withdrawn(session.id):
+                    # nothing is delivered: the new guest session is stopped, and the cause the withdrawal set stays
+                    with contextlib.suppress(Exception):
+                        await stop_guest(env, session.id, row.id)
+                    raise Withdrawn
+                fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
+                async with env.transaction() as conn:
+                    await records.update(conn, session.id, **fields)
+                await self.starter._provision(guest, session.id, credential, reported)
         await env.vms.touch(row.id)
+
+    async def _withdrawn(self, session_id: str) -> bool:
+        """A withdrawal ended the session while its resume created the guest session (`gateways._withdraw`: the
+        session's mark in `Provisions.withdrawn`, or its state no longer `resuming`)."""
+        if session_id in access.provisions(self.env.context).withdrawn:
+            return True
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, session_id)
+        return current is None or current.state != "resuming"
 
     @staticmethod
     async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> str | None:

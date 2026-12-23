@@ -3527,11 +3527,15 @@ Otherwise the runner provisions the direct form:
   program's switch between the own subscription and the pool -, `model.gateways.changes_holder`) whose credential the
   guest refuses or does not confirm withdraws the access at once (`credential_undelivered`): the former login never
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
-  Without a stamp in the daemon (after its restart) the holder of the last delivery the guest confirmed or may have
-  taken decides (`model.gateways._same_holder_kept`): `runner.session.held_holder` (runner migration
-  `20261223180457_session_held_holder`, `model.access.keep_held`), kept for each delivery - the start's or resume's,
-  a renewal, a reprovisioning - as the pool's entry, or the owner with a further family's record, never a secret; it
-  is empty only when the guest provably holds nothing (`credential_missing`, a taken withdrawal).
+  Without a stamp in the daemon (after its restart) the holder the session's row keeps decides
+  (`model.gateways._same_holder_kept`): `runner.session.held_holder` (runner migration
+  `20261223180457_session_held_holder`, `model.access.keep_held`), written once a delivery succeeded - the start's or
+  resume's, a renewal, a reprovisioning - and, while the value is empty, also before a delivery; as the pool's entry,
+  or the owner with a further family's record, never a secret; it is empty only when the guest provably holds nothing
+  (`credential_missing`, a taken withdrawal, an explicit refusal of a delivery written before it).
+  A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
+  delivers nothing: under the session's lock it checks the withdrawal first, stops the new guest session and keeps
+  the cause `model_access_unavailable` (`prompts.resume.Resumer._withdrawn`).
   While it is empty, a delivery keeps the holder it brings before the attempt (`model.gateways._deliver`), so the
   guest holds nothing or exactly that holder - also after a lost answer or a stop of the daemon in between; only the
   guest's explicit refusal (`GuestRefused`) empties it again.

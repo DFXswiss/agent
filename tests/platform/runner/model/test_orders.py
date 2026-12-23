@@ -1046,8 +1046,8 @@ def test_a_refused_or_withdrawn_order_takes_the_token_away_at_once(
 
 
 async def held_holder(found: FKit, sid: str) -> str | None:
-    """The holder of the last delivery the guest confirmed or may have taken, as the session's row keeps it
-    (`runner.session.held_holder`)."""
+    """The holder of the session's credential as its row keeps it (`runner.session.held_holder`: written once a
+    delivery succeeded and, while empty, also before one)."""
     async with found.env.pool.connection() as conn:
         row = await (await conn.execute("SELECT held_holder FROM runner.session WHERE id = %s", (sid,))).fetchone()
     assert row is not None
