@@ -130,10 +130,18 @@ def test_the_audit_items_of_a_target_carry_no_text_signature_label_or_repository
         {"target": target, "wg": bench.wg, "action": "people_changed", "by": scene.admin.id},
         {"target": target, "wg": bench.wg, "action": "retired", "by": scene.writer.id},
     ]
-    assert [(item["kind"], item["request"], item["by"]) for item in details["deploy.entry"]] == [
-        ("proposal", request, "device"),
-        ("signature", request, scene.reader.id),
-        ("status", request, "device"),
+    fingerprint = signature["header"]["meta"]["fingerprint"]
+    assert details["deploy.entry"] == [
+        {"target": target, "seq": 1, "kind": "proposal", "request": request, "by": "device"},
+        {
+            "target": target,
+            "seq": 2,
+            "kind": "signature",
+            "request": request,
+            "fingerprint": fingerprint,
+            "by": scene.reader.id,
+        },
+        {"target": target, "seq": 3, "kind": "status", "request": request, "by": "device"},
     ]
     assert details["deploy.auth_refused"] == [{"target": target, "reason": "signature_invalid"}]
     for action, (required, optional) in AUDIT_KEYS.items():
