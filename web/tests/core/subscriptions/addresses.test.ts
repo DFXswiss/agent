@@ -72,6 +72,8 @@ describe('the address of a subscription sealed for the members', () => {
     // a token that is no JWT (pasted by hand), and no token at all
     expect(tokenAddress('sk-not-a-jwt')).toBeNull();
     expect(tokenAddress('a.!!!.c')).toBeNull();
+    // a payload that is JSON but no object
+    expect(tokenAddress(`a.${btoa('1')}.c`)).toBeNull();
     expect(tokenAddress(undefined)).toBeNull();
   });
 

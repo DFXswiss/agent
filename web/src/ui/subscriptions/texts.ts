@@ -59,9 +59,9 @@ export type MissingReason =
  * never a placeholder: where no address can be shown the title says exactly that, with the subscription's ID and the
  * step that repairs it (`missingText`) - while no sealed address is written, a subscription of another owner says
  * that its address is not stored yet and a coming change stores it, a pool's where the operator is no member why it
- * cannot be stored there, and the second program's login only that it is not stored. A record that does not verify is never named by what it claims (ADR-082
- * section 9.14): it says that its address cannot be read. The own name, the use or the program of a row is its second
- * line (`detail`).
+ * cannot be stored there, and the second program's login only that it is not stored. A record that does not verify
+ * is never named by what it claims (ADR-082 section 9.14): it says that its address cannot be read. The own name, the
+ * use or the program of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t'], address: AddressOf) {
   /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it, where one

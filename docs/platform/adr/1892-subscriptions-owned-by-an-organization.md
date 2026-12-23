@@ -171,7 +171,7 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
   The client that opened the record takes the address from these claims (`tokenAddress`) and writes it like every other; no contract and no runner change.
   A token without such a claim (one pasted by hand) has no address: its row says so with the step that repairs it (a new login under "Model access").
   While the writes are stopped (below), its row says instead only that the address is not stored, and promises nothing.
-- Stopped: no client writes `subscription.address`; the writers above are removed from the web client, and the stored addresses are still read.
+- Stopped: no client writes `subscription.address`; the writers above (`syncOrgAddresses` of `orgs.ts`, `addressWrites` of `addresses.ts` and the functions that called it) are removed from the web client, and the stored addresses are still read.
   A row of the reasons `admins`, `person` and `operators` says "Address not stored yet (subscription {id}) – a coming change stores it."
   A row of the reason `outside` says "Address not stored (pool subscription {id}) – the operator is no member of this organization, so its address cannot be stored here."
   The second program's login says "Address not stored (subscription {id}, {label} login)."
