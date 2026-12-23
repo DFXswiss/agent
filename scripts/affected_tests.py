@@ -171,6 +171,10 @@ count of the whole suite: `plan` computes it from the committed table on every r
 raises it by itself. A pinned count goes stale as test files are added: on 14 December the table renewed from 10
 December lacked 388 test files, which put each of twenty-eight shards at up to 672 worker-seconds, and every shard of
 the manual run 49248094058 on develop ran out of its 9 minutes."""
+SPLIT_TOLERANCE = 1e-9
+"""The relative rounding a shard of pieces may exceed its limit by (`fits` with `split`): the pieces of a file are its
+seconds divided, and their sums may land a few units of the last place above the limit. `shard_count` starts at the
+bound of the same tolerated limit, so it never skips a count `fits` accepts (Review 2 of #2201 at 16fd001e)."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (
@@ -628,7 +632,7 @@ def fits(
         for name, shards in SHARD_PLUGIN.deal(files, count, seconds, limit).items():
             for shard in shards:
                 loads[shard - 1] += _measured(name, seconds) / len(shards)
-        return all(load <= limit * (1 + 1e-9) for load in loads)
+        return all(load <= limit * (1 + SPLIT_TOLERANCE) for load in loads)
     for name, shard in SHARD_PLUGIN.assign(files, count, seconds).items():
         loads[shard - 1] += _measured(name, seconds)
         held[shard - 1] += 1
@@ -639,10 +643,13 @@ def shard_count(files: list[str], seconds: dict[str, float], limit: float = SHAR
     """The fewest shards, at most `MAX_SHARDS`, that `fits` within `limit` (`SHARD_SECONDS`; a file the table lacks
     counts the plugin's default), with `split` as `fits` takes it; `MAX_SHARDS` when none up to it does, which
     `budget_notes` names. It starts at the bound no count below can meet: with `split` the seconds of all files over
-    `limit`, else one shard per oversized file and the seconds of the other files over `limit`."""
+    `limit` as `fits` tolerates it (`SPLIT_TOLERANCE`), else one shard per oversized file and the seconds of the other
+    files over `limit`. The bound is capped at `MAX_SHARDS` before it is rounded, so seconds of any size count without
+    an overflow."""
     alone = [] if split else oversized(files, seconds, limit)
     rest = sum(_measured(name, seconds) for name in set(files) - set(alone))
-    for count in range(max(1, min(MAX_SHARDS, len(alone) + math.ceil(rest / limit))), MAX_SHARDS + 1):
+    bound = rest / (limit * (1 + SPLIT_TOLERANCE) if split else limit)
+    for count in range(max(1, min(MAX_SHARDS, len(alone) + math.ceil(min(bound, MAX_SHARDS)))), MAX_SHARDS + 1):
         if fits(files, count, seconds, limit, split):
             return count
     return MAX_SHARDS

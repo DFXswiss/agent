@@ -165,6 +165,9 @@ removed it until the pin moved); its pull requests need no author report, and th
   pieces of equal seconds, placed like files, each shard of a piece keeping every n-th test of the file in collection
   order (`PYTEST_SHARD_SPLIT` of the job `runner`, `deal` of `scripts/pytest_shard.py`), so no shard holds more than
   `SHARD_SECONDS`, 90 per worker; the log of `plan` names the file, since each piece pays its module fixtures.
+  So that the plan counts with every accepted value, the table and the reports hold at most 86,400 seconds per file
+  (`MAX_SECONDS`), `PYTEST_SHARD_SPLIT` is at least 1 second and a file has at most 999 pieces, the most shards
+  `PYTEST_SHARD` names.
   Until the shards ran two workers such a file ran whole in a shard of its own; with two workers it would have given
   each worker up to 151 worker-seconds (`hub/backup/test_restore.py`, 302.3).
   Every test

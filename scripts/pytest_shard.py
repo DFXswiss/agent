@@ -40,12 +40,13 @@ shard (pytest does not ask `pytest_ignore_collect` about it) and kept by its lis
 
 With `PYTEST_SHARD_SPLIT=<seconds>` (the job `runner` of `platform-runner.yml` sets `SHARD_SECONDS` of
 `scripts/affected_tests.py`), a listed test file whose measured seconds exceed that limit is no longer kept whole: it
-becomes `ceil(seconds / limit)` pieces of equal seconds (`pieces`), which `deal` places like files, and each shard of a
-piece collects the file and keeps the tests of its piece: the file's tests in collection order, dealt out in turn
-(the i-th test to piece i mod the count), so the parameters of one heavy test spread over the pieces. Its module
-fixtures run once per piece. A file at or below the limit, every unlisted file and every run without the variable keep
-their files whole, as before. With two workers per shard a file above the limit would otherwise give each worker more
-than the shard's limit per worker (release suites of staging 43e2a805: five files of 201 to 302 worker-seconds).
+becomes `ceil(seconds / limit)` pieces of equal seconds (`pieces`, at most `MAX_PIECES`), which `deal` places like
+files, and each shard of a piece collects the file and keeps the tests of its piece: the file's tests in collection
+order, dealt out in turn (the i-th test to piece i mod the count), so the parameters of one heavy test spread over the
+pieces. Its module fixtures run once per piece. A file at or below the limit, every unlisted file and every run
+without the variable keep their files whole, as before. With two workers per shard a file above the limit would
+otherwise give each worker more than the shard's limit per worker (release suites of staging 43e2a805: five files of
+201 to 302 worker-seconds).
 
 With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker) writes the seconds each test file of
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
@@ -89,6 +90,16 @@ SUFFIX = ".json"
 DEFAULT_SECONDS = 12.0
 """The seconds of a test file `SECONDS_FILE` does not name: above the mean of the measured files (11.2 s; median 4.1 s),
 so a few new files do not crowd one shard before the table is renewed."""
+MAX_SECONDS = 86400.0
+"""The most seconds a test file may hold in a table or a report (`_is_seconds`): one day of worker-seconds, far above
+any file (the heaviest measured 302.3) and any job of a few minutes, yet small enough that the plan counts with every
+accepted value (Review 2 of #2201 at 16fd001e: a report of `1e308` renewed the table and made the planner overflow)."""
+MIN_SPLIT = 1.0
+"""The smallest `SPLIT_VARIABLE` (`split_limit`): a limit of a second or more, so `MAX_SECONDS` makes at most 86,400
+pieces of a file before `MAX_PIECES` caps them (a denormal `1e-309` overflowed `deal`)."""
+MAX_PIECES = 999
+"""The most pieces a file is dealt out in (`pieces`): the most shards `PYTEST_SHARD` can name, so more pieces could
+only share shards."""
 _SPEC_RE = re.compile(r"^([1-9][0-9]{0,2})/([1-9][0-9]{0,2})$")
 
 
@@ -109,16 +120,17 @@ def parse(value: str) -> tuple[int, int]:
 
 
 def _is_seconds(value: object) -> bool:
-    """A number of seconds: an int or float (no bool), >= 0, with a finite float value. JSON `1e400` or `Infinity`
-    decodes to infinity and an integer of hundreds of digits has no float (`OverflowError`): the table could not hold
-    them as JSON, and `pieces` and `deal` could not count with them."""
+    """A number of seconds: an int or float (no bool), from 0 to `MAX_SECONDS`. JSON `1e400` or `Infinity` decodes to
+    infinity and an integer of hundreds of digits has no float (`OverflowError`): the table could not hold them as JSON;
+    a finite value above `MAX_SECONDS` (`1e308`) the plan could not count with (`shard_count` of
+    `scripts/affected_tests.py` overflowed)."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return False
     try:
         number = float(value)
     except OverflowError:
         return False
-    return math.isfinite(number) and number >= 0
+    return 0 <= number <= MAX_SECONDS
 
 
 def _is_test_file(name: str) -> bool:
@@ -128,8 +140,15 @@ def _is_test_file(name: str) -> bool:
     name with `.py`. `_renewed` compares the names of the reports with the table and with each other as text, while
     `write_seconds` writes them as paths: two spellings of one file would escape its refusals. No directory segment
     ends in `SUFFIX` (no test directory of `tests/platform` does): the table holds `x.py` as the file `x.json`, so a
-    directory `x.json/` of `x.json/test_y.py` could not stand beside it (Review 1 of #2201 at 6e8b886b)."""
+    directory `x.json/` of `x.json/test_y.py` could not stand beside it (Review 1 of #2201 at 6e8b886b). The name must
+    be valid UTF-8 text, without a surrogate code point: JSON decodes an escaped lone surrogate, and Python writes it as
+    the byte it escapes, so `hub/test_\\udcc3\\udca9.py` would be a second spelling of the file `hub/test_é.py`
+    (Review 2 of #2201 at 16fd001e)."""
     if "\\" in name or "\0" in name:
+        return False
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
         return False
     segments = name.split("/")
     return (
@@ -140,7 +159,8 @@ def _is_test_file(name: str) -> bool:
 
 
 def _load_directory(path: Path) -> dict[str, float]:
-    """The table directory `path`: every file `<test file without .py>.json` holding one JSON number >= 0."""
+    """The table directory `path`: every file `<test file without .py>.json` holding one JSON number of seconds
+    (`_is_seconds`)."""
     found: dict[str, float] = {}
     for file in sorted(path.rglob("*")):
         if file.is_dir():
@@ -153,7 +173,7 @@ def _load_directory(path: Path) -> dict[str, float]:
         except (OSError, ValueError) as error:
             raise ShardError(f"{path}: {name} holds no seconds ({error})") from error
         if not _is_seconds(seconds):
-            raise ShardError(f"{path}: {name} must hold its seconds >= 0 as one number")
+            raise ShardError(f"{path}: {name} must hold its seconds from 0 to {MAX_SECONDS:g} as one number")
         found[name.removesuffix(SUFFIX) + ".py"] = float(seconds)
     return found
 
@@ -180,24 +200,47 @@ def _read_report(path: Path) -> dict[str, Any]:
 
 def _files(path: Path, payload: Mapping[str, Any]) -> dict[str, float]:
     """The seconds per test file of a report's `payload` (`_read_report`): every name a test file in its canonical form
-    (`_is_test_file`), every value finite seconds >= 0 (`_is_seconds`)."""
+    (`_is_test_file`), every value seconds from 0 to `MAX_SECONDS` (`_is_seconds`)."""
     files = payload["files"]
     if not isinstance(files, dict) or not all(
         isinstance(name, str) and _is_test_file(name) and _is_seconds(seconds) for name, seconds in files.items()
     ):
-        raise ShardError(f"{path}: files must map test files (canonical relative paths) to finite seconds >= 0")
+        raise ShardError(
+            f"{path}: files must map test files (canonical relative paths) to seconds from 0 to {MAX_SECONDS:g}"
+        )
     return {name: float(seconds) for name, seconds in files.items()}
+
+
+def _fs_limit(path: Path, name: str, fallback: int) -> int:
+    """The limit `name` of `os.pathconf` at `path`, `fallback` where the system names none (no `pathconf`, an error,
+    or no limit)."""
+    try:
+        value = os.pathconf(path, name)
+    except (AttributeError, OSError, ValueError):
+        return fallback
+    return value if value > 0 else fallback
 
 
 def write_seconds(path: Path, files: Mapping[str, float]) -> None:
     """Write `files` into the table directory `path`, one file per test file (module docstring), each replaced if it
     is there; the files of other test files stay. A name that is no test file in its canonical form (`_is_test_file`)
-    or a value that is no finite seconds >= 0 is refused before the first file is written, and so is a name whose file
-    clashes with the table on disk (a directory where its file goes, or a file where one of its directories goes, such
-    as an empty directory `x.json/` for `x.py`), so the table stays as it was."""
+    or a value that is no seconds from 0 to `MAX_SECONDS` (`_is_seconds`) is refused before the first file is
+    written, and so is a name whose file clashes with the table on disk (a directory where its file goes, or a file
+    where one of its directories goes, such as an empty directory `x.json/` for `x.py`) or whose file the file system
+    cannot name (a segment above its
+    `PC_NAME_MAX`, the path above its `PC_PATH_MAX`: `zznew/` and 252 `z` with `.py` is a test file of 255 bytes whose
+    table file needs 257, Review 2 of #2201 at 16fd001e), so the table stays as it was."""
     for name, seconds in files.items():
         if not _is_test_file(name) or not _is_seconds(seconds):
-            raise ShardError(f"{path}: {name!r}: no test file with finite seconds >= 0")
+            raise ShardError(f"{path}: {name!r}: no test file with seconds from 0 to {MAX_SECONDS:g}")
+    # the limits of the file system of the table, or of the nearest directory above it that exists
+    place = next(directory for directory in (path, *path.parents) if directory.exists())
+    name_max, path_max = _fs_limit(place, "PC_NAME_MAX", 255), _fs_limit(place, "PC_PATH_MAX", 4096)
+    for name in files:
+        file = Path(name.removesuffix(".py") + SUFFIX)
+        # a path with its terminating NUL must fit PC_PATH_MAX
+        if any(len(os.fsencode(part)) > name_max for part in file.parts) or len(os.fsencode(path / file)) >= path_max:
+            raise ShardError(f"{path}: {name!r}: its file's name is longer than the file system allows")
     for name in files:
         parts = Path(name.removesuffix(".py") + SUFFIX).parts
         blocked = [path.joinpath(*parts[:depth]) for depth in range(len(parts))]
@@ -221,11 +264,12 @@ def assign(paths: Iterable[str], count: int, seconds: Mapping[str, float]) -> di
 
 
 def pieces(seconds: float, limit: float | None) -> int:
-    """The pieces a test file of `seconds` is dealt out in: `ceil(seconds / limit)` above `limit`, else one (also
-    without a limit)."""
+    """The pieces a test file of `seconds` is dealt out in: `ceil(seconds / limit)` above `limit`, at most `MAX_PIECES`,
+    else one (also without a limit). The cap comes before the rounding, so a quotient beyond every integer (`1e308`
+    over `180`, or over a denormal limit: infinity) costs nothing."""
     if limit is None or seconds <= limit:
         return 1
-    return math.ceil(seconds / limit)
+    return math.ceil(min(seconds / limit, MAX_PIECES))
 
 
 def deal(paths: Iterable[str], count: int, seconds: Mapping[str, float], limit: float | None) -> dict[str, list[int]]:
@@ -247,8 +291,8 @@ def deal(paths: Iterable[str], count: int, seconds: Mapping[str, float], limit: 
 
 
 def split_limit() -> float | None:
-    """The limit of `SPLIT_VARIABLE`, None when it is unset or empty; a value that is no positive number stops the
-    run."""
+    """The limit of `SPLIT_VARIABLE`, None when it is unset or empty; a value that is no finite number of at least
+    `MIN_SPLIT` seconds stops the run."""
     value = os.environ.get(SPLIT_VARIABLE, "").strip()
     if not value:
         return None
@@ -256,8 +300,8 @@ def split_limit() -> float | None:
         limit = float(value)
     except ValueError:
         limit = 0.0
-    if not math.isfinite(limit) or limit <= 0:
-        raise ShardError(f"{SPLIT_VARIABLE} must be a positive number of seconds, not {value!r}")
+    if not math.isfinite(limit) or limit < MIN_SPLIT:
+        raise ShardError(f"{SPLIT_VARIABLE} must be a finite number of at least {MIN_SPLIT:g} seconds, not {value!r}")
     return limit
 
 

@@ -337,6 +337,40 @@ def test_the_fewest_shards_that_keep_each_within_the_limit() -> None:
     assert SCRIPT.MAX_SHARDS <= 256  # GitHub's most jobs of one matrix
 
 
+def test_the_shard_count_never_skips_a_count_that_fits() -> None:
+    """Review 2 of #2201 at 16fd001e: `fits` with `split` tolerates `SPLIT_TOLERANCE` above the limit, and the bound
+    `shard_count` starts at uses the same tolerated limit, so at the boundary it returns the fewest count that fits."""
+    limit = SCRIPT.SHARD_SECONDS
+    boundary = {"a.py": 100.0, "b.py": limit - 100.0 + 1e-8}
+    assert sum(boundary.values()) > limit
+    assert SCRIPT.fits(list(boundary), 1, boundary, split=True)
+    assert SCRIPT.shard_count(list(boundary), boundary, split=True) == 1
+    # 517 files of 0.1 s and one of 128.3 s: their float sum is just above 180
+    many = {f"t{index}.py": 0.1 for index in range(517)} | {"big.py": 128.3}
+    assert sum(many.values()) > limit
+    assert SCRIPT.fits(list(many), 1, many, split=True)
+    assert SCRIPT.shard_count(list(many), many, split=True) == 1
+    # beyond the tolerance: two shards, and the bound without `split` stays the exact limit
+    over = {"a.py": 100.0, "b.py": limit - 100.0 + 1e-3}
+    assert not SCRIPT.fits(list(over), 1, over, split=True)
+    assert SCRIPT.shard_count(list(over), over, split=True) == 2
+    assert not SCRIPT.fits(list(boundary), 1, boundary)
+    assert SCRIPT.shard_count(list(boundary), boundary) == 2
+
+
+def test_the_shard_count_counts_with_seconds_of_any_size() -> None:
+    """Review 2 of #2201 at 16fd001e: two files of `1e308` overflowed the bound of `shard_count` (`math.ceil` of
+    infinity), and `pieces` built a count beyond every shard; both are capped, so the plan ends at `MAX_SHARDS`, which
+    `budget_notes` names. The table and the reports refuse such seconds (`pytest_shard.MAX_SECONDS`)."""
+    huge = {"a.py": 1e308, "b.py": 1e308}
+    assert SCRIPT.shard_count(list(huge), huge, split=True) == SCRIPT.MAX_SHARDS
+    assert not SCRIPT.fits(list(huge), SCRIPT.MAX_SHARDS, huge, split=True)
+    assert SCRIPT.shard_count(list(huge), huge) == 2  # whole: a part of its own each
+    assert SCRIPT.SHARD_PLUGIN.pieces(1e30, SCRIPT.SHARD_SECONDS) == SCRIPT.SHARD_PLUGIN.MAX_PIECES
+    # the most a table holds plans without the cap: 480 pieces of 180
+    assert SCRIPT.SHARD_PLUGIN.pieces(SCRIPT.SHARD_PLUGIN.MAX_SECONDS, SCRIPT.SHARD_SECONDS) == 480
+
+
 def test_a_suite_beyond_the_most_shards_is_named(tmp_path: Path) -> None:
     root = tree(tmp_path)
     names = [f"hub/test_{index}.py" for index in range(SCRIPT.MAX_SHARDS + 1)]

@@ -164,6 +164,10 @@ def test_the_committed_table() -> None:
         '{"files": {"a.py": 1' + "0" * 329 + "}}",
         '{"files": {"./a.py": 1}}',
         '{"files": {"b//a.py": 1}}',
+        # Review 2 of #2201 at 16fd001e: seconds above MAX_SECONDS, and an escaped lone surrogate in a name
+        '{"files": {"a.py": 1e308}}',
+        '{"files": {"a.py": 86400.5}}',
+        '{"files": {"test_\\udcc3\\udca9.py": 1}}',
     ],
 )
 def test_a_broken_table_stops_the_run(tmp_path: Path, content: str) -> None:
@@ -203,6 +207,9 @@ def test_the_committed_tables_are_directories_of_one_file_per_test_file() -> Non
         ("a/test_a.json", "Infinity", "as one number"),
         ("a/test_a.json", "NaN", "as one number"),
         ("a/test_a.json", "1" + "0" * 329, "as one number"),
+        # Review 2 of #2201 at 16fd001e: finite seconds the plan cannot count with
+        ("a/test_a.json", "1e308", "as one number"),
+        ("a/test_a.json", "86400.5", "as one number"),
     ],
 )
 def test_a_broken_table_directory_stops_the_run(tmp_path: Path, name: str, content: str, message: str) -> None:
@@ -236,6 +243,8 @@ def test_the_table_directory_is_written_one_file_per_test_file(tmp_path: Path) -
         ("test_a.py", -1.0),
         ("test_a.py", float("inf")),
         ("test_a.py", float("nan")),
+        ("test_a.py", 1e308),
+        ("test_\udcc3\udca9.py", 1.0),
     ):
         with pytest.raises(shard.ShardError, match="no test file"):
             shard.write_seconds(table, {name: seconds})
@@ -476,11 +485,16 @@ def test_a_report_that_cannot_be_read_is_refused(
         ('{"files": {"a.py": Infinity}, "shard": "1/1", "complete": true}',),
         ('{"files": {"a.py": NaN}, "shard": "1/1", "complete": true}',),
         ('{"files": {"a.py": 1' + "0" * 329 + '}, "shard": "1/1", "complete": true}',),
-        # two finite pieces whose sum is no finite float
+        # two pieces within MAX_SECONDS whose sum is above it (at 50bef042: two of 1.7e308, whose sum is no float)
         (
-            json.dumps(piece("1/2", {"a.py": 1.7e308}, {"a.py": [1, 2]})),
-            json.dumps(piece("2/2", {"a.py": 1.7e308}, {"a.py": [1, 2]})),
+            json.dumps(piece("1/2", {"a.py": 50000.0}, {"a.py": [1, 2]})),
+            json.dumps(piece("2/2", {"a.py": 50000.0}, {"a.py": [1, 2]})),
         ),
+        # Review 2 of #2201 at 16fd001e: finite seconds the plan cannot count with (they renewed the table, exit 0)
+        ('{"files": {"a.py": 1e308}, "shard": "1/1", "complete": true}',),
+        ('{"files": {"a.py": 86400.5}, "shard": "1/1", "complete": true}',),
+        # an escaped lone surrogate: a second spelling of a file (`main` wrote 0.2 over the entry of `hub/test_é.py`)
+        ('{"files": {"hub/test_\\udcc3\\udca9.py": 0.2}, "shard": "1/1"}',),
         # the pieces of a file the report does not measure: the measured a.py would be renewed whole with 7
         (json.dumps({"files": {"a.py": 7}, "shard": "1/2", "split": {"b.py": [1, 2]}, "plan": "p", "complete": True}),),
         # a file that is no test file after one that is: a.py must not be written before the refusal
@@ -572,6 +586,79 @@ def test_writing_a_name_that_clashes_with_the_table_is_refused(tmp_path: Path) -
     assert (table / "test_a.json").read_text(encoding="utf-8") == "1.0\n"
     with pytest.raises(shard.ShardError, match="clashes"):
         shard.write_seconds(table / "test_a.json", {"test_z.py": 2.0})
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_a_second_spelling_by_surrogates_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], complete: bool
+) -> None:
+    """Review 2 of #2201 at 16fd001e: JSON decodes `\\udcc3\\udca9` to lone surrogates, which Python writes as the
+    bytes of `é`: the same file as `hub/test_é.py`. From a run that did not finish it wrote 0.2 over the entry 100 (exit
+    0); beside a report of `hub/test_é.py` it escaped the refusal of a double count. Both are refused, the table
+    stays."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"hub/test_é.py": 100.0})
+    texts = [
+        '{"files": {"hub/test_\\udcc3\\udca9.py": 0.2}, "shard": "1/2"' + (', "complete": true}' if complete else "}")
+    ]
+    if complete:
+        texts.append(json.dumps({"files": {"hub/test_é.py": 3.0}, "shard": "2/2", "complete": True}))
+    paths = []
+    for number, text in enumerate(texts):
+        path = tmp_path / f"report{number}.json"
+        path.write_text(text, encoding="utf-8")
+        paths.append(str(path))
+    assert shard.main([str(table), *paths]) == 1
+    out, err = capsys.readouterr()
+    assert "canonical" in err
+    assert "Traceback" not in err
+    assert out == ""
+    assert shard.load_seconds(table) == {"hub/test_é.py": 100.0}
+    assert [path.name for path in (table / "hub").iterdir()] == ["test_é.json"]
+
+
+def test_a_name_the_file_system_cannot_hold_leaves_the_table_as_it_was(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review 2 of #2201 at 16fd001e: `zznew/` and 252 `z` with `.py` is a test file of 255 bytes, but its table file
+    needs 257; `main` wrote `a.json` and then stopped with an uncaught `OSError` (Errno 36). A segment above the file
+    system's `PC_NAME_MAX` and a path above its `PC_PATH_MAX` are refused before the first write."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"a.py": 100.0})
+    deep = "/".join(["d" * 250] * 17) + "/test_a.py"  # every segment fits, the path is above 4,096 bytes
+    for name in ("zznew/" + "z" * 252 + ".py", "z" * 252 + ".py", deep):
+        report = tmp_path / "report.json"
+        report.write_text(
+            json.dumps({"files": {"a.py": 1.0, name: 2.0}, "shard": "1/1", "complete": True}), encoding="utf-8"
+        )
+        assert shard.main([str(table), str(report)]) == 1
+        out, err = capsys.readouterr()
+        assert "longer than the file system allows" in err
+        assert "Traceback" not in err
+        assert out == ""
+        assert sorted(path.name for path in table.iterdir()) == ["a.json"]
+        assert shard.load_seconds(table) == {"a.py": 100.0}
+    # the longest name that fits: a table file of 255 bytes
+    shard.write_seconds(table, {"z" * 250 + ".py": 1.0})
+    assert shard.load_seconds(table)["z" * 250 + ".py"] == 1.0
+
+
+def test_the_limits_of_the_file_system_fall_back_where_the_system_names_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`_fs_limit` reads `os.pathconf`; without it (another system), on an error or without a limit (-1) it takes the
+    fallback, so `write_seconds` still refuses a segment above 255 bytes."""
+    assert shard._fs_limit(tmp_path, "PC_NAME_MAX", 1) == os.pathconf(tmp_path, "PC_NAME_MAX")
+    assert shard._fs_limit(tmp_path / "missing", "PC_NAME_MAX", 7) == 7
+    monkeypatch.setattr(os, "pathconf", lambda _path, _name: -1)
+    assert shard._fs_limit(tmp_path, "PC_NAME_MAX", 7) == 7
+    monkeypatch.delattr(os, "pathconf")
+    assert shard._fs_limit(tmp_path, "PC_NAME_MAX", 7) == 7
+    table = tmp_path / "new" / "seconds"  # not there yet: the limits of the nearest directory that exists
+    with pytest.raises(shard.ShardError, match="longer than the file system allows"):
+        shard.write_seconds(table, {"z" * 252 + ".py": 1.0})
+    shard.write_seconds(table, {"z" * 250 + ".py": 1.0})
+    assert shard.load_seconds(table) == {"z" * 250 + ".py": 1.0}
 
 
 def finished(exitstatus: int = 0, shouldfail: object = False, shouldstop: object = False) -> dict[str, Any]:
@@ -715,11 +802,28 @@ def test_a_file_above_the_split_limit_is_dealt_out_in_pieces() -> None:
     assert shard.deal({"big.py": 1000.0}, 2, {"big.py": 1000.0}, 180.0) == {"big.py": [1, 2, 1, 2, 1, 2]}
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "x", "nan", "inf"])
+@pytest.mark.parametrize("value", ["0", "-1", "x", "nan", "inf", "0.999", "1e-309"])
 def test_an_invalid_split_limit_stops_the_run(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """Review 2 of #2201 at 16fd001e: a denormal limit (`1e-309`) passed and overflowed `deal`; a limit below
+    `MIN_SPLIT` stops the run."""
     monkeypatch.setenv(shard.SPLIT_VARIABLE, value)
     with pytest.raises(shard.ShardError, match=shard.SPLIT_VARIABLE):
         shard.split_limit()
+
+
+def test_every_accepted_split_limit_and_seconds_can_be_dealt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2201 at 16fd001e: `pieces(1e30, 180)` was a count of 28 digits, and `deal` builds one entry per
+    piece. The smallest limit and the most seconds a table holds deal at most `MAX_PIECES` pieces of a file; the cap
+    holds for any quotient, also infinity."""
+    monkeypatch.setenv(shard.SPLIT_VARIABLE, "1")
+    assert shard.split_limit() == shard.MIN_SPLIT
+    assert shard.pieces(shard.MAX_SECONDS, shard.MIN_SPLIT) == shard.MAX_PIECES
+    assert shard.pieces(1e30, 180.0) == shard.MAX_PIECES
+    assert shard.pieces(1e300, 1e-309) == shard.MAX_PIECES
+    assert shard.pieces(shard.MAX_PIECES * 2.0 - 1.0, 2.0) == shard.MAX_PIECES  # the cap rounds up as before
+    dealt = shard.deal(["a.py"], 3, {"a.py": shard.MAX_SECONDS}, shard.MIN_SPLIT)
+    assert len(dealt["a.py"]) == shard.MAX_PIECES
+    assert sorted(set(dealt["a.py"])) == [1, 2, 3]
 
 
 @pytest.mark.parametrize("count", [2, 3, 4])
