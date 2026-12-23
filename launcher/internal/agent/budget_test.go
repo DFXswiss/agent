@@ -34,10 +34,25 @@ func (w *world) results(id string) []Result {
 	return append([]Result(nil), w.hub.results[id]...)
 }
 
+// called counts the calls of the Lima double in made whose arguments begin with command (`create --name=vm-…`,
+// `start vm-…`, `stop vm-…`), so an order carried out twice shows even where its results are equal.
+func called(made, command string) int {
+	count := 0
+	for _, line := range strings.Split(made, "\n") {
+		if strings.HasPrefix(line, "--tty=false "+command+" ") || line == "--tty=false "+command {
+			count++
+		}
+	}
+	return count
+}
+
 // A restart, then four orders handed out at once - three stops and a start, five limactl calls: the new process's
-// budget spaces the calls one a second, and every order ends done with one result, none failed.
+// budget spaces the calls one a second, and every order ends done with one result, none failed. The hub double ends an
+// order with its first result like the real hub, so one result per order is what the hub gets; and the Lima double
+// saw each order's calls once.
 func TestARestartThenSeveralOrdersAtOnceAllEndDoneAndNoneFails(t *testing.T) {
 	w := newWorld(t)
+	w.hub.firstEnds = true
 	vms := []string{"vm-0000a001", "vm-0000a002", "vm-0000a003"}
 	for _, vm := range vms {
 		w.start(t, vm)
@@ -47,6 +62,7 @@ func TestARestartThenSeveralOrdersAtOnceAllEndDoneAndNoneFails(t *testing.T) {
 	// the budget of a new process (cmd/agent-launcher builds it with spawn.New): one call a second in its first minute
 	budget := spawn.New(nil)
 	w.agent.Lima.Budget = budget
+	before := calls(t, w)
 	var ids []string
 	for _, vm := range vms {
 		ids = append(ids, w.order(t, "stop", map[string]any{"vm_id": vm}))
@@ -68,6 +84,18 @@ func TestARestartThenSeveralOrdersAtOnceAllEndDoneAndNoneFails(t *testing.T) {
 	if elapsed < 3*spawn.Spacing || elapsed >= spawn.Settle {
 		t.Fatalf("the five calls took %v", elapsed)
 	}
+	made := strings.TrimPrefix(calls(t, w), before)
+	if called(made, "create --name=vm-0000a004") != 1 || called(made, "start vm-0000a004") != 1 {
+		t.Fatalf("the start was not carried out exactly once:\n%s", made)
+	}
+	for _, vm := range vms {
+		if called(made, "stop "+vm) != 1 {
+			t.Fatalf("the stop of %s was not carried out exactly once:\n%s", vm, made)
+		}
+	}
+	if lines := strings.Count(made, "\n"); lines != 5 {
+		t.Fatalf("%d limactl calls for five:\n%s", lines, made)
+	}
 	w.agent.Lima.Budget = spawn.NewBounded(nil, spawn.MaxConcurrent, spawn.PerMinute)
 }
 
@@ -75,6 +103,7 @@ func TestARestartThenSeveralOrdersAtOnceAllEndDoneAndNoneFails(t *testing.T) {
 // nothing and leave no marker; once the budget has room again, a later round takes each and ends it with one result.
 func TestAnOrderTheBudgetCannotBeginGetsNoResultAndIsTakenLater(t *testing.T) {
 	w := newWorld(t)
+	w.hub.firstEnds = true
 	w.withLog(t)
 	w.start(t, "vm-0000b001")
 	w.start(t, "vm-0000b002")
@@ -123,8 +152,12 @@ func TestAnOrderTheBudgetCannotBeginGetsNoResultAndIsTakenLater(t *testing.T) {
 			t.Fatalf("%s ended %+v once the budget had room", id, results)
 		}
 	}
-	if created := strings.Count(strings.TrimPrefix(calls(t, w), before), " create "); created != 1 {
-		t.Fatalf("the start created %d VMs", created)
+	made := strings.TrimPrefix(calls(t, w), before)
+	for _, command := range []string{"stop vm-0000b001", "delete --force vm-0000b002", "create --name=vm-0000b003",
+		"start vm-0000b003"} {
+		if called(made, command) != 1 {
+			t.Fatalf("%q was not called exactly once:\n%s", command, made)
+		}
 	}
 }
 
@@ -132,13 +165,14 @@ func TestAnOrderTheBudgetCannotBeginGetsNoResultAndIsTakenLater(t *testing.T) {
 // (limactl start) fails it `budget`.
 func TestACallTheBudgetRefusesAfterTheOrderBeganFailsItBudget(t *testing.T) {
 	w := newWorld(t)
+	w.hub.firstEnds = true
 	w.agent.Lima.Budget = spawn.NewBounded(nil, spawn.MaxConcurrent, 1)
 	id := w.start(t, "vm-0000c001")
 	w.settle(t)
-	if got := w.result(t, id); got.Outcome != "failed" || faultOf(got) != "budget" {
-		t.Fatalf("a start refused after its create ended %+v", got)
+	if results := w.results(id); len(results) != 1 || results[0].Outcome != "failed" || faultOf(results[0]) != "budget" {
+		t.Fatalf("a start refused after its create ended %+v", results)
 	}
-	if made := calls(t, w); strings.Count(made, " create ") != 1 || strings.Contains(made, " start ") {
+	if made := calls(t, w); called(made, "create --name=vm-0000c001") != 1 || called(made, "start vm-0000c001") != 0 {
 		t.Fatalf("calls:\n%s", made)
 	}
 	w.agent.Lima.Budget = spawn.NewBounded(nil, spawn.MaxConcurrent, spawn.PerMinute)

@@ -52,12 +52,31 @@ delete) case "$4" in vm-000051*) sleep 1 ;; esac
 esac
 `
 
+// fakeHub is the hub double. By default it hands out every order of its queue in every round, also one it holds a
+// result of, so the tests reach the launcher's answer to a repeated order; with firstEnds it hands out, like the real
+// hub (agent_hub.launcher.orders: the first result ends a queued order), only the orders without a result. It records
+// every result posted, so a second post of one order shows.
 type fakeHub struct {
-	mu      sync.Mutex
-	orders  []json.RawMessage
-	results map[string][]Result
-	reports []report.Report
-	down    bool
+	mu        sync.Mutex
+	orders    []json.RawMessage
+	results   map[string][]Result
+	reports   []report.Report
+	down      bool
+	firstEnds bool
+}
+
+// open is the orders the double hands out now. The caller holds h.mu.
+func (h *fakeHub) open() []json.RawMessage {
+	if !h.firstEnds {
+		return h.orders
+	}
+	queued := []json.RawMessage{}
+	for _, raw := range h.orders {
+		if len(h.results[orders.ID(raw)]) == 0 {
+			queued = append(queued, raw)
+		}
+	}
+	return queued
 }
 
 func (h *fakeHub) Call(_ context.Context, method, target string, body any, into any) error {
@@ -73,9 +92,9 @@ func (h *fakeHub) Call(_ context.Context, method, target string, body any, into 
 		var got report.Report
 		_ = json.Unmarshal(raw, &got)
 		h.reports = append(h.reports, got)
-		answer = map[string]int{"open_orders": len(h.orders)}
+		answer = map[string]int{"open_orders": len(h.open())}
 	case method == "GET" && target == OrdersTarget:
-		answer = map[string]any{"orders": h.orders, "report_s": 15}
+		answer = map[string]any{"orders": h.open(), "report_s": 15}
 	case method == "POST" && strings.HasSuffix(target, "/result"):
 		id := strings.TrimSuffix(strings.TrimPrefix(target, OrdersTarget+"/"), "/result")
 		var result Result

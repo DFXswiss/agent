@@ -274,7 +274,7 @@ def test_a_second_installation_over_the_account_creates_nothing(device: Device, 
     ids=["account-uid", "account-group", "group-gid", "uid-taken", "uid-twice", "gid-taken"],
 )
 def test_a_collision_refuses_before_anything_changes(
-    device: Device, tmp_path: Path, users: str, primary: str, groups: str, reason: str
+    device: Device, tmp_path: Path, *, users: str, primary: str, groups: str, reason: str
 ) -> None:
     directory(device, SYSTEM_USERS + users, SYSTEM_PRIMARY + primary, SYSTEM_GROUPS + groups)
     result = install(device, tmp_path)
