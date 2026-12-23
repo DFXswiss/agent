@@ -303,16 +303,16 @@ def _slot(at: datetime) -> int:
 
 def floor_of(claimed: store.Claimed, newest: datetime | None, now: datetime) -> tuple[datetime, bool]:
     """The floor of a walk that starts at `now` and whether it is a sweep (module docstring, step 1); `newest` is the
-    arrival of the hub's newest stored delivery, read for a hook's first walk only."""
+    arrival of the hub's newest stored delivery, read for a hook's first walk only. The first walk's floor bounds every
+    walk where the attempts are taken, `_walk`'s `bottom`, so a floor below it selects nothing more."""
     if claimed.compared_through is None:
         return (now if newest is None else newest) - timedelta(seconds=LATE_SECONDS), True
     if claimed.compared_at is not None and _slot(claimed.compared_at) == _slot(now):
-        floor, sweep = claimed.compared_through - timedelta(seconds=RECENT_SECONDS), False
-    else:
-        swept = claimed.swept_through or claimed.compared_through  # a first walk is a sweep: both are set together
-        reach = claimed.compared_through - timedelta(seconds=SWEEP_REACH_SECONDS)
-        floor, sweep = min(reach, swept - timedelta(seconds=LATE_SECONDS)), True
-    return (floor if claimed.first_floor is None else max(floor, claimed.first_floor)), sweep
+        return claimed.compared_through - timedelta(seconds=RECENT_SECONDS), False
+    swept = claimed.swept_through or claimed.compared_through  # a first walk is a sweep: both are set together
+    return min(
+        claimed.compared_through - timedelta(seconds=SWEEP_REACH_SECONDS), swept - timedelta(seconds=LATE_SECONDS)
+    ), True
 
 
 def _first(claimed: store.Claimed, walk: _Walk) -> datetime | None:
