@@ -1197,9 +1197,9 @@ No line is longer than 400 characters, and a table holds short facts only; a tab
 Add a fact as a new line or list entry, never as a clause appended inside an existing sentence: then two pull requests that change different sentences merge without conflict.
 There, `python3 scripts/check_markdown.py` names every line that breaks the rule, and `python3 scripts/reflow_markdown.py <file>` reflows a file.
 
-Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
-VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
-it (ADR-552).
+Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
+fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
+(ADR-552).
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
 session runs only targeted tests of the changed files (ADR-655).
