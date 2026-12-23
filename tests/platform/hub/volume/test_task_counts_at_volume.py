@@ -278,8 +278,11 @@ def _fold(desk: Desk, database: HubDatabase, steps: list[float]) -> None:
         kept.run(context)
     finally:
         waits.finish()
-    while kept.run(context):
-        pass
+    for _ in range(1000):
+        with context.pool.connection() as connection:
+            if kept.status(connection, [UUID(desk.wg)])["job"]["marked"] == 0:
+                break
+        kept.run(context)
     print(_steps_line(f"fold of {FOLDED} written tasks", steps), flush=True)
     print(waits.line("fold"), flush=True)
     desk.execute("UPDATE hub.task_count_wg SET checked_at = NULL WHERE wg_id = %s", desk.wg)
