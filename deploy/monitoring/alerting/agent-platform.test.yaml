@@ -827,7 +827,7 @@ tests:
 
   # The ledger of GitHub's deliveries (ADR-2032 S1): app:1 has deliveries refused for their signature from the start and
   # fires after the 5 minutes the rule waits, naming the reason; its gap of missing deliveries closes after a minute
-  # (a redelivery arrived) and never fires; app:2 is healthy.
+  # (a person redelivered it from GitHub's list) and never fires; app:2 is healthy.
   - interval: 15s
     input_series:
       - series: 'agent_hub_github_hook_unhealthy{server="hub-host", hook="app:1", reason="signature"}'
@@ -845,7 +845,8 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", reason: signature }
 
-  # A gap the ledger closes as expired after minute 5 fires at the next evaluation; gaps closed as stored never do.
+  # A gap the ledger closes as expired after minute 5 fires at the next evaluation; gaps closed as stored never do. The
+  # series start at 0 as the hub writes them: every counter of a compared hook from its first textfile on.
   - interval: 15s
     input_series:
       - series: 'agent_hub_github_delivery_gaps_closed_total{server="hub-host", hook="app:1", closed_by="expired"}'

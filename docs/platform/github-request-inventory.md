@@ -630,7 +630,10 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   S1b is the echo of own writes (signal 4).
   S1c is the redelivery, with O-3's path of the owners' webhooks behind a switch of its own; its code of #2090's first round is kept on the branch `adr-2032-s1c-redelivery`.
   Its open points are a refused redelivery asked every pass (a `tried_at` with a backoff and a bound of its own) and the bound of a burst against section 5.2's 90 seconds (a dated line here, or more asks per pass while the budget allows).
-  After S1a alone, the cases of section 5.2 are covered so: "never comes" is FOUND and shown within the comparison's bound (an open gap, the reason `missing`, the alarm) but not yet repaired by a redelivery; it closes `stored` when the delivery arrives by GitHub's own retry or a person's redelivery, and `expired` after GitHub's three days.
+  After S1a alone, the cases of section 5.2 are covered so: "never comes" is FOUND and shown within the comparison's bound (an open gap, the reason `missing`, the alarm) but not yet repaired by a redelivery.
+  GitHub sends a delivery once and does not deliver a failed one again by itself, so the gap closes `stored` only when a person redelivers it from GitHub's list, and `expired` after GitHub's three days.
+  Amended on 2026-12-23 (third pass of Review 1 of #2090): what running S1a costs decides when it runs - the switch `github_delivery_ledger` is activated only after S1c is merged, because without the redelivery every failed delivery keeps its hook unhealthy until a person redelivers it or three days pass.
+  A listed answer `2XX` the hub does not hold, sent more than 60 seconds before the walk, is an open gap of its own reason `unstored` (the route answers `2XX` only after the delivery is stored, so the hub lost it or another receiver answered), with the hook's reason `unstored`; a younger one is held until a later walk compares it again.
   "Is refused for its size" and for its owner are settled gaps; "the hook has a wrong secret" is an open `signature` gap and the reason `signature`; "the hub was down" is found by the walk back, every missed delivery an open gap; down for more than three days asks for an import; more than 2 000 missing in one walk asks for an import.
   In every case the reader's reconciliation of ADR-1137 keeps the listed repositories current as today.
 - The echo of own writes (S1b): the hub records the object and the family of an own write only for some of its own writers, and an echo of every write would add a statement to the write path of a session's operation, which the owner's limits keep out.
@@ -643,24 +646,33 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   An App the hub is configured for whose hook is not compared (a refused or unverified provider, an incomplete installation setting) is shown `not_compared` while the switch is on.
 - The late margin: a delivery GitHub lists up to `LATE_SECONDS` = 600 seconds after it sent it is compared - an assumption, not verified before the release.
   Each pass compares 60 seconds below the newest delivery of the last complete walk; the first walk of each 300 seconds of the hub's clock (a sweep) compares 930 seconds below it and at least 600 seconds below the newest delivery the last complete sweep covered (`swept_through`), so a walk that spans many passes leaves no late delivery behind.
-  The measurement of the assumption: on a walk's last page, which it fetched anyway, the attempts below its floor are compared too, and one the hub does not hold and had no gap for was listed later than the floor allowed; its gap counts in `agent_hub_github_delivery_gaps_beyond_margin_total`.
+  The measurement of the assumption: on a sweep's last page, which it fetched anyway, the attempts below its floor are compared too, and one the hub does not hold and had no gap for was listed later than the margin allowed; its gap counts in `agent_hub_github_delivery_gaps_beyond_margin_total`.
+  Only a sweep counts: its floor lies at least 600 seconds below what the last sweep covered, while the floor of any other walk lies only 60 seconds back, and a delivery listed later than that is compared by the next sweep, inside the margin.
 - A hook's first walk starts at the hub's newest stored delivery, or with none at its first pass, less the margin: what GitHub lists below that is not compared, so the first walk reads at most the margin's pages and not GitHub's three days (about 7.7 hours at the measured peak of 6 417 deliveries an hour).
 - The requests, derived from the code (`ledger` module docstring): one list request per page of 100 attempts; for a hook listing `r` attempts an hour, a pass reads `ceil(r x 90 / 360 000)` pages and a sweep `ceil(r x 960 / 360 000)`, twelve sweeps an hour among the 120 passes.
-  So 120 an hour up to 375 attempts an hour, 108 + 12 x 11 = 240 an hour at 4 000, 216 + 12 x 18 = 432 an hour at the measured peak of 6 417; at most 12 pages a pass (1 440 an hour) while a walk catches up after a stop.
+  So 120 an hour up to 375 attempts an hour, 108 + 12 x 11 = 240 an hour at 4 000, 216 + 12 x 18 = 432 an hour at the measured peak of 6 417; at most 12 pages a pass while a walk catches up after a stop, and one more after a cursor GitHub refused (13, 1 560 an hour).
   All carry the App's JWT, which GitHub counts against the App's own limit, not the installation's `core`; S0's counter shows them (`agent_hub_github_requests_total{caller="job deliveryledger.compare"}`, endpoint `GET /app/hook/deliveries`).
 - The App's budget: the ledger is the lowest-priority user of the App's own JWT limit.
-  Before each request it reads its own reading of that limit, taken from its own answers only (the provider's guard, which every other answer of the provider feeds, is neither read nor fed), and sends nothing while fewer than `BUDGET_FLOOR` = 1 000 are left.
+  Before each request it reads its own reading of that limit, taken from its own answers only, and sends nothing while fewer than `BUDGET_FLOOR` = 1 000 are left.
+  The ledger's answers never feed the provider's guard; the guard does hold the ledger: through "DFX Agent"'s provider the ledger reads 0 while the guard admits no request (`hook_budget`), and its request goes through the provider's `_send`, which asks the guard first, so a low window of the provider's own answers stops the ledger as well.
   The other users of the App's JWT are the token mints - one per kept token key, about once an hour - and the providers' verification.
   The guard of the App's clients pauses every request below 200 (`PAUSE_BELOW`), and the floor is five times that, 800 points above the pause, which carries 800 mints in the hour of one reading; S0's counter measures the mints (`POST /app/installations/*/access_tokens`).
-  Without a reading (an answer without GitHub's rate headers) no floor applies, so the ledger reads one page a pass and no more and the hook shows `budget_unknown`.
+  Without a reading (an answer without GitHub's rate headers) no floor applies, so the ledger reads one page a pass and no more and the hook shows `budget_unknown` while the pass's last reading is missing.
+  One page a pass covers about 4 000 listed attempts an hour (100 in the 90 seconds a pass compares); a hook listing more falls behind and shows `not_compared` as well, until a reading comes.
   A rate limit answer to the ledger's own request holds only the ledger.
 - The import until S3: above 2 000 missing deliveries of one walk, above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.
+  What the pass's deadline leaves open stays recorded on the hook (`import_since`, `import_until`, `import_before`), and the next passes close it first; an import closes only the `failed` gaps its own walk listed.
   Until S3's import exists, the deliveries of that window stay incomplete in `hub.github_delivery_raw`, and the reader's reconciliation keeps the listed repositories current; the hook shows the reason `import` for 600 seconds (twice the reader's slowest period), and the walk that ends after them clears the record, so no alarm stays raised.
 - The lease: each pass claims its hook with its own ID for 200 seconds and checks in every transaction that it still holds it.
-  It sends no request after 60 seconds, its last request lasts at most 100 seconds (the provider's client waits up to its timeout of 20 seconds for each of the pool, the connect, the send, the headers and the first piece of the body; the reader App's list request is bounded to 50 seconds), and its last statements fit in the remaining 40.
+  It sends no request after 60 seconds, its last request lasts at most 100 seconds, and its last statements fit in the remaining 40.
+  The provider's client waits up to its timeout of 20 seconds for each of the pool, the connect, the send, the headers and the first piece of the body.
+  The reader App's list request lasts at most 60 seconds: 10 for each of the pool, the connect, the send and the headers, the body's deadline of 10, checked after each piece, and one read of 10 that began before it.
+  A pass that fails for another cause is logged, and the next hook's pass runs; the passes run one after another.
 - The queries of the measurement: deliveries found missing per day `sum by (hook) (increase(agent_hub_github_delivery_gaps_total{reason="failed"}[1d]))`; deliveries listed beyond the margin `sum by (hook) (increase(agent_hub_github_delivery_gaps_beyond_margin_total[1d]))`;
   the list's requests per hour per hook `sum by (exit, endpoint) (increase(agent_hub_github_requests_total{caller="job deliveryledger.compare"}[1h]))`, one exit per App; nothing is measured before the release.
-- What S1a does not verify yet: that GitHub lists a delivery within ten minutes (the measurement above), that a deactivated hook lists nothing (the double models it so, production's lists are read after the release) and the two premises of O-10, which stays open; a listed `413` is recorded as a settled gap, and the read of its repository comes with the synchronizer (S3, S6).
+- What S1a does not verify yet: that GitHub lists a delivery within ten minutes (the measurement above), that a deactivated hook lists nothing (the double models it so, production's lists are read after the release) and the two premises of O-10, which stays open.
+  Nor whether GitHub's answer to a request with the App's JWT carries the rate headers the budget is read from: without them the ledger reads one page a pass (above).
+  A listed `413` is recorded as a settled gap, and the read of its repository comes with the synchronizer (S3, S6).
 
 ### S2: hook kinds and every event
 
@@ -773,7 +785,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 What the packages add before anything is removed:
 
 - S1 adds 120 to 240 requests an hour per hook; for the App's hook they are sent with the App's JWT and are expected to count against the App's own identity, not against the installation whose `core` window runs low today.
-  Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 440 while a walk catches up, never below the App's budget floor (section 8, S1); S1a sends no redelivery.
+  Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 560 while a walk catches up (13 pages a pass with a refused cursor), never below the App's budget floor (section 8, S1); S1a sends no redelivery.
   GitHub's pages do not state the cost of these endpoints (V9 of [webhook-facts.md](github-request-inventory/webhook-facts.md)), so S1 measures it on its first day.
 - The anchor adds nothing before S7: until then the comparisons use the answers of the reconciliation that runs today.
 - S3 adds the import, once per repository, paced in the background lane, which ADR-1051 holds back whenever the steps a person waits for need the budget.
@@ -790,7 +802,7 @@ What the packages add before anything is removed:
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
 - Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
   Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted).
-  At 250 000 open gaps of one hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 46.1 ms and its route at most 4.1 ms in three runs on one core, measured on the code of #2090's 98414d67 (`hub-call-inventory/M-PR2090.md`).
+  At 250 000 open gaps of one hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 6.7 ms and its route at most 6.3 ms in three runs on one core, measured on the code of #2090's f835433f (`hub-call-inventory/M-PR2090.md`).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.
