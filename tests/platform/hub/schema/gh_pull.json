@@ -31,15 +31,16 @@
     ["written_at", "timestamp with time zone"],
     ["source", "text"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "a GitHub pull request as the newest stored delivery names it; its text only by seq and digest (ADR-2032 S3a,",
       "migration 20261222201947_github_mirror)"
     ],
     "writer": [
-      "a fact is replaced by its newer one, a reason closed once, a count added to, a position moved; nothing is",
-      "deleted (E-66, ADR-2032 S3a, migration 20261222201947_github_mirror)"
+      "a fact is replaced by its newer one; the rows are deleted only by the rebuild of the class projection, which",
+      "replays them from github_delivery_raw (ghmirror/projections.py; ADR-2032 S3a, migration",
+      "20261222201947_github_mirror)"
     ]
   }
 }

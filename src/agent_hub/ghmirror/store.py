@@ -271,10 +271,12 @@ class _Step:
     delivery: Delivery
     now: datetime
     applied: Applied
+    record: bool
+    """False for the rebuild (`agent_hub.ghmirror.projections`): the rows only, no reason, event or count."""
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one."""
-        if cause in open_causes(self.connection, subject):
+        if not self.record or cause in open_causes(self.connection, subject):
             return False
         open_reason(self.connection, subject, cause, self.delivery.seq, self.now, detail=detail)
         return True
@@ -286,7 +288,7 @@ class _Step:
         if decision in TIES:
             if self.open_once(subject, "tie"):
                 self.applied.ties.append(TABLES[subject.kind])
-        elif decision in (INSERT, REPLACE):
+        elif decision in (INSERT, REPLACE) and self.record:
             self.connection.execute(CLOSE, (self.now, self.delivery.seq, subject.kind, subject.object_id))
 
 
@@ -429,20 +431,20 @@ def _label(step: _Step, entry: LabelFact, owner: str | None) -> None:
     refusal = _refusal(step, found, None, entry.repository_id, deleted=entry.deleted, owner=owner)
     if not _guarded(step, subject, decision, refusal):
         return
-    if decision in WRITES:
-        step.connection.execute(
-            WRITE_LABEL,
-            (
-                entry.id,
-                entry.repository_id,
-                entry.name,
-                entry.color,
-                entry.deleted,
-                digest,
-                step.delivery.seq,
-                step.delivery.received_at,
-            ),
-        )
+    # a label has no time, so it knows no tie: a decision that is no skip writes (`decide`)
+    step.connection.execute(
+        WRITE_LABEL,
+        (
+            entry.id,
+            entry.repository_id,
+            entry.name,
+            entry.color,
+            entry.deleted,
+            digest,
+            step.delivery.seq,
+            step.delivery.received_at,
+        ),
+    )
     step.settle(subject, decision)
 
 
@@ -501,16 +503,17 @@ def _comment(step: _Step, comment: CommentFact, owner: str | None) -> None:
     step.settle(subject, decision)
 
 
-def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime) -> Applied:
-    """Write the facts of `delivery` (module docstring); `now` is the time of the reasons it opens or closes."""
-    step = _Step(connection, delivery, now, Applied())
+def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, record: bool = True) -> Applied:
+    """Write the facts of `delivery` (module docstring); `now` is the time of the reasons it opens or closes. Without
+    `record` (the rebuild) only the rows of the class `projection` are written: no reason, no event, no tie counted."""
+    step = _Step(connection, delivery, now, Applied(), record)
     owner = None if found.repo is None else _repo(step, found.repo, found.transferred)
     refused = found.pull is not None and _pull(step, found.pull)
     if found.labels and not refused:
         _labels(step, found.labels)
     if found.label is not None:
         _label(step, found.label, owner)
-    if found.pull_event is not None and not refused:
+    if found.pull_event is not None and not refused and record:
         event = found.pull_event
         connection.execute(
             ADD_EVENT,

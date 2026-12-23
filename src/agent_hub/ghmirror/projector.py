@@ -80,7 +80,8 @@ class Step:
     name: str
 
 
-def _payload(body: bytes) -> dict[str, Any] | None:
+def payload_of(body: bytes) -> dict[str, Any] | None:
+    """The JSON object of a stored body, None for a body that is none (`unreadable`)."""
     try:
         found = json.loads(body)
     except (ValueError, RecursionError):
@@ -96,7 +97,7 @@ def count(connection: Any, outcome: str, name: str, now: datetime, by: int = 1) 
 def _project(connection: Any, delivery: store.Delivery, event: str, body: bytes, now: datetime) -> tuple[str, str]:
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by."""
     seq = delivery.seq
-    payload = _payload(body)
+    payload = payload_of(body)
     if payload is None:
         store.record_reason(connection, store.Subject("delivery"), "unreadable", seq, now)
         return "unreadable", event

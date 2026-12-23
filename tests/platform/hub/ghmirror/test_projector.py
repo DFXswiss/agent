@@ -191,6 +191,51 @@ def test_a_tie_keeps_the_larger_digest_and_gets_a_reason_that_a_newer_fact_close
     assert one(writer, "SELECT closed_seq FROM hub.gh_sync_reason") == (seq,)
 
 
+def _archived(repo: Repo) -> dict[str, Any]:
+    payload = gh.event_payload("repository", repo, "archived")
+    payload["repository"]["archived"] = True
+    return payload
+
+
+TIES = {
+    "gh_repo": (
+        ("repository", gh.event_payload("repository", double(), "edited")),
+        ("repository", _archived(double())),
+        "SELECT archived, fact_digest FROM hub.gh_repo",
+    ),
+    "gh_pull": (
+        ("pull_request", gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000)),
+        ("pull_request", gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000)),
+        "SELECT array_to_string(labels, ','), fact_digest FROM hub.gh_pull",
+    ),
+    "gh_comment": (
+        ("issue_comment", gh.issue_comment(double(), 12, "edited", 3600, comment=41, body=FIRST)),
+        ("issue_comment", gh.issue_comment(double(), 12, "edited", 3600, comment=41, body=SECOND)),
+        "SELECT text_digest, fact_digest FROM hub.gh_comment",
+    ),
+}
+
+
+@pytest.mark.parametrize("table", sorted(TIES))
+def test_a_tie_keeps_the_larger_digest_in_both_orders(writer: Connection, table: str) -> None:
+    first, second, query = TIES[table]
+    kept = []
+    for order in ([first, second], [second, first]):
+        with writer.transaction(force_rollback=True):
+            deliver(writer, [Sent(*item) for item in order], NOW)
+            kept.append(one(writer, query))
+            assert counts(writer)[("tie", table)] == 1
+            assert [row[3] for row in reasons_of(writer) if row[3] != "foreign"] == ["tie"]
+    assert kept[0] == kept[1]
+    digests = [facts.fact_digest(found) for found in _facts_of(first, second)]
+    assert bytes(kept[0][1]) == max(digests)
+
+
+def _facts_of(*sent: tuple[str, dict[str, Any]]) -> list[Any]:
+    found = [facts.read(event, payload) for event, payload in sent]
+    return [item.comment or item.pull or item.repo for item in found]
+
+
 def test_a_tie_over_both_hooks_opens_one_reason_and_counts_once_in_every_order(writer: Connection) -> None:
     """Plan section 5.2: the two facts of a tie, each over both hooks, in every order of the four deliveries."""
     one_way = gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000)

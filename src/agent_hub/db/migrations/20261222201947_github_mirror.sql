@@ -18,7 +18,8 @@
 -- record of a comment, the declared auto-merge class of a pull request text).
 --
 -- The fact tables are a projection of the append-only `hub.github_delivery_raw` (`agent_hub.storage.history` class
--- `projection`): an overwritten fact is rebuilt from the delivery its row named in `seq`, so no trigger copies it into
+-- `projection`, rebuilt by `agent_hub.ghmirror.projections` with each row's `written_at` the `received_at` of its
+-- delivery): an overwritten fact is rebuilt from the delivery its row named in `seq`, so no trigger copies it into
 -- `hub.row_history`, whose selection would put one owner's facts into every organization's export (kind `hub`).
 -- `gh_sync_reason` is appended and closed once; `gh_count` only adds; `gh_position` holds the positions;
 -- `gh_compare` is the current result of the comparison, its changes counted in `gh_count`. The scope of the import
@@ -218,6 +219,9 @@ REVOKE ALL ON hub.gh_repo, hub.gh_pull, hub.gh_pull_event, hub.gh_label, hub.gh_
 GRANT SELECT, INSERT, UPDATE ON hub.gh_repo, hub.gh_pull, hub.gh_label, hub.gh_comment, hub.gh_a38_review,
   hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare TO {writer};
 GRANT SELECT, INSERT ON hub.gh_pull_event TO {writer};
+-- the rebuild of the tables of the class `projection` empties them before it replays the stored deliveries
+-- (`agent_hub.ghmirror.projections`, `agent-hub rebuild-projections`); nothing else deletes a row of the mirror
+GRANT DELETE ON hub.gh_repo, hub.gh_pull, hub.gh_label, hub.gh_comment, hub.gh_a38_review TO {writer};
 
 CREATE TRIGGER gh_pull_event_no_change BEFORE UPDATE OR DELETE ON hub.gh_pull_event
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
