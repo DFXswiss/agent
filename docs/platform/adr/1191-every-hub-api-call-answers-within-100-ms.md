@@ -68,13 +68,13 @@ Until #2267 every pass of a job ran on the default executor of the served hub's 
 The loops of one interval began together, and while 35 passes of 5 ms or more began within 150 ms of each other a request of 13 ms in the database waited 155.6 ms for a thread (inventory [F-PR2196](../hub-call-inventory/F-PR2196.md)).
 Since #2267 the job runner (`agent_hub.jobs.runner.JobRunner`) runs every pass on a pool of threads of its own, `agent-hub-job`, never on the requests' executor; the pass runs in a copy of the context that names the job, so its statements are still attributed to it.
 The first pass of each loop waits an offset of its own (`spread_offsets`): the jobs of one interval start in even steps below the smaller of the interval and 5 s, 185 ms apart or more with the jobs of #2267's snapshot, except the seven jobs every second at 143 ms; after the first pass the cadence is the one before.
-`JobRunner.stop` and `JobRunner.prepare` end the runner's threads; the stop waits for a running pass up to its grace period as before, and a pass still running after it ends on its own thread.
+`JobRunner.stop` and `JobRunner.prepare` end the runner's threads; the stop waits for a running pass up to its grace period as before, and a pass still running after it ends on its own thread: while any pass runs, also one of a direct `run_once`, the threads are never joined on the event loop.
 Only the jobs' passes move; everything else a job or the process hands over with `asyncio.to_thread` stays on the requests' executor, and the device lane is unchanged.
 The jobs still share the general pool of connections with the requests (`agent_hub.db.pool.GENERAL_POOL_MAX`, 10).
 So the runner has `job_workers()` threads: `timing.default_workers()`, at most `JOB_WORKERS_MAX`, half of that pool (5); with one connection per pass the jobs never hold more than half of the general pool, and the other half stays for the requests and the threads of the process.
 Without that bound a host of 6 cores or more gives 10 or more threads, the passes held every connection of the general pool, and a request waited for one up to the pool's timeout.
 A pass that holds two connections at once is not counted by the bound.
-#2267 measured the requests' wait for a connection while every job thread was busy and each pass held a connection (F-PR2196); a pool of the jobs' own is decided on these figures.
+#2267 measured the requests' wait for a connection while every job thread was busy and every pass first held a connection for 1.5 s (F-PR2196: `pool_wait_ms` at most 2.1 while the general pool had lent up to all of its 10 connections); a pool of the jobs' own is decided on these figures.
 
 ### 4. Rebuild, never exempt
 
