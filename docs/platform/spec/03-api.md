@@ -2154,7 +2154,7 @@ A topic given another workflow hands
 its tasks over the same way: `mapping`, stored with the topic, names the status that takes over, a status it does not
 name is taken over by the default status of its category.
 **The request moves no task** (inventory V-PR2182): it records one running move per topic concerned, which `GET
-…/topics/{topic}/workflow/move` answers; the hub job `workflows.moves` (every second, steps of at most 25 tasks,
+…/topics/{topic}/workflow/move` answers; the hub job `workflows.moves` (every second, steps of at most 10 tasks,
 each its own transaction with a pause after it) moves the tasks from what the rows store, also after a restart and
 whatever the feature switch says.
 A change while the topic's move runs adds its statuses to it.

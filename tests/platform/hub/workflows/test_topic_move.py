@@ -184,6 +184,29 @@ def test_the_read_counts_the_tasks_left_up_to_its_bound(desk: Desk, monkeypatch:
     assert (move_read["pending"], move_read["pending_more"]) == (3, False)
 
 
+def test_a_step_goes_on_above_its_cursor_and_forgets_it_with_its_status(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The move's cursor is the status it works on and the highest task ID it moved of it: the next step and the read's
+    count start above it, and it is forgotten once the status is done."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    subject, tasks, _new, own = _changed(desk, count=3)
+    (first,) = desk.rows("SELECT statuses[1] FROM hub.topic_move WHERE topic_id = %s", subject)[0]
+    assert moves.run(_context(desk)) == 2
+    ordered = sorted(UUID(task) for task in tasks)
+    assert desk.rows("SELECT cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s", subject) == [
+        (first, ordered[1])
+    ]
+    assert _read(desk, subject)["move"]["pending"] == 1
+    assert moves.run(_context(desk)) == 1
+    assert moves.run(_context(desk)) == 0
+    assert desk.rows("SELECT state, cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s", subject) == [
+        ("done", None, None)
+    ]
+    assert _held(desk, tasks) == [own[0]] * 3
+
+
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
     response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{new_id()}/workflow/move")
     assert refusal(response)[:2] == (404, "not_found")

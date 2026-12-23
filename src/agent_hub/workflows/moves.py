@@ -20,8 +20,10 @@ configuration (`store.CONFIG_LOCK`), the move's row, then at most `BATCH` tasks 
 move's statuses (`FOR NO KEY UPDATE`, in the order of their IDs, through the index `task_topic_status`), their update,
 one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause` `status_archived` or
 `workflow_change`, under the person who made the change: who archived the status, or who gave the topic its workflow -
-as before), and their frames. A status of which the topic holds no task leaves the move's list; at most `PROBES_MAX`
-such statuses per step. A move whose list is empty ends `done`. A step is idempotent - a task that holds its final
+as before), and their frames. The tasks of a status come in the order of their IDs above the move's cursor - the
+status it works on and the highest ID it moved of it -, so no step and no read walks the index entries of the tasks
+moved before (`step`). A status of which the topic holds no task leaves the move's list; at most `PROBES_MAX` such
+statuses per step. A move whose list is empty ends `done`. A step is idempotent - a task that holds its final
 status is no task of the list - and a step rolled back by a crash is done again by the next pass.
 
 **Readers while a move runs.** A task of a topic whose move runs may still hold a status that went: an archived one,
@@ -94,11 +96,12 @@ from agent_hub.tasks.fields import topic_known
 LOG = logging.getLogger("agent_hub.workflows")
 Connection = psycopg.Connection[Any]
 
-BATCH = 25
+BATCH = 10
 """The tasks one step moves at most: the time the step holds the organization's lock of the configuration and the
-task rows. Measured on a work VM of one core (inventory M-PR2190): a step of 200 tasks took 69 to 77 ms in the median
-and up to 125.5 ms; a step of 50 took 9 ms in the median, but its update of the 50 rows up to 83.3 ms while the disk
-stalled; so 25."""
+task rows, and the write-ahead log its commit carries. Measured on a work VM of one core (inventory M-PR2190): a step
+of 200 tasks took 69 to 77 ms in the median and up to 125.5 ms; steps of 50 and of 25 took 5 to 9 ms in the median, but
+single ones up to 103.2 ms while the disk stalled (an update of the rows or a `COMMIT` of 83 ms); so 10, as the follow
+job of V39."""
 PENDING_MAX = 1000
 """The tasks still to move the read counts at most (`answer`): beyond it the answer says that more are left
 (`pending_more`). The count reads the index `task_topic_status`, one entry per task: every task of a topic of 100,000
@@ -106,7 +109,7 @@ took the read up to 120.6 ms (inventory M-PR2190)."""
 PROBES_MAX = 50
 """The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
 PASS_STEPS = 50
-"""The steps of one pass: at most 1,250 tasks."""
+"""The steps of one pass: at most 500 tasks."""
 PAUSE_SECONDS = 0.01
 """The pause after each step: the job runs in the hub's process, and its work in one stretch takes a share of a core
 that a request waits for (as the follow job, inventory V39)."""
@@ -256,21 +259,29 @@ def _final(connection: Connection, topic: UUID, status: UUID) -> tuple[UUID | No
     return target, STATUS_ARCHIVED if archived else WORKFLOW_CHANGE, person
 
 
-def _move(connection: Connection, topic: UUID, status: UUID, now: datetime, effects: Effects) -> int:
-    """At most `BATCH` tasks of `topic` that hold `status`, moved to their final status with their audit rows and
-    frames (module docstring): the number moved."""
+FIRST_ID = UUID(int=0)
+"""Below every task ID: the start of a status that has no cursor yet."""
+
+
+def _move(
+    connection: Connection, topic: UUID, status: UUID, after: UUID | None, *, now: datetime, effects: Effects
+) -> tuple[int, UUID | None]:
+    """At most `BATCH` tasks of `topic` that hold `status` with an ID above `after` (the move's cursor, `step`), moved
+    to their final status with their audit rows and frames: how many, and the highest ID moved (None when none was
+    left)."""
     target, cause, person = _final(connection, topic, status)
     if target == status:
         # the status is a live one of the topic's workflow again: no task of it is to move
-        return 0
+        return 0, None
     moved = connection.execute(
-        "WITH held AS (SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s ORDER BY id LIMIT %s"
+        "WITH held AS (SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s ORDER BY id LIMIT %s"
         " FOR NO KEY UPDATE) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held WHERE t.id = held.id"
         f" RETURNING {', '.join(f't.{name}' for name in _TASK_COLUMNS)}, t.status_id, t.created_at",
-        (topic, status, BATCH, target, now),
+        (topic, status, after or FIRST_ID, BATCH, target, now),
     ).fetchall()
     if not moved:
-        return 0
+        return 0, None
+    last = max(cast(UUID, row[0]) for row in moved)
     moved.sort(key=lambda row: (row[7], row[0]))
     actor = Actor("user", person)
     append_audits(
@@ -293,41 +304,53 @@ def _move(connection: Connection, topic: UUID, status: UUID, now: datetime, effe
     framed = rows.tasks_json(connection, [row[0] for row in moved])
     for row in moved:
         effects.org_frame(row[1], "task", framed.get(row[0]) or {})
-    return len(moved)
+    return len(moved), last
 
 
 def step(connection: Connection, move: Move, now: datetime, effects: Effects) -> int | None:
     """One step of `move` (module docstring): the number of tasks it moved, 0 when it only found statuses without a
     task, None when the move ended (or another pass ended it meanwhile, or it is not due any more). Everything it acts
-    on is read under its locks: the move's statuses as they are now, the configuration, the tasks; a change that
-    committed after `due` read the move is the one the step carries out. A step that moves tasks or ends the move sets
-    the failed steps in a row back to 0."""
+    on is read under its locks: the move's statuses and cursor as they are now, the configuration, the tasks; a change
+    that committed after `due` read the move is the one the step carries out. A step that moves tasks or ends the move
+    sets the failed steps in a row back to 0.
+
+    The cursor (`cursor_status`, `cursor`) is the status the move works on and the highest task ID it moved of it: the
+    next tasks of that status are those above it, so no step and no read walks the index entries of the tasks it moved
+    before, which stay until the table is vacuumed. A task never comes to hold a status that went (the trigger
+    `task_workflow_status`), so no task of it below the cursor is left; a cursor of another status than the first of the
+    list is not used (a change may have put a status before it)."""
     _lock_org(connection, move.org_id, step=True)
     held = connection.execute(
-        "SELECT statuses FROM hub.topic_move WHERE topic_id = %s AND state = 'running' AND next_at <= %s FOR UPDATE",
+        "SELECT statuses, cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s AND state = 'running'"
+        " AND next_at <= %s FOR UPDATE",
         (move.topic_id, now),
     ).fetchone()
     if held is None:
         return None
     statuses: list[UUID] = list(held[0])
+    cursor_status, cursor = cast(UUID | None, held[1]), cast(UUID | None, held[2])
     probes = 0
     while statuses and probes < PROBES_MAX:
-        count = _move(connection, move.topic_id, statuses[0], now, effects)
+        after = cursor if cursor_status == statuses[0] else None
+        count, last = _move(connection, move.topic_id, statuses[0], after, now=now, effects=effects)
         if count:
             connection.execute(
-                "UPDATE hub.topic_move SET statuses = %s::uuid[], moved = moved + %s, attempts = 0 WHERE topic_id = %s",
-                (statuses, count, move.topic_id),
+                "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s,"
+                " moved = moved + %s, attempts = 0 WHERE topic_id = %s",
+                (statuses, statuses[0], last, count, move.topic_id),
             )
             return count
         statuses.pop(0)
         probes += 1
     if statuses:
         connection.execute(
-            "UPDATE hub.topic_move SET statuses = %s::uuid[] WHERE topic_id = %s", (statuses, move.topic_id)
+            "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = NULL, cursor = NULL WHERE topic_id = %s",
+            (statuses, move.topic_id),
         )
         return 0
     connection.execute(
-        "UPDATE hub.topic_move SET statuses = '{}', state = 'done', attempts = 0, finished_at = %s WHERE topic_id = %s",
+        "UPDATE hub.topic_move SET statuses = '{}', cursor_status = NULL, cursor = NULL, state = 'done', attempts = 0,"
+        " finished_at = %s WHERE topic_id = %s",
         (now, move.topic_id),
     )
     return None
@@ -401,8 +424,12 @@ def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
     2)."""
     found = connection.execute(
         "SELECT m.state, m.requested_at, m.finished_at, m.attempts, m.reason, m.moved,"
-        " (SELECT count(*) FROM (SELECT 1 FROM hub.task t WHERE t.topic_id = m.topic_id"
-        " AND t.status_id = ANY(m.statuses) LIMIT %s) p)"
+        " (SELECT count(*) FROM ("
+        # the status the move works on: only above its cursor (`step`), never the entries of the tasks it moved
+        "SELECT 1 FROM hub.task t WHERE m.cursor_status = ANY(m.statuses) AND t.topic_id = m.topic_id"
+        " AND t.status_id = m.cursor_status AND t.id > m.cursor"
+        " UNION ALL SELECT 1 FROM hub.task t WHERE t.topic_id = m.topic_id"
+        " AND t.status_id = ANY(array_remove(m.statuses, m.cursor_status)) LIMIT %s) p)"
         " FROM hub.topic_move m WHERE m.topic_id = %s",
         (PENDING_MAX + 1, topic),
     ).fetchone()

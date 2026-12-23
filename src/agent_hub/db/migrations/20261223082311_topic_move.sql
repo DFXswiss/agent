@@ -14,7 +14,9 @@
 -- five times in a row (`attempts_exhausted`). `requested_by` is the person of the last change or retry, `requested_at`
 -- its time, `next_at` when the job takes the move next, `finished_at` when it ended, `moved` the tasks the job moved
 -- since the move was taken up last. `generation` counts the moves of the topic (1, then one more with each change and
--- each retry): the exact identity the job's failures are checked against. A new change adds its statuses to the row
+-- each retry): the exact identity the job's failures are checked against. `cursor_status` and `cursor` are the status
+-- the job works on and the highest task ID it moved of it: its next step and the read of the tasks still to move start
+-- above it, never on the index entries of the tasks moved before, which stay until the table is vacuumed. A new change adds its statuses to the row
 -- (one running move per topic); every overwritten value is kept in `hub.row_history` (`topic_move_history`), and
 -- nothing is deleted (rule E-66). IDs, codes, numbers and times only.
 --
@@ -35,6 +37,9 @@ CREATE TABLE hub.topic_move (
   reason       text        NULL CHECK (reason IN ('attempts_exhausted')),
   moved        bigint      NOT NULL DEFAULT 0 CHECK (moved >= 0),
   generation   bigint      NOT NULL DEFAULT 1 CHECK (generation >= 1),
+  cursor_status uuid       NULL,
+  cursor       uuid        NULL,
+  CONSTRAINT topic_move_cursor CHECK ((cursor_status IS NULL) = (cursor IS NULL)),
   CONSTRAINT topic_move_end CHECK ((state = 'running') = (finished_at IS NULL)),
   CONSTRAINT topic_move_reason CHECK ((state = 'failed') = (reason IS NOT NULL)),
   CONSTRAINT topic_move_done CHECK (state <> 'done' OR cardinality(statuses) = 0)

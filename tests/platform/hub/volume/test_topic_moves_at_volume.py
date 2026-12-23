@@ -21,7 +21,8 @@ and sent over real HTTP, one at a time, measured by the hub's own figures (`agen
   pause;
 - `archive`: `PUT /v1/orgs/{org}/workflows/{workflow}` archiving one held status of `B`'s workflow per request;
   `steps-archive`: every step until the move of `B` is done;
-- `retry`: `POST …/workflow/move/retry` of a move written `failed` on the test's own connection before each request.
+- `retry`: `POST …/workflow/move/retry` of a move that failed after 20 steps of one more change of `A` (written
+  `failed` on the test's own connection before each request, its statuses and cursor as the steps left them).
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_MOVES_TASKS`,
 `AGENT_HUB_MOVES_WARM` and `AGENT_HUB_MOVES_CHANGES` change the scene for a shorter local run.
@@ -159,6 +160,21 @@ def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> St
     return found
 
 
+def _some_steps(database: HubDatabase, clock: Any, count: int) -> None:
+    """`count` steps of the job, not measured."""
+    pool = open_pool(parse_connection_string(database.writer_url), max_size=1)
+    try:
+        for _ in range(count):
+            with pool.connection() as connection:
+                due = moves.due(connection, clock())
+            if due is None:
+                return
+            with transaction(pool) as connection:
+                moves.step(connection, due, clock(), Effects())
+    finally:
+        pool.close()
+
+
 @contextlib.contextmanager
 def _job_beside(database: HubDatabase, clock: Any) -> Iterator[list[int]]:
     """The job without a pause on a pool of its own while the block runs; the counts it moved."""
@@ -188,7 +204,7 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     monkeypatch.setattr(moves, "PAUSE_SECONDS", 0.0)
     began = time.perf_counter()
-    flows = [_flow(desk) for _ in range(CHANGES + 2)]
+    flows = [_flow(desk) for _ in range(CHANGES + 3)]
     a = topic(desk)
     assert assign(desk, a, flows[0].id).status_code == 200
     held_a = [s for s in flows[0].statuses if not s.get("category_default")][:HELD]
@@ -259,12 +275,18 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     print(json.dumps(stepped.document()), flush=True)
     found.append(stepped.document())
 
+    # a move that failed after some steps, as the job leaves it: one more change of A, 20 steps, then `failed` with its
+    # statuses and its cursor as they are
+    with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
+        assert change(client, CHANGES + 1).status_code == 200
+    _some_steps(migrated_db, desk.hub.clock, 20)
+
     def retry(client: httpx.Client, _index: int) -> httpx.Response:
         with psycopg.connect(migrated_db.writer_url, autocommit=True) as seed:
             seed.execute(
                 "UPDATE hub.topic_move SET state = 'failed', attempts = 5, finished_at = now(),"
-                " reason = 'attempts_exhausted', statuses = ARRAY[%s]::uuid[] WHERE topic_id = %s",
-                (held_a[0]["status_id"], a),
+                " reason = 'attempts_exhausted' WHERE topic_id = %s",
+                (a,),
             )
         return client.post(f"/v1/orgs/{org}/topics/{a}/workflow/move/retry", json={})
 
