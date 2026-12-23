@@ -263,6 +263,18 @@ PARAMS_KIND = "operation.params"
 GITHUB_PREFIX = "github."
 IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"})
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
+REPLAY_AUDIT = (
+    "SELECT detail->>'local_check' FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0"
+    " AND task_id = %s AND target_kind = 'operation' ORDER BY (- seq) DESC LIMIT 1"
+)
+"""The first audit row of an operation, which keeps the `local_check` of its registration (`_replay`, #2328).
+
+The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
+`audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`, migration `20261218203702_audit_target_action`), and
+`ORDER BY (- seq) DESC` is the order `seq` ascending of that index read backwards: the plan reads the few rows of one
+operation, never the audit history of its task, which `audit_task` would walk in the order `seq` (ADR-1191). The
+organization is the operation's own, the one `audit_step` wrote with its rows, so the result is the row the lookup by
+task, kind and operation read before."""
 FUTURE_SKEW = timedelta(seconds=120)
 """How far `requested_at` may lie ahead of the hub clock (the signature window of 03-api.md section 1)."""
 CHILD_MODEL_REFUSAL = "model_not_allowed"
@@ -583,7 +595,7 @@ def _replay(
     row = _one(
         connection,
         "SELECT session_id, task_id, wg_id, type, created_at, dedupe_epoch, dedupe_tag, params_event_id, duplicate_of,"
-        " github_identity, triggered_by, device_id, boot_key, boot_sig FROM hub.operation WHERE id = %s",
+        " github_identity, triggered_by, device_id, boot_key, boot_sig, org_id FROM hub.operation WHERE id = %s",
         (operation,),
     )
     decision = _one(
@@ -591,12 +603,7 @@ def _replay(
         "SELECT state, error_code FROM hub.operation_transition WHERE operation_id = %s AND seq = %s",
         (operation, DECISION_SEQ),
     )
-    audited = _one(
-        connection,
-        "SELECT detail->>'local_check' FROM hub.audit WHERE task_id = %s AND target_kind = 'operation'"
-        " AND target_id = %s ORDER BY seq LIMIT 1",
-        (request.task_id, request.operation_id),
-    )
+    audited = _one(connection, REPLAY_AUDIT, (row[14], request.operation_id, request.task_id))
     dedupe_given = (None, None) if request.dedupe is None else (request.dedupe.epoch, request.dedupe.tag)
     stored = (
         str(row[0]),
