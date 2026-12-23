@@ -1104,6 +1104,102 @@ def test_a_demotion_committed_while_a_transfer_write_waited_refuses_it(desk: Any
     assert items == ([] if job is None else [("pending",)])
 
 
+def test_a_rotation_that_waited_for_a_demotion_of_its_admin_is_refused(desk: Any) -> None:
+    """`orgowned.rotate_org` checks the admin right again under the organization's lock: a demotion of the rotating
+    admin holds the organization's row and commits while the rotation waits behind it, and the rotation is refused -
+    the epoch stays."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+    from agent_hub.wraps.rules import cred_epoch  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    result = _concurrent(
+        studio, _demotion(studio, studio.scene.admin), _rotation(studio, 2, []), waits_on=OWNER_RELATIONS
+    )
+    assert isinstance(result, HubError)
+    assert result.code in ("forbidden", "not_found")
+    with studio.hub.pool.connection() as connection:
+        assert cred_epoch(connection, studio.org) == 1
+
+
+def test_a_device_that_may_not_write_for_the_organization_takes_no_lock_of_it(desk: Any) -> None:
+    """`PUT /v1/device/credentials/{org}/...` checks the writer before it takes the owner's lock: a device that does
+    not hold the organization's key is refused `403` at once while another transaction holds the organization's row -
+    it never waits on that row (nothing waits behind it in `pg_locks`), so no device stalls the writes of an owner it
+    may not write for."""
+    import threading  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    stranger = desk.stranger_device()
+    record = _record(studio, stranger)
+    answers: list[Any] = []
+
+    def write() -> None:
+        body = {"record": record, "expected_version": 0, "request_id": str(uuid7())}
+        answers.append(desk.client(stranger).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body))
+
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+        mine = connection.info.backend_pid
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=10)
+        assert not writer.is_alive(), "the refused device waited on the organization's row"
+        waiting = connection.execute(
+            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.locktype = 'tuple'"
+            " AND c.relname = 'org' AND l.pid <> %s",
+            (mine,),
+        ).fetchone()
+        assert waiting == (0,)
+    [answer] = answers
+    assert answer.status_code == 403
+
+
+def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_refused(desk: Any) -> None:
+    """The device's write of the organization's record answering an admin's `program.login`
+    (`PUT /v1/device/credentials/{org}/openai_subscription`) is authorized under the owner's lock
+    (`writer` first, then `records.lock_owner`, then the writer, the request and its admin again): a demotion of the
+    requesting admin holds the organization's row and commits while the write waits behind it (shown in `pg_locks`),
+    and the write is refused - no record of the organization is stored."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    answers: list[Any] = []
+    writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        _demotion(studio, second)(connection)
+        mine = connection.info.backend_pid
+        writer.start()
+        deadline = time.monotonic() + 10
+        while True:
+            with studio.hub.pool.connection() as watch:
+                waiting = watch.execute(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                    " JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'tuple' AND c.relname = 'org'"
+                    " AND l.pid <> %s AND a.wait_event_type = 'Lock'",
+                    (mine,),
+                ).fetchone()
+            if waiting is not None and int(waiting[0]) > 0:
+                break
+            assert time.monotonic() < deadline, "the device's write never waited on the organization's row"
+            time.sleep(0.005)
+        assert answers == []
+    writer.join(10)
+    [answer] = answers
+    assert answer.status_code == 403
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", studio.org, KIND) == [
+        (0,)
+    ]
+
+
 def test_a_deletion_that_waited_for_a_transfer_of_its_record_is_refused(desk: Any) -> None:
     """Review 2 of #2266 at 64ec091 (a risk before this pull request): `DELETE /v1/subscriptions/{id}` authorizes the
     deletion for the owner it read (`orgowned.manageable`) before the owner's lock. A transfer that moves the record to
