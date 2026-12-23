@@ -1,4 +1,4 @@
-"""The statements of the redelivery (ADR-2032 S1c, migration `20261223170407_github_delivery_redelivery`).
+"""The statements of the redelivery (ADR-2032 S1c, migration `20261223191600_github_delivery_redelivery`).
 
 Every statement reads or writes one hook's gaps by key, by the unique `(hook, delivery_id)` or through a partial index
 that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a bounded list of small rows (at most

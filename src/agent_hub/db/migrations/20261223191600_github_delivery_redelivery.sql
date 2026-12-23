@@ -1,4 +1,4 @@
--- 20261223170407_github_delivery_redelivery: the redelivery of the deliveries the ledger found missing (ADR-2032 S1c)
+-- 20261223191600_github_delivery_redelivery: the redelivery of the deliveries the ledger found missing (ADR-2032 S1c)
 -- requires: 20261222182000_github_delivery_ledger
 --
 -- The job `deliveryledger.compare` (`agent_hub.deliveryledger.redelivery`) asks GitHub to send a missing delivery of an
