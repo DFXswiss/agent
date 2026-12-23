@@ -291,13 +291,23 @@ INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, c
 SELECT {V7}, %(org)s, r.id, CASE WHEN n <= 60 THEN repeat('b', 40) ELSE md5(n::text) || repeat('0', 8) END,
   'check_run', 'check-' || n, 'completed', 'success', n, %(now)s
   FROM hub.core_repo r, generate_series(1, 20000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, 'review',
+  CASE WHEN h.old THEN md5(p.number::text) || repeat('0', 8) ELSE p.head_sha END, {V7}, {V7}, %(now)s, k, 1,
+  ARRAY['model-x'], CASE WHEN h.old THEN 3 ELSE 0 END, 0, 0
+  FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id, generate_series(1, 2) k,
+  (VALUES (false), (true)) h (old)
+  WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
 ANALYZE hub.merge_request;
 ANALYZE hub.core_pull_facts;
-ANALYZE hub.core_check
+ANALYZE hub.core_check;
+ANALYZE hub.pull_record
 """
 """The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
-request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent` and 20,000
-check runs (60 of the measured head)."""
+request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent`, 20,000
+check runs (60 of the measured head) and the review records of runs 1 and 2 of each of those pull requests at its head
+and at an older head, which the statements of the switch `finding_classes` count at the head (#2383)."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 """A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
@@ -332,7 +342,7 @@ def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: 
             with pool.connection() as connection:
                 pulled = connection.execute(statement, key).fetchone()
                 assert pulled is not None
-                assert pulled[-2] is frozen  # the freeze, then its revision
+                assert pulled[-3] is frozen  # the freeze, then its revision and the repository's revision (#2383)
                 for _ in range(JOB_CALLS):
                     started = time.perf_counter()
                     connection.execute(statement, key).fetchone()
