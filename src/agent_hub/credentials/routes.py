@@ -112,7 +112,7 @@ from agent_hub.requests.store import authorizes_write
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import accounts, addresses
 from agent_hub.telegram import store as telegram
 
 router = HubRouter()
@@ -419,13 +419,19 @@ async def put_device_credential(
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
+        # a device that may not write for the owner takes no lock of it: the writer is checked first, then the owner's
+        # lock is taken (the write takes it next as well, `records.put_record`) and the writer and the request checked
+        # again under it - a change of the owner's key holders, of a requesting admin's right (the organization's log
+        # holds the same row) or of the renewal's election that committed while this write waited is seen by them
+        if not writer(connection, owner_kind):
+            raise HubError("forbidden")
+        records.lock_owner(connection, owner_id, owner_kind)
         if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
         # the time of the write is read once the owner's principal is held, as in `put_credential`
-        records.lock_owner(connection, owner_id, owner_kind)  # the write takes it next as well (`records.put_record`)
         written = context.clock()
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
         # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock
@@ -451,6 +457,10 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
+        if body.request_id is not None and kind in addresses.KINDS:
+            # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
+            # the stored addresses of the record end with its write; a renewal is the same account and keeps them
+            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
             model_retry.after_credential(connection, owner_id, kind, written, effects)

@@ -21,6 +21,8 @@ from typing import Any, BinaryIO, Protocol
 from agent_runner.errors import RunnerError
 
 HELPER = "/usr/local/sbin/workvm-job"
+GUEST_LINK = "/usr/local/sbin/workvm-guestlink"
+"""The guest's own link to the hub in the work VM (ML-06, `images/workvm/files/usr/local/sbin/workvm-guestlink`)."""
 HELPER_VERSION = 7
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
@@ -251,6 +253,13 @@ def kill_argv(job_id: str, signal: str) -> list[str]:
 
 def list_argv() -> list[str]:
     return ["sudo", "-n", HELPER, "list"]
+
+
+def link_argv() -> list[str]:
+    """`workvm-guestlink link` (ML-06): stdin `{"hub": <origin>, "code": <b64u>}`, the hub's single-use code, which the
+    guest signs in with once before it starts its reports; it then answers like `list_argv` (the job helper's exit
+    code). An image without the program fails the one ask, which counts like any unanswered ask."""
+    return ["sudo", "-n", GUEST_LINK, "link"]
 
 
 def parse_list(result: ShellResult) -> list[dict[str, Any]]:

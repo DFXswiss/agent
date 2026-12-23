@@ -55,6 +55,21 @@
           },
           "minItems": 1,
           "maxItems": 64
+        },
+        "rule_switches": {
+          "type": "array",
+          "description": "the hub's switches of the review records that are on (docs/platform/pull-request-records.md; guests with the change RECORDS-RULES): the guest renders the rules file with the blocks of these switches (agent_guest.harness.switched); absent: every switch is off and the session reads the rules as before the records",
+          "items": {
+            "type": "string",
+            "enum": [
+              "finding_classes",
+              "pull_records",
+              "records_decide",
+              "task_todos"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -270,6 +285,14 @@
     "moved_target_rule": {
       "description": "ADR-1316 D-5 (contracts/changes/ADR-1316-P9b.md): the hub's moved-target text rule (agent_hub.movedtarget.rule.RULE, served by GET /v1/device/moved-target-rule), which the guest applies to the final text of each turn of a main session and names only by its version in the session.state idle record (moved_target); absent: no check",
       "$ref": "objects.json#/$defs/moved_target_rule"
+    },
+    "question_rule": {
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): the hub's question rule (question_rule of the device state), sent only for a main session while the hub names one; the guest then refuses AskUserQuestion of the session with the text of question_needs_reason instead of passing it on as human.question; absent: AskUserQuestion of a main session is passed on as before",
+      "$ref": "objects.json#/$defs/question_rule"
+    },
+    "early_stop_rule": {
+      "description": "pull request #2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE, served by GET /v1/device/early-stop-rule while the switch work_through is on), which the guest applies to the final text of each turn of a main session and to the last instruction of a person, and names only by its version and the kind of the early stop in the session.state idle record (early_stop); absent: no check",
+      "$ref": "objects.json#/$defs/early_stop_rule"
     }
   },
   "required": [

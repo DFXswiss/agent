@@ -256,6 +256,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
+- Action: subscriptions-addresses
+  - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
+  - Command: `subscriptions addresses --org` (without the option the own subscriptions)
+  - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
     \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
@@ -474,7 +478,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and how many of the two count)
   - State: done
 - Action: release-keys-add
-  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2)
+  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2) and screens/deploy (the same key steps on the approval page of a production deploy request while fewer than two approval keys are active, ADR-849 section 7)
   - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
   - State: n/a
 - Action: release-request-show
@@ -484,6 +488,14 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
   - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
+  - State: n/a
+- Action: deploy-request-show
+  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
+  - Command: (gap: the agent tool's `deploy pending` is ADR-849 step 7, built in its own pull request)
+  - State: n/a
+- Action: deploy-approve
+  - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
+  - Command: (gap: the agent tool's `deploy sign --key` with an SSH key is ADR-849 step 7, built in its own pull request; a passkey signature is the person's gesture, ADR-1528 section 3)
   - State: n/a
 - Action: deploy-targets-list
   - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)
@@ -934,10 +946,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `task operations --task --operation`
   - State: done
 - Action: pr-view
-  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN);
+  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN; the counted link of each pull request only, PR-LINK-SAME);
     every row takes its state from the hub alone, the hub's row of the core repository (ADR-1137, ADR-1316 work package P2: no device is asked), and names a repository the hub does not keep; the live frame `pr_watch` brings a new kept state to the open page;
     a link with an outcome shows the hub's `outcome`, its row is read only on "Check again", contracts/changes/PR-LINKS.md)
-  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
+  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default - of a workgroup the counted link of each pull request, PR-LINK-SAME -, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
 - Action: pr-stale-by-person
   - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/w/:wg/pulls/people`, PR-STALE-BY-PERSON)
@@ -998,6 +1010,14 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Action: merge-cancel
   - Screen: screens/github-pull (cancel a queued or running request, its requester or an admin, ADR-1660 section 2)
   - Command: `merge cancel --wg`
+  - State: done
+- Action: ci-start
+  - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
+  - Command: `pr ci-start --head --check --wg`
+  - State: done
+- Action: ci-start-view
+  - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
+  - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: merge-grants
   - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
@@ -1378,6 +1398,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
+- Action: task-todos
+  - Screen: screens/task (the card "To-dos" of the tab "Details": the hub's count of open to-dos, the first ten with their opened texts, origins and states, "Show all" to the full list `/o/:org/t/:task/todos`;
+    "Add a to-do", "Done" with a pull request and its head, and "Drop" for a writer), screens/github-pull (each task that links the pull request, with the to-dos that pull request left marked);
+    behind the switch `task_todos`; docs/platform/pull-request-records.md; open gap: a person's new to-do needs its text sealed under the workgroup's key first, which the tool does not write yet)
+  - Command: `api GET /v1/tasks/{task}/todos`, `api POST /v1/tasks/{task}/todos/{todo}/done --body -`, `api POST /v1/tasks/{task}/todos/{todo}/drop --body -`
+  - State: done
+- Action: pr-records
+  - Screen: screens/github-pull (the records of the platform of one pull request below its links: the stored decision with its blockers, the reviews of the head with their findings on request, the other records of the head and the earlier heads folded; behind the switch `pull_records`; docs/platform/pull-request-records.md)
+  - Command: `api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `api GET /v1/orgs/{org}/records/{record}/findings`
+  - State: done
 - Action: task-dates
   - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
     set or cleared with `PUT /v1/tasks/{task}/fields`, also by moving a bar of the timeline; the web takes the browser's zone, the command `--tz` or the machine's; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
@@ -1533,6 +1563,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: subscriptions-limits
 - Route: `PUT /v1/subscriptions/{id}`
   - Actions: subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox
+- Route: `PUT /v1/subscriptions/{id}/addresses`
+  - Actions: subscriptions-addresses
 - Route: `DELETE /v1/subscriptions/{id}`
   - Actions: subscriptions-remove
 - Route: `GET /v1/me/mailboxes`
@@ -1566,7 +1598,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
   - Actions: step-confirmations-decline
 - Route: `GET /v1/me/approval-passkeys`
-  - Actions: release-keys-list
+  - Actions: release-keys-list, deploy-approve
 - Route: `POST /v1/me/approval-passkeys/register/begin`
   - Actions: release-keys-add
 - Route: `POST /v1/me/approval-passkeys/register/finish`
@@ -1576,15 +1608,15 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/workgroups/{wg}/deploy-targets`
   - Actions: deploy-target-add
 - Route: `GET /v1/deploy-targets/{id}`
-  - Actions: deploy-targets-list, deploy-target-add
+  - Actions: deploy-targets-list, deploy-target-add, deploy-request-show
 - Route: `PUT /v1/deploy-targets/{id}/ask`
   - Actions: deploy-target-ask
 - Route: `POST /v1/deploy-targets/{id}/retire`
   - Actions: deploy-target-retire
 - Route: `GET /v1/deploy-targets/{id}/entries`
-  - Actions: release-request-show
+  - Actions: release-request-show, deploy-request-show
 - Route: `POST /v1/deploy-targets/{id}/signatures`
-  - Actions: release-approve
+  - Actions: release-approve, deploy-approve
 - Route: `GET /v1/workgroups/{wg}/release-approvals`
   - Actions: release-request-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`
@@ -1776,7 +1808,15 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
-  - Actions: pr-view
+  - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/records/{record}/findings`
+  - Actions: pr-records
+- Route: `GET /v1/tasks/{task}/todos`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/done`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/drop`
+  - Actions: task-todos
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`
@@ -2027,6 +2067,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: merge-request
 - Route: `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel`
   - Actions: merge-cancel
+- Route: `GET /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start-view
+- Route: `POST /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start
 - Route: `GET /v1/workgroups/{wg}/merge-grants`
   - Actions: merge-grants
 - Route: `POST /v1/workgroups/{wg}/merge-grants`
@@ -2237,6 +2281,9 @@ persons.
 - Step: next:to
   - Way without a person: `member list --org` (the user IDs of the other members to write to; ADR-1050)
   - Kind: built
+- Step: next:ci_start_action_off
+  - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
+  - Kind: outside
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person

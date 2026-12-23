@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-ci-starts.request.json",
+  "title": "GET /v1/workgroups/{wg}/ci-starts request",
+  "description": "Query of GET /v1/workgroups/{wg}/ci-starts (docs/platform/pull-request-records.md \"The comments end\", contracts/changes/CI-START.md): the pull request, repo <owner>/<name> and its number, and before, a start of the pull request the page ends before (the last start of the page before; absent: the newest page; any other start is 400 request_invalid). Exists only while the feature ci_start_action is on.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,9}$"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "repo",
+    "number"
+  ],
+  "additionalProperties": false
+}

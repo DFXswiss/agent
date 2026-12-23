@@ -214,168 +214,15 @@
           "additionalProperties": false
         },
         "review_once": {
-          "type": "object",
-          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the head the review's machine block names (else the pull request's current head); defects: the new review's number of defects; blocks_merge: for a second run the boolean blocks_merge of its block (null when it names none, always null for a first run, whose result is its defects alone); model (optional, only to a hub with limits.api >= 7, ADR-1145 as amended 2026-12-19): for a second run the model_number every pass lane of its block names alike (null when the lanes name none or not one alike, always null for a first run); posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID, its defects (null: its block names none), its blocks_merge and its optional model (as above); null where a fact was not read. pull: the pull request as its link tag (null for a comment that is no review and for web.request). The hub refuses a review with review_duplicate when run, head, defects, posted or pull is null, when another accepted operation that has not failed holds the same pull request, head, kind and result (defects, and for a second run blocks_merge), or a posted review has the same result or an unknown number of defects - a second run of another model is no repetition only when both models are known and differ -, and refuses such a type without review_once with params_invalid only from a device that announced the feature review.once (fail closed, with a code every runner knows; a runner older than ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15)",
-          "properties": {
-            "review": {
-              "type": "boolean"
+          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the head the review's machine block names (else the pull request's current head); defects: the new review's number of defects; blocks_merge: for a second run the boolean blocks_merge of its block (null when it names none, always null for a first run, whose result is its defects alone); model (optional, only to a hub with limits.api >= 7, ADR-1145 as amended 2026-12-19): for a second run the model_number every pass lane of its block names alike (null when the lanes name none or not one alike, always null for a first run); posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID, its defects (null: its block names none), its blocks_merge and its optional model (as above); null where a fact was not read. merge_blockers (ADR-2294, exactly one of blocks_merge and merge_blockers, for the review and each posted review): for a second run whose block carries merge_blockers its count in place of blocks_merge (null when it is no integer >= 0); the hub takes it only while its switch finding_classes is on, where a second run must name it, takes its result as blocks merge exactly when the count is above 0, and refuses another shape with params_invalid. pull: the pull request as its link tag (null for a comment that is no review and for web.request). The hub refuses a review with review_duplicate when run, head, defects, posted or pull is null, when another accepted operation that has not failed holds the same pull request, head, kind and result (defects, and for a second run blocks_merge), or a posted review has the same result or an unknown number of defects - a second run of another model is no repetition only when both models are known and differ -, and refuses such a type without review_once with params_invalid only from a device that announced the feature review.once (fail closed, with a code every runner knows; a runner older than ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15)",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/review_once_flag"
             },
-            "run": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "enum": [
-                    "first",
-                    "second"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "head": {
-              "anyOf": [
-                {
-                  "$ref": "../ops/objects.json#/$defs/sha"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "defects": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 2147483647
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "blocks_merge": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "model": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128,
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "posted": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "maxItems": 1000,
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "comment_id": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 9007199254740991
-                      },
-                      "defects": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 2147483647
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "blocks_merge": {
-                        "anyOf": [
-                          {
-                            "type": "boolean"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "model": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 128,
-                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "comment_id",
-                      "defects",
-                      "blocks_merge"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "pull": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "description": "the pull request of a review comment as a link of a pull request is named: crypto.pr_link_tag of repository and number under the workgroup key of epoch; the hub keeps one live review of a kind per pull request, head and result under it (hub.review_claim) and reads neither repository nor number",
-                  "properties": {
-                    "epoch": {
-                      "$ref": "../common.json#/$defs/epoch"
-                    },
-                    "tag": {
-                      "$ref": "../common.json#/$defs/b64u_32"
-                    }
-                  },
-                  "required": [
-                    "epoch",
-                    "tag"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "null"
-                }
-              ]
+            {
+              "$ref": "#/$defs/review_once_count"
             }
-          },
-          "required": [
-            "review",
-            "run",
-            "head",
-            "defects",
-            "blocks_merge",
-            "posted",
-            "pull"
-          ],
-          "additionalProperties": false
+          ]
         },
         "milestone_query": {
           "type": "object",
@@ -546,6 +393,97 @@
             }
           ]
         },
+        "review_record": {
+          "type": "object",
+          "description": "for a review.verdict that passed the local checks and whose parameters name a record, only to a hub with limits.api >= 12 (docs/platform/pull-request-records.md, \"How a review is recorded\", check H3f): the clear facts of the review beside the sealed parameters - repo (owner/name), number, head_sha, run, the complete passes, the model number of each lane in lane order and the findings in their order, each with its class, the harm of a merge blocker and the done to-do a task_todo finds not done (reopens); the hub counts the findings per class itself. While the hub's switch pull_records is off it ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "run": {
+              "type": "integer",
+              "enum": [
+                1,
+                2
+              ]
+            },
+            "passes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "models": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "findings": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "class": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  },
+                  "harm": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  },
+                  "reopens": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "class"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "run",
+            "passes",
+            "models",
+            "findings"
+          ],
+          "additionalProperties": false
+        },
+        "pull_page": {
+          "type": "object",
+          "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "additionalProperties": false
+        },
         "handover": {
           "type": "boolean",
           "const": true,
@@ -558,6 +496,30 @@
         "boot_sig": {
           "$ref": "../common.json#/$defs/b64u_64",
           "description": "with handover, exactly then: the device's signature over boot_key, operation_id and session_id (label handover-boot, 04-crypto.md section 4.15f); the hub stores it with the operation and only hands it on, the executor verifies it"
+        },
+        "task_todo": {
+          "type": "object",
+          "description": "for task.todo_list, task.todo_add, task.todo_done and task.todo_drop (pull-request-records.md, switch task_todos), exactly then, and for task.complete to a hub whose device state names limits.api 10 or more: the clear fields the hub answers from (the parameters stay sealed) - after for the list, nothing for an add (the to-do's ID is the operation's ID) or task.complete, todo_id with repo, number and head_sha for a done to-do, todo_id for a drop (denied: only a person drops a to-do)",
+          "properties": {
+            "after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "todo_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
+            },
+            "head_sha": {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
@@ -686,5 +648,361 @@
       ],
       "additionalProperties": false
     }
-  ]
+  ],
+  "$defs": {
+    "review_posted_flag": {
+      "type": "object",
+      "properties": {
+        "comment_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "defects": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocks_merge": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "comment_id",
+        "defects",
+        "blocks_merge"
+      ],
+      "additionalProperties": false,
+      "description": "a posted review whose block names blocks_merge (as before ADR-2294)"
+    },
+    "review_posted_count": {
+      "type": "object",
+      "properties": {
+        "comment_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "defects": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_blockers": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "comment_id",
+        "defects",
+        "merge_blockers"
+      ],
+      "additionalProperties": false,
+      "description": "a posted review whose block carries merge_blockers in place of blocks_merge (ADR-2294)"
+    },
+    "review_once_flag": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "type": "boolean"
+        },
+        "run": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "first",
+                "second"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defects": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocks_merge": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "posted": {
+          "anyOf": [
+            {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/review_posted_flag"
+                  },
+                  {
+                    "$ref": "#/$defs/review_posted_count"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pull": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "the pull request of a review comment as a link of a pull request is named: crypto.pr_link_tag of repository and number under the workgroup key of epoch; the hub keeps one live review of a kind per pull request, head and result under it (hub.review_claim) and reads neither repository nor number",
+              "properties": {
+                "epoch": {
+                  "$ref": "../common.json#/$defs/epoch"
+                },
+                "tag": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "epoch",
+                "tag"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "review",
+        "run",
+        "head",
+        "defects",
+        "blocks_merge",
+        "posted",
+        "pull"
+      ],
+      "additionalProperties": false,
+      "description": "review_once with blocks_merge, as before ADR-2294"
+    },
+    "review_once_count": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "type": "boolean"
+        },
+        "run": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "first",
+                "second"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defects": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_blockers": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "posted": {
+          "anyOf": [
+            {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/review_posted_flag"
+                  },
+                  {
+                    "$ref": "#/$defs/review_posted_count"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pull": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "the pull request of a review comment as a link of a pull request is named: crypto.pr_link_tag of repository and number under the workgroup key of epoch; the hub keeps one live review of a kind per pull request, head and result under it (hub.review_claim) and reads neither repository nor number",
+              "properties": {
+                "epoch": {
+                  "$ref": "../common.json#/$defs/epoch"
+                },
+                "tag": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "epoch",
+                "tag"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "review",
+        "run",
+        "head",
+        "defects",
+        "merge_blockers",
+        "posted",
+        "pull"
+      ],
+      "additionalProperties": false,
+      "description": "review_once with merge_blockers in place of blocks_merge (ADR-2294)"
+    }
+  }
 }

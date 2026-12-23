@@ -6,10 +6,14 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 `rename`, `note`, `use`, `mailbox`, `remove`) take an organization's subscription by its ID like an own one
 (`agent_platform.subscriptions.owner_keys`).
 
-- `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions`, each row with its label and address opened
-  with the organization's key, the organization's subscription of the second agent program (`program_subscriptions`,
-  ADR-1882 as amended on 2026-12-21: kind, ID and version; its login is `agent-platform program login --org <org>`),
-  and `rotation_due`.
+- `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions?records=sealed` (one request: every record sealed
+  as stored comes with the rows), each row with its label and address opened with the organization's key and its one
+  name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
+  subscription of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-21: kind, ID and
+  version; its login is `agent-platform program login --org <org>`), and `rotation_due`.
+- `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the
+  members - of the caller's own records, or with `--org` of the organization's records for an admin
+  (`subaddresses.store`).
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
@@ -38,13 +42,13 @@ import secrets
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import subscriptions
+from agent_platform import subaddresses, subscriptions
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import segment
+from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.identities import fetch_identity, list_identities
 from agent_platform.reader import excluded
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
@@ -185,8 +189,12 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
 
 def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --program` (module docstring): the caller's own subscription login of the second
-    program moves to the organization's one record of the kind, without a new login."""
-    found = _own_program(account)
+    program moves to the organization's one record of the kind, without a new login. A login that does not open is
+    `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of it is printed."""
+    try:
+        found = _own_program(account)
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
     if found is None:
         raise PlatformError("invalid_argument", reason="program_missing")
     record_id, version, body = found
@@ -201,8 +209,36 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     _ensure_key(account, org)
     job = uuid7()
     body_of_job = {"id": job, "direction": "to_org", "filter": f"program={PROGRAM_KIND}", "subscriptions": [record_id]}
-    account.call("POST", f"{_base(org)}/subscription-transfers", body_of_job)
-    return _resume(account, org, job)
+    return _started_job(account, org, body_of_job)
+
+
+def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Start the job `body` (`POST .../subscription-transfers`) and move its items (`_resume`), for the program login
+    towards the organization and for every way back: a login another job's pending item reserves is
+    `invalid_argument` `transfer_pending` naming that job (the hub's `409 conflict` `duplicate` with `transfer_id`), and
+    every refusal after the start names this job's `transfer_id` (a hub's `detail` is never printed and the tool lists
+    no jobs), so `--job` finds it again. A start whose answer was lost or did not verify (`hub.may_have_taken_effect`)
+    may have been recorded all the same: it names the attempted `transfer_id` with the reason `transfer_unconfirmed`,
+    whose next step looks the job up with `--job` (the hub answers `not_found` when it was not recorded); every verified
+    refusal stays as the hub gave it."""
+    job = str(body["id"])
+    try:
+        account.call("POST", f"{_base(org)}/subscription-transfers", body)
+    except PlatformError as error:
+        pending = error.detail.get("transfer_id")
+        if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "duplicate" and pending:
+            # the login has a pending item of an earlier job, which can still finish: go on with exactly that one
+            raise PlatformError("invalid_argument", reason="transfer_pending", transfer_id=str(pending)) from None
+        if may_have_taken_effect(error):
+            # the hub may hold the job: the failure names its ID, never claiming that it exists
+            error.fields.update(reason="transfer_unconfirmed", transfer_id=job)
+        raise
+    try:
+        return _resume(account, org, job)
+    except PlatformError as error:
+        # the job exists from here on: every refusal names it, so `--job` (or `--back --job`) finds it again
+        error.fields.setdefault("transfer_id", job)
+        raise
 
 
 def _program_id(account: Account, org: str, *, to_org: bool) -> str | None:
@@ -250,8 +286,15 @@ def _open(account: Account, record_id: str, org: str | None) -> tuple[int, dict[
 def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions org` (module docstring)."""
     org = uuid_argument(args.org)
-    answer = account.call("GET", f"{_base(org)}/subscriptions")
+    # one request: the rows with every record sealed as stored (`records=sealed`), opened here - never a read per row
+    answer = account.call("GET", f"{_base(org)}/subscriptions?records=sealed")
     rows = rows_of(answer, "subscriptions")
+    records = answer.get("records")
+    sealed = {
+        str(item.get("id")): item.get("record")
+        for item in (records if isinstance(records, list) else [])
+        if isinstance(item, dict)
+    }
     keys = account.org_cred_keys(org)
     shown = []
     for row in rows:
@@ -262,10 +305,10 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             "state": row.get("state"),
             "need": row.get("need"),
         }
-        found = subscriptions.fetch(account, record_id)
         try:
-            if found is None:
+            if record_id not in sealed:
                 raise subscriptions.Unverifiable("not_found")
+            found = {"owner_id": org, "record": sealed[record_id]}
             _header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
             entry.update(name=body.get("name"), email=body.get("email"), own_mailbox="mailbox" in body)
             entry["status"] = "logged_in" if "token" in body else "not_logged_in"
@@ -273,6 +316,10 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body.clear()
         except subscriptions.Unverifiable as error:
             entry["unverifiable"] = error.code
+        # the one name of the row, as the page's list of the organization names it (`recordTitle` of the web); one
+        # removed since the list was read is no longer there
+        gone = entry.get("unverifiable") == "not_found"
+        entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
     # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret
     program = []
@@ -350,14 +397,18 @@ def _move(
             else:
                 version, body = _open(account, record_id, org if target is not None else None)
         except subscriptions.Unverifiable as error:
-            account.call("PUT", url, {"failed": error.code})
+            # the hub answers the item's state: `done` when an earlier write moved it (no failure is recorded then)
+            answer = account.call("PUT", url, {"failed": error.code})
+            if answer.get("state") == "done":
+                return {"id": record_id, "state": "done"}
             return {"id": record_id, "state": "failed", "reason": error.code}
         due = _renewal_due(body, datetime.now(UTC).timestamp()) if program else None
         if due is not None:
-            # a renewal may start while it moves: the item stays pending, and `--job <id>` moves it later
+            # a renewal may start while it moves: the item stays pending, and `--job <transfer_id>` moves it later
+            # (the next step names that, `renewal_due_job`: a new forward job would be refused `duplicate`)
             body.clear()
             retry = format_time(datetime.fromtimestamp(due, UTC))
-            raise PlatformError("invalid_argument", reason="renewal_due", retry_after=retry, transfer_id=job)
+            raise PlatformError("invalid_argument", reason="renewal_due_job", retry_after=retry, transfer_id=job)
         try:
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
@@ -368,9 +419,9 @@ def _move(
         try:
             answer = account.call("PUT", url, {"record": record, "expected_version": version})
         except PlatformError as error:
-            if not retried and program and error.fields.get("hub_error") == "version_conflict":
-                retried = True
-                continue  # a renewal stored a newer version: open it and seal it again
+            if program and not retried and error.fields.get("hub_error") == "version_conflict":
+                retried = True  # a renewal stored a newer version: open it and seal it again, once
+                continue
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
@@ -447,8 +498,7 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
         return {"org_id": org, "subscriptions": []}
     back = uuid7()
     body = {"id": back, "direction": "to_user", "filter": f"back={job}", "subscriptions": done}
-    account.call("POST", f"{_base(org)}/subscription-transfers", body)
-    return _resume(account, org, back)
+    return _started_job(account, org, body)
 
 
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
@@ -585,3 +635,14 @@ def register(tree: Tree, group: Any) -> None:
         words="schlüssel rotieren organisation admin entfernt rotate key organization admin removed",
     )
     sub.add_argument("--org", required=True)
+    sub = tree.command(
+        group,
+        "addresses",
+        subaddresses.store,
+        "store the e-mail addresses of your subscriptions (or with --org of an organization's) for the members",
+        writes=True,
+        example="agent-platform subscriptions addresses --org <org_id>",
+        words="adresse email speichern mitglieder titel address e-mail store members title",
+        then="agent-platform subscriptions list",
+    )
+    sub.add_argument("--org", help="the organization whose subscriptions you store the addresses of, as its admin")

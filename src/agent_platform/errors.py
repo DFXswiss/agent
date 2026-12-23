@@ -252,8 +252,31 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "renewal_due"): (
         "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
-        "with a refresh token the provider has replaced: run `agent-platform subscriptions transfer --org <org_id> "
-        "--program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+        "with a refresh token the provider has replaced; no job was started: run `agent-platform subscriptions "
+        "transfer --org <org_id> --program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+    ),
+    ("invalid_argument", "renewal_due_job"): (
+        "The access token of this login became due for its renewal while the move ran, so its item stays pending in "
+        "the job `transfer_id`: after `retry_after` go on with exactly that job, `agent-platform subscriptions "
+        "transfer --org <org_id> --job <transfer_id>` (also on the way back); a new transfer of the same login is "
+        "refused while this one is pending, for at most an hour."
+    ),
+    ("hub_unreachable", "transfer_unconfirmed"): (
+        "The answer to the start of the transfer `transfer_id` was lost, so the hub may or may not hold it: look it up "
+        "and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
+    ("hub_refused", "transfer_unconfirmed"): (
+        "The answer to the start of the transfer `transfer_id` did not verify, so the hub may or may not hold it: look "
+        "it up and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
+    ("invalid_argument", "transfer_pending"): (
+        "This login is reserved by the pending item of an earlier transfer `transfer_id` that can still finish, so no "
+        "second one was started: go on with exactly that job, `agent-platform subscriptions transfer --org <org_id> "
+        "--job <transfer_id>` (`--back --job <transfer_id>` brings a moved login back). A new transfer releases the "
+        "item by itself once it is an hour old, its starter is no admin of its organization any more, or it moves the "
+        "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
         "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
@@ -584,6 +607,20 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "request still merges as before (`agent-platform pr show <pull>` shows its auto-merge), and run the command "
         "again once they are switched on."
     ),
+    ("hub_refused", "ci_start_action_off"): (
+        "Starting heavy checks as a platform action is switched off on this hub, or the hub does not have it yet; "
+        "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
+        "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
+        "run the command again once it is switched on."
+    ),
+    ("hub_refused", "ci_start_not_kept"): (
+        "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "
+        "Check the reference (`agent-platform pr show <pull>`), or name the workgroup with `--wg`."
+    ),
+    ("hub_refused", "ci_start_no_task"): (
+        "The hub links the pull request to no task, so it cannot tell the workgroup; nothing was sent. Name the "
+        "workgroup with `--wg`."
+    ),
     ("hub_refused", "auto_fix_conflicts_off"): (
         "The auto-fix of merge conflicts is switched off on this hub, or the hub does not have it yet; nothing was "
         "changed. It is switched per environment by the platform, not by a setting of yours: send the fix by hand with "
@@ -852,8 +889,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "of the request's message: shorten one of them."
     ),
     ("hub_refused", "mode_needs_instruction"): (
-        "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
-        "with a quote of the instruction."
+        "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
+        "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
+        "person switches it on in the task page."
     ),
     ("hub_refused", "mode_needs"): (
         "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "
