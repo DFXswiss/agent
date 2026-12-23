@@ -3,8 +3,8 @@ page first in the text of a pull request opened or edited on GitHub itself, on a
 rows of `hub.core_repo` and the stored deliveries rows of `hub.github_delivery_raw`; only the GitHub writer is a double.
 The text comes from the delivery, never from a read; one write when the line is not first, none when it is; the job's
 own echo is never noted, so a person's edit that crossed its write is brought back, also one whose text carries the
-line already (a crossing update is never lost, its window measured with GitHub's `updated_at`, also across a start of
-the process); the settling counts from the
+line already (a crossing update within its window, measured with GitHub's `updated_at`, also across a start of the
+process); the settling counts from the
 moment of noting; a start of the process and a note left out for the bound are covered by the sweep of the stored
 deliveries; nothing while the switch `pull_page_link` is off; the write path of the coordination executor with the
 operation `pull.text`, which sends exactly the field `body`."""
@@ -1156,12 +1156,68 @@ def test_a_persons_note_followed_by_a_session_write_through_the_app_is_supersede
     assert pending.adopted == 0
 
 
-def test_a_note_waiting_for_the_sweep_is_given_up_after_its_attempts(
+def test_a_crossing_write_without_an_answer_is_sent_again_and_its_echo_costs_no_further_write(
+    writer: Connection, pool: Pool
+) -> None:
+    """Review 1 of #2319 at 7cbdb62a (1): a crossing text that carries the line, whose write got no usable answer
+    (`unclear:timeout`, it did not land), is no text GitHub confirmed: the retry still judges it a crossing update and
+    sends it again; once that write landed, its echo is left out and nothing more is written."""
+    update = f"{LINE}\n\nEN:\nThe person's text, with the line."
+    pending, github, first_text = crossed(writer, pool, update, "update")
+    github.outcome = "unclear:timeout"
+    settled = LATER + timedelta(seconds=page_link.SETTLE_SECONDS)
+    assert run(pool, pending, github, settled) == {"unclear:timeout": 1}
+    assert github.body == first_text  # the write did not land
+    github.outcome = machine.DONE_WRITE
+    retried = settled + timedelta(seconds=page_link.SETTLE_SECONDS)
+    assert run(pool, pending, github, retried) == {page_link.WRITTEN: 1}
+    assert [body for _, body in github.texts] == [first_text, update, update]
+    assert github.body == update
+    echo = payload("edited", update, sender=page_link.own_login(), updated=WRITE)
+    assert not pending.note("pull_request", echo, 9, retried)  # the landed retry's echo
+    assert run(pool, pending, github, retried + timedelta(seconds=page_link.SETTLE_SECONDS + 1)) == {}
+    assert len(github.texts) == 3
+
+
+def test_a_note_waiting_for_a_sweep_that_moves_on_spends_no_try_and_is_written_once(
     writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hint of Review 1 at df353618: a text with the line first that waits for the sweep after a start
-    (`Pending.swept_to`) is a kept note (`held:sweep`), judged again at most `RETRY_MAX` times - here the sweep has no
-    room and never reads on, and the note is given up instead of waiting forever; nothing is written."""
+    """Review 1 of #2319 at 7cbdb62a (2): after a start the relay notes a crossing edit with the line before the start
+    sweep - one row a pass - has read the job's write stored before the start. Each pass the sweep moves on, so the
+    waiting note (`held:sweep`) spends no try and is never given up, also past `RETRY_MAX` passes; once the sweep reads
+    the job's write, the crossing edit is written once."""
+    monkeypatch.setattr(page_link, "SWEEP_PAGE", 1)
+    monkeypatch.setattr(page_link, "SWEEP_PAGES", 1)
+    monkeypatch.setattr(page_link, "RETRY_MAX", 2)
+    repo(writer)
+    many(writer, 0, 5)  # five stored deliveries the job never notes, read one a pass
+    written = f"{LINE}\n\nEN:\nOne."
+    stored(writer, 6, payload("edited", written, sender=page_link.own_login(), updated=WRITE), NOW)  # the job's write
+    update = f"{LINE}\n\nEN:\nThe person's text, with the line."
+    edit = payload("edited", update, updated=WRITE + timedelta(seconds=1))
+    stored(writer, 7, edit, NOW)
+    pending, github = page_link.Pending(), GitHub(update)
+    pending.switch(True)
+    assert pending.note("pull_request", edit, 7, NOW)  # the relay, before the job's first pass
+    outcomes: dict[str, int] = {}
+    for step in range(8):
+        found = run(pool, pending, github, LATER + timedelta(seconds=step * (page_link.SETTLE_SECONDS + 1)))
+        for name, count in found.items():
+            outcomes[name] = outcomes.get(name, 0) + count
+    assert outcomes[page_link.HELD_SWEEP] > page_link.RETRY_MAX  # waited longer than the tries a stall may spend
+    assert page_link.GIVEN_UP not in outcomes
+    assert outcomes[page_link.WRITTEN] == 1
+    assert [body for _, body in github.texts] == [update]
+    assert pending.adopted == 1
+
+
+def test_a_note_waiting_for_a_stalled_sweep_is_given_up_after_its_attempts(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hint of Review 1 at df353618 and Review 1 at 7cbdb62a (2): a text with the line first that waits for the
+    sweep after a start (`Pending.swept_to`) is a kept note (`held:sweep`); in a pass in which the sweep does not move
+    on - here it has no room - it spends a try, so it is given up after `RETRY_MAX` tries instead of waiting forever;
+    nothing is written."""
     monkeypatch.setattr(page_link, "RETRY_MAX", 2)
     repo(writer)
     pending, double = page_link.Pending(limit=1), Writer()

@@ -17,16 +17,18 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   out (counted as `echo`), so it never replaces a newer delivery of a person whose edit crossed the job's write: that
   person's delivery stays noted and is judged, and the job puts the line first in the person's text. Every other
   delivery of the App - a session's creation or change through a company App - is noted as any other.
-- **No crossing update lost.** GitHub's API has no conditional update of a pull request's text, so an update of a
-  person or a session that reaches GitHub right before the job's write is overwritten by it, also one whose text
-  already carries the line. Its delivery is no echo and is noted. The window is measured with GitHub's own times,
+- **A crossing update within the window.** GitHub's API has no conditional update of a pull request's text, so an
+  update of a person or a session that reaches GitHub right before the job's write is overwritten by it, also one whose
+  text already carries the line. Its delivery is no echo and is noted. The window is measured with GitHub's own times,
   never with the moment the relay noted the delivery: the job keeps with each text it wrote the `updated_at` of the
   pull request GitHub answered its `PATCH` with (`Written`, `Pending.answered`), and a noted delivery whose
   `pull_request.updated_at` lies within `CROSSING_MAX_SECONDS` of it - after it, or before it for the other order of
-  arrival - and whose text is none of the texts it wrote is a crossing update (`Pending.crossing`), however late a
-  relay hands it on. The job then writes the noted text with the line first (`put_first`) once, also when the line is
-  first already, and GitHub's answer to that one write is the outcome. When the update reached GitHub after the job's
-  write instead, the same text is written again, which changes nothing. The echo of the first write that arrives
+  arrival - and whose text is none of the texts whose write GitHub confirmed (by its answer or by the write's echo) is
+  a crossing update (`Pending.crossing`), however late a relay hands it on. The job then writes the noted text with
+  the line first (`put_first`) once, also when the line is first already, and GitHub's answer to that one write is
+  the outcome; a write GitHub did not confirm (`unclear:<code>`) is sent again on the retry, and a write whose echo
+  arrived costs no further one. When the update reached GitHub after the job's write instead, the same text is
+  written again, which changes nothing. The echo of the first write that arrives
   after that write is still left out (`WRITTEN_PER_PULL_MAX`), so it never writes the older text back. A delivery
   whose `updated_at` lies further from the write - a person's later edit with the line first - is judged as before
   and costs no write.
@@ -39,10 +41,10 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   delivery from the rows its bounded statement reads anyway, and the check of a newer delivery reads it from the
   rows of `NEWER` (`Pending.is_echo` with the note it checks), which also runs, for a pull request whose write this
   process does not know, before a text with the line first is taken as present; such a text waits while the sweep
-  after the start has not read the deliveries stored before it (`Pending.swept_to`, `held:sweep`), as a kept note,
-  at most `RETRY_MAX` times. So a person's edit that crossed a write before the start is written once afterwards.
-  What remains: a session's write through the App stored before the start may be taken for the job's write, and a
-  person's older note within the window of it is then written over it with the line first.
+  after the start has not read the deliveries stored before it (`Pending.swept_to`, `held:sweep`), as a kept note
+  that spends a try only in a pass in which the sweep did not move on (`run_pass`, `Pending.moves`), so it is given
+  up only after `RETRY_MAX` passes of a stalled sweep. "The start" is the job's first `WINDOW` read after a start of
+  the hub process or a switch-on. The gaps that remain are listed under "Outcomes".
 - **Settled first.** A noted delivery is taken only `SETTLE_SECONDS` after it was noted (not after GitHub sent it, so
   a relay that lags hands a burst on without judging it at once), and a later delivery of the same pull request - the
   runner's own second write of a creation, or a person's next edit - replaces it before it is judged, so the job
@@ -106,15 +108,20 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   `unclear:<code>` (the request was sent without a usable answer; the same text written again is harmless, and a
   person's edit since is a newer delivery), `no_writer` (the writer went away within the pass) and `failed`;
   `unchecked` stays by `Pending.recheck`; `waiting` counts the notes of a pass that judged nothing. Each pull
-  request's outcome is logged (`pulls.page_link repo= pr= outcome=`). An update that crossed the job's write is
-  overwritten for the moment; its own delivery, noted after the write, brings it back with the line first in the job's
-  next pass after it settled (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`, "No crossing update lost"). What
-  remains: an update that crossed the job's write but whose `updated_at` lies further from the `updated_at` of the
-  write than `CROSSING_MAX_SECONDS` stays as GitHub holds it, and so does one after a start whose write's own
-  delivery the hub did not store, or that the sweep no longer reaches (`SWEEP_WINDOW`); a switch turned off forgets
-  the written texts, and the next switch-on takes them from the stored deliveries as after a start. After a start, a
-  session's write through the App stored before it may be taken for the job's write, and a person's older note
-  within the window of it is then written over it with the line first ("Across a start").
+  request's outcome is logged (`pulls.page_link repo= pr= outcome=`). An update that crossed the job's write within
+  the window is overwritten for the moment; its own delivery, noted after the write, brings it back with the line
+  first in the job's next pass after it settled ("A crossing update within the window"). The gaps that remain, where
+  a crossing update stays as GitHub holds it or another text is written over it:
+  - an update whose `updated_at` lies further from GitHub's `updated_at` of the job's write than
+    `CROSSING_MAX_SECONDS`;
+  - after a start (the job's first `WINDOW` read after a start of the hub process or a switch-on), an update whose
+    crossed write's delivery the hub did not store before the start, or stored before the sweep's window
+    (`SWEEP_WINDOW`);
+  - after a start, a text with the line first that waits for a start sweep that stalls (no room) for `RETRY_MAX`
+    passes (`given_up`);
+  - a crossing write that stays undecided (`held:<code>`, `unclear:<code>`) for `RETRY_MAX` tries (`given_up`);
+  - after a start, a session's write through the App stored before the start may be taken for the job's write, and a
+    person's older note within the window of it is then written over it with the line first ("Across a start").
 
 No Agent API request waits for any of it; the job stores nothing (no table, E-66 holds trivially), and the text of a
 pull request is held in memory only until the job decided it.
@@ -353,6 +360,9 @@ class Pending:
         """The highest `seq` the sweep reads."""
         self.position: int | None = None
         """Where the sweep under way goes on: the `seq` of the last stored delivery it read; None: from `sweep_from`."""
+        self.moves = 0
+        """How often a sweep moved its position on or ended (`sweep`): a pass in which it did not, while a sweep is
+        due, is a pass of a stalled sweep (`run_pass`, `HELD_SWEEP`)."""
 
     def switch(self, on: bool) -> None:
         """The switch of this pass: off drops every noted delivery, every kept own text and every due sweep."""
@@ -480,20 +490,22 @@ class Pending:
             return self.position is not None and self.position >= noted.seq - 1
 
     def crossing(self, noted: Noted) -> bool:
-        """The note may be a crossing update (module docstring, "No crossing update lost"): the job wrote a text for its
-        pull request (`Written`), GitHub's `updated_at` of the note lies within `CROSSING_MAX_SECONDS` before or after
-        GitHub's `updated_at` of such a write - times GitHub gives, so a relay that hands the delivery on late changes
-        nothing -, and the note is no echo (`noting` never notes one) and carries another text. Such a text may have
-        reached GitHub before the job's write, which then overwrote it, so the job writes it once with the line first,
-        also when it carries the line; GitHub's answer to that write is the note's outcome. Without a time of GitHub on
-        either side the note is no crossing update."""
+        """The note may be a crossing update (module docstring, "A crossing update within the window"): the job wrote a
+        text for its pull request (`Written`), GitHub's `updated_at` of the note lies within `CROSSING_MAX_SECONDS`
+        before or after GitHub's `updated_at` of such a write - times GitHub gives, so a relay that hands the delivery on late changes
+        nothing -, and the note is no echo (`noting` never notes one) and carries another text than every write GitHub
+        confirmed (`Written.updated`, from the answer to the write or from its echo). Such a text may have reached
+        GitHub before the job's write, which then overwrote it, so the job writes it once with the line first, also when
+        it carries the line; GitHub's answer to that write is the note's outcome. A write of the same text GitHub did
+        not confirm (`unclear:<code>`) leaves the note a crossing update, so its retry sends it again; once the write
+        is confirmed, the note is none. Without a time of GitHub on either side the note is no crossing update."""
         if noted.updated is None:
             return False
         window = timedelta(seconds=CROSSING_MAX_SECONDS)
         with self._lock:
             kept = self._written.get(noted.key, [])
-            if any(written.text == noted.body for written in kept):
-                return False
+            if any(written.text == noted.body and written.updated is not None for written in kept):
+                return False  # GitHub confirmed a write of this text: it holds it
             return any(
                 written.updated is not None and abs(noted.updated - written.updated) <= window for written in kept
             )
@@ -505,18 +517,20 @@ class Pending:
             if noted.key not in self._noted:
                 self._noted[noted.key] = replace(noted, checked=checked)
 
-    def keep(self, noted: Noted, now: datetime) -> bool:
+    def keep(self, noted: Noted, now: datetime, *, spend: bool = True) -> bool:
         """Keep a note the job could not decide yet (`KEPT`) for a later pass, unless a newer delivery of its pull
         request was noted meanwhile: judged again `SETTLE_SECONDS` after `now`, then after twice as long each time, at
         most `RETRY_SECONDS` apart; False once it was judged `RETRY_MAX` times without a decision (given up, logged:
-        a later delivery of the pull request, or the sweep after a start, notes it again)."""
-        if noted.tries + 1 >= RETRY_MAX:
+        a later delivery of the pull request, or the sweep after a start, notes it again). Without `spend` - a note
+        that waits for a sweep that moved on in this pass (`HELD_SWEEP`, `run_pass`) - it is judged again
+        `SETTLE_SECONDS` after `now` and spends no try."""
+        if spend and noted.tries + 1 >= RETRY_MAX:
             return False
-        wait = min(SETTLE_SECONDS * 2**noted.tries, RETRY_SECONDS)
+        wait = min(SETTLE_SECONDS * 2**noted.tries, RETRY_SECONDS) if spend else SETTLE_SECONDS
         with self._lock:
             if noted.key not in self._noted:
                 at = now + timedelta(seconds=wait - SETTLE_SECONDS)  # `due` takes it `SETTLE_SECONDS` after `at`
-                self._noted[noted.key] = replace(noted, tries=noted.tries + 1, at=at)
+                self._noted[noted.key] = replace(noted, tries=noted.tries + int(spend), at=at)
         return True
 
     def _keep_written(self, key: tuple[str, int], written: Written) -> None:
@@ -648,6 +662,8 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
                 continue  # a left-out note sent the sweep back to an earlier delivery: it reads from there
             pending.position = last
             done = not stopped and (len(rows) < limit or last >= until)
+            if last > after or done:
+                pending.moves += 1  # the sweep moved on: a note waiting for it spends no try (`run_pass`)
             if done and pending.sweep_until == until:  # a later left-out note extends the end: read on to it
                 pending.sweep_from, pending.sweep_until, pending.position = None, None, None
         if stopped or done:
@@ -811,14 +827,19 @@ def run_pass(
     pool: Any, now: datetime, writer: Any, *, on: bool, origin: str, pending: Pending | None = None
 ) -> dict[str, int]:
     """One pass (module docstring): the sweep where one is due, then the settled pull requests; the count of each
-    outcome (and `swept`, the deliveries the sweep noted). Off, it drops every noted delivery and writes nothing."""
+    outcome (and `swept`, the deliveries the sweep noted). Off, it drops every noted delivery and writes nothing. A
+    note that waits for the sweep (`HELD_SWEEP`) spends a try only in a pass in which the sweep did not move on (it
+    stalled, `Pending.moves`): while the sweep moves on it waits without spending one, and a stalled sweep still ends
+    its wait after `RETRY_MAX` tries."""
     found = PENDING if pending is None else pending
     if not on:
         found.switch(False)
         return {}
     found.switch(True)  # the job knows the switch: its first pass may run before the relay's (`sweep`)
     counted: dict[str, int] = {}
+    moves = found.moves
     swept = sweep(pool, now, found)
+    moved = found.moves != moves
     if swept:
         counted["swept"] = swept
     if not ready(writer):  # judge nothing: every note stays until the writer is ready (`WAITING`)
@@ -832,7 +853,7 @@ def run_pass(
         except Exception:  # one pull request's failure is logged and never stops the others
             LOG.exception("pulls.page_link repo=%s pr=%d failed", noted.repo, noted.number)
             outcome = FAILED
-        if kept(outcome) and not found.keep(noted, now):
+        if kept(outcome) and not found.keep(noted, now, spend=not (outcome == HELD_SWEEP and moved)):
             LOG.warning(
                 "pulls.page_link repo=%s pr=%d seq=%d given_up=%s", noted.repo, noted.number, noted.seq, outcome
             )
