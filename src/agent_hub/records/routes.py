@@ -18,10 +18,11 @@ and not write is `403 forbidden`), the pull request route the membership of the 
 repository. A repository is `owner/name` of a listed core repository of the organization (`404 not_found` otherwise).
 
 Each route is one transaction of a bounded number of statements, each one index range or primary key
-(`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, one page
-(`lists.PAGE` + 1 rows of `task_todo_item_position` or `task_todo_item_pull`), the names of the page's repositories and
-the task's kept count; a write reads the right and the task, then the store's three to five statements, one audit row
-and the answer's two reads. The store's refusals answer as they are (`404`, `409 conflict` with `todo_state` or
+(`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, the
+store's read of the owning row's organization by its key, one page (`lists.PAGE` + 1 rows of `task_todo_item_position`
+or `task_todo_item_pull`), the names of the page's repositories and the task's kept count; a write reads the right and
+the task, then the store's three or four statements (module docstring of the store), one audit row and the answer's
+two reads. The store's refusals answer as they are (`404`, `409 conflict` with `todo_state` or
 `todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its `params_invalid` as `400 request_invalid`. The hub
 call
 inventory (docs/platform/hub-call-inventory/) names every statement with its measured time.
