@@ -351,9 +351,9 @@ async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, b
 async def _parent_files(
     github: GitHubClient, repo: str, parent: str, fmt: str | None = None
 ) -> tuple[str, dict[str, tuple[str, str]]]:
-    """The parent's tree and its leaf entries, from one listing of the commit's tree (`merge_base.commit_listing`). `fmt`
-    is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an invalid
-    answer (`upstream_error`). The tree is the one the listed entries make, every subtree as listed
+    """The parent's tree and its leaf entries, from one listing of the commit's tree (`merge_base.commit_listing`).
+    `fmt` is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an
+    invalid answer (`upstream_error`). The tree is the one the listed entries make, every subtree as listed
     (`merge_base.listing_tree`): a commit without a changed file keeps that tree, so an answer that names another one is
     invalid as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`)."""
     if fmt is None:
