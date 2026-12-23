@@ -956,8 +956,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per build of an image of the VMs an operator ordered (ADR-2020 D-2020-8, ML-05,"
             " 20261223114500_vm_images), a few per release; ended once (published, failed or superseded) and never"
-            " deleted (E-66); readers load the open builds, a device's or an executor's live ones and the newest for"
-            " the operator, each with a fixed bound (indexes vm_image_build_open, _device, _executor, _newest)",
+            " deleted (E-66); readers load the oldest waiting builds (index vm_image_build_waiting), the live builds"
+            " checked longest ago (vm_image_build_live), a device's or an executor's live ones (vm_image_build_device,"
+            " which occupancy.COUNTS reads as well, and vm_image_build_executor) and the newest for the operator"
+            " (vm_image_build_newest), each with a fixed bound",
         ),
         "vm_image": (
             "record",
