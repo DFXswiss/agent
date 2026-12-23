@@ -12,8 +12,8 @@ While `pull_records` is off the hub ignores the field: every registration is dec
 on, `decide` checks the field of a registration that passed the local checks, in this order, before anything is
 written (ADR-1191: one statement by key or one bounded index range each, no call to GitHub):
 
-- the repository is no listed core repository of the task's organization (`REPO`, `core_repo_listed_name`):
-  `not_core` - the hub keeps no row of its pull requests, so the review stays a comment;
+- the repository is no listed, coordinated core repository of the task's organization (`REPO`,
+  `core_repo_listed_name`): `not_core` - the hub keeps no row of its pull requests, so the review stays a comment;
 - the facts break the closed lists and limits (`agent_hub.records.store.check`): `review_facts` (run, passes, models),
   `findings_limit` (more than `MAX_FINDINGS`), `harm_missing` (a merge blocker without a harm of the closed list),
   `finding` (any other broken finding);
@@ -31,13 +31,13 @@ and then finds the first. A refusal is `rejected` with `CODE` (`params_invalid`)
 (`REASONS`), which this part never opens.
 
 An accepted registration writes, after the decision (`record`, in the registration's transaction): the record and its
-findings (`store.insert_record`, which computes the counts per class and `core_pull.open_blockers`), the comparison
-with the review comment of the same head and run when the reader keeps one (`store.compare_with_comment`; a comment read
-later is compared by the reader, `store.compare_with_record`), and answers `review_record: {accepted: true}`. Only
-while `records_decide` is also on - the record decides - it writes the row of `hub.core_review` with the record as its
-source and the review columns of `hub.core_pull` from the records of the run (`_review_columns`, the reader's rules of
-`agent_hub.pulls.rules` and `derive` with the hand-off's repository facts); while it is off the comment decides, and a
-row from the record beside the comment's would count the review twice.
+findings (`store.insert_record`, which computes the counts per class and the pull request's merge blockers), the
+comparison with the review comment of the same head and run when the reader keeps one (`store.compare_with_comment`;
+a comment read later is compared by the reader, `store.compare_with_record`), and answers
+`review_record: {accepted: true}`. Only while `records_decide` is also on - the record decides - it writes the row of
+`hub.core_review` with the record as its source and the review columns of `hub.core_pull` from the records of the run
+(`_review_columns`, the reader's rules of `agent_hub.pulls.rules` and `derive` with the hand-off's repository facts);
+while it is off the comment decides, and a row from the record beside the comment's would count the review twice.
 
 A repetition answers the same: accepted, or the reason the facts give now (`replayed_reason`; `replayed` when they
 would pass now - the refusal stands, the session asks again).
@@ -86,9 +86,13 @@ its reason (`findings_limit`) instead of a malformed registration."""
 AUTHOR_PREFIX = "record:"
 """`hub.core_review.author` of a row with the record as its source: the prefix and the giving session's ID."""
 
-REPO = "SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = lower(%(repo)s) AND unlisted_at IS NULL"
+REPO = (
+    "SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = lower(%(repo)s) AND unlisted_at IS NULL"
+    " AND coordinated"
+)
 """The listed core repository of the organization by its name (`core_repo_listed_name`; the hub keeps the name in lower
-case, as GitHub's names compare)."""
+case, as GitHub's names compare); one the hub reads only for the overview (`coordinated` false) is none, as every read
+of a pull request and its records (`agent_hub.pulls.read`, `agent_hub.records.store.pull_of`) leaves it out."""
 PULL = (
     "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
     " AND ct.number = p.number AND ct.task_id = %(task)s)"

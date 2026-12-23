@@ -1,0 +1,215 @@
+"""U-HUB-pull-records (docs/platform/pull-request-records.md, "The Agent API";
+contracts/changes/PULL-RECORDS-REVIEW.md): the records of a pull request through the Agent API, only while the switch
+`pull_records` is on - the counts and the records at the head in `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
+the records of a pull request newest first in pages of 50 (`.../records`, cursor `before` = time and ID) and the
+findings of one record (`/v1/orgs/{org}/records/{record}/findings`); members only, also for a public repository; with
+the switch off the new routes answer as unknown routes and the pull request's answer is the one of before."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub import features
+from agent_hub.crypto.ids import uuid7
+from agent_hub.features import Switches
+from agent_hub.records import lists, store
+from agent_hub.records.store import Finding, NewRecord
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
+
+Json = dict[str, Any]
+RECORDS_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
+"""A hub with every feature on but the records."""
+records_off = pytest.mark.parametrize("switches", [RECORDS_OFF], ids=["records-off"])
+REPO = "example-org/app"
+
+
+@pytest.fixture
+def seed(desk: Desk) -> Seed:
+    return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+def pull_path(desk: Desk, number: int = 1, repo: str = REPO) -> str:
+    return f"/v1/orgs/{desk.scene.org}/pulls/{repo}/{number}"
+
+
+def findings_path(desk: Desk, record: str) -> str:
+    return f"/v1/orgs/{desk.scene.org}/records/{record}/findings"
+
+
+def get(desk: Desk, path: str, status: int = 200, actor: Any = None, **params: str) -> Json:
+    extensions = NOT_CONTRACT if status != 200 else {}
+    response = (actor or desk.scene.reader).browser.get(path, params=params, extensions=extensions)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+class World:
+    """A coordinated core repository with pull request #1 at `SHA_A` and the records written into it."""
+
+    def __init__(self, desk: Desk, seed: Seed, *, private: bool = False) -> None:
+        self.desk, self.seed = desk, seed
+        self.org = UUID(str(desk.scene.org))
+        self.repo = UUID(seed.repo(REPO, read_at=seed.now, reconciled_at=seed.now, private=private))
+        seed.pull(str(self.repo), 1, head_sha=SHA_A)
+        self.session, self.task = UUID(uuid7()), UUID(uuid7())
+
+    def write(self, new: NewRecord) -> store.Record:
+        with self.desk.hub.pool.connection() as connection, connection.transaction():
+            return store.insert_record(connection, new).record
+
+    def review(self, run: int, *findings: Finding, head: str = SHA_A, seconds: int = 0) -> store.Record:
+        return self.write(
+            NewRecord(
+                org=self.org,
+                wg=UUID(str(self.desk.scene.wg)),
+                repo=self.repo,
+                number=1,
+                kind="review",
+                head=head,
+                session=self.session,
+                task=self.task,
+                at=self.seed.now + timedelta(seconds=seconds),
+                run=run,
+                passes=1,
+                models=("model-a", "model-b"),
+                findings=findings,
+            )
+        )
+
+    def notice(self, seconds: int, head: str = SHA_A) -> store.Record:
+        return self.write(
+            NewRecord(
+                org=self.org,
+                wg=UUID(str(self.desk.scene.wg)),
+                repo=self.repo,
+                number=1,
+                kind="notice",
+                head=head,
+                session=None,
+                task=None,
+                at=self.seed.now + timedelta(seconds=seconds),
+            )
+        )
+
+
+def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Desk, seed: Seed) -> None:
+    world = World(desk, seed)
+    empty = get(desk, pull_path(desk))
+    assert empty["counts"] == {
+        "open_blockers": 0,
+        "todos_left": 0,
+        "contained_open_todos": 0,
+        "agreement": {"agreed": 0, "differed": 0},
+    }
+    assert empty["head_records"] == []
+    first = world.review(1, Finding("merge_blocker", "security"), Finding("hint"), seconds=1)
+    world.review(1, Finding("task_todo"), head=SHA_B, seconds=2)  # another head: not at the head
+    second = world.review(2, seconds=3)
+    world.notice(4)
+    newest = world.notice(5)
+    answer = get(desk, pull_path(desk))
+    assert answer["counts"]["open_blockers"] == 1
+    assert [item["id"] for item in answer["head_records"]] == [str(first.id), str(second.id), str(newest.id)]
+    assert answer["head_records"][0] == first.api()
+    assert answer["head_records"][0]["review"]["counts"] == {"merge_blocker": 1, "task_todo": 0, "hint": 1}
+    # the fields of before are all still there: the new ones only add to the answer
+    assert set(empty) - {"counts", "head_records"} <= set(answer)
+    # the head moved: the merge blockers are those of the new head's review records, never the kept count of the old
+    moving = "UPDATE hub.core_pull SET head_sha = %(head)s WHERE repo_id = %(repo)s"
+    seed.run(moving, {"head": SHA_B, "repo": world.repo})
+    moved = get(desk, pull_path(desk))
+    assert moved["counts"]["open_blockers"] == 0
+    assert [(item["kind"], item["head_sha"]) for item in moved["head_records"]] == [("review", SHA_B)]
+
+
+def test_the_records_of_a_pull_request_newest_first_in_pages(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(desk, seed)
+    written = [world.notice(seconds) for seconds in range(5)]
+    written.append(world.review(1, Finding("hint"), head=SHA_B, seconds=5))
+    path = pull_path(desk) + "/records"
+    whole = get(desk, path)
+    assert [item["id"] for item in whole["records"]] == [str(item.id) for item in reversed(written)]
+    assert whole["next"] is None
+    assert whole["records"][0] == written[-1].api()
+    monkeypatch.setattr(lists, "PAGE", 2)
+    pages: list[list[str]] = []
+    before: str | None = None
+    while True:
+        page = get(desk, path, **({"before": before} if before else {}))
+        pages.append([item["id"] for item in page["records"]])
+        before = page["next"]
+        if before is None:
+            break
+    assert pages == [[str(item.id) for item in reversed(written)][i : i + 2] for i in (0, 2, 4)]
+    for value in ("17", "2026-12-23T10:00:00.000Z", f"2026-13-40T10:00:00.000Z,{written[0].id}"):
+        refused = get(desk, path, status=400, before=value)
+        assert refused == {"error": "request_invalid", "detail": {"pointers": ["/before"]}}, value
+
+
+def test_the_findings_of_a_record(desk: Desk, seed: Seed) -> None:
+    world = World(desk, seed)
+    record = world.review(1, Finding("merge_blocker", "data"), Finding("task_todo"), Finding("hint"), seconds=1)
+    answer = get(desk, findings_path(desk, str(record.id)))
+    assert answer["record"] == record.api()
+    assert [(item["position"], item["class"], item["harm"]) for item in answer["findings"]] == [
+        (1, "merge_blocker", "data"),
+        (2, "task_todo", None),
+        (3, "hint", None),
+    ]
+    assert get(desk, findings_path(desk, str(world.notice(2).id)))["findings"] == []
+    get(desk, findings_path(desk, str(uuid7())), status=404)
+    get(desk, findings_path(desk, "not-an-id"), status=404)
+
+
+@pytest.mark.parametrize("private", [False, True], ids=["public", "private"])
+def test_records_are_for_members_only(desk: Desk, seed: Seed, private: bool) -> None:
+    """Members only, also for a public repository (owner decision of 2026-12-23): a stranger reads nothing, and a
+    record or pull request of another organization is unknown."""
+    world = World(desk, seed, private=private)
+    record = world.review(1, Finding("hint"), seconds=1)
+    stranger = desk.scene.stranger
+    for path in (pull_path(desk), pull_path(desk) + "/records", findings_path(desk, str(record.id))):
+        assert stranger.browser.get(path, extensions=NOT_CONTRACT).status_code == 404, path
+    other = seed.id()
+    elsewhere = seed.repo("example-org/other", org=other)
+    seed.pull(elsewhere, 1, org_id=other)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        foreign = store.insert_record(
+            connection,
+            NewRecord(
+                org=UUID(other),
+                wg=UUID(uuid7()),
+                repo=UUID(elsewhere),
+                number=1,
+                kind="notice",
+                head=SHA_A,
+                session=None,
+                task=None,
+                at=seed.now,
+            ),
+        ).record
+    get(desk, findings_path(desk, str(foreign.id)), status=404)
+    get(desk, pull_path(desk, repo="example-org/other") + "/records", status=404)
+    get(desk, pull_path(desk, number=2) + "/records", status=404)
+    get(desk, pull_path(desk, number=0) + "/records", status=404)
+
+
+@records_off
+def test_with_the_switch_off_the_routes_do_not_exist_and_the_pull_request_answers_as_before(
+    desk: Desk, seed: Seed
+) -> None:
+    world = World(desk, seed)
+    record = world.review(1, Finding("hint"), seconds=1)
+    answer = get(desk, pull_path(desk))
+    assert "counts" not in answer
+    assert "head_records" not in answer
+    for path in (pull_path(desk) + "/records", findings_path(desk, str(record.id))):
+        assert desk.scene.reader.browser.get(path, extensions=NOT_CONTRACT).status_code == 404, path

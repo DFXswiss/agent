@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -216,7 +216,8 @@ PULL_OF: LiteralString = (
 )
 """A pull request of a listed core repository of the organization, by `owner/name` in lower case and number, with its
 head and the counts of its records: two rows by key (`core_repo_listed_name`, `core_pull_repo_id_number_key`), the
-same pull requests the route `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers (`agent_hub.pulls.read.PULL`)."""
+same pull requests the route `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers
+(`agent_hub.pulls.read.PULL`)."""
 
 
 # ---------------------------------------------------------------------------------------------------------- shapes
@@ -800,13 +801,17 @@ def pull_extension(connection: Any, org: UUID, full_name: str, number: int) -> d
     if pull is None:
         raise HubError("not_found")
     found = head_records(connection, org, pull.repo, number, pull.head)
-    return {"counts": pull.counts.api(), "head_records": [item.api() for item in found]}
+    # the merge blockers at the head the hub keeps now: those of its review records, so a kept count of an older head
+    # (the column is written only for a record at the current head) is never served
+    blockers = sum((item.counts or {}).get("merge_blocker", 0) for item in found if item.kind == "review")
+    counts = replace(pull.counts, open_blockers=blockers)
+    return {"counts": counts.api(), "head_records": [item.api() for item in found]}
 
 
 ReviewFacts = tuple[int, int, tuple[str, ...]]
 """The facts of a review record a comment is compared with: merge blockers, to-dos and the model of each lane."""
 CommentFacts = tuple[str, int | None, str | None]
-"""The facts of a review comment a record is compared with: its result, its defects and its model (`hub.core_review`)."""
+"""The facts of a review comment a record is compared with: its result, defects and model (`hub.core_review`)."""
 
 
 def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: int) -> ReviewFacts | None:

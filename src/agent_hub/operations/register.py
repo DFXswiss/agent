@@ -328,8 +328,8 @@ class RegistrationRequest(Strict):
     """For a `github.update_pull_request` that passed the local checks, only from a runner of WP-29b: whether it takes
     a draft out of draft and, if so, the pull request and head in plaintext (`agent_hub.operations.readying`, H3e)."""
     review_record: review_records.RecordFacts | None = None
-    """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 10: the clear
-    facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
+    """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 10: the
+    clear facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,

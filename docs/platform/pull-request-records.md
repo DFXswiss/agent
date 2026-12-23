@@ -132,6 +132,20 @@ A record has two halves.
   The reviewing subagent records its own result, and the step in which its parent copies the text into a comment ends.
 - The question "is there a Review 1 at the newest commit" is the read of one row of `hub.core_pull` by its key: `review1_on_head`.
 
+How the first step decides the details (`agent_hub.operations.review_records`, check H3f of the registration):
+
+- The session names its review's facts in the optional parameter `record` of `review.verdict`; its runner names them in clear as `review_record` beside the sealed parameters, only toward a hub that takes them, and a hub before it gets the registration it always got.
+- "The session may review this pull request" means: the session's task has a link of it in `hub.core_pull_task`, in any role, as the hub ties every task that worked on, read or reviewed it.
+  The repository must be a listed, coordinated core repository of the task's organization; otherwise the review stays a comment (`not_core`).
+- Every refusal is `rejected` with `params_invalid` and names its reason: besides the reasons of the section "Shapes", `review_facts`, `finding`, `not_core`, `not_kept` (the hub keeps no row of the pull request), `stale_head`, `not_reviewer`, and `replayed` for a repetition whose facts would pass now.
+  The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
+- While the comment decides (`records_decide` off) the record writes no row of `hub.core_review` and no review column of `hub.core_pull`: beside the comment's row it would count the review twice.
+  With `records_decide` it writes them, with the record as their source, by the reader's rules.
+- The parsed comment and the record of the same head and run are compared where the second of the two arrives: in the registration when the reader already keeps the comment, in the reader when the comment is new to the hub.
+  The comment agrees when it is valid, its defects are the record's merge blockers and to-dos (a hint is no defect), and the model of a Review 2 comment is the model of every lane.
+  The two counters `record_agreed` and `record_differed` of `hub.core_pull` hold the result; the Agent API serves them as `counts.agreement`.
+- The to-do a finding finds not done (`reopens`) is carried in the registration but not stored by this step: opening and reopening to-dos from findings is the step of the switch `task_todos`, which passes them to `agent_hub.records.store.insert_record` at the place `agent_hub.operations.review_records.record` names.
+
 ### What follows a record instead of a comment
 
 - The light checks of a head start when the hub stored the Review 1 record of that head: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)), and the workflow that listens for the comment ends.
@@ -319,7 +333,7 @@ Clear columns only; every text is a sealed event.
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
 | `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, 50 per page; outside the core repositories also its row of `hub.pull_record_pull` | one index range, and one row by key |
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | one index range |
-| `GET …/records/{record}/findings` | the findings of one record, at most 50 | one index range |
+| `GET /v1/orgs/{org}/records/{record}/findings` | the record and its findings, at most 50 | one row by key, one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | one index range |
 
 - The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
@@ -328,6 +342,9 @@ Clear columns only; every text is a sealed event.
 - The route of the first row serves listed core repositories only (`contracts/api/pull.request.json`).
   From the last step on, the page of a pull request outside them reads its head and counts from its row of `hub.pull_record_pull` by key, returned with the first page of `…/records`, and its records, findings and to-dos through the other calls of this table: each call is one row by key and at most one index range; such a pull request has no stored decision.
 - The texts come through the events of the workgroup, which the browser already reads and opens.
+- The first step (records in addition, switch `pull_records`) serves the counts and the records at the head in the first row's answer (`counts`, `head_records`), the records of a pull request (`before` is the time and ID of the last record of the page before) and the findings of a record; the stored decision stays unserved until ADR-1869's change.
+  The merge blockers it serves are those of the review records at the head the hub keeps, read with them, so a count of an older head is never shown.
+  Every route is for members only, also for a public repository, and answers as an unknown route while the switch is off.
 
 ### Why every call stays within 100 ms
 
@@ -354,7 +371,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 
 ## Shapes
 
-The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record and its reads of the first step use them behind `pull_records`, and no other route or operation does yet.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 
