@@ -384,6 +384,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "placed_test_runs": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }
