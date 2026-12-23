@@ -229,6 +229,16 @@ describe('every answer form of the hub and every refusal', () => {
     expect(requestErrorCode(await failure(deleteOrgKas(w.t.context, w.t.org, shown)))).toBe('forbidden');
   });
 
+  it('counts a login another admin deleted between the read and the delete as deleted', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    w.t.client.on(`DELETE ${base(w)}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    await deleteOrgKas(w.t.context, w.t.org, { recordId: ORG_RECORD_ID, version: 1 });
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toHaveLength(1);
+  });
+
   it('reveals nothing without a record', async () => {
     const w = await kasWorld();
     expect(requestErrorCode(await failure(revealOrgKas(w.t.context, w.t.org)))).toBe('not_found');

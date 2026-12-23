@@ -2092,17 +2092,21 @@ def _taken_over(hub: Hub, who: Person, *, released: bool) -> None:
 
 
 @pytest.mark.parametrize("meanwhile", ["stored_anew", "taken_over", "taken_over_and_released"])
+@pytest.mark.parametrize("minutes", [1, 6], ids=["before-renewal", "at-renewal"])
+@pytest.mark.usefixtures("boundary")
 def test_a_reservation_lost_long_before_its_renewal_stops_the_run_at_the_next_subscription(
     hub: Hub,
     kas_api: KasFake,
-    boundary: list[tuple[str, Json, object]],
     monkeypatch: pytest.MonkeyPatch,
     meanwhile: str,
+    minutes: int,
 ) -> None:
     """A minute into the run, far from the renewal at twenty-five minutes left: the login is deleted and stored anew
     without a reservation, or another run writes its own reservation (and releases it again). The check before the
     next subscription finds no reservation of this run, so nothing further reaches the provider, every subscription
-    left is `failed` `takeover_lost`, and the run never writes a reservation of its own again."""
+    left is `failed` `takeover_lost`, and the run never writes a reservation of its own again. Six minutes into the
+    run the next step is the renewal itself, which only extends the run's own reservation and never writes a new
+    one."""
     alice, carol = person(hub, "alice"), person(hub, "carol")
     store(alice, PASSWORD)
     emails = ["ada@example.org", "ben@example.org", "cat@example.org"]
@@ -2115,7 +2119,7 @@ def test_a_reservation_lost_long_before_its_renewal_stops_the_run_at_the_next_su
 
     def set_then_lost(self: Any, mail: Any, password: str) -> None:
         original(self, mail, password)
-        now[0] += timedelta(minutes=1)
+        now[0] += timedelta(minutes=minutes)
         if meanwhile == "stored_anew":
             hub.org_record = None
             store(carol, PASSWORD)
@@ -2219,6 +2223,31 @@ def test_a_run_refused_after_it_reserved_the_login_releases_it(
     assert (hub.chosen, kas_api.passwords) == ([hub.org, hub.org], {})
 
 
+@pytest.mark.usefixtures("boundary")
+def test_a_login_deleted_before_the_reservation_is_taken_is_missing_and_nothing_changes(
+    hub: Hub, kas_api: KasFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run read the login and chose its device, and another admin deleted the login before the reservation was
+    taken: the reservation finds no record (`invalid_argument` `org_kas_login_missing`), so nothing is planned and
+    nothing reaches the provider."""
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    chosen = subscriptions._device
+
+    def device_then_deleted(account: Any, device: Any, **options: Any) -> Any:
+        found = chosen(account, device, **options)
+        hub.org_record = None
+        return found
+
+    monkeypatch.setattr(subscriptions, "_device", device_then_deleted)
+    with pytest.raises(PlatformError) as missing:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert (missing.value.code, missing.value.fields["reason"]) == ("invalid_argument", "org_kas_login_missing")
+    assert (hub.events, kas_api.passwords) == ([], {})
+
+
 def test_delete_kas_removes_only_the_record_it_read_and_never_one_a_takeover_holds(
     hub: Hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2255,8 +2284,9 @@ def test_delete_kas_removes_only_the_record_it_read_and_never_one_a_takeover_hol
             orgkas.delete(cast(Any, alice), _args())
         assert conflict.value.fields["hub_error"] == "version_conflict", case
         assert (hub.org_record is not None, hub.deletes) == (True, []), case
-    assert hub.org_record is not None
-    version = hub.org_record["header"]["version"]
+    record = hub.org_record
+    assert record is not None
+    version = record["header"]["version"]
     assert orgkas.delete(cast(Any, alice), _args()) == {
         "org_id": hub.org,
         "kind": "kas",
