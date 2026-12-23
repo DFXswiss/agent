@@ -152,13 +152,15 @@ a later one:
 5. naming rows, then watch rows (`hub.pr_link_watch`, also through a cascade of a link's delete).
 
 The settling (`_SETTLE`) and the bound's pass (`watch.untold_link`) lock only with `SKIP LOCKED` after whatever they
-hold, so they never wait for a row and close no cycle. `spread` takes the names lock alone and inserts naming rows
-(step 4 and 5); it reads the links and their marks without a lock, so a mark committed after its statement began is
-taken in the next pass. The job holds the names lock only for one short statement group
-(a claim, one repository's result, a hold, one call of `unreadable`, one `spread`), never while GitHub answers;
-a delivery and a device's report hold it only for their own few rows, a member's request for a few set-wide statements
-(`named_by_member`). Every writer that waits for the lock behind its longest holder stays within 100 ms at the volume
-of `tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2).
+hold, so they never wait for a row and close no cycle. `spread` reads its candidates, the links and their marks
+without a lock (a mark committed after that read is taken in the next pass), then takes the names lock alone for the
+insert of their naming rows by key (step 4 and 5), each only while its group still names no other pull request.
+The job holds the names lock only for one short statement group (a claim, one repository's result, a hold, one call of
+`unreadable`, the insert of `spread`), never while GitHub answers; a delivery and a device's report hold it only for
+their own few rows, a member's request for a few set-wide statements (`named_by_member`). Every writer that waits for
+the lock behind its longest holder stays within 100 ms at the volume of
+`tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2); the cases of `spread` there (its
+statements, and the writers behind its insert) have no figures yet (M-PR2102).
 """
 
 from __future__ import annotations
@@ -509,37 +511,63 @@ def named_by_member(
     return counts
 
 
-_SPREAD: LiteralString = (
+_GROUP: LiteralString = (
+    "m.wg_id = {u}.wg_id AND ((m.epoch = {u}.root_epoch AND m.tag = {u}.root_tag)"
+    " OR (m.same_epoch = {u}.root_epoch AND m.same_tag = {u}.root_tag))"
+)
+"""The links `m` of the group whose root `{u}` names (`root_epoch`, `root_tag`), as `agent_hub.contexts.same` reads a
+group: the root and every link marked with it."""
+_SPREAD_FOUND: LiteralString = (
     # the closed task's links without a name and without an outcome that belong to a group marked same (marked with
     # another link, or another link marked with them), each with its group's root
     "WITH unnamed AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, coalesce(l.same_epoch, l.epoch) AS root_epoch,"
     " coalesce(l.same_tag, l.tag) AS root_tag FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " WHERE t.state = 'closed' AND l.outcome IS NULL AND (l.same_tag IS NOT NULL OR EXISTS (SELECT 1 FROM hub.pr_link m"
     " WHERE m.wg_id = l.wg_id AND m.same_epoch = l.epoch AND m.same_tag = l.tag)) AND NOT EXISTS (SELECT 1"
-    " FROM hub.pr_link_pull n WHERE n.wg_id = l.wg_id AND n.epoch = l.epoch AND n.tag = l.tag)),"
+    " FROM hub.pr_link_pull n WHERE n.wg_id = l.wg_id AND n.epoch = l.epoch AND n.tag = l.tag))"
     # the names of the other links of each group: taken only where they all name one pull request of one organization;
     # the first name stored gives the source and the namer
-    " names AS (SELECT u.wg_id, u.epoch, u.tag, min(p.org_id::text) AS org_id, min(p.repo) AS repo,"
-    ' min(p.number) AS number, (array_agg(p.source ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] AS source,'
-    ' (array_agg(p.named_by ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] AS named_by FROM unnamed u'
-    " JOIN hub.pr_link m ON m.wg_id = u.wg_id AND ((m.epoch = u.root_epoch AND m.tag = u.root_tag)"
-    " OR (m.same_epoch = u.root_epoch AND m.same_tag = u.root_tag))"
-    " JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch AND p.tag = m.tag"
-    " GROUP BY u.wg_id, u.epoch, u.tag HAVING count(DISTINCT (p.org_id, p.repo, p.number)) = 1)"
-    " INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
-    " SELECT wg_id, epoch, tag, org_id::uuid, repo, number, source, named_by, %(now)s FROM names"
-    ' ORDER BY wg_id, epoch, tag COLLATE "C" LIMIT %(max)s ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
+    " SELECT u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag, min(p.org_id::text), min(p.repo), min(p.number),"
+    ' (array_agg(p.source ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1],'
+    ' (array_agg(p.named_by ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] FROM unnamed u'
+    " JOIN hub.pr_link m ON "
+    + _GROUP.format(u="u")
+    + " JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch AND p.tag = m.tag"
+    " GROUP BY u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag"
+    " HAVING count(DISTINCT (p.org_id, p.repo, p.number)) = 1"
+    ' ORDER BY u.wg_id, u.epoch, u.tag COLLATE "C" LIMIT %(max)s'
+)
+"""The candidates of `spread`, read without a lock: each unnamed link with its group's root and the group's one name."""
+_SPREAD: LiteralString = (
+    "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
+    " SELECT k.wg_id, k.epoch, k.tag, k.org_id, k.repo, k.number, k.source, k.named_by, %(now)s"
+    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(root_epochs)s::int[],"
+    " %(root_tags)s::text[], %(orgs)s::uuid[], %(repos)s::text[], %(numbers)s::int[], %(sources)s::text[],"
+    " %(namers)s::uuid[]) AS k(wg_id, epoch, tag, root_epoch, root_tag, org_id, repo, number, source, named_by)"
+    # under the names lock: still no other name in the group (a name stored since the read is seen here)
+    " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link m JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch"
+    " AND p.tag = m.tag WHERE "
+    + _GROUP.format(u="k")
+    + " AND (p.org_id, p.repo, p.number) IS DISTINCT FROM (k.org_id, k.repo, k.number))"
+    ' ORDER BY k.wg_id, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
     " RETURNING wg_id, epoch, tag"
 )
-"""A group's name for its closed task's unnamed links (`spread`, module docstring, "A group marked same")."""
+"""The names of `spread`'s candidates, under the names lock: by key, each only while its group still names no other
+pull request, never over a stored name."""
 
 
 def spread(connection: Connection, now: datetime) -> int:
     """Give every unnamed link of a closed task, without an outcome, the name of the other links of its group marked
-    same (`agent_hub.contexts.same`) where those all name one pull request (`_SPREAD`, at most `SETTLE_MAX` a pass;
-    module docstring, "A group marked same"), under the names lock alone; the number of links named."""
+    same (`agent_hub.contexts.same`) where those all name one pull request (module docstring, "A group marked same"):
+    the candidates (`_SPREAD_FOUND`, at most `SETTLE_MAX` a pass) are read without a lock, then the names lock is taken
+    for their insert alone (`_SPREAD`, by key, the group checked again); the number of links named."""
+    found = connection.execute(_SPREAD_FOUND, {"max": SETTLE_MAX}).fetchall()
+    if not found:
+        return 0
+    columns = [list(column) for column in zip(*found, strict=True)]
+    keys = ("wgs", "epochs", "tags", "root_epochs", "root_tags", "orgs", "repos", "numbers", "sources", "namers")
     lock_names(connection)
-    return len(connection.execute(_SPREAD, {"now": now, "max": SETTLE_MAX}).fetchall())
+    return len(connection.execute(_SPREAD, {"now": now, **dict(zip(keys, columns, strict=True))}).fetchall())
 
 
 # --- the state from a delivery ------------------------------------------------------------------------------------

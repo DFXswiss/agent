@@ -2162,7 +2162,8 @@ def test_every_writer_of_the_naming_rows_holds_the_names_lock(
     ops: Ops, core_org: CoreOrg, migrated_db: HubDatabase
 ) -> None:
     """Review 1 of 5bd7dc3a: every writer of `hub.pr_link_pull` holds the names lock when it writes - a device's name, a
-    member's first name and rename, a delivery, the job's claim, an answer, a failure, a hold and `unreadable`. A
+    member's first name and rename, a delivery, the job's claim, an answer, a failure, a hold, `unreadable` and
+    `spread` (Review 1 of cfcaa94e). A
     trigger of the test database refuses a write without the lock, so taking away any one call of `linked.lock_names`
     fails here at that writer's first write (the guard of the whole kind; each call was removed once to see it
     red)."""
@@ -2203,22 +2204,41 @@ def test_every_writer_of_the_naming_rows_holds_the_names_lock(
             causes: list[linked.Link] = []
             linked.unreadable(connection, org, "not_installed", now, own=False, causes=causes)
             assert len(causes) == 1
+        assert named(ops) == [(544, "device", "merged", None), (615, "member", "open", "not_installed")]
+        # the scene: the second link loses its name and is marked same with the first, then `spread` names it
+        ops.desk.execute("DELETE FROM hub.pr_link_pull WHERE tag = %s", OTHER)
+        ops.desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", TAG, OTHER)
+        with transaction(ops.hub.pool) as connection:
+            assert linked.spread(connection, now) == 1
     finally:
         owner.execute("DROP TRIGGER test_names_lock_held ON hub.pr_link_pull")
         owner.execute("DROP FUNCTION hub.test_names_lock_held()")
         owner.close()
-    assert named(ops) == [(544, "device", "merged", None), (615, "member", "open", "not_installed")]
+    assert ops.desk.rows("SELECT tag, number, source FROM hub.pr_link_pull ORDER BY tag") == sorted(
+        [(TAG, 544, "device"), (OTHER, 544, "device")]
+    )
 
 
-WRITERS = ("rename", "same", "device", "delivery", "claim_store", "claim_hold", "unreadable", "settle", "unlink")
+WRITERS = (
+    "rename",
+    "same",
+    "device",
+    "delivery",
+    "claim_store",
+    "claim_hold",
+    "unreadable",
+    "settle",
+    "unlink",
+    "spread",
+)
 """The writers `test_every_writer_against_every_other_in_random_order` lets run against each other."""
 
 
 def test_every_writer_against_every_other_in_random_order(ops: Ops, core_org: CoreOrg) -> None:
     """Review 1 of 8d897b26: every writer of the naming rows, the links and the watch rows this pull request adds or
     joins - a member's rename and name, a device's name, a delivery, the job's claim with its read or hold,
-    `unreadable`, the settling and a person's unlink - runs against the others on the same few links, all started
-    together, in an order from fixed seeds; none may fail, a deadlock above all."""
+    `unreadable`, the settling, a person's unlink and `spread` - runs against the others on the same few links, all
+    started together, in an order from fixed seeds; none may fail, a deadlock above all."""
     close(ops, scene(ops, core_org, unnamed=(544, 614)))
     user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
     with transaction(ops.hub.pool) as connection:
@@ -2313,6 +2333,11 @@ class Writers:
 
     def unlink(self, connection: psycopg.Connection[Any], seed: int) -> None:
         context_store.unlink(connection, self.user, self.wg, epoch=1, tag=OTHER, now=at(self.ops, seed))
+
+    def spread(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        """The job's naming of a group's links (`linked.spread`): its read of the links and marks, and its insert
+        under the names lock when it finds a candidate."""
+        linked.spread(connection, at(self.ops, seed))
 
 
 def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_org: CoreOrg) -> None:
