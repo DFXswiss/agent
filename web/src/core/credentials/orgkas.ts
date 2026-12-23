@@ -98,12 +98,18 @@ export type OrgKas =
     }
   | { readonly status: 'unverifiable'; readonly org: string; readonly code: string; readonly updatedAt: string };
 
+/** The answer of `GET /v1/orgs/{org}/kas`: the sealed record and the time of its last change. */
+interface Fetched {
+  readonly record: Record<string, unknown>;
+  readonly updated_at?: unknown;
+}
+
 /** `GET /v1/orgs/{org}/kas`, or null without a record. */
-async function fetchOrgKas(context: RequestsContext, org: string): Promise<Record<string, unknown> | null> {
+async function fetchOrgKas(context: RequestsContext, org: string): Promise<Fetched | null> {
   try {
     const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/kas`);
     if (!isRecord(body) || !isRecord(body.record)) throw new HubError('unavailable', 200);
-    return body;
+    return body as unknown as Fetched;
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;
@@ -116,10 +122,10 @@ async function fetchOrgKas(context: RequestsContext, org: string): Promise<Recor
 async function openOrgKas(
   context: RequestsContext,
   org: string,
-  record: unknown,
+  record: Record<string, unknown>,
   keys: readonly OrgKey[],
 ): Promise<{ readonly header: Fields; readonly body: KasBody }> {
-  const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
+  const header = isRecord(record.header) ? (record.header as Fields) : {};
   if (header.owner !== org || header.kind !== KIND) refuse('header_invalid');
   // a former reader's record stays readable for the remaining admins (`orgKasAuthorKey`, the `kas` record only)
   const author = orgKasAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
@@ -173,9 +179,8 @@ async function putOnce(context: RequestsContext, org: string, body: KasBody): Pr
   const me = signer(context);
   const stored = await fetchOrgKas(context, org);
   // the stored ID and version as the hub holds them: the hub checks both (an update keeps the record ID)
-  const header =
-    stored !== null && isRecord(stored.record) && isRecord(stored.record.header) ? stored.record.header : {};
-  const expected = stored === null ? 0 : Number.isSafeInteger(header.version) ? (header.version as number) : 0;
+  const header = stored !== null && isRecord(stored.record.header) ? stored.record.header : {};
+  const expected = typeof header.version === 'number' ? header.version : 0;
   const latest = await newestKey(context, org);
   const record = await sealRecord({
     id: typeof header.id === 'string' ? header.id : uuid7(context.now()),
@@ -252,20 +257,19 @@ export async function moveKasToOrg(context: RequestsContext, org: string): Promi
     body: opened.body,
     signer: me.key,
   });
+  let answer: unknown;
   try {
-    const answer = await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/kas/move`, {
+    answer = await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/kas/move`, {
       body: { record: sealed, expected_version: version },
     });
-    if (!isRecord(answer) || !Number.isSafeInteger(answer.version)) throw new HubError('unavailable', 200);
-    return answer.version as number;
   } catch (error) {
-    if (
-      error instanceof HubError &&
-      error.code === 'conflict' &&
-      isRecord(error.detail) &&
-      error.detail.reason === 'exists'
-    )
-      refuse(KAS_EXISTS);
+    if (exists(error)) refuse(KAS_EXISTS);
     throw error;
   }
+  if (!isRecord(answer) || !Number.isSafeInteger(answer.version)) throw new HubError('unavailable', 200);
+  return answer.version as number;
 }
+
+/** The hub's `409 conflict` with reason `exists`: the organization holds a KAS login already. */
+const exists = (error: unknown): boolean =>
+  error instanceof HubError && error.code === 'conflict' && isRecord(error.detail) && error.detail.reason === 'exists';

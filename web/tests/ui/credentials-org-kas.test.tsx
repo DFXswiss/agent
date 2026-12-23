@@ -6,6 +6,7 @@
 // password is never in the page before the reveal or after hiding, and never on the console.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { REVEAL_MS } from '../../src/ui/settings/sections/credentials/OrgKas';
@@ -52,7 +53,7 @@ describe("the organization's KAS login", () => {
     fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: KAS.password } });
     fireEvent.click(screen.getByTestId('orgkas.form.save'));
     expect(await screen.findByTestId('orgkas.saved')).toBeInTheDocument();
-    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, changed`);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, version 1, changed`);
     expect(w.kas.stored).not.toBeNull();
     expect(screen.queryByTestId('orgkas.form')).toBeNull();
     expect(page()).not.toContain(KAS.password);
@@ -337,5 +338,230 @@ describe('a member who is no admin', () => {
       'Only an admin of the organization can move it there',
     );
     expect(w.t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${w.t.org}/kas`))).toBe(false);
+  });
+});
+
+/** A reveal the hub answers only when the test says so (`answer`, or `refuse` with a code). */
+function delayedReveal(w: KasWorld): { readonly answer: () => Promise<void>; readonly refuse: () => Promise<void> } {
+  let settle: ((fail: boolean) => void) | null = null;
+  w.t.client.on(
+    `POST /v1/orgs/${w.t.org}/kas/reveal`,
+    (body) =>
+      new Promise((resolve, reject) => {
+        settle = (fail) => (fail ? reject(new HubError('forbidden', 403)) : resolve(w.kas.reveal(body as never)));
+      }),
+  );
+  const done = async (fail: boolean) => {
+    await waitFor(() => expect(settle).not.toBeNull());
+    await act(async () => {
+      settle!(fail);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  return { answer: () => done(false), refuse: () => done(true) };
+}
+
+const setVisibility = (state: 'visible' | 'hidden') => {
+  const spy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  return spy;
+};
+
+describe('a reveal that is still on its way', () => {
+  it('shows nothing when the page was hidden meanwhile', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    const reveal = delayedReveal(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    expect(screen.getByTestId('orgkas.reveal')).toBeDisabled();
+    setVisibility('hidden').mockRestore();
+    await reveal.answer();
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(screen.getByTestId('orgkas.reveal')).toBeEnabled();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('shows nothing when the page is hidden at the time of the answer', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    const reveal = delayedReveal(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await reveal.answer();
+    hidden.mockRestore();
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('shows nothing after "Replace" was opened meanwhile, nor a late failure', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    const reveal = delayedReveal(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    fireEvent.click(screen.getByTestId('orgkas.edit'));
+    await reveal.refuse();
+    expect(screen.queryByTestId('orgkas.reveal-failed')).toBeNull();
+    fireEvent.click(screen.getByTestId('orgkas.form.cancel'));
+    const again = delayedReveal(w);
+    fireEvent.click(screen.getByTestId('orgkas.reveal'));
+    fireEvent.click(screen.getByTestId('orgkas.edit'));
+    await again.answer();
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('shows nothing after "Delete" was started meanwhile', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    const reveal = delayedReveal(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    fireEvent.click(screen.getByTestId('orgkas.delete'));
+    await reveal.answer();
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('shows nothing after the page was left', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    const reveal = delayedReveal(w);
+    const { router } = show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    await act(async () => {
+      await router.navigate('/elsewhere');
+    });
+    await reveal.answer();
+    expect(screen.getByTestId('elsewhere')).toBeInTheDocument();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('keeps a shown password while the page only becomes visible again', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    await screen.findByTestId('orgkas.password');
+    setVisibility('visible').mockRestore();
+    expect(screen.getByTestId('orgkas.password')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('orgkas.hide'));
+  });
+});
+
+describe('every state of the card and the move', () => {
+  it('shows the version in both languages', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS, { version: 3 });
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, version 3, changed`);
+    const de = await kasWorld();
+    await seedOrgKas(de, KAS, { version: 4 });
+    document.body.innerHTML = '';
+    mount(de.t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings', 'de');
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, Version 4, geändert`);
+  });
+
+  it('says why the login could not be loaded, and when it does not open here', async () => {
+    const w = await kasWorld();
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/kas`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    show(w);
+    expect(await screen.findByTestId('orgkas.load-failed')).toHaveAttribute('data-code', 'forbidden');
+    const other = await kasWorld();
+    await seedOrgKas(other, KAS, { key: Secret.random() });
+    document.body.innerHTML = '';
+    show(other);
+    expect(await screen.findByTestId('orgkas.unverifiable')).toBeInTheDocument();
+    expect(screen.getByTestId('orgkas.edit')).toHaveTextContent('Replace KAS login');
+    expect(screen.queryByTestId('orgkas.reveal')).toBeNull();
+  });
+
+  it('replaces a stored login, and names a concurrent change of another admin', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.edit'));
+    expect(screen.getByTestId('orgkas.form.save')).toHaveTextContent('Replace KAS login');
+    for (const code of ['version_conflict', 'epoch_stale']) {
+      w.t.client.on(`PUT /v1/orgs/${w.t.org}/kas`, () => {
+        throw new HubError(code, 409);
+      });
+      fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: OTHER_KAS.login } });
+      fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: OTHER_KAS.password } });
+      fireEvent.click(screen.getByTestId('orgkas.form.save'));
+      expect(await screen.findByTestId('orgkas.form.failed')).toHaveTextContent('another admin changed the KAS login');
+      await waitFor(() => expect(screen.getByTestId('orgkas.form.save')).toBeEnabled());
+    }
+  });
+
+  it('says why a delete failed, and cancels it', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    w.t.client.on(`DELETE /v1/orgs/${w.t.org}/kas`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.delete'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    expect(await screen.findByTestId('orgkas.delete.failed')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.click(screen.getByTestId('orgkas.delete.cancel'));
+    expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull();
+    // Escape closes it as well
+    fireEvent.click(screen.getByTestId('orgkas.delete'));
+    fireEvent.keyDown(screen.getByTestId('orgkas.delete.dialog'), { key: 'Escape' });
+    expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull();
+    expect(w.kas.stored).not.toBeNull();
+  });
+
+  it('names a concurrent change and any other failure of the move, and lets the choice be taken back', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    await addOrg(w, false);
+    show(w);
+    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: w.t.org } });
+    fireEvent.change(select, { target: { value: '' } });
+    expect(screen.getByTestId('credentials.item.kas.move')).toBeDisabled();
+    fireEvent.change(select, { target: { value: w.t.org } });
+    for (const [code, text] of [
+      ['version_conflict', 'Your KAS login changed meanwhile'],
+      ['forbidden', 'Moving failed:'],
+    ] as const) {
+      w.t.client.on(`POST /v1/orgs/${w.t.org}/kas/move`, () => {
+        throw new HubError(code, 409);
+      });
+      fireEvent.click(screen.getByTestId('credentials.item.kas.move'));
+      await waitFor(() =>
+        expect(screen.getByTestId('credentials.item.kas.move-failed')).toHaveAttribute('data-code', code),
+      );
+      expect(screen.getByTestId('credentials.item.kas.move-failed')).toHaveTextContent(text);
+    }
+  });
+
+  it('says that the members cannot be verified when the admin lost its rights during the move', async () => {
+    const w = await kasWorld({ noKey: true });
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    const wraps = w.t.client.routes.get('GET /v1/wraps')!;
+    let demoted = false;
+    w.t.client.on('GET /v1/wraps', async (body, target) => {
+      if (!demoted && target.includes(`scope_id=${w.t.org}`)) {
+        demoted = true;
+        await w.t.world.batch(w.cara, [{ type: 'role', subject: w.t.me.id, role: 'member' }]);
+        setLog(w.t.store, w.t.org, w.t.world.log!);
+      }
+      return wraps(body, target);
+    });
+    show(w);
+    fireEvent.click(await screen.findByTestId('credentials.item.kas.move'));
+    const failed = await screen.findByTestId('credentials.item.kas.move-failed');
+    expect(failed).toHaveAttribute('data-code', 'org_readers_unknown');
+    expect(failed).toHaveTextContent('the members of the organization cannot be verified');
+    expect(w.t.hub.records.has('kas')).toBe(true);
   });
 });

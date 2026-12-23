@@ -10,7 +10,7 @@
 //
 // `KasMove` is the user's side: a `kas` record of the user from before is shown in the list with the notice that it
 // belongs to the organization now and one click that moves it there (`moveKasToOrg`, no password typed again).
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteOrgKas,
   KAS_EXISTS,
@@ -70,22 +70,71 @@ type Load =
   | { readonly kind: 'ready'; readonly found: OrgKas }
   | { readonly kind: 'error'; readonly code: string };
 
-/** A password on the page: hidden after `REVEAL_MS` and as soon as the page is hidden. */
-function useRevealed(): readonly [string | null, (password: string | null) => void] {
+/** A reveal of the password: `pending` while the hub records it, then the password on the page. */
+interface Reveal {
+  readonly password: string | null;
+  readonly pending: boolean;
+  /** Starts a reveal; its token is valid until the next `start` or `hide`. */
+  readonly start: () => number;
+  /** Shows the answer of the reveal `token` - only while it is still the current one and the page is visible. */
+  readonly show: (token: number, password: string) => boolean;
+  /** Whether `token` is the current reveal (an answer of an older one is dropped, also its failure). */
+  readonly current: (token: number) => boolean;
+  /** Hides the password and cancels a pending reveal. */
+  readonly hide: () => void;
+}
+
+const visible = (): boolean => document.visibilityState !== 'hidden';
+
+/** A reveal from its request on (`Reveal`): every reveal has a generation, and hiding the page, leaving it (unmount),
+ *  "Hide", "Replace" and "Delete" end the current one, so a late answer shows nothing; a shown password is hidden after
+ *  `REVEAL_MS`. */
+function useReveal(): Reveal {
+  const generation = useRef(0);
   const [password, setPassword] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const hide = useCallback(() => {
+    generation.current += 1;
+    setPassword(null);
+    setPending(false);
+  }, []);
+  useEffect(() => {
+    const changed = () => {
+      if (!visible()) hide();
+    };
+    document.addEventListener('visibilitychange', changed);
+    return () => {
+      document.removeEventListener('visibilitychange', changed);
+      // leaving the page ends a pending reveal: its answer finds no current generation
+      generation.current += 1;
+    };
+  }, [hide]);
   useEffect(() => {
     if (password === null) return;
-    const timer = setTimeout(() => setPassword(null), REVEAL_MS);
-    const hide = () => {
-      if (document.visibilityState === 'hidden') setPassword(null);
-    };
-    document.addEventListener('visibilitychange', hide);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', hide);
-    };
-  }, [password]);
-  return [password, setPassword];
+    const timer = setTimeout(hide, REVEAL_MS);
+    return () => clearTimeout(timer);
+  }, [password, hide]);
+  const start = useCallback(() => {
+    generation.current += 1;
+    setPassword(null);
+    setPending(true);
+    return generation.current;
+  }, []);
+  const current = useCallback((token: number) => token === generation.current, []);
+  const show = useCallback(
+    (token: number, found: string) => {
+      if (token !== generation.current) return false;
+      if (!visible()) {
+        hide();
+        return false;
+      }
+      setPending(false);
+      setPassword(found);
+      return true;
+    },
+    [hide],
+  );
+  return { password, pending, start, show, current, hide };
 }
 
 function KasForm({
@@ -185,8 +234,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   const [own, setOwn] = useState(0);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [revealed, setRevealed] = useRevealed();
-  const [revealing, setRevealing] = useState(false);
+  const revealing = useReveal();
+  const revealed = revealing.password;
   const [revealFailure, setRevealFailure] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -204,17 +253,18 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   }, [app, org, round, own]);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const reveal = async () => {
-    setRevealing(true);
+    const token = revealing.start();
     setRevealFailure(null);
     try {
-      // the hub records the reveal first; the password reaches the page only after its answer
+      // the hub records the reveal first; the password reaches the page only after its answer, and only while this
+      // reveal is still the current one and the page is visible (`useReveal`)
       const opened = await revealOrgKas(app.tasks, org);
-      setRevealed(opened.password);
+      revealing.show(token, opened.password);
     } catch (error) {
+      if (!revealing.current(token)) return;
+      revealing.hide();
       setRevealFailure(requestErrorCode(error));
       reload();
-    } finally {
-      setRevealing(false);
     }
   };
   const remove = async () => {
@@ -254,7 +304,11 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       {found?.status === 'none' && <p data-testid="orgkas.none">{t('credentials.orgkas.none')}</p>}
       {found?.status === 'stored' && (
         <p data-testid="orgkas.stored">
-          {t('credentials.orgkas.stored', { login: found.login, time: time(found.updatedAt) })}
+          {t('credentials.orgkas.stored', {
+            login: found.login,
+            version: String(found.version),
+            time: time(found.updatedAt),
+          })}
         </p>
       )}
       {found?.status === 'unverifiable' && (
@@ -293,7 +347,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
             type="button"
             className={found.status === 'none' ? PRIMARY : BUTTON}
             onClick={() => {
-              setRevealed(null);
+              revealing.hide();
               setSaved(false);
               setEditing(true);
             }}
@@ -306,14 +360,14 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
               <button
                 type="button"
                 className={BUTTON}
-                disabled={revealing}
+                disabled={revealing.pending}
                 onClick={() => void reveal()}
                 data-testid="orgkas.reveal"
               >
                 {t('credentials.orgkas.reveal')}
               </button>
             ) : (
-              <button type="button" className={BUTTON} onClick={() => setRevealed(null)} data-testid="orgkas.hide">
+              <button type="button" className={BUTTON} onClick={revealing.hide} data-testid="orgkas.hide">
                 {t('credentials.orgkas.hide')}
               </button>
             ))}
@@ -322,7 +376,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
               type="button"
               className={BUTTON}
               onClick={() => {
-                setRevealed(null);
+                revealing.hide();
                 setDeleteFailure(null);
                 setDeleting(true);
               }}
@@ -434,12 +488,12 @@ export function KasMove({ onMoved }: { readonly onMoved: () => void }) {
   const org = chosen !== null && orgs.includes(chosen) ? chosen : targets.preselected;
   // a choice is shown unless the only target is the one team organization
   const choice = !(orgs.length === 1 && targets.preselected !== null);
-  const move = async () => {
-    if (org === null) return;
+  // "Move" is enabled only with a target (`org` not null)
+  const move = async (target: string) => {
     setBusy(true);
     setCode(null);
     try {
-      await moveKasToOrg(app.tasks, org);
+      await moveKasToOrg(app.tasks, target);
       onMoved();
     } catch (error) {
       setCode(requestErrorCode(error));
@@ -483,7 +537,7 @@ export function KasMove({ onMoved }: { readonly onMoved: () => void }) {
             type="button"
             className={PRIMARY}
             disabled={busy || org === null}
-            onClick={() => void move()}
+            onClick={() => void move(org!)}
             data-testid="credentials.item.kas.move"
           >
             {t('credentials.list.kas.move')}

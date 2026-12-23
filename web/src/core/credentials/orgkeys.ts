@@ -87,8 +87,8 @@ export function orgAuthorKey(store: Store, org: string, author: unknown): Uint8A
 
 /**
  * The signing key of the author of the organization's `kas` record only (ADR-418 as amended on 2026-12-23, "The author
- * of the organization's record: a former reader"; twin of the agent tool's `orgsubs.former_reader_key`): a current
- * reader as `orgAuthorKey`; otherwise - unless the author is an agent the log's current state revokes - the key the
+ * of the organization's record: a former reader"; twin of the agent tool's `orgsubs.former_reader_key`): never a
+ * device; a current reader as `orgAuthorKey` (an active admin or an admin's agent that is not revoked); otherwise - unless the author is an agent the log's current state revokes - the key the
  * author had in the newest state of the verified log in which it was a reader (`credReaders` of that one state, the
  * decertified platform devices left out as now); null when it never was one. A former reader counts only as an admin
  * or an admin's agent then - never a device, which writes no such record - and `former` tells the caller that its
@@ -101,18 +101,20 @@ export function orgKasAuthorKey(
   org: string,
   author: unknown,
 ): { readonly key: Uint8Array; readonly former: boolean } | null {
+  const found = trusted(store, org);
+  if (found === null || typeof author !== 'string') return null;
+  // no device writes the organization's KAS login, as a reader now or before: a principal keeps its kind, and the log's
+  // state keeps a removed one (ADR-418 as amended)
+  if (found.log.state.principals.get(author)?.kind === DEVICE) return null;
   const current = orgAuthorKey(store, org, author);
   if (current !== null) return { key: current, former: false };
-  const found = trusted(store, org);
-  if (found === null || typeof author !== 'string' || revokedAgents([found.log.state]).has(author)) return null;
+  if (revokedAgents([found.log.state]).has(author)) return null;
   const { states } = found.log;
   for (let index = states.length - 1; index >= 0; index -= 1) {
     const state = states[index]!;
-    if (!credReaders([state], org, found.excluded).has(author)) continue;
-    const principal = state.principals.get(author);
     // a reader of the organization's key that is no device is an active admin or an admin's agent (`credReaders`)
-    if (principal === undefined || principal.kind === DEVICE) return null;
-    return { key: b64uDecode(principal.sig), former: true };
+    if (credReaders([state], org, found.excluded).has(author))
+      return { key: b64uDecode(state.principals.get(author)!.sig), former: true };
   }
   return null;
 }
@@ -167,8 +169,8 @@ export async function ensureOrgKey(context: RequestsContext, org: string): Promi
   const key = Secret.random();
   const wraps: Record<string, unknown>[] = [];
   for (const reader of [...readers(verified)].sort()) {
-    const principal = verified.log.state.principals.get(reader);
-    if (principal === undefined) throw new RequestError(ORG_READERS_UNKNOWN);
+    // every reader is a principal of the verified log (`credReaders` names principals only)
+    const principal = verified.log.state.principals.get(reader)!;
     const slot = { scope: CRED, scope_id: org, epoch: 1, recipient: reader };
     const wrap = await wrapKey(b64uDecode(principal.kem), slot, key);
     const sig = await signWrap(identity.sig.privateKey, slot, wrap);

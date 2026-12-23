@@ -34,7 +34,8 @@ import {
   seedOrgKas,
 } from './org-kas-hub';
 import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
-import { orgAuthorKey, orgKasAuthorKey } from '../../../src/core/credentials/orgkeys';
+import { ensureOrgKey, orgAuthorKey, orgKasAuthorKey } from '../../../src/core/credentials/orgkeys';
+import { setIdentity } from '../../../src/core/store/slices/me';
 import { openSubscription } from '../../../src/core/credentials/subscriptions';
 import type { LogFields } from '../../../src/core/log/entries';
 import { setLog } from '../../../src/core/store/slices/orgs';
@@ -55,6 +56,163 @@ async function failure(promise: Promise<unknown>): Promise<unknown> {
   }
   throw new Error('no failure');
 }
+
+describe('every answer form of the hub and every refusal', () => {
+  const base = (w: KasWorld) => `/v1/orgs/${w.t.org}/kas`;
+
+  it('refuses a device as the author, assigned now and after its removal', async () => {
+    const w = await kasWorld();
+    expect(orgAuthorKey(w.t.store, w.t.org, w.t.device.id)).not.toBeNull(); // a current reader of the key
+    expect(orgKasAuthorKey(w.t.store, w.t.org, w.t.device.id)).toBeNull();
+    await seedOrgKas(w, KAS, { author: w.t.device });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+    await w.t.world.batch(w.t.ada, [{ type: 'remove', subject: w.t.device.id }]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    expect(orgKasAuthorKey(w.t.store, w.t.org, w.t.device.id)).toBeNull();
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+  });
+
+  it('names no author key for a member who is no admin, or for an author that is no ID', async () => {
+    const member = await kasWorld({ member: true });
+    expect(orgKasAuthorKey(member.t.store, member.t.org, member.t.ada.id)).toBeNull();
+    const w = await kasWorld();
+    expect(orgKasAuthorKey(w.t.store, w.t.org, 7)).toBeNull();
+    expect(orgKasAuthorKey(w.t.store, w.t.org, w.t.me.id)).toMatchObject({ former: false });
+  });
+
+  it('fails a load on a malformed answer and on a refusal other than not_found', async () => {
+    const w = await kasWorld();
+    w.t.client.on(`GET ${base(w)}`, () => 'x');
+    expect(requestErrorCode(await failure(loadOrgKas(w.t.context, w.t.org)))).toBe('unavailable');
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: 'x' }));
+    expect(requestErrorCode(await failure(loadOrgKas(w.t.context, w.t.org)))).toBe('unavailable');
+    w.t.client.on(`GET ${base(w)}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(requestErrorCode(await failure(loadOrgKas(w.t.context, w.t.org)))).toBe('forbidden');
+  });
+
+  it('marks a record of another owner or without a header, and one under an epoch the admin lacks', async () => {
+    const w = await kasWorld();
+    const record = await seedOrgKas(w, KAS, { author: w.t.me });
+    const other = { ...record, header: { ...(record.header as Record<string, unknown>), owner: w.t.me.id } };
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: other, updated_at: '2026-12-23T08:00:00.000Z' }));
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'header_invalid' });
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: {} }));
+    expect(await loadOrgKas(w.t.context, w.t.org)).toEqual({
+      status: 'unverifiable',
+      org: w.t.org,
+      code: 'header_invalid',
+      updatedAt: '',
+    });
+    w.t.client.on(`GET ${base(w)}`, () => w.kas.get());
+    await seedOrgKas(w, KAS, { author: w.t.me, epoch: 5 });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'epoch_stale' });
+  });
+
+  it('marks a body the contract does not allow', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, { login: 'Not-Valid', password: 'x' }, { author: w.t.me });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'params_invalid' });
+  });
+
+  it('stores over a stored answer without a header as a first version, and refuses a wrong answer of the store', async () => {
+    const w = await kasWorld();
+    w.t.client.on(`GET ${base(w)}`, () => ({ record: {} }));
+    const sent: { record: { header: Record<string, unknown> }; expected_version: number }[] = [];
+    w.t.client.on(`PUT ${base(w)}`, (body) => {
+      sent.push(body as never);
+      return { version: 1 };
+    });
+    expect(await putOrgKas(w.t.context, w.t.org, KAS)).toBe(1);
+    expect(sent[0]!.expected_version).toBe(0);
+    expect(sent[0]!.record.header).toMatchObject({ version: 1, owner: w.t.org });
+    expect(sent[0]!.record.header.id).not.toBe(ORG_RECORD_ID);
+    w.t.client.on(`PUT ${base(w)}`, () => ({ version: 7 }));
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('unavailable');
+    w.t.client.on(`PUT ${base(w)}`, () => 'x');
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('unavailable');
+  });
+
+  it('stores again once after a concurrent write, and not after another refusal', async () => {
+    const w = await kasWorld();
+    let first = true;
+    w.t.client.on(`PUT ${base(w)}`, (body) => {
+      if (first) {
+        first = false;
+        throw new HubError('version_conflict', 409, { expected: 0 });
+      }
+      return w.kas.put(body as never);
+    });
+    expect(await putOrgKas(w.t.context, w.t.org, KAS)).toBe(1);
+    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(2);
+    w.t.client.on(`PUT ${base(w)}`, () => {
+      throw new HubError('epoch_stale', 409);
+    });
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('epoch_stale');
+    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(4);
+    w.t.client.on(`PUT ${base(w)}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('forbidden');
+    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(5);
+  });
+
+  it('passes a refusal of the delete other than not_found on', async () => {
+    const w = await kasWorld();
+    w.t.client.on(`DELETE ${base(w)}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(requestErrorCode(await failure(deleteOrgKas(w.t.context, w.t.org)))).toBe('forbidden');
+  });
+
+  it('reveals nothing without a record', async () => {
+    const w = await kasWorld();
+    expect(requestErrorCode(await failure(revealOrgKas(w.t.context, w.t.org)))).toBe('not_found');
+    expect(w.t.client.of(`POST ${base(w)}/reveal`)).toEqual([]);
+  });
+
+  it('passes every other refusal and a malformed answer of the move on', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    const answers: (() => unknown)[] = [
+      () => {
+        throw new HubError('conflict', 409, { reason: 'other' });
+      },
+      () => {
+        throw new HubError('conflict', 409);
+      },
+      () => {
+        throw new Error('broken');
+      },
+    ];
+    for (const answer of answers) {
+      w.t.client.on(`POST ${base(w)}/move`, answer);
+      expect(await failure(moveKasToOrg(w.t.context, w.t.org))).not.toMatchObject({ code: KAS_EXISTS });
+    }
+    for (const answer of ['x', {}]) {
+      w.t.client.on(`POST ${base(w)}/move`, () => answer);
+      expect(requestErrorCode(await failure(moveKasToOrg(w.t.context, w.t.org)))).toBe('unavailable');
+    }
+  });
+
+  it('acts on nothing without a signing identity', async () => {
+    const w = await kasWorld({ noKey: true });
+    setIdentity(w.t.store, null);
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('unauthorized');
+    expect(requestErrorCode(await failure(moveKasToOrg(w.t.context, w.t.org)))).toBe('unauthorized');
+    expect(requestErrorCode(await failure(ensureOrgKey(w.t.context, w.t.org)))).toBe('unauthorized');
+  });
+
+  it('passes a refusal of the first epoch other than version_conflict on', async () => {
+    const w = await kasWorld({ noKey: true });
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/credentials/rotate`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('forbidden');
+    expect(w.kas.stored).toBeNull();
+  });
+});
 
 describe('the organization of the KAS login', () => {
   it('is every organization the user is an active admin of while both switches are on', async () => {
