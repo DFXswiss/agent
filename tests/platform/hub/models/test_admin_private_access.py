@@ -12,8 +12,10 @@ binding."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
+import threading
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
@@ -1701,10 +1703,18 @@ def _fillers(keys: Keys, count: int, org: str | None = None) -> list[str]:
     return found
 
 
+def _served_by_rule(connection: Any, private: str, owner: str) -> dict[str, list[str]]:
+    """The organizations of the rule alone for the private organization (`admin_orgs` without `devices`), as
+    `shared.candidates_of` takes them: in these scenes every reading retains the same ones."""
+    return {private: shared.admin_orgs(connection, private, owner, on=True, devices=False)}
+
+
 def _counted(keys: Keys, private: str) -> int:
-    """The candidates the volume bound counts for the private organization (`shared.candidates_of`)."""
+    """The candidates the volume bound counts for the private organization (`shared.candidates_of`) over the
+    organizations of the rule."""
     with keys.hub.pool.connection() as connection:
-        return shared.candidates_of(connection, [private])[private]
+        served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
+        return shared.candidates_of(connection, served)[private]
 
 
 def _quotas_state(keys: Keys, org: str) -> str | None:
@@ -1847,6 +1857,22 @@ def test_a_record_found_by_two_branches_counts_once_at_the_volume_bound(keys: Ke
     assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
 
 
+def _explained(connection: Any, names: dict[str, Any]) -> Any:
+    """The plan of the count with `names`, run as the count runs (`shared.pinned`), from `EXPLAIN (ANALYZE, FORMAT
+    JSON)`."""
+    [row] = shared.pinned(connection, "EXPLAIN (ANALYZE, FORMAT JSON) " + shared.CANDIDATES, names)
+    found = next(iter(row.values())) if isinstance(row, dict) else row[0]
+    return json.loads(found) if isinstance(found, str) else found
+
+
+def _plan_nodes(node: dict[str, Any], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every node of a plan of `EXPLAIN (ANALYZE, FORMAT JSON)`."""
+    found.append(node)
+    for child in node.get("Plans", []):
+        _plan_nodes(child, found)
+    return found
+
+
 def _plan_rows(node: dict[str, Any], found: list[tuple[str, int]]) -> list[tuple[str, int]]:
     """Every node of a plan of `EXPLAIN (ANALYZE, FORMAT JSON)` with the rows it returned over all its loops."""
     found.append((str(node["Node Type"]), int(node["Actual Rows"]) * int(node.get("Actual Loops", 1))))
@@ -1867,12 +1893,12 @@ def test_the_count_reads_a_bounded_number_of_rows_above_the_volume_bound(keys: K
     keys.execute(
         "UPDATE hub.subscription_use SET pool = true, orgs = '[]'::jsonb WHERE credential_id = ANY(%s::uuid[])", pooled
     )
-    names = {"orgs": [private], "kinds": shared.PROGRAM_KINDS, "over": LIMIT + 1}
     with keys.hub.pool.connection() as connection:
-        row: Any = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + shared.CANDIDATES, names).fetchone()
-        found = next(iter(row.values())) if isinstance(row, dict) else row[0]
-        assert shared.candidates_of(connection, [private]) == {private: LIMIT + 1}
-    plan = json.loads(found) if isinstance(found, str) else found
+        served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
+        names: dict[str, Any] = {"served": json.dumps({private: [private, *served[private]]})}
+        names.update(kinds=shared.PROGRAM_KINDS, over=LIMIT + 1)
+        plan = _explained(connection, names)
+        assert shared.candidates_of(connection, served) == {private: LIMIT + 1}
     rows = _plan_rows(plan[0]["Plan"], [])
     assert [(kind, count) for kind, count in rows if kind == "Limit" and count > LIMIT + 1] == []
     assert [(kind, count) for kind, count in rows if kind != "Bitmap Index Scan" and count > 3 * (LIMIT + 1)] == []
@@ -1897,19 +1923,243 @@ def test_the_volume_bound_reads_nothing_while_the_switch_is_off_or_for_any_other
 def test_a_pass_counts_the_volume_of_a_private_organization_once(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two sessions of the private organization in one pass of `decide_again`: its candidates are counted once for the
-    pass (`Pass.shared`), the second decision reads the kept count."""
+    """Two sessions of the private organization in one pass of `decide_again`: its candidates over the same retained
+    organizations are counted once for the pass (`Pass.shared`, kept by the private organization and the exact
+    organization set), the second decision reads the kept count."""
     private, record, first = _program_scene(keys)
     second = _pinned_session(keys, org_id=private)
     asked: list[bool] = []
     counted = shared.candidates_of
 
-    def spy(connection: Any, orgs: Any, kept: Any = None) -> Any:
-        asked.append(kept is not None and all(("admin_candidates", org) in kept for org in orgs))
-        return counted(connection, orgs, kept)
+    def spy(connection: Any, served: Any, kept: Any = None) -> Any:
+        asked.append(
+            kept is not None
+            and all(("admin_candidates", org, shared._served_key(org, orgs)) in kept for org, orgs in served.items())
+        )
+        return counted(connection, served, kept)
 
     monkeypatch.setattr(shared, "candidates_of", spy)
     _pass(keys, [first, second])
     assert asked == [False, True]
     for session in (first, second):
         assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
+
+
+def test_the_count_reads_the_pool_and_the_named_releases_through_their_indexes(keys: Keys, bound: None) -> None:
+    """The count's plan is held to the indexes (`shared.pinned`, REVIEW.md E-87): among 2,000 uses of an organization
+    none of the served ones is - three of them in the operator's pool - the pool's records are read through the partial
+    index `subscription_use_pool` (its three entries and no other use), the named releases through the GIN index
+    `subscription_use_orgs`, and no branch scans `hub.subscription_use`; the count is exact: the reader's record, its
+    20 releases and the three records in the pool."""
+    private, _record, _session_id = _scene(keys)
+    unrelated = _fillers(keys, 2000, new_id())
+    keys.execute("UPDATE hub.subscription_use SET pool = true WHERE credential_id = ANY(%s::uuid[])", unrelated[:3])
+    _fillers(keys, 20)
+    keys.execute("ANALYZE hub.subscription_use, hub.credential")
+    with keys.hub.pool.connection() as connection:
+        served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
+        names: dict[str, Any] = {"served": json.dumps({private: [private, *served[private]]})}
+        names.update(kinds=shared.PROGRAM_KINDS, over=LIMIT + 1)
+        plan = _explained(connection, names)
+        assert shared.candidates_of(connection, served) == {private: 1 + 20 + 3}
+    nodes = _plan_nodes(plan[0]["Plan"], [])
+    use = [node for node in nodes if node.get("Relation Name") == "subscription_use"]
+    assert [node["Node Type"] for node in use if node["Node Type"] == "Seq Scan"] == []
+    pool = [node for node in nodes if node.get("Index Name") == "subscription_use_pool"]
+    assert [(node["Actual Rows"], node.get("Rows Removed by Filter", 0)) for node in pool] == [(3, 0)]
+    assert any(node.get("Index Name") == "subscription_use_orgs" for node in nodes)
+
+
+def test_the_bound_counts_exactly_the_organizations_the_reading_retained(keys: Keys, bound: None) -> None:
+    """The writer is also an admin of a further organization with 50 releases, but no device of the private
+    organization is assigned to a workgroup there, so no reading that serves retains it. The bound counts exactly the
+    organizations a reading retained - the scene's, 180 candidates -, so the decision and the views serve the record;
+    the rule alone (the accounting's reading) names both organizations, 230 candidates, which no reading serves."""
+    private, record, session = _scene(keys)
+    _fillers(keys, LIMIT - 1)
+    further = _admin_org(keys)
+    keys.execute(
+        "DELETE FROM hub.wg_device WHERE device_id = %s AND wg_id IN (SELECT id FROM hub.wg WHERE org_id = %s)",
+        keys.device.id,
+        further,
+    )
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'user', 'member', 0)",
+        further,
+        keys.bill.scene.reader.id,
+    )
+    _fillers(keys, 50, further)
+    writer = keys.bill.scene.writer.id
+    with keys.hub.pool.connection() as connection:
+        assert shared.admin_orgs(connection, private, writer, on=True, device=keys.device.id) == [keys.org]
+        assert shared.admin_orgs(connection, private, writer, on=True) == [keys.org]
+        assert sorted(shared.admin_orgs(connection, private, writer, on=True, devices=False)) == sorted(
+            [keys.org, further]
+        )
+        assert shared.candidates_of(connection, {private: [keys.org]}) == {private: LIMIT}
+    assert _counted(keys, private) == LIMIT + 1
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    assert _quotas_state(keys, private) == "served"
+
+
+def _guard_then(monkeypatch: pytest.MonkeyPatch, change: Any) -> list[tuple[str, ...]]:
+    """`change` runs once, on its own committed connection, right after the first reading of the rule that judged the
+    volume bound (`shared.admin_reading`) - between the guard and the read of the records it serves. The organizations
+    that reading retained."""
+    retained: list[tuple[str, ...]] = []
+    reading = shared.admin_reading
+
+    def guarded(*args: Any, **kwargs: Any) -> shared.AdminReading:
+        found = reading(*args, **kwargs)
+        if found.orgs and not retained:
+            retained.append(found.orgs)
+            change()
+        return found
+
+    monkeypatch.setattr(shared, "admin_reading", guarded)
+    return retained
+
+
+def _record_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], list[shared.Release]]]:
+    """Every read of the records the decision serves (`access.released_in`): the organizations asked and the
+    releases returned."""
+    reads: list[tuple[list[str], list[shared.Release]]] = []
+    read = cast(Any, access).released_in
+
+    def spy(connection: Any, orgs: Any, platform: Any, **kwargs: Any) -> list[shared.Release]:
+        found: list[shared.Release] = read(connection, orgs, platform, **kwargs)
+        reads.append((sorted(orgs), found))
+        return found
+
+    monkeypatch.setattr(access, "released_in", spy)
+    return reads
+
+
+def test_a_release_committed_after_the_guard_never_lets_the_walk_serve_above_the_bound(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The guard counts 180 candidates and serves; before the decision reads the records it serves, another connection
+    commits one more release to the admin organization. The read holds the bound itself and fails closed (`released_in`
+    with `private`): the walk gets only the private organization's own records - none of the 181 -, logged as
+    `admin_private_closed`. Without the change the same decision serves the record."""
+    caplog.set_level("INFO", logger="agent_hub.subscriptions")
+    private, record, session = _scene(keys)
+    _fillers(keys, LIMIT - 1)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    retained = _guard_then(monkeypatch, lambda: _fillers(keys, 1))
+    reads = _record_reads(monkeypatch)
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+    assert retained == [(keys.org,)]
+    assert reads, "the decision read the records it serves"
+    for orgs, found in reads:
+        assert orgs == sorted([private, keys.org])
+        assert len(found) <= LIMIT
+        assert all(release.orgs() == [private] for release in found)
+    assert _logged(caplog, "admin_private_closed") >= 1
+    assert _counted(keys, private) == LIMIT + 1
+
+
+def test_an_admin_organization_gained_after_the_guard_never_enters_the_walk(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard counts exactly the organizations it retained - the scene's, 180 candidates - and serves; before the
+    decision reads the records, another connection commits a changed pair set: the writer becomes an admin of a further
+    organization with 200 releases, which a new guard would count and withhold. The record read asks exactly the
+    retained organizations, so none of the further organization's releases enters the walk and the record is served;
+    the next decision counts the new set and withholds."""
+    private, record, session = _scene(keys)
+    _fillers(keys, LIMIT - 1)
+    reader = keys.bill.scene.reader.id
+
+    def gained() -> None:
+        further = _admin_org(keys)
+        keys.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user',"
+            " 'member', 0)",
+            further,
+            reader,
+        )
+        _fillers(keys, 200, further)
+        gained_orgs.append(further)
+
+    gained_orgs: list[str] = []
+    retained = _guard_then(monkeypatch, gained)
+    reads = _record_reads(monkeypatch)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    assert retained == [(keys.org,)]
+    [further] = gained_orgs
+    assert reads
+    for orgs, found in reads:
+        assert further not in orgs
+        assert len(found) <= LIMIT
+        assert all(further not in release.orgs() for release in found)
+    monkeypatch.undo()
+    with keys.hub.pool.connection() as connection:
+        writer = keys.bill.scene.writer.id
+        assert sorted(shared.admin_orgs(connection, private, writer, on=True, devices=False)) == sorted(
+            [keys.org, further]
+        )
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+
+
+class _SlowNoted(dict[str, tuple[int, bool]]):
+    """A `shared._NOTED` whose read, once made, holds its reader until `readers` have read (or a moment passed):
+    threads that compared and set it without the lock would all have read the old state before any of them sets it.
+    Under the lock only one reads at a time, so the first waits out the moment, the barrier breaks and every later read
+    passes at once."""
+
+    def __init__(self, readers: int) -> None:
+        super().__init__()
+        self.inside = threading.Barrier(readers, timeout=0.5)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        found = super().get(key, default)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            self.inside.wait()
+        return found
+
+
+class _Calls:
+    """A stand-in for `shared.LOG` that keeps the name of every line `_note` writes, from any thread - the calls
+    themselves, before any handler or filter of the logging setup."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def warning(self, message: str, *args: Any) -> None:
+        self.lines.append(message.split(" ", 1)[0])
+
+    def info(self, message: str, *args: Any) -> None:
+        self.lines.append(message.split(" ", 1)[0])
+
+
+def test_concurrent_observations_log_a_change_once_and_an_older_one_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sixteen threads of one hub process observe the same private organization withheld at once: the change is
+    logged once (`shared._note`, the compare-and-set under `_NOTED_LOCK`), and the newest observation's stamp is kept.
+    An observation older than that one - a count that began before it, now reporting `served` - changes nothing and
+    logs nothing; a newer one logs the change back once. The logger's calls are counted themselves (`_Calls`)."""
+    stamps = [next(shared._STAMPS) for _ in range(16)]
+    monkeypatch.setattr(shared, "_NOTED", _SlowNoted(len(stamps)))
+    calls = _Calls()
+    monkeypatch.setattr(shared, "LOG", calls)
+    start = threading.Barrier(len(stamps))
+
+    def observe(stamp: int) -> None:
+        start.wait()
+        shared._note("private", True, LIMIT + 1, stamp)
+
+    threads = [threading.Thread(target=observe, args=(stamp,)) for stamp in stamps]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert calls.lines == ["admin_private_withheld"]
+    assert shared._NOTED["private"] == (max(stamps), True)
+    shared._note("private", False, LIMIT, min(stamps))
+    assert shared._NOTED["private"] == (max(stamps), True)
+    assert calls.lines == ["admin_private_withheld"]
+    shared._note("private", False, LIMIT, next(shared._STAMPS))
+    assert calls.lines == ["admin_private_withheld", "admin_private_served_again"]

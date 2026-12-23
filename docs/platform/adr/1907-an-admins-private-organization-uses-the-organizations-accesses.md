@@ -160,6 +160,7 @@ They read the session's own organization; for a session of P they also read the 
   On 9cb74c1 (the volume bound, section 7a) the decision took 2.8 to 6.2 ms (an X 4.0 to 6.9 ms), that request 23.0 to 40.7 ms and the preferred reviewer's `subagent.request` 24.4 to 41.8 ms over its four scenes; none at 100 ms or more.
   On the merge b72965c (develop 87e1fcf into 0b9322f) the decision took 2.6 to 6.2 ms (an X 4.1 to 6.7 ms), that request 22.9 to 55.5 ms and the preferred reviewer's `subagent.request` 23.4 to 54.6 ms over its four scenes; every one of the run's 383 timed requests stayed below 100 ms.
   On f07034e (each branch of the count returns at most 181 records, section 7a) the decision took 2.4 to 6.2 ms (an X 4.3 to 6.6 ms), that request 22.8 to 39.5 ms and the preferred reviewer's `subagent.request` 24.5 to 37.6 ms over its four scenes; every one of the run's 383 timed requests stayed below 100 ms.
+  On the fixes of Review 2 of 7fd5b18 (the count over the retained organizations, the fail-closed read, its pinned plan) the decision took 2.2 to 6.4 ms (an X 4.1 to 6.7 ms), that request 23.4 to 60.2 ms and the preferred reviewer's `subagent.request` 19.4 to 49.8 ms over its four scenes; every one of the run's 383 timed requests stayed below 100 ms.
   The preferred reviewer's `subagent.request` of a task of P (`test_a_preferred_reviewer_of_the_private_organization_is_measured`, through the registration route), by the hub's measure of each of 20 requests:
   27.3 to 37.2 ms at 3 admin organizations with the first free, 26.6 to 41.2 ms at 3 and 30.2 to 43.3 ms at 20 with only the last free (every quota checked); none at 100 ms or more ([V33](../hub-call-inventory/V33.md)).
   Each used-up record costs one statement of `quota_used_up` when a stored limit holds, two when only its newest reading shows it used up; at 20 organizations used up by their readings alone the request took 34.3 to 71.7 ms on d6ec799's code, none at 100 ms or more.
@@ -186,7 +187,7 @@ They read the session's own organization; for a session of P they also read the 
   The run on the merge 3e0f96b took that series at 76.5, 125.9 and 74.8 ms (1 of 3 at 100 ms or more, V7), a violation until a CI run measures it within the bound, never held.
   The run on 9cb74c1 took warm `POST /v1/tasks` at 180 candidates 45.2 to 111.5 ms (5 of 20 at 100 ms or more, V7), a violation until a CI run measures it within the bound, never held; the volume bound's count added 1.2 to 1.3 ms to each of its two reads in such a request.
   The same code on the merge b72965c, with the work VM's PostgreSQL back at its default `max_wal_size`, took that call at 38.4 to 60.4 ms (V7: no statement of the slow requests reached 50 ms, so the work VM, not the code, slowed them).
-  V6, V7 and V33 remain violations; 180 candidates is the only volume measured for them, with these recorded overruns, until the CI timing job (`platform timing N/M` of `platform-runner.yml` on GitHub's runners) measures it, and so the volume bound below.
+  V6, V7 and V33 remain violations; 180 candidates is the largest volume at which a served P was measured for them, with these recorded overruns, until the CI timing job (`platform timing N/M` of `platform-runner.yml` on GitHub's runners) measures it, and so the volume bound below.
   At 1,000 candidates V7 does not hold (above); between them nothing is measured.
 - This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.
   It is neither held nor granted.
@@ -195,33 +196,44 @@ They read the session's own organization; for a session of P they also read the 
 
 ### 7a. The volume bound
 
-- The hub enforces the measured volume itself: a private organization P whose candidates exceed `shared.ADMIN_PRIVATE_LIMIT` (180, the only volume measured, listed with its reason in `tests/platform/fixed_limits.json`) is withheld, and then gets only its own accesses, as while the switch is off.
-- Its candidates are those of the counting statement of the Consequences, for P alone (`shared.CANDIDATES`), each record once.
-  They are the further subscriptions the rule of `shared.released_in` releases for P and the organizations of its pairs by the rule alone (`shared.PAIRS`, no device condition), every record whose use releases the operator's pool, and the served organizations' own records of the second program.
-  It counts at least as many as any decision of P sees.
-- One verdict decides it (`shared.withheld`), and every reading of the rule that serves applies it.
+- The hub enforces the measured volume itself: a private organization P whose candidates exceed `shared.ADMIN_PRIVATE_LIMIT` (180, the largest volume at which a served P was measured, listed with its reason in `tests/platform/fixed_limits.json`) is withheld, and then gets only its own accesses, as while the switch is off.
+  With the bound in place 179, 181, 1,000 and 3,000 candidates were measured as well.
+- Its candidates are those of the counting statement of the Consequences over exactly the organizations a reading retained for P (`shared.CANDIDATES`), each record once.
+  They are the further subscriptions the rule of `shared.released_in` releases for P and those organizations, every record whose use releases the operator's pool, and the organizations' own records of the second program.
+  It counts at least as many as the reading of the same organizations serves.
+- One verdict decides it (`shared.withheld`), and every reading of the rule that serves applies it to the organizations it returns.
   `admin_orgs` with a device: the decision (`access.admin_served`), also the second program's walk over `admin_program_steps`.
   `admin_orgs` without one: the model picker, the quotas, the default access kind and the explanation through `serving`, and the Review 2 reviewer's access.
-  `admin_orgs_of`: the figure, the job `urgency.sweep` and the occasions; `admin_private_of`: the occasions.
-  So no path serves P more than was measured.
-- The count is one statement for the asked private organizations, read at every call like the membership and never kept across calls; in a pass of `decide_again` it is read once per private organization (`Pass.shared`).
+  `admin_orgs_of`: the figure, the job `urgency.sweep` and the occasions; `admin_private_of`: the occasions, each private organization counted over the organizations of the reading without a device.
+  So the verdict and the organizations a reading serves are one set: an organization the reading did not retain is neither counted nor served.
+- The read of the records a reading serves holds the bound again itself: the decision (`access._org_reads`), the model picker (`choice.shared_with`), the default access kind (`defaults._pooled`) and the figure (`summary.org_rows`) read the releases of P and its organizations with `released_in(..., private=P)`.
+  That read is a later statement than the count under read committed, so a release committed in between could make it larger; with more than 180 records it fails closed and returns only the releases of P itself (`admin_private_closed` in the log), as while the switch is off.
+  The second program's walk reads at most one record per organization a reading retained (`access.ORG_RECORDS`).
+  So no path serves P more than was measured, also when the releases or the pairs change between the count and the read.
+- The count is one statement for the asked private organizations, read at every call like the membership and never kept across calls; in a pass of `decide_again` it is read once per private organization and exact organization set (`Pass.shared`), so a reading that retained other organizations counts again.
   It is made only while the switch is on and the rule names an organization for P.
   Each of its three branches (the named releases, the pool's records, the records of the second program) returns at most 181 records with a `LIMIT` of its own, each use's record probed by the primary key of `hub.credential`, so the rows whose duplicates its `UNION` removes stay at most 543, whatever the volume.
-  The count is capped at 181 and is exact up to it: the records of one branch are distinct, so a branch cut at 181 already reaches the cap, and with no branch cut the union is the whole set, a record of two branches counted once.
-  A branch's `LIMIT` counts the records that pass its conditions, not the rows it reads, so three reads do not stop early, whatever the plan.
-  The named releases read every use that names a served organization until 181 of them pass the membership condition: a stale release, whose owner is no active member of the organization it names, is read, its record probed and its membership checked, and counts nothing; where the index `subscription_use_orgs` is used, its bitmap collects every matching entry first.
-  The pool's records read every use until 181 of them are in the pool, the whole of `hub.subscription_use` while fewer are.
+  The count is capped at 181 and is exact up to it: if a branch is cut at 181, it alone reaches the cap; otherwise every branch returned all its records, so the complete union is counted, a record of two branches once.
+  It runs without JIT compilation and with its plan held to the indexes (`shared.pinned`, `PINNED`: the sequential scans are off for its statement only and allowed again before its transaction or savepoint ends).
+  The named releases are read through the GIN index `subscription_use_orgs`, the pool's records through the partial index `subscription_use_pool` of the uses in the pool (hub migration `20261223182610_subscription_use_pool`), the records of the second program through `credential_owner_primary`.
+  A branch's `LIMIT` counts the records that pass its conditions, not the rows it reads.
+  The named releases: the bitmap collects every entry naming a served organization, and their rows are read until 181 of them pass the membership condition; a stale release, whose owner is no active member of the organization it names, is read, its record probed and its membership checked, and counts nothing, so stale releases are read without a bound.
+  The pool's records: only the uses in the pool are read, until 181 of them are further records; no other use is read, however many there are.
   The records of the second program are at most one per served organization.
-  At 1,000 and 3,000 candidates the count read 181 records in its named branch and executed in 0.62 and 0.66 ms (0.54 ms at 179).
-  With 1,000 and 3,000 stale releases naming an admin organization of a P at 180 candidates, the count stayed 180, its named branch read 1,180 and 3,180 uses with as many probes and executed in 2.15 and 5.21 ms (0.62 ms without them); a new task of P took 42.5 to 57.9 and 57.5 to 74.8 ms by the hub's measure, 20 requests each (32.9 to 57.9 ms without them), every request within 100 ms.
-  The request's two counts account for about 9 ms of that growth at 3,000; the rest is its other reads of the same uses, among them `shared.released_in`, which reads every use naming a served organization before its membership condition, as for the organizations' own sessions; V7 records it.
+  Measured on a one-core work VM with PostgreSQL 16, the statement's `EXPLAIN ANALYZE`: among 20,000 and 100,000 uses of an organization none of the served ones is, with 3 or 400 of them in the pool, the pool branch read 3 and 181 entries of `subscription_use_pool` and the named branch 52 entries of `subscription_use_orgs`, and the count executed in 0.79 to 1.05 ms.
+  Without the pinned plan the planner scanned the whole table in both branches (it estimated 57% of the uses in the pool where 3 were), and with JIT compilation, which took 108 to 116 ms, the count took 108 to 124 ms; without JIT alone it took 1.7 and 8.5 ms at 20,000 and 100,000 uses.
+  At 1,000 and 3,000 candidates the count read 181 records in its named branch and executed in 0.62 and 0.66 ms (0.54 ms at 179), measured on f07034e.
+  With 1,000 and 3,000 stale releases naming an admin organization of a P at 180 candidates, measured on 7f71429, the count stayed 180, its named branch read 1,180 and 3,180 uses with as many probes and executed in 2.15 and 5.21 ms (0.62 ms without them).
+  A new task of P took 42.5 to 57.9 and 57.5 to 74.8 ms by the hub's measure, 20 requests each (32.9 to 57.9 ms without them), every request within 100 ms.
+  The request's two counts account for about 9 ms of that growth at 3,000; the rest is its other reads of the same uses, among them `shared.released_in`, which reads every use naming a served organization before its membership condition, as for the organizations' own sessions; V7 records it and the figures on the final head.
   With the switch off every reader runs the former statements, the count included in none.
 - The accounting of a use the hub already ordered (`admin_orgs` without `devices`, section 5) applies no verdict: it keeps the use a runner admitted, whatever the volume is now.
 - The runner and the central relay read no count: they admit only what the hub orders, and the hub orders nothing of a withheld P's admin organizations; their admission check (section 4) is unchanged.
 - P's owner sees the verdict in `GET /v1/orgs/{org}/quotas` (`admin_private {state, bound}`, `served` or `withheld`), named only while the switch is on and the rule names organizations for P.
   A change of P's verdict is logged once per hub process (`admin_private_withheld`, `admin_private_served_again`, with P's ID and the count up to the bound), never once per request.
+  The compare-and-set of the last verdict is atomic in the process (`shared._NOTED_LOCK`, held for no statement), so concurrent first observations log once, and each observation carries a stamp taken before its count, so an older one cannot turn a newer state back into a spurious change; that state only logs and serves nothing.
 - With the bound enforced, the overrun at 1,000 candidates cannot be reached while the switch is on: a P above 180 candidates gets only its own accesses.
-  What is measured is a P at 180 candidates (the timing file's estate), at 179 and at 181 (`test_a_new_task_just_below_and_just_above_the_volume_bound_is_measured`), and the count itself at those volumes; every request within 100 ms by the hub's measure apart from the single overruns recorded in V6, V7 and V33.
+  What is measured is a P at 180 candidates (the timing file's estate), at 179 and at 181 (`test_a_new_task_just_below_and_just_above_the_volume_bound_is_measured`), a withheld P at 1,000 and 3,000 candidates, and the count itself at those volumes; every request within 100 ms by the hub's measure apart from the single overruns recorded in V6, V7 and V33.
   The bound protects the time of one request; it limits nothing a person creates, and every release keeps serving the organization it names.
 
 ### 8. The private organization's own views and the hold by urgency
@@ -243,12 +255,13 @@ They read the session's own organization; for a session of P they also read the 
 - The hosted orchestrator's use of an organization's subscription is now kept in `hub.subscription_usage` where its owner is an active admin of that organization; where the owner is only a member it is still dropped (an existing gap of ADR-320 that this decision does not close).
 - Roll-out: hub first; an older runner does not announce `model.admin_private`, so its device gets no such order and nothing changes for the sessions on it, also with the switch on (section 4); a device serves the private organization's sessions on X's subscriptions from its runner's update on.
   Where the switch `admin_private_accesses` is on is decided in `src/agent_hub/features.json` alone (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").
-- The volume a private organization may reach is bounded in code (section 7a): above 180 candidates - further subscriptions released for it and its admin organizations together, and their records of the second program, the only volume measured for the calls that run the decision - it is withheld and gets only its own accesses, so the switch needs no condition of an environment to be on.
+- The volume a private organization may reach is bounded in code (section 7a): above 180 candidates - further subscriptions released for it and its admin organizations together, and their records of the second program - it is withheld and gets only its own accesses, so the switch needs no condition of an environment to be on.
+  180 is the largest volume at which the calls that run the decision were measured serving it.
   Switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`.
   The read-only statement below shows an environment's largest private organizations by the same definition as `shared.CANDIDATES`, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
-  It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any decision sees.
+  It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any reading counts, which counts only the organizations it retained (section 7a).
   It also counts the organizations' own records of the second program a private organization can reach - its own and each admin organization's, at most one each (`access.ORG_RECORDS`) - as candidates of their own; a session pinned to that program reads those and no further subscription, so the sum is an upper bound for either kind of session.
-  A row above 180 names a private organization the bound withholds; option C (#1963) is the repair that lets such a volume be served.
+  A row above 180 names a private organization the bound withholds wherever its readings retain all of those organizations; option C (#1963) is the repair that lets such a volume be served.
 
 ```sql
 WITH pairs AS (

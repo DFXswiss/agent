@@ -1650,7 +1650,9 @@ def org_rows(
     organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations
     its sessions are served for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
     served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
-    releases = released_in(connection, [str(found) for found in served], platform)
+    # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
+    private = str(org) if len(served) > 1 else None
+    releases = released_in(connection, [str(found) for found in served], platform, private=private)
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415

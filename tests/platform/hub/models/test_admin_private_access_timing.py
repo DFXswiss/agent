@@ -604,8 +604,9 @@ def test_a_new_task_just_below_and_just_above_the_volume_bound_is_measured(
     below = candidates < shared.ADMIN_PRIVATE_LIMIT
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     with keys.hub.pool.connection() as connection:
-        assert shared.candidates_of(connection, [keys.org]) == {keys.org: candidates}
-        count = _slowest(lambda: shared.candidates_of(connection, [keys.org]))
+        served = {keys.org: shared.admin_orgs(connection, keys.org, writer.id, on=True, devices=False)}
+        assert shared.candidates_of(connection, served) == {keys.org: candidates}
+        count = _slowest(lambda: shared.candidates_of(connection, served))
     states: list[str] = []
 
     def quotas() -> None:
@@ -674,7 +675,8 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     )
     records = {org: _program_record(keys, org) for org in orgs}
     with keys.hub.pool.connection() as connection:
-        assert shared.candidates_of(connection, [private]) == {private: shared.ADMIN_PRIVATE_LIMIT}
+        served = {private: shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=True, devices=False)}
+        assert shared.candidates_of(connection, served) == {private: shared.ADMIN_PRIVATE_LIMIT}
     for pinned in (session, theirs):
         _pin(keys, pinned)
     # every timed decision of the private organization's session reads the release of the organizations served for

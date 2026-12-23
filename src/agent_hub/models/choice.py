@@ -344,7 +344,9 @@ def shared_with(
     with a figure (`agent_hub.models.access`, ADR-818 section 4). The limit the hub keeps
     centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state, as a token file brings its
     state from its device: `blocked`, `exhausted` until its end, or `deferred`."""
-    ids = [release.id for release in released_in(connection, [str(org), *admin], platform)]
+    # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
+    private = str(org) if admin else None
+    ids = [release.id for release in released_in(connection, [str(org), *admin], platform, private=private)]
     rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
     held = limits.states(connection, [record for record, _windows, _unreadable in rows], now)
     # a record whose current version needs a login offers nothing, as the decision excludes it (`access.TOKEN`)

@@ -844,8 +844,11 @@ def _first(*found: tuple[bool, str]) -> str | None:
 
 
 def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
-    """What `_shared` reads of the organization's further subscriptions, whatever session asks."""
-    releases = released_in(connection, scope.orgs(), scope.platform)
+    """What `_shared` reads of the organization's further subscriptions, whatever session asks. For an admin's private
+    organization (`Scope.admin`) the read holds the volume bound itself (`released_in` with `private`, ADR-1907 section
+    7a): above it only the private organization's own releases are candidates."""
+    private = str(scope.org) if scope.admin else None
+    releases = released_in(connection, scope.orgs(), scope.platform, private=private)
     usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
     ids = [release.id for release in releases]
     held = limits.states(connection, [str(found) for found in ids], scope.now)
