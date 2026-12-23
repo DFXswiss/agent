@@ -227,7 +227,6 @@ async def retire_target(id: str, body: EmptyBody, context: Context, principal: C
     auth="browser",
     right="org:member",
     read_resource="org.deploy_attention",
-    read_cursor=("before",),
 )
 async def list_deploy_attention(
     org: str, context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
