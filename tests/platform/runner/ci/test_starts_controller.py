@@ -13,6 +13,7 @@ end again by the same device answered with the same state, every other end refus
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -192,6 +193,29 @@ def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_pat
     assert link.ops("start_end") == [TAKEN, TAKEN]
     assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
     assert control.start_intents == {}
+
+
+def test_a_confirmed_start_of_a_head_pushed_over_meanwhile_is_dropped(tmp_path: Path) -> None:
+    """The hub took the end but its answer was lost, then the pull request was pushed and a person's comment command
+    of the newer head waits: the hub's confirmation of the repeat adds no command of the old head and leaves the newer
+    head's command as it is; the start is dropped (the hub reads it `not_the_head`)."""
+    control, link, github, clock, logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.lose = 1
+    _ticks(control, clock, 2)
+    assert link.hub.ended == {START: ("taken", None, "device-a")}
+    github.open = [Pull(7, NEW, "develop")]
+    link.fail["start_end"] = [LinkDown("x"), LinkDown("x")]
+    _ticks(control, clock, 2)
+    key = (REPO.lower(), 7)
+    assert control.heads[key].sha == NEW
+    control.pending[key] = (NEW, {"unit"})  # the comment command of the newer head, read and not yet applied
+    asyncio.run(control._start_end(START, control.start_intents[START]))
+    assert link.ops("start_end") == [TAKEN] * 4
+    assert control.pending[key] == (NEW, {"unit"})
+    assert control.start_intents == {}
+    assert "ci.start_dropped number=7 reason=not_the_head" in logs
+    assert (7, SHA, "unit") not in _started(link)
 
 
 @pytest.mark.parametrize("failure", [LinkRefused("hub_unavailable"), LinkRefused("internal"), LinkDown("x")])

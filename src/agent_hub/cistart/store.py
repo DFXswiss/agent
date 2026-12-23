@@ -76,12 +76,14 @@ COLUMNS = "id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, r
 S_COLUMNS = ", ".join(f"s.{name}" for name in COLUMNS.split(", "))
 FACTS = (
     " LEFT JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL"
+    " AND r.coordinated"
     " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number"
 )
 """The hub reader's state and head of the start's pull request (ADR-1137), by the unique indexes
-`core_repo_listed_name` and `core_pull (repo_id, number)`; none for a repository no longer listed."""
+`core_repo_listed_name` and `core_pull (repo_id, number)`; none for a repository no longer listed or one the hub reads
+only for the overview (`coordinated` false, ADR-1516 section 2), so such a start reads `not_open`."""
 CURRENT = (
-    " JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL"
+    " JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
 )
 """Only a start whose head is the head of the open pull request (the device's read)."""
@@ -121,7 +123,7 @@ END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
     " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
-    " AND r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL"
+    " AND r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL AND r.coordinated"
     " AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
     f" RETURNING {S_COLUMNS}"
 )

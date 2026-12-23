@@ -23,7 +23,15 @@ from tests.platform.hub.cistart.support import (
 )
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.support import HEAD, hosted_client, local_client, pull, session_client, set_pull
+from tests.platform.hub.merging.support import (
+    HEAD,
+    hosted_client,
+    local_client,
+    pull,
+    repo_id,
+    session_client,
+    set_pull,
+)
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -204,6 +212,24 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("not_open")
     assert listed(checkpoints, writer, 53)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"]) == [("open",)]
+
+
+def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(checkpoints: Checkpoints) -> None:
+    """A repository switched to the overview only (`coordinated` false, ADR-1516 section 2): its start is neither
+    listed to the device nor ended, the person reads `not_open`, and the row stays open; coordinated again, it is open
+    again."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    reviewed(checkpoints, 59)
+    status, made = ask(checkpoints, writer, 59)
+    assert status == 200, made
+    coordinated, kept = "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", repo_id(checkpoints)
+    desk.execute(coordinated, False, kept)
+    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_end(checkpoints, made["id"], "taken") == _refusal("not_open")
+    assert listed(checkpoints, writer, 59)[1]["starts"][0]["state"] == "not_open"
+    assert desk.rows("SELECT state, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
+    desk.execute(coordinated, True, kept)
+    assert [item["id"] for item in device_open(checkpoints)[1]["starts"]] == [made["id"]]
 
 
 def test_the_controller_refuses_no_reason_the_hub_judges(checkpoints: Checkpoints) -> None:

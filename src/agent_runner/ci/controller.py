@@ -2372,9 +2372,10 @@ class Controller:
         end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
         end the hub confirmed counts: a confirmed `taken` - also the hub's answer to the repeat of this device's own
         end, after a lost answer - becomes a pending command exactly as a comment's (none: every heavy check), from
-        where it starts like a comment (`_take_orders`, `_grow`); a confirmed refusal, or a refusal of the hub (another
-        controller ended it, it expired, its head was pushed over, its pull request closed), drops the intent; an
-        unknown outcome keeps it, and the end is asked again on the next poll."""
+        where it starts like a comment (`_take_orders`, `_grow`), but only while the followed head of the pull request
+        is still the start's head (else it is dropped, the hub reads it `not_the_head`); a confirmed refusal, or a
+        refusal of the hub (another controller ended it, it expired, its head was pushed over, its pull request closed),
+        drops the intent; an unknown outcome keeps it, and the end is asked again on the next poll."""
         if intent.end is None:
             head = self.heads.get((intent.repo, intent.number))
             if head is None or head.sha != intent.sha:
@@ -2395,6 +2396,12 @@ class Controller:
         del self.start_intents[ident]
         if reason is not None:
             self.log(f"ci.start_ended number={intent.number} reason={reason}")
+            return
+        followed = self.heads.get((intent.repo, intent.number))
+        if followed is None or followed.sha != intent.sha:
+            # pushed over since the end was asked (a lost answer, then a push): the hub reads it `not_the_head`, and a
+            # pending command of the newer head - a comment's - must not be replaced by one of the old head
+            self.log(f"ci.start_dropped number={intent.number} reason=not_the_head")
             return
         self._add_pending((intent.repo, intent.number), intent.sha, intent.names)
         self.log(f"ci.start number={intent.number} checks={len(intent.names) or 'heavy'}")

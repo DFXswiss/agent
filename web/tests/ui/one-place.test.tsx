@@ -195,7 +195,8 @@ const VIEWS: Readonly<Record<string, string>> = {
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
 const ROWS: Readonly<Record<string, string>> = {
-  MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',  // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
+  MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
+  // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
 };
 
