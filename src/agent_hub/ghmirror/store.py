@@ -11,8 +11,11 @@ deliveries in the same order write the same rows (the projector's rebuild replay
   the open reasons of the object (`CLOSE`), and a tie or a refusal reads them (`FIND_OPEN`) to open its reason only
   once; a comment's write also writes its A38 review record (`WRITE_REVIEW`) or ends one it no longer holds
   (`END_REVIEW`);
-- `OPEN`, `CLOSE` and `REPAIR` move the running totals of the open reasons by kind and cause in the same statement
-  (`hub.gh_total`, `agent_hub.ghmirror.totals`), so the figures count no reason;
+- the reason of a delivery the projector could not apply names the newest failing delivery of its object and cause: a
+  later failure supersedes an open one (`SUPERSEDE`: closed, and one at the later delivery opened), so a replay's
+  `REPAIR` of an earlier delivery never closes the reason of a later one that still fails;
+- `OPEN`, `CLOSE`, `REPAIR` and `SUPERSEDE` move the running totals of the open reasons by kind and cause in the same
+  statement (`hub.gh_total`, `agent_hub.ghmirror.totals`), so the figures count no reason;
 - a pull request event is inserted once (`ADD_EVENT`, the unique index `gh_pull_event_once` makes a second hook's
   copy nothing - and so an identical action of the same actor in the same second is one row);
 - the labels a pull request or a `label` `created` names are inserted when they are new (`ADD_LABELS`, one statement
@@ -180,12 +183,27 @@ REPAIR = (
     " WHERE kind = %s AND object_id = %s AND closed_at IS NULL AND cause IN ('failed', 'field_missing') AND seq <= %s"
     " RETURNING kind, cause)" + _MOVE_REASONS.format(sign="-", rows="c")
 )
-"""A replay's close of the reasons a failed first projection left: of the delivery replayed and of earlier ones, never
-of a later delivery that fails again in the replay."""
+"""A replay's close of the `failed` and `field_missing` reasons of an object whose replayed delivery applied without
+error (`_Step.repair`): of that delivery and of earlier ones. A reason names the newest delivery that failed for its
+object and cause (`SUPERSEDE`), so a later delivery that still fails keeps its reason open, and the replay opens one for
+a delivery that fails again (`note_reason`)."""
 OPEN = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)" + _MOVE_REASONS.format(sign="", rows="o")
 )
+SUPERSEDE = (
+    "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %(now)s, closed_seq = %(seq)s WHERE kind = %(kind)s"
+    " AND object_id = %(object)s AND cause = %(cause)s AND closed_at IS NULL AND seq < %(seq)s RETURNING kind, cause),"
+    " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
+    " SELECT %(id)s, kind, %(object)s, %(repository)s, cause, %(detail)s, %(seq)s, %(now)s FROM c LIMIT 1"
+    " RETURNING kind, cause) INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cause,"
+    " sum(n) FROM (SELECT kind, cause, -1 AS n FROM c UNION ALL SELECT kind, cause, 1 FROM o) m GROUP BY kind, cause"
+    " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
+)
+"""A later delivery that fails for an object with an open reason of the same cause: the older reason is closed by it
+and one at its `seq` opened in its place, in one statement with the totals' move, so the open reason always names the
+newest failing delivery and a replay's `REPAIR` of an earlier one never closes it (`gh_sync_reason` keeps every row,
+closed once)."""
 FIND_OPEN = "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
 RECORD = (
     "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at, closed_at,"
@@ -207,6 +225,7 @@ STATEMENTS = (
     CLOSE,
     REPAIR,
     OPEN,
+    SUPERSEDE,
     FIND_OPEN,
     RECORD,
 )
@@ -244,11 +263,28 @@ def note_reason(
     connection: Any, subject: Subject, cause: str, seq: int, now: datetime, *, detail: str | None = None
 ) -> None:
     """The reason of a delivery the projector could not apply: recorded closed for a delivery whose object cannot be
-    read (`record_reason`), else opened for the object unless it has an open one of the same cause."""
+    read (`record_reason`), else opened for the object; when the object has an open one of the same cause from an
+    earlier delivery, that one is superseded by one at this delivery (`SUPERSEDE`), so the open reason always names the
+    newest failing delivery. A replay calls it too for a delivery that fails again, never for kind `delivery`."""
     if subject.kind == "delivery":
         record_reason(connection, subject, cause, seq, now, detail=detail)
-    elif cause not in open_causes(connection, subject):
+        return
+    if cause not in open_causes(connection, subject):
         open_reason(connection, subject, cause, seq, now, detail=detail)
+    else:  # the statement supersedes the open reason only when it names an earlier delivery
+        connection.execute(
+            SUPERSEDE,
+            {
+                "id": UUID(uuid7(int(now.timestamp() * 1000))),
+                "now": now,
+                "seq": seq,
+                "kind": subject.kind,
+                "object": subject.object_id,
+                "repository": subject.repository_id,
+                "cause": cause,
+                "detail": detail,
+            },
+        )
 
 
 @dataclass
@@ -283,8 +319,13 @@ class _Step:
     now: datetime
     applied: Applied
     record: bool
-    """False for a rebuild's replay (`agent_hub.ghmirror.rebuild`): the rows and the event, no new reason, no count;
-    the reasons of a failed first projection of a written object closed."""
+    """False for a rebuild's replay (`agent_hub.ghmirror.rebuild`): the rows and the event, no new reason of a tie or a
+    time, no count; the reasons a failed first projection left closed when the delivery now applies (`repair`)."""
+
+    def repair(self, subject: Subject) -> None:
+        """A replay's close of the object's `failed` and `field_missing` reasons up to this delivery (`REPAIR`)."""
+        seq = self.delivery.seq
+        self.connection.execute(REPAIR, (self.now, seq, subject.kind, subject.object_id, seq))
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one."""
@@ -297,11 +338,11 @@ class _Step:
         """The reasons of one decision: a tie opens one - none while the object has an open one, so a second hook's
         copy of the losing fact neither opens nor counts a second -, and a fact written as new or newer closes the
         open ones of the object. A rebuild's replay opens none and closes only the reasons a failed first projection
-        left (`REPAIR`: `failed`, `field_missing`) when it writes the object's fact; an open `tie` stays open."""
+        left (`repair`) when the object's fact applies as new or newer - or as no change (`_guarded`) -, never on a tie:
+        an open `tie` stays open, and so does a `failed` reason a tie's delivery did not cause."""
         if not self.record:
-            if decision in WRITES:
-                seq = self.delivery.seq
-                self.connection.execute(REPAIR, (self.now, seq, subject.kind, subject.object_id, seq))
+            if decision in (INSERT, REPLACE):
+                self.repair(subject)
             return
         if decision in TIES:
             if self.open_once(subject, "tie"):
@@ -316,9 +357,12 @@ def _future(step: _Step, as_of: datetime) -> bool:
 
 
 def _guarded(step: _Step, subject: Subject, decision: str, as_of: datetime | None) -> bool:
-    """Whether the fact is written: a skipped one does nothing, one from the future opens its reason `future` instead
-    (once)."""
+    """Whether the fact is written: a skipped one does nothing - in a replay it still repairs the reasons its delivery's
+    failed first projection left (`_Step.repair`), since the object holds a fact at least as new -, one from the
+    future opens its reason `future` instead (once)."""
     if decision == SKIP:
+        if not step.record:
+            step.repair(subject)
         return False
     if as_of is not None and _future(step, as_of):
         step.open_once(subject, "future", "as_of")
@@ -399,9 +443,13 @@ def _pull(step: _Step, pull: PullFact) -> None:
     step.settle(subject, decision)
 
 
-def _labels(step: _Step, labels: tuple[LabelFact, ...]) -> None:
-    """The labels a pull request or a `label` `created` names, inserted when new (their changes come with `label`
-    `edited` and `deleted`)."""
+def _labels(step: _Step, labels: tuple[LabelFact, ...], *, created: bool = False) -> None:
+    """The labels a pull request or a `label` `created` (`created`) names, inserted when new (their changes come with
+    `label` `edited` and `deleted`); a replayed `label` `created` repairs the reasons its failed first projection left
+    on the label (`_Step.repair`), as it applies without error."""
+    if created and not step.record:
+        for entry in labels:
+            step.repair(Subject("label", entry.id, entry.repository_id))
     step.connection.execute(
         ADD_LABELS,
         (
@@ -495,15 +543,17 @@ def _comment(step: _Step, comment: CommentFact) -> None:
 def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, record: bool = True) -> Applied:
     """Write the facts of `delivery` (module docstring); `now` is the time of the reasons it opens or closes. Without
     `record` (a rebuild's replay) the rows of the class `projection` and the event are written (a second copy of an
-    event is nothing), no reason is opened and no tie counted, and the `failed` and `field_missing` reasons of an
-    object whose fact the replay writes are closed (`REPAIR`)."""
+    event is nothing), no reason of a tie or a time is opened and no tie counted, and the `failed` and `field_missing`
+    reasons up to the delivery of an object whose fact applies as new, newer or no change - and of a label a `label`
+    `created` names - are closed (`REPAIR`), never on a tie; a delivery that fails again in the replay keeps or opens
+    its reason (`note_reason`, called by the projector)."""
     step = _Step(connection, delivery, now, Applied(), record)
     if found.repo is not None:
         _repo(step, found.repo)
     if found.pull is not None:
         _pull(step, found.pull)
     if found.labels:
-        _labels(step, found.labels)
+        _labels(step, found.labels, created=found.pull is None)  # a pull request names labels; else a `label` created
     if found.label is not None:
         _label(step, found.label)
     if found.pull_event is not None:  # also in a replay: a second copy is nothing (gh_pull_event_once)

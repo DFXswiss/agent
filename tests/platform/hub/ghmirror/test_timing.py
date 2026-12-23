@@ -283,6 +283,20 @@ def _projector(writer: psycopg.Connection[Any]) -> None:
         _each_call("projector.COUNT", lambda: projector.count(writer, "projected", "pull_request", NOW))
 
 
+def _superseded(object_id: int, seq: int) -> dict[str, Any]:
+    """The parameters of `store.SUPERSEDE` for a later failing delivery `seq` of a pull request whose `tie` is open."""
+    return {
+        "id": UUID(int=seq),
+        "now": NOW,
+        "seq": seq,
+        "kind": "pull",
+        "object": object_id,
+        "repository": 1,
+        "cause": "tie",
+        "detail": None,
+    }
+
+
 def _store(writer: psycopg.Connection[Any]) -> None:
     """The facts' reads and writes, each by GitHub's identifier."""
     middle, comment = MIDDLE, COMMENT
@@ -304,6 +318,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         _uses(writer, statement, finds[statement][0], "gh_total_pkey")
     opened = (UUID(int=2), "pull", MIDDLE, 25, "tie", None, 2, NOW)
     _uses(writer, store.OPEN, opened, "gh_total_pkey")
+    _uses(writer, store.SUPERSEDE, _superseded(REASONS_EVERY * 7, 10**9), "gh_sync_reason_open", "gh_total_pkey")
     repo = (
         REPOS // 2,
         70,
@@ -366,7 +381,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     }
     for statement, (params, index) in writes.items():
         assert f"Conflict Arbiter Indexes: {index}" in _plan(writer, statement, params), statement
-    assert set(store.STATEMENTS) == {*finds, *writes, store.OPEN, store.RECORD}
+    assert set(store.STATEMENTS) == {*finds, *writes, store.OPEN, store.SUPERSEDE, store.RECORD}
     with writer.transaction(force_rollback=True):
         for statement, (params, _index) in {**finds, **writes}.items():
             _each_call(_name(store, statement), functools.partial(writer.execute, statement, params))
@@ -383,6 +398,11 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         )
         _each_call(
             "store.record_reason", lambda: store.record_reason(writer, store.Subject("delivery"), "failed", 2, NOW)
+        )
+        failing = iter(range(10**9, 10**9 + 10_000))  # each call a later failing delivery of one object with a reason
+        _each_call(
+            "store.SUPERSEDE",
+            lambda: writer.execute(store.SUPERSEDE, _superseded(REASONS_EVERY * 7, next(failing))),
         )
 
 

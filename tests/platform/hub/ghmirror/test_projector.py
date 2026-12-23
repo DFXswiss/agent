@@ -618,6 +618,7 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
     # a reason of kind `delivery` is a recorded event, closed as it is recorded; the object's reason stays open
     assert reasons_of(writer) == [("pull", 1213, 7, "field_missing", "pull_request.updated_at")]
     caplog.set_level("WARNING", logger="agent_hub.ghmirror")
+    failed_first = 0
     for index, error in enumerate(DELIVERY_ERRORS):
 
         def fail(*_: Any, error: type[BaseException] = error, **__: Any) -> None:
@@ -627,13 +628,16 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
         number = 20 + index
         failed = deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(number), "opened", 2000))], NOW)
         assert [(step.outcome, step.name) for step in failed] == [("failed", "pull_request")]
+        failed_first = failed_first or failed[0].seq  # the delivery of pull request 20
         last = "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason ORDER BY seq DESC LIMIT 1"
         assert one(writer, last) == ("pull", 1200 + number, 7, "failed", error.__name__)
         assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (failed[0].seq,)
     assert "ghmirror.project seq=" in caplog.text
     again = deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(20), "edited", 2500))], NOW)
-    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE object_id = 1220") == (1,)  # one while open
     assert again[0].outcome == "failed"
+    # one open while it fails, naming the newest failing delivery: the earlier reason is superseded, closed by it
+    superseded = "SELECT seq, closed_seq FROM hub.gh_sync_reason WHERE object_id = 1220 ORDER BY seq"
+    assert writer.execute(superseded).fetchall() == [(failed_first, again[0].seq), (again[0].seq, None)]
     nothing = deliver(writer, [Sent("check_run", gh.event_payload("check_run", double()))], NOW)
     assert one(writer, last) == ("delivery", None, 7, "failed", DELIVERY_ERRORS[-1].__name__)
     assert one(writer, "SELECT closed_seq FROM hub.gh_sync_reason WHERE seq = %s", nothing[0].seq) == (nothing[0].seq,)

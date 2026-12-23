@@ -62,7 +62,10 @@ def history(writer: Connection) -> None:
     other = Repo("Other-Org", "Copy", 8, 80, "Organization", False, "main", None, 0)
     broken = gh.pull_request(repo, pull(13), "opened", 2000)
     broken["pull_request"] = {**broken["pull_request"], "updated_at": None}
+    no_id = dict(gh.issue_comment(repo, 12, "created", 2000))
+    no_id["comment"] = {**no_id["comment"], "id": None}  # names no object: a reason of kind `delivery`, recorded once
     sent = [
+        Sent("issue_comment", no_id),
         *both("pull_request", gh.pull_request(repo, pull(labels=["a"]), "opened", 2000)),
         *both("pull_request", gh.pull_request(repo, pull(labels=["b"]), "labeled", 2000)),
         *both("pull_request", gh.pull_request(repo, pull(draft=True), "converted_to_draft", 3000)),
@@ -201,22 +204,162 @@ def test_a_replay_closes_no_reason_of_a_delivery_whose_fact_loses_a_tie(
 
 
 @pytest.mark.parametrize("cause", ["failed", "field_missing"])
-def test_a_replay_records_no_reason_again_that_a_newer_fact_closed(
+def test_a_reason_a_replay_opens_again_is_closed_by_the_newer_fact_s_replay(
     writer: Connection, monkeypatch: pytest.MonkeyPatch, cause: str
 ) -> None:
+    """A delivery that fails again in a replay opens its object's reason again (finding 2 of the second review's fourth
+    pass), and the replay of the newer fact that closed it at first closes it again: no reason stays open."""
     payload = gh.pull_request(double(), pull(), "opened", 2000)
     if cause == "field_missing":
         payload["pull_request"] = {**payload["pull_request"], "updated_at": None}
     first = stored(writer, Sent("pull_request", payload), NOW)
     _failing_for(monkeypatch, {first} if cause == "failed" else set())
     project_all(writer, NOW)
-    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "edited", 3000))], NOW)
-    reasons = "SELECT cause, closed_at IS NOT NULL FROM hub.gh_sync_reason"
-    assert writer.execute(reasons).fetchall() == [(cause, True)]
-    kept = one(writer, KEPT)
+    newer = deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "edited", 3000))], NOW)[0].seq
+    reasons = "SELECT cause, seq, closed_seq FROM hub.gh_sync_reason ORDER BY opened_at, id"
+    assert writer.execute(reasons).fetchall() == [(cause, first, newer)]
     rebuilt(writer)  # the first delivery fails again in the replay
-    assert writer.execute(reasons).fetchall() == [(cause, True)]
-    assert one(writer, KEPT) == kept
+    assert writer.execute(reasons).fetchall() == [(cause, first, newer)] * 2
+    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (0,)
+
+
+def _failing_with(monkeypatch: pytest.MonkeyPatch, seqs: set[int], error: Any) -> None:
+    """Let `store.apply` raise `error()` for the deliveries `seqs`."""
+    applied = store.apply
+
+    def apply(connection: Connection, found: Any, delivery: store.Delivery, now: Any, **kwargs: Any) -> Any:
+        if delivery.seq in seqs:
+            raise error()
+        return applied(connection, found, delivery, now, **kwargs)
+
+    monkeypatch.setattr(store, "apply", apply)
+
+
+OPEN_REASONS = "SELECT kind, object_id, cause, seq FROM hub.gh_sync_reason WHERE closed_at IS NULL ORDER BY seq"
+
+
+def test_a_rebuild_keeps_the_reason_of_a_later_delivery_that_still_fails(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 2: `opened` and `converted_to_draft` of one pull request both fail; the open reason names the later one
+    (superseded), so after only the first one's error is fixed, a rebuild writes the first fact and keeps the reason of
+    the second, which still fails in the replay."""
+    opened = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+    draft = gh.pull_request(double(), pull(draft=True), "converted_to_draft", 3000)
+    converted = stored(writer, Sent("pull_request", draft), NOW)
+    _failing_for(monkeypatch, {opened, converted})
+    assert [step.outcome for step in project_all(writer, NOW)] == ["failed", "failed"]
+    reasons = "SELECT cause, seq, closed_seq FROM hub.gh_sync_reason ORDER BY seq"
+    assert writer.execute(reasons).fetchall() == [("failed", opened, converted), ("failed", converted, None)]
+    monkeypatch.undo()
+    _failing_for(monkeypatch, {converted})  # only the first one's error is fixed
+    for when in (NOW, NOW + timedelta(minutes=1)):
+        rebuilt(writer, when)
+        assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 1212, "failed", converted)]
+        assert one(writer, "SELECT seq, draft FROM hub.gh_pull WHERE id = 1212") == (opened, False)
+        # the replay of the still failing delivery meets its own reason: nothing superseded, no row added
+        assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason") == (2,)
+
+
+def test_a_replayed_newer_fact_repairs_its_object(writer: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repair on a newer fact (REPLACE): an `edited` newer than the stored fact failed at its first projection;
+    after the fix its replay replaces the replayed older fact and closes its reason."""
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
+    newer = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(draft=True), "edited", 3000)), NOW)
+    _failing_for(monkeypatch, {newer})
+    project_all(writer, NOW)
+    assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 1212, "failed", newer)]
+    monkeypatch.undo()
+    rebuilt(writer)
+    assert writer.execute(OPEN_REASONS).fetchall() == []
+    assert one(writer, "SELECT seq, draft FROM hub.gh_pull WHERE id = 1212") == (newer, True)
+
+
+def test_a_label_a_pull_request_names_repairs_no_reason_of_the_label(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a `label` `created` repairs its label: a pull request that names a label whose own `edited` still fails
+    leaves that label's reason open through a rebuild."""
+    edited = stored(writer, Sent("label", gh.label(double(), "ready", "edited", color="00ff00")), NOW)
+    _failing_for(monkeypatch, {edited})
+    project_all(writer, NOW)
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(labels=["ready"]), "labeled", 2000))], NOW)
+    held = writer.execute(OPEN_REASONS).fetchall()
+    assert [row[0] for row in held] == ["label"]
+    rebuilt(writer)  # the `edited` still fails; the pull request's replay names the label
+    assert writer.execute(OPEN_REASONS).fetchall() == held
+
+
+def test_a_replay_repairs_nothing_on_a_tie(writer: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Finding 3: a fact at T, a newer delivery that always fails and a tie at T with the larger digest: after a
+    rebuild the `failed` reason and the `tie` are both still open - the replayed tie writes the larger digest but
+    repairs no reason, as the live projector closes reasons only on a new or newer fact."""
+    payloads = [gh.pull_request(double(), pull(labels=[name]), "labeled", 2000) for name in ("a", "b")]
+    smaller, larger = sorted(payloads, key=lambda payload: facts.fact_digest(facts.read("pull_request", payload).pull))
+    deliver(writer, [Sent("pull_request", smaller)], NOW)
+    failing = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "edited", 3000)), NOW)
+    _failing_for(monkeypatch, {failing})
+    project_all(writer, NOW)
+    deliver(writer, [Sent("pull_request", larger)], NOW)
+    expected = [("pull", 1212, "failed", failing), ("pull", 1212, "tie", failing + 1)]
+    assert writer.execute(OPEN_REASONS).fetchall() == expected
+    rebuilt(writer)
+    assert writer.execute(OPEN_REASONS).fetchall() == expected
+
+
+@pytest.mark.parametrize("cause", ["failed", "field_missing"])
+def test_a_replayed_label_created_repairs_its_label(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    """Finding 4 (a): a `label` `created` that failed at its first projection and applies after the fix closes its
+    label's reason, of either cause, though a created label is no decided fact."""
+    payload = gh.label(double(), "ready", "created")
+    label_id = int(payload["label"]["id"])
+    created = stored(writer, Sent("label", payload), NOW)
+    error = RuntimeError if cause == "failed" else (lambda: facts.Missing("label.name", "label", label_id))
+    _failing_with(monkeypatch, {created}, error)
+    project_all(writer, NOW)
+    assert [row[:2] for row in writer.execute(OPEN_REASONS).fetchall()] == [("label", label_id)]
+    monkeypatch.undo()
+    rebuilt(writer)
+    assert one(writer, "SELECT count(*) FROM hub.gh_label WHERE id = %s", label_id) == (1,)
+    assert writer.execute(OPEN_REASONS).fetchall() == []
+
+
+@pytest.mark.parametrize("cause", ["failed", "field_missing"])
+def test_a_replayed_older_fact_repairs_its_object_though_it_writes_nothing(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    """Finding 4 (b) and the surviving mutant of finding 6: an `opened` older than the stored fact failed at its first
+    projection; after the fix its replay decides SKIP for the pull request, writes its event and closes its reason -
+    `failed` and `field_missing` alike."""
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "edited", 3000))], NOW)
+    older = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+    error = RuntimeError if cause == "failed" else (lambda: facts.Missing("pull_request.labels", "pull", 1212))
+    _failing_with(monkeypatch, {older}, error)
+    project_all(writer, NOW)
+    assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 1212, cause, older)]
+    events = "SELECT count(*) FROM hub.gh_pull_event WHERE action = 'opened'"
+    assert one(writer, events) == (0,)
+    monkeypatch.undo()
+    rebuilt(writer)
+    assert writer.execute(OPEN_REASONS).fetchall() == []
+    assert one(writer, events) == (1,)
+    assert one(writer, "SELECT as_of FROM hub.gh_pull WHERE id = 1212")[0].timestamp() == 3000
+
+
+def test_a_later_failure_supersedes_the_open_reason_and_an_earlier_one_keeps_it(writer: Connection) -> None:
+    """The open reason names the newest failing delivery: a later failure supersedes it (closed by that delivery, one at
+    it opened, the total unchanged), an earlier one - a replay's - leaves it."""
+    subject = store.Subject("pull", 77, 7)
+    store.note_reason(writer, subject, "failed", 3, NOW, detail="RuntimeError")
+    store.note_reason(writer, subject, "failed", 5, NOW, detail="KeyError")
+    store.note_reason(writer, subject, "failed", 4, NOW, detail="ValueError")
+    rows = "SELECT seq, detail, closed_seq FROM hub.gh_sync_reason ORDER BY seq"
+    assert writer.execute(rows).fetchall() == [(3, "RuntimeError", 5), (5, "KeyError", None)]
+    assert one(writer, "SELECT count FROM hub.gh_total WHERE figure = 'reason' AND name = 'failed'") == (1,)
+    store.note_reason(writer, subject, "field_missing", 6, NOW, detail="pull_request.labels")  # another cause: its own
+    assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 77, "failed", 5), ("pull", 77, "field_missing", 6)]
 
 
 def test_an_open_tie_stays_open_through_a_rebuild_and_the_comparison_reads_it(

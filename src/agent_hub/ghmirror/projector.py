@@ -129,12 +129,29 @@ def count_params(outcome: str, name: str, now: datetime, by: int = 1) -> dict[st
     }
 
 
+def _failed(
+    connection: Any,
+    subject: store.Subject,
+    cause: str,
+    delivery: store.Delivery,
+    *,
+    now: datetime,
+    detail: str,
+    record: bool,
+) -> None:
+    """The reason of a delivery that failed (`store.note_reason`): also in a replay for an object, never again for a
+    delivery whose object cannot be read."""
+    if record or subject.kind != "delivery":
+        store.note_reason(connection, subject, cause, delivery.seq, now, detail=detail)
+
+
 def _project(
     connection: Any, delivery: store.Delivery, event: str, body: bytes, now: datetime, *, record: bool
 ) -> tuple[str, str]:
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
-    (a rebuild's replay) it writes the rows and the event, records no reason - also none of kind `delivery` - and counts
-    nothing (`agent_hub.ghmirror.rebuild`)."""
+    (a rebuild's replay) it writes the rows and the event and counts nothing (`agent_hub.ghmirror.rebuild`); a delivery
+    that fails again keeps or opens its object's reason (`store.note_reason`), and one of kind `delivery` - no object
+    readable, recorded closed at its first projection - is not recorded again."""
     seq = delivery.seq
     payload = payload_of(body)
     if payload is None:
@@ -146,17 +163,15 @@ def _project(
             found = facts.read(event, payload)
             applied = store.apply(connection, found, delivery, now, record=record)
     except facts.Missing as missing:
-        if record:
-            subject = store.Subject(missing.kind, missing.object_id, facts.named(event, payload)[2])
-            store.note_reason(connection, subject, "field_missing", seq, now, detail=missing.field)
+        subject = store.Subject(missing.kind, missing.object_id, facts.named(event, payload)[2])
+        _failed(connection, subject, "field_missing", delivery, now=now, detail=missing.field, record=record)
         return "failed", event
     except DATABASE_ERRORS:
         raise
     except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
-        if record:
-            subject = store.Subject(*facts.named(event, payload))
-            store.note_reason(connection, subject, "failed", seq, now, detail=type(exc).__name__)
+        subject = store.Subject(*facts.named(event, payload))
+        _failed(connection, subject, "failed", delivery, now=now, detail=type(exc).__name__, record=record)
         return "failed", event
     for table in applied.ties:
         count(connection, "tie", table, now)

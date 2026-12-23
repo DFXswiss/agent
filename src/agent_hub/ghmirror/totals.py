@@ -8,7 +8,7 @@ in the same statement, so a total and its rows commit or roll back together:
 |---|---|---|---|
 | `count` | outcome, name | `count` of `hub.gh_count`, every day | the projector's and the comparison's `COUNT` |
 | `difference` | subject, cause | rows of `hub.gh_compare` | the comparison's `COUNT`, stored cause to new |
-| `reason` | kind, cause | open rows of `hub.gh_sync_reason` | `store.OPEN` (+1), `CLOSE` and `REPAIR` (-1 each) |
+| `reason` | kind, cause | open rows of `hub.gh_sync_reason` | `OPEN` +1, `CLOSE`, `REPAIR` -1, `SUPERSEDE` 0 |
 
 The paths that change the counted rows and what they do to the totals:
 
@@ -18,10 +18,11 @@ The paths that change the counted rows and what they do to the totals:
 - the comparison's page (`agent_hub.ghmirror.compare`): its `COUNT` adds the new differences to the day's rows and to
   their totals and moves each changed row's `difference` from its stored cause to the new one, in the page's
   transaction; nothing deletes a row of `hub.gh_compare`;
-- a rebuild (`agent_hub.ghmirror.rebuild`): its clearing deletes no counted row, and its replay counts nothing and
-  opens no reason, so the `count` and `difference` totals stay as first counted; a reason its `REPAIR` closes moves its
-  total;
-- a refused fact or a tie opens its reason through `OPEN` once; two hub processes take turns through the try locks of
+- a rebuild (`agent_hub.ghmirror.rebuild`): its clearing deletes no counted row, and its replay counts nothing, so the
+  `count` and `difference` totals stay as first counted; a reason its `REPAIR` closes and one a delivery that fails
+  again opens (`OPEN`) move their totals;
+- a refused fact or a tie opens its reason through `OPEN` once, and a later failing delivery supersedes an open reason
+  of its cause (`SUPERSEDE`: -1 and +1 in one statement); two hub processes take turns through the try locks of
   the projector and of the comparison, and the two never move the same total (the comparison's labels are `pull` and
   `review` of `count` and every `difference`; the projector's are every other).
 
