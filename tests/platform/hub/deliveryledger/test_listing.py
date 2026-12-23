@@ -1,7 +1,7 @@
 """U-HUB-delivery-ledger-listing (ADR-2032 S1): GitHub's list of a webhook's deliveries as the hub reads it, the gap
 reason of each answer, the sources of the hooks it may list (until O-3 only the webhooks of the Apps it holds the key
-of), and the reader App's list and redelivery on the networked GitHub double, counted by S0's counter as every request
-of its client."""
+of), and the reader App's list on the networked GitHub double (S1a asks GitHub for no redelivery), counted by S0's
+counter as every request of its client."""
 
 from __future__ import annotations
 
@@ -20,10 +20,11 @@ from agent_doubles.github import hubseed
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.server import GitHubDouble
 from agent_hub import github_access, github_calls
-from agent_hub.deliveryledger import listing, sources, store
+from agent_hub.deliveryledger import ledger, listing, sources, store
 from agent_hub.dfx_app import provider as provider_module
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.pulls.github_app import MAX_WAIT_SECONDS
 from tests.platform.hub import installation
 from tests.platform.hub.dfx_app.support import GitHub, provider
 from tests.platform.runner.credentials.kit import github_port
@@ -311,6 +312,12 @@ def test_the_reader_app_keeps_its_own_reading_and_hold() -> None:
     reader.page("v1_1")
     assert reader.budget(clock[0]) == 2700
     assert reader.budget(clock[0] + 600) is None
+    # finding 10 of the third pass: a reset GitHub names far ahead is bounded as the provider bounds it
+    far = str(int(clock[0]) + 10 * MAX_WAIT_SECONDS)
+    answers.append(httpx.Response(200, json=[], headers={"x-ratelimit-remaining": "2600", "x-ratelimit-reset": far}))
+    reader.page("v1_2")
+    assert reader.budget(clock[0] + MAX_WAIT_SECONDS - 1) == 2600
+    assert reader.budget(clock[0] + MAX_WAIT_SECONDS) is None
     answers.append(httpx.Response(429, json={}, headers={"retry-after": "60"}))
     assert reader.page(None)[0] == 429
     assert reader.budget(clock[0]) == 0
@@ -348,7 +355,9 @@ def test_a_reader_app_request_is_bounded_in_size_and_time(monkeypatch: pytest.Mo
     with pytest.raises(listing.Failed) as failed:
         reader.page(None)
     assert failed.value.code == "invalid_answer"
-    assert github_access.HOOK_PAGE_SECONDS == 50.0
+    # the deadline is checked after each piece, so one read of the client's timeout may pass it (finding 10)
+    assert github_access.HOOK_PAGE_SECONDS == 5 * github_access.HOOK_TIMEOUT_SECONDS + github_access.HOOK_BODY_SECONDS
+    assert github_access.HOOK_PAGE_SECONDS <= ledger.REQUEST_SECONDS
 
     def slow(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("no answer", request=request)

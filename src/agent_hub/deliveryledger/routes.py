@@ -13,9 +13,15 @@ out), each with GitHub's recorded answer of the route (`http_status`). A hook is
 within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open, no
 import was asked for within `ledger.IMPORT_SECONDS` and the last pass had a reading of the App's budget; the reasons
 are `not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's
-secret is wrong), `import` and `budget_unknown`. The other signals of
-section 5.1 (the projector, the lag by event time, the echo of own writes) come with later packages and are not part
-of it.
+secret is wrong), `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold),
+`import` and `budget_unknown`. The other signals of section 5.1 (the projector, the lag by event time, the echo of own
+writes) come with later packages and are not part of it.
+
+What S1a does not do: it redelivers nothing. An open gap closes `stored` only when its delivery arrives through a
+person's redelivery from GitHub's list (GitHub sends a failed delivery once and does not retry it), else `expired`
+after GitHub's three days; so the switch is activated only after S1c, the redelivery (plan section 8, S1). A hook that
+lists more than one page a pass while the App's budget has no reading shows `budget_unknown` and falls behind
+(`not_compared`).
 """
 
 from __future__ import annotations
@@ -45,7 +51,7 @@ def hook_item(item: store.Health, now: datetime) -> dict[str, Any]:
         "healthy": not reasons,
         "reasons": reasons,
         "walking": item.walking,
-        "open": {"failed": item.open_failed, "signature": item.open_signature},
+        "open": {"failed": item.open_failed, "signature": item.open_signature, "unstored": item.open_unstored},
     }
     for name, value in (
         ("compared_through", item.compared_through),

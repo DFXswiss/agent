@@ -9,7 +9,8 @@
       "walking": false,
       "open": {
         "failed": 0,
-        "signature": 0
+        "signature": 0,
+        "unstored": 0
       }
     }
   ],

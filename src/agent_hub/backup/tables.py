@@ -715,7 +715,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "gh_hook_health": (
         "how far the hub compared the list of deliveries of each GitHub webhook (ADR-2032 S1): no org's data; a"
-        " restored hub compares the lists of GitHub's three days again in its first walk"
+        " restored hub's first walk of each hook starts at its newest stored delivery, or the pass, less 600 s"
     ),
     "gh_delivery_gap": (
         "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"

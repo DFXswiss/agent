@@ -337,7 +337,7 @@
         },
         "github_delivery_ledger": {
           "type": "boolean",
-          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and asks for the missing ones, and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing, and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
         },
         "placement_free_figure": {
           "type": "boolean",

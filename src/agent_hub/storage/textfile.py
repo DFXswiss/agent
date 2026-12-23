@@ -67,14 +67,15 @@ ADR-1937).
 
 The seven lines of the ledger of GitHub's deliveries (ADR-2032 package S1a, `agent_hub.deliveryledger.ledger.lines`):
 the first three from the hooks' rows (`hub.gh_hook_health`, one statement of at most 50 rows), the counters kept in the
-hub process like those of S0. The first three show the hooks the job compares now (`hooks` of `write`), and an
-expected hook that is not compared (`expected`: an App the hub is configured for while the switch is on, whose provider
-is refused or unverified or whose installation's setting is incomplete) as `not_compared`; with the switch
-`github_delivery_ledger` off, or for the row of a source the hub is no longer configured for, they hold only their
-`HELP` and `TYPE` lines. The alert rule `agent-hub-github-hook-unhealthy` fires while a hook is not healthy for one
-reason for 5 minutes and names the reason; `agent-hub-github-deliveries-lost` fires when a listed delivery is older
-than GitHub's three days without having arrived (`expired`) or an import was asked for instead (`import`) within the
-last hour.
+hub process like those of S0. The first three show the hooks the job compares now (`hooks` of `write`), and a hook of
+those or an expected one without a row (`expected`: an App the hub is configured for while the switch is on, whose
+provider is refused or unverified or whose installation's setting is incomplete; or a hook not yet compared once) as
+`not_compared`; the counters hold every value of their label for each hook compared now from zero on, so an alert sees
+the first increase; with the switch `github_delivery_ledger` off, or for the row of a source the hub is no longer
+configured for, the hook lines hold only their `HELP` and `TYPE` lines. The alert rule
+`agent-hub-github-hook-unhealthy` fires while a hook is not healthy for one reason for 5 minutes and names the reason;
+`agent-hub-github-deliveries-lost` fires when a listed delivery is older than GitHub's three days without having
+arrived (`expired`) or an import was asked for instead (`import`) within the last hour.
 
 The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
 statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert

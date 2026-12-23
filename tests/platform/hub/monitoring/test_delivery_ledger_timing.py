@@ -4,7 +4,8 @@ whose secret was wrong for GitHub's whole three days, beside 49 more hooks with 
 
 The volume: 200 000 stored deliveries (`hub.github_delivery_raw`, more than a day at the measured peak of 6 417 an
 hour); 50 compared hooks; on the measured hook 250 000 open `signature` gaps (three days of refused deliveries at about
-one a second) and 2 000 open `failed` gaps whose deliveries are stored; on each of the 49 other hooks 2 000 open
+one a second), 2 000 open `failed` gaps whose deliveries are stored and 2 000 open `unstored` gaps; on each of the 49
+other hooks 2 000 open
 `failed` gaps (98 000 open gaps a statement that read every hook's open gaps would meet); and 500 000 closed gaps of
 every hook. Each route call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack
 (`Timer` of the auto-fix timing test); each statement by the wall clock around it, in its own transaction, as the job
@@ -47,25 +48,29 @@ SELECT g, 'raw-' || g, %(hook_id)s, 'push', NULL, 'dfx-org', 'dfx-org/agent', '{
 INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_through, compared_at, open_failed,
   open_signature)
 SELECT 'app:' || g, 'app', %(now)s, %(now)s, %(now)s, %(now)s, %(failed)s, 0 FROM generate_series(1, %(hooks)s - 1) g;
-INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_through, compared_at, accepted_at,
-  open_failed, open_signature)
-VALUES (%(measured)s, 'app', %(now)s, %(now)s, %(now)s, %(now)s, %(now)s, %(failed)s, %(signature)s);
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at,
+INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_through, compared_at, open_failed,
+  open_signature, open_unstored)
+VALUES (%(measured)s, 'app', %(now)s, %(now)s, %(now)s, %(now)s, %(failed)s, %(signature)s, %(failed)s);
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
   closed_at, closed_by)
-SELECT 'app:' || (g %% %(hooks)s), 'closed-' || g, g, 'push', 502, 'failed', %(now)s - interval '10 days',
+SELECT 'app:' || (g %% %(hooks)s), 'closed-' || g, 'push', 502, 'failed', %(now)s - interval '10 days',
   %(now)s - interval '10 days', %(now)s - interval '9 days', 'expired'
   FROM generate_series(1, %(closed)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at)
-SELECT 'app:' || h, 'raw-' || (%(raw)s - g), 4000000 + h * 10000 + g, 'push', 0, 'failed',
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+SELECT 'app:' || h, 'raw-' || (%(raw)s - g), 'push', 0, 'failed',
   %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g)
   FROM generate_series(1, %(hooks)s - 1) h, generate_series(1, %(failed)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at)
-SELECT %(measured)s, 'sig-' || g, 2000000 + g, 'push', 401, 'signature',
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+SELECT %(measured)s, 'sig-' || g, 'push', 401, 'signature',
   %(now)s - interval '4 days' + make_interval(secs => g), %(now)s - interval '4 days' + make_interval(secs => g)
   FROM generate_series(1, %(signature)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at)
-SELECT %(measured)s, 'raw-' || (%(raw)s - g), 3000000 + g, 'push', 0, 'failed', %(now)s - make_interval(secs => g),
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+SELECT %(measured)s, 'raw-' || (%(raw)s - g), 'push', 0, 'failed', %(now)s - make_interval(secs => g),
   %(now)s - make_interval(secs => g)
+  FROM generate_series(1, %(failed)s) g;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+SELECT %(measured)s, 'unstored-' || g, 'push', 202, 'unstored',
+  %(now)s - interval '4 days' + make_interval(secs => g), %(now)s - interval '4 days' + make_interval(secs => g)
   FROM generate_series(1, %(failed)s) g
 """
 SEEDED = ("hub.github_delivery_raw", "hub.gh_hook_health", "hub.gh_delivery_gap")
@@ -194,9 +199,14 @@ def _plans(now: Any) -> dict[str, tuple[str, Any, str]]:
             {"hook": HOOK, "reason": "signature", "window": window, "now": now, "n": store.BATCH},
             "gh_delivery_gap_signature",
         ),
+        "CLOSE_EXPIRED unstored": (
+            store.CLOSE_EXPIRED,
+            {"hook": HOOK, "reason": "unstored", "window": window, "now": now, "n": store.BATCH},
+            "gh_delivery_gap_unstored",
+        ),
         "CLOSE_FOR_IMPORT": (
             store.CLOSE_FOR_IMPORT,
-            {"hook": HOOK, "since": now - timedelta(days=1), "now": now, "n": store.BATCH},
+            {"hook": HOOK, "since": now - timedelta(days=1), "until": now, "now": now, "n": store.BATCH},
             "gh_delivery_gap_listed",
         ),
         "CLOSE_SIGNATURE_FOR_IMPORT": (
@@ -229,7 +239,11 @@ def test_every_gap_statement_reads_only_the_hook_s_own_rows(
         raw = _scans(connection, store.CLOSE_STORED, stored_params, "github_delivery_raw")
         assert [(kind, found) for kind, found, _ in raw] == [("Index Scan", "github_delivery_raw_pkey")], raw
         newest = _scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
-        assert sorted(found for _, found, _ in newest) == ["gh_delivery_gap_failed", "gh_delivery_gap_signature"]
+        assert sorted(found for _, found, _ in newest) == [
+            "gh_delivery_gap_failed",
+            "gh_delivery_gap_signature",
+            "gh_delivery_gap_unstored",
+        ]
         assert all("Index" in kind and "hook" in cond for kind, _, cond in newest), newest  # the route's gaps
 
 
@@ -270,7 +284,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         ),
         "set_stored": run(lambda c: store.set_stored(c, HOOK, RAW, now)),
         "close_for_import (CLOSE_FOR_IMPORT)": run(
-            lambda c: store.close_for_import(c, HOOK, now - timedelta(days=1), now)
+            lambda c: store.close_for_import(c, HOOK, now - timedelta(days=1), now, now)
         ),
         "close_signature_for_import (CLOSE_SIGNATURE_FOR_IMPORT)": run(
             lambda c: store.close_signature_for_import(c, HOOK, now, now)
@@ -279,7 +293,9 @@ def test_every_statement_of_the_job_stays_below_100_ms(
             lambda c: store.close_expired(c, HOOK, "signature", window, now)
         ),
         "close_expired failed (CLOSE_EXPIRED)": run(lambda c: store.close_expired(c, HOOK, "failed", window, now)),
+        "close_expired unstored (CLOSE_EXPIRED)": run(lambda c: store.close_expired(c, HOOK, "unstored", window, now)),
         "count_open": run(lambda c: store.count_open(c, HOOK, ["failed"], ["failed"], now)),
+        "import_done": run(lambda c: store.import_done(c, HOOK, failed=True, signature=True, now=now)),
         "save_walk": run(
             lambda c: store.save_walk(
                 c,
@@ -301,8 +317,9 @@ def test_every_statement_of_the_job_stays_below_100_ms(
                 HOOK,
                 through_at=now,
                 sweep=True,
-                accepted_at=now,
-                import_reason=None,
+                import_reason="missing",
+                import_since=now - timedelta(minutes=1),
+                import_before=now,
                 budget_unknown=False,
                 consumed=now,
                 now=now,

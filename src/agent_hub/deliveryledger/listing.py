@@ -34,6 +34,18 @@ PER_PAGE = 100
 """Attempts per list request, GitHub's largest page."""
 DELIVERIES_PATH = "/app/hook/deliveries"
 """The list of the App's own webhook (GitHub's REST API, "Webhooks" of "Apps")."""
+CODES = (
+    "hook_missing",
+    "unauthorized",
+    "rate_limited",
+    "cursor_refused",
+    "invalid_answer",
+    "timeout",
+    "unreachable",
+    "throttled",
+)
+"""The codes of a failed list request of this module and of the reader App's source (`github_access`); the provider's
+source passes on its own codes as well (`DfxAppError`, such as `unverified`)."""
 _ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _CURSOR_RE = re.compile(r"^[A-Za-z0-9_=+/.-]{1,256}$")

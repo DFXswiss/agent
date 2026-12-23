@@ -6,53 +6,71 @@ every webhook of `sources.of` (until open decision O-3: the webhooks of the GitH
 one pass under the hook's lease (`store.claim` with the pass's own ID; a second hub process skips a hook another one
 holds, and every later transaction of the pass first checks with `store.hold` that it still holds it, else the pass
 ends with `LeaseLost` and writes nothing more). A pass sends no request after `DEADLINE_SECONDS`; its lease lasts
-`LEASE_SECONDS`, the deadline, one request and the pass's last statements together. It writes nothing at GitHub: a
-missing delivery stays an open gap that the operator's route and the alarm show; its redelivery is the next part, S1c.
+`LEASE_SECONDS`, the deadline, one request and the pass's last statements together. The passes of the hooks run one
+after another; a pass that fails otherwise is logged and the next hook's pass runs (`run_job`). It writes nothing at
+GitHub: a missing delivery stays an open gap that the operator's route and the alarm show; its redelivery is the next
+part, S1c.
 
-1. **The walk.** It reads GitHub's list newest first (`listing.parse_page`), at most `WALK_PAGES` pages per pass, down
+1. **The walk.** It reads GitHub's list newest first (`listing.parse_page`), at most `WALK_PAGES` pages per pass (one
+   more after a cursor GitHub refused), down
    to its floor, fixed when the walk starts (`floor_of`): `RECENT_SECONDS` below the newest delivery the last complete
    walk compared (`compared_through`), or, for the first walk of each `SWEEP_SECONDS` of the hub's clock (a sweep),
    `SWEEP_REACH_SECONDS` below it and at least `LATE_SECONDS` below the newest delivery the last complete sweep covered
    (`swept_through`), so a delivery GitHub lists up to `LATE_SECONDS` after it was sent is compared also when walks
    span several passes. A hook's first walk is a sweep from the hub's newest stored delivery (or, with none, the pass)
-   less `LATE_SECONDS`. A walk that does not reach its floor in one pass keeps GitHub's cursor and floor and goes on in
-   the next (`store.save_walk`); a cursor GitHub refuses (`cursor_refused`) starts the walk again from the top of the
-   list, once per pass. Only a walk that reached its floor or the end of GitHub's list sets `compared_at` (signal 1 of
-   the plan's section 5.1: compared within `COMPARED_SECONDS`).
-2. **The comparison** of each page, in one transaction: an attempt whose delivery ID `hub.github_delivery_raw` holds,
-   or that GitHub lists as answered `2XX` or `409`, is held; every other one is a gap (`store.reason_of`,
-   `store.open_gaps`): a refusal the route keeps for its body, its headers, its owner or its size (`400`, `403`,
-   `413`) is settled at once, so the refusals of today keep no hook unhealthy and S1 works before S2; a `401`
-   (`signature`: the hook's secret is wrong) and every other answer or none (`failed`) stay open. On the walk's last
-   page the attempts below its floor are compared too (they were fetched anyway): one not held and not yet a gap was
-   listed later than the floor allowed, and its gap counts as `beyond_margin` - the measurement of `LATE_SECONDS`.
+   less `LATE_SECONDS`. A walk that does not reach its floor in one pass keeps GitHub's cursor, its floor, its counts
+   and the newest delivery it saw accepted and goes on in the next (`store.save_walk`), also when a list request of the
+   pass failed after pages it compared; a cursor GitHub refuses (`cursor_refused`) starts the walk again from the top of
+   the list, once per pass. Only a walk that reached its floor or the end of GitHub's list sets `compared_at` (signal 1
+   of the plan's section 5.1: compared within `COMPARED_SECONDS`). An attempt older than GitHub's three days
+   (`WINDOW_SECONDS`) is never compared.
+2. **The comparison** of each page, in one transaction: an attempt whose delivery ID `hub.github_delivery_raw` holds, or
+   that GitHub lists as answered `409` (the route's replay guard), is held; every other one is a gap
+   (`store.reason_of`, `store.open_gaps`): a refusal the route keeps for its body, its headers, its owner or its size
+   (`400`, `403`, `413`) is settled at once, so the refusals of today keep no hook unhealthy and S1 works before S2; a
+   `401` (`signature`: the hook's secret is wrong), every other answer or none (`failed`) and an answer `2XX` the hub
+   does not hold although it was sent more than `SETTLE_SECONDS` ago (`unstored`: the route answers `2XX` only after
+   the delivery is stored, so the hub lost it or another receiver answered) stay open; a `2XX` younger than that is
+   held until a later walk compares it again. On a sweep's last page the attempts below its floor are compared too
+   (they were fetched anyway): one not held and not yet a gap was listed later than `LATE_SECONDS` allowed, and its gap
+   counts as `beyond_margin` - the measurement of `LATE_SECONDS` (a sweep's floor lies at least `LATE_SECONDS` below
+   what the last sweep covered; the floor of every other walk only `RECENT_SECONDS`, whose late deliveries the next
+   sweep compares).
 3. **The closing.** A gap closes `stored` when its delivery arrives (`store.close_stored`, reading the stored deliveries
-   after the hook's cursor in the order they arrived; GitHub's own retry, a person's redelivery or S1c's), and
-   `expired` when it is older than GitHub's three days.
+   after the hook's cursor in the order they arrived): GitHub does not deliver a failed delivery again by itself, so in
+   S1a only a person's redelivery from GitHub's list brings it (S1c's redelivery later), and otherwise the gap closes
+   `expired` once it is older than GitHub's three days.
 4. **The import.** A walk that found more than `MAX_MISSING` `failed` gaps, that follows a complete walk older than
    GitHub's three days (the hub compared nothing for longer), or that saw an accepted delivery while more than
    `MAX_MISSING` `signature` gaps are open (the backlog of a wrong secret), records `import_reason` (`missing`,
    `window`) on the hook: the owner's open state is to be imported again instead (plan section 5.2), which is package
-   S3's import. The `failed` gaps of that walk and the `signature` gaps sent before the accepted delivery close
-   `import`. Until S3 the reader's reconciliation of ADR-1137 keeps the listed repositories current: the hook shows the
-   reason `import` for `IMPORT_SECONDS`, twice the reader's slowest period, and the walk that ends after them clears it.
+   S3's import. The `failed` gaps that walk listed and the `signature` gaps sent before the accepted delivery close
+   `import`; what the pass's deadline leaves open stays recorded on the hook (`import_since`, `import_until`,
+   `import_before`) and the next passes close it first (`_resume`). Until S3 the reader's reconciliation of ADR-1137
+   keeps the listed repositories current: the hook shows the reason `import` for `IMPORT_SECONDS`, twice the reader's
+   slowest period, and the walk that ends after them clears it.
 
 **The App's budget.** The ledger is the lowest-priority user of the App's own limit: before each request it reads the
 source's `budget`, its own reading of the App's JWT limit, and sends nothing while fewer than `BUDGET_FLOOR` points are
-left (`throttled`). Without a reading (an answer without GitHub's rate headers, or none yet) it reads one page a pass
-and no more, and the hook shows `budget_unknown`. A rate limit answer to its own request holds only the ledger.
+left (`throttled`). The provider's source also answers 0 while the provider's rate guard admits no request (a low
+window of the provider's own answers): the ledger then sends nothing either. Without a reading (an answer without
+GitHub's rate headers, or none yet) it reads one page a pass and no more, and the hook shows `budget_unknown` while the
+last reading of the pass is missing; a hook listing more than one page in `PASS_SECONDS + RECENT_SECONDS` (about 4 000
+attempts an hour) then falls behind and shows `not_compared` as well. A rate limit answer to its own request holds
+only the ledger.
 
 Requests: one list request per page with the App's JWT (the App's own limit, not the installation's `core`), counted by
 `agent_hub.github_calls` (`caller` `job deliveryledger.compare`, endpoint `GET /app/hook/deliveries`). For a hook
 listing `r` attempts an hour, a pass reads `ceil(r * (PASS_SECONDS + RECENT_SECONDS) / 360 000)` pages and a sweep
 `ceil(r * (PASS_SECONDS + SWEEP_REACH_SECONDS) / 360 000)`: 120 an hour up to 375 attempts an hour, 240 at 4 000 (one
-page a pass, eleven a sweep: 108 + 12 x 11), 432 at the measured peak of 6 417 (216 + 12 x 18), at most `WALK_PAGES` a
-pass (1 440 an hour) while a walk catches up.
+page a pass, eleven a sweep: 108 + 12 x 11), 432 at the measured peak of 6 417 (216 + 12 x 18), at most
+`WALK_PAGES + 1` a pass (1 560 an hour) while a walk catches up.
 
 A list request that fails records its code on the hook (`store.failed`; `hook_missing` when the App has no webhook)
 and ends the walk of the pass; the walk resumes where it stood. Every count of the pass goes to `STATS`, which the
-monitoring textfile shows (`lines`: the hooks `current_hooks` compares now, and as `not_compared` an expected hook of
-`expected_hooks` that is not compared). Nothing runs in an Agent API request; every statement is the job's (`store`).
+monitoring textfile shows (`lines`: the hooks `current_hooks` compares now and the expected ones of `expected_hooks`,
+each without a row of its own as `not_compared`; every counter of a current hook from zero on). Nothing runs in an
+Agent API request; every statement is the job's (`store`).
 """
 
 from __future__ import annotations
@@ -106,7 +124,7 @@ the hour of one reading; S0's counter measures the mints (`POST /app/installatio
 REQUEST_SECONDS = 5 * int(TIMEOUT_SECONDS)
 """The longest one list request of a source lasts (100 s): the provider's client takes up to its timeout of 20 seconds
 for each of the pool, the connect, the send, the headers and the first piece of the body before its body's deadline is
-checked; the reader App's client is bounded by its own deadline of 50 s (`github_access.AppHookDeliveries`)."""
+checked; the reader App's client lasts at most 60 s (`github_access.HOOK_PAGE_SECONDS`)."""
 DEADLINE_SECONDS = int(2 * PASS_SECONDS)
 """A pass sends no request and starts no closing round after this many seconds from its claim."""
 SLACK_SECONDS = 40
@@ -149,21 +167,31 @@ class Stats:
             key = (self._hook(hook), label)
             counts[key] = counts.get(key, 0) + count
 
-    def lines(self) -> list[str]:
-        """The counts in the Prometheus text format (08-monitoring.md section 1)."""
+    def lines(self, hooks: frozenset[str] = frozenset()) -> list[str]:
+        """The counts in the Prometheus text format (08-monitoring.md section 1); each hook of `hooks` with every
+        value of each label from zero on, so the first increase of a counter is seen (`ZEROS`)."""
         with self.lock:
-            tables = {
-                "opened": (sorted(self.opened.items()), "reason"),
-                "closed": (sorted(self.closed.items()), "closed_by"),
-                "listed": (sorted(self.listed.items()), "outcome"),
-                "beyond": (sorted(self.beyond.items()), "reason"),
-            }
+            tables = {table: (dict(getattr(self, table)), label) for table, (label, _values) in ZEROS.items()}
         found: list[str] = []
-        for table, (items, label) in tables.items():
+        for table, (counts, label) in tables.items():
+            for hook in sorted(hooks)[:MAX_STATS_HOOKS]:
+                for value in ZEROS[table][1]:
+                    counts.setdefault((hook, value), 0)
             name, text = _NAMES[table]
             found += [f"# HELP {name} {text}", f"# TYPE {name} counter"]
-            found += [f'{name}{{hook="{hook}",{label}="{value}"}} {count}' for (hook, value), count in items]
+            found += [
+                f'{name}{{hook="{hook}",{label}="{value}"}} {count}' for (hook, value), count in sorted(counts.items())
+            ]
         return found
+
+
+ZEROS = {
+    "opened": ("reason", store.REASONS),
+    "closed": ("closed_by", store.CLOSED_BY),
+    "listed": ("outcome", ("ok", *listing.CODES)),
+    "beyond": ("reason", store.REASONS),
+}
+"""Per counter of `Stats` its label and the values a current hook shows from zero on."""
 
 
 _NAMES = {
@@ -203,10 +231,11 @@ class _Pass:
         return self.now_of() - self.started >= timedelta(seconds=DEADLINE_SECONDS)
 
     def budget(self) -> str:
-        """`low` below `BUDGET_FLOOR`, `unknown` without a reading (recorded for the hook's row), else `ok`."""
+        """`low` below `BUDGET_FLOOR`, `unknown` without a reading, else `ok`; the hook's row records whether the last
+        call of the pass had no reading (`budget_unknown`), so an answer that brought one clears it."""
         left = self.source.budget(self.now_of().timestamp())
+        self.budget_unknown = left is None
         if left is None:
-            self.budget_unknown = True
             return "unknown"
         return "low" if left < BUDGET_FLOOR else "ok"
 
@@ -241,13 +270,23 @@ def _later(first: datetime | None, second: datetime | None) -> datetime | None:
     return second if first is None else first if second is None else max(first, second)
 
 
+def _reason(attempt: listing.Attempt, settled: datetime) -> str | None:
+    """The reason of a listed attempt the hub does not hold (step 2): `store.reason_of`, and `unstored` for an answer
+    `2XX` sent before `settled`; None for a `409` and a younger `2XX`."""
+    reason = store.reason_of(attempt.status_code)
+    if reason is None and 200 <= attempt.status_code <= 299 and attempt.delivered_at < settled:
+        return "unstored"
+    return reason
+
+
 def compare_page(connection: Any, hook: str, attempts: tuple[listing.Attempt, ...], now: datetime) -> list[str]:
     """Step 2 of the module docstring for one page: the reasons of the gaps it opened."""
+    settled = now - timedelta(seconds=SETTLE_SECONDS)
     held = set(store.stored_of(connection, [a.delivery_id for a in attempts]))
-    held |= {a.delivery_id for a in attempts if store.reason_of(a.status_code) is None}
+    held |= {a.delivery_id for a in attempts if _reason(a, settled) is None}
     gaps: dict[str, tuple[listing.Attempt, str]] = {}
     for attempt in attempts:  # newest first: a delivery keeps its newest attempt
-        reason = store.reason_of(attempt.status_code)
+        reason = _reason(attempt, settled)
         if reason is not None and attempt.delivery_id not in held and attempt.delivery_id not in gaps:
             gaps[attempt.delivery_id] = (attempt, reason)
     opened = store.open_gaps(connection, hook, gaps.values(), now)
@@ -287,6 +326,7 @@ def _start(run: _Pass, claimed: store.Claimed) -> tuple[_Walk, int | None]:
             claimed.walk_missing,
             claimed.walk_floor,
             claimed.walk_sweep,
+            claimed.walk_accepted_at,
         )
         return walk, first_seq
     now = run.now_of()
@@ -301,6 +341,26 @@ def _failed(run: _Pass, code: str) -> None:
     LOG.warning("deliveryledger.compare hook=%s list failed (%s)", run.hook, code)
 
 
+def _save(run: _Pass, walk: _Walk) -> None:
+    """Keep the walk in progress for the next pass (step 1)."""
+    if walk.cursor is None:
+        return
+    with run.write() as connection:
+        store.save_walk(
+            connection,
+            run.hook,
+            cursor=walk.cursor,
+            top_at=walk.top_at,
+            started_at=walk.started_at,
+            missing=walk.missing,
+            floor=walk.floor,
+            sweep=walk.sweep,
+            accepted_at=walk.accepted_at,
+            budget_unknown=run.budget_unknown,
+            now=run.now_of(),
+        )
+
+
 def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
     """Step 1 and 2 of the module docstring for one pass, the import of step 4 at the walk's end."""
     window = run.now_of() - timedelta(seconds=WINDOW_SECONDS)
@@ -309,6 +369,8 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
     while pages < WALK_PAGES and not run.late():
         budget = run.budget()
         if budget == "low":
+            if pages:
+                _save(run, walk)
             _failed(run, "throttled")
             return
         if budget == "unknown" and pages >= 1:
@@ -322,6 +384,8 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
                 LOG.warning("deliveryledger.compare hook=%s cursor refused, walk restarted", run.hook)
                 walk.cursor, walk.top_at, restarted = None, None, True
                 continue
+            if pages:  # the pages compared so far stay compared, and their counts stay with the walk
+                _save(run, walk)
             _failed(run, failure.code)
             return
         pages += 1
@@ -330,10 +394,11 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
             walk.top_at = page.attempts[0].delivered_at
         inside = tuple(a for a in page.attempts if a.delivered_at >= window)
         relevant = tuple(a for a in inside if walk.floor is None or a.delivered_at >= walk.floor)
-        walk.accepted_at = _later(walk.accepted_at, _accepted(page.attempts))
+        walk.accepted_at = _later(walk.accepted_at, _accepted(inside))
         walk.cursor = page.next_cursor
         last = len(relevant) < len(page.attempts) or walk.cursor is None
-        below = tuple(a for a in inside if a not in relevant) if last and claimed.compared_through else ()
+        measured = last and walk.sweep and claimed.compared_through is not None
+        below = tuple(a for a in inside if a not in relevant) if measured else ()
         with run.write() as connection:
             opened = compare_page(connection, run.hook, relevant, run.now_of())
             beyond = compare_page(connection, run.hook, below, run.now_of()) if below else []
@@ -346,33 +411,47 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         if last:
             _end(run, claimed, walk, window=window)
             return
-    if walk.cursor is not None:
-        with run.write() as connection:
-            store.save_walk(
-                connection,
-                run.hook,
-                cursor=walk.cursor,
-                top_at=walk.top_at,
-                started_at=walk.started_at,
-                missing=walk.missing,
-                floor=walk.floor,
-                sweep=walk.sweep,
-                accepted_at=walk.accepted_at,
-                budget_unknown=run.budget_unknown,
-                now=run.now_of(),
-            )
+    _save(run, walk)
 
 
-def _drain(run: _Pass, how: str, step: Callable[[Any], list[str]], now: datetime) -> None:
+def _drain(run: _Pass, how: str, step: Callable[[Any], list[str]], now: datetime) -> bool:
     """Repeat a closing statement of `store` while it closed `store.BATCH` gaps (each in its own transaction) and the
-    pass's deadline has not passed; the rest closes in the next pass."""
+    pass's deadline has not passed; whether it closed everything (the rest closes in a later pass)."""
     while True:
         with run.write() as connection:
             closed = step(connection)
             store.count_open(connection, run.hook, (), closed, now)
         STATS.add("closed", run.hook, how, len(closed))
-        if len(closed) < store.BATCH or run.late():
-            return
+        if len(closed) < store.BATCH:
+            return True
+        if run.late():
+            return False
+
+
+def _import(
+    run: _Pass, *, since: datetime | None, until: datetime | None, before: datetime | None, now: datetime
+) -> None:
+    """Close the gaps an import replaces (step 4): the `failed` ones listed from `since` to `until`, the `signature`
+    ones sent before `before`; what the deadline leaves stays recorded on the hook for the next pass."""
+    hook = run.hook
+    failed = signature = True
+    if since is not None and until is not None:
+        start, end = since, until
+        failed = _drain(run, "import", lambda c: store.close_for_import(c, hook, start, end, now), now)
+    if before is not None and failed:
+        accepted = before
+        signature = _drain(run, "import", lambda c: store.close_signature_for_import(c, hook, accepted, now), now)
+    elif before is not None:
+        signature = False
+    with run.write() as connection:
+        store.import_done(connection, hook, failed=failed, signature=signature, now=now)
+
+
+def _resume(run: _Pass, claimed: store.Claimed) -> None:
+    """Close first what an earlier pass's import left open (step 4)."""
+    if claimed.import_since is None and claimed.import_before is None:
+        return
+    _import(run, since=claimed.import_since, until=claimed.import_until, before=claimed.import_before, now=run.now_of())
 
 
 def _end(run: _Pass, claimed: store.Claimed, walk: _Walk, *, window: datetime) -> None:
@@ -384,14 +463,17 @@ def _end(run: _Pass, claimed: store.Claimed, walk: _Walk, *, window: datetime) -
     elif claimed.compared_at is not None and claimed.compared_at < window:
         reason = "window"
     now = run.now_of()
+    since = walk.started_at if reason is not None else None
+    before = walk.accepted_at if reason is not None and backlog else None
     with run.write() as connection:
         store.end_walk(
             connection,
             run.hook,
             through_at=walk.top_at,
             sweep=walk.sweep,
-            accepted_at=walk.accepted_at,
             import_reason=reason,
+            import_since=since,
+            import_before=before,
             budget_unknown=run.budget_unknown,
             consumed=now - timedelta(seconds=IMPORT_SECONDS),
             now=now,
@@ -399,11 +481,7 @@ def _end(run: _Pass, claimed: store.Claimed, walk: _Walk, *, window: datetime) -
     if reason is None:
         return
     LOG.warning("deliveryledger.compare hook=%s import needed (%s, %d missing)", run.hook, reason, walk.missing)
-    hook, since = run.hook, walk.started_at
-    _drain(run, "import", lambda connection: store.close_for_import(connection, hook, since, now), now)
-    if backlog and walk.accepted_at is not None:
-        accepted = walk.accepted_at
-        _drain(run, "import", lambda c: store.close_signature_for_import(c, hook, accepted, now), now)
+    _import(run, since=since, until=now, before=before, now=now)
 
 
 def _close(run: _Pass, after: int) -> None:
@@ -447,6 +525,7 @@ def pass_hook(pool: Any, source: listing.Source, now_of: Callable[[], datetime])
         if first_seq is not None:
             with run.write() as connection:
                 store.set_stored(connection, run.hook, first_seq, run.now_of())
+        _resume(run, claimed)
         _walk(run, claimed, walk)
         _close(run, first_seq if first_seq is not None else claimed.stored_seq or 0)
     except LeaseLost:
@@ -460,8 +539,10 @@ def pass_hook(pool: Any, source: listing.Source, now_of: Callable[[], datetime])
 def reasons_of(item: store.Health, now: datetime) -> list[str]:
     """Why a hook is not healthy, empty when it is: its list was not compared within `COMPARED_SECONDS`
     (`not_compared`), a list request failed since the last answered one (`list_failed`), `failed` gaps are open
-    (`missing`), `signature` gaps are open (`signature`: the hook's secret is wrong), a walk asked for an import within
-    `IMPORT_SECONDS` (`import`), the last pass had no reading of the App's budget (`budget_unknown`)."""
+    (`missing`), `signature` gaps are open (`signature`: the hook's secret is wrong), `unstored` gaps are open
+    (`unstored`: GitHub lists an answer `2XX` for a delivery the hub does not hold), a walk asked for an import within
+    `IMPORT_SECONDS` (`import`), the last reading of the App's budget in the last pass was missing
+    (`budget_unknown`)."""
     found = []
     if item.compared_at is None or now - item.compared_at > timedelta(seconds=COMPARED_SECONDS):
         found.append("not_compared")
@@ -471,6 +552,8 @@ def reasons_of(item: store.Health, now: datetime) -> list[str]:
         found.append("missing")
     if item.open_signature > 0:
         found.append("signature")
+    if item.open_unstored > 0:
+        found.append("unstored")
     if item.import_at is not None and now - item.import_at < timedelta(seconds=IMPORT_SECONDS):
         found.append("import")
     if item.budget_unknown:
@@ -478,7 +561,7 @@ def reasons_of(item: store.Health, now: datetime) -> list[str]:
     return found
 
 
-REASONS = ("not_compared", "list_failed", "missing", "signature", "import", "budget_unknown")
+REASONS = ("not_compared", "list_failed", "missing", "signature", "unstored", "import", "budget_unknown")
 """Every reason of `reasons_of`."""
 UNHEALTHY_NAME = "agent_hub_github_hook_unhealthy"
 AGE_NAME = "agent_hub_github_hook_compared_age_seconds"
@@ -503,9 +586,10 @@ def expected_hooks(config: Any) -> frozenset[str]:
 def lines(connection: Any, now: datetime, hooks: frozenset[str], expected: frozenset[str] = frozenset()) -> list[str]:
     """What the monitoring textfile shows of the ledger: per hook of `hooks` (`current_hooks`) whether it is unhealthy
     for each reason of `REASONS` (1 or 0), the seconds since its list was compared and its open gaps by reason
-    (`store.health`, one statement, read only with a hook to show); per hook of `expected` that is not compared now
-    (`expected_hooks`: its provider is refused or unverified, its installation's setting is incomplete) `not_compared`;
-    a hook in neither (a former source, the switch off) shows nothing. Then the counts of `STATS`."""
+    (`store.health`, one statement, read only with a hook to show); per hook of `hooks` or `expected` without a row of
+    its own (not compared now - `expected_hooks`: its provider is refused or unverified, its installation's setting is
+    incomplete - or not yet compared once) `not_compared`; a hook in neither (a former source, the switch off) shows
+    nothing. Then the counts of `STATS`, every counter of a hook of `hooks` from zero on."""
     found = [
         f"# HELP {UNHEALTHY_NAME} 1 while a compared GitHub webhook is not healthy for the reason (ADR-2032 S1).",
         f"# TYPE {UNHEALTHY_NAME} gauge",
@@ -514,7 +598,7 @@ def lines(connection: Any, now: datetime, hooks: frozenset[str], expected: froze
     for item in rows:
         reasons = reasons_of(item, now)
         found += [f'{UNHEALTHY_NAME}{{hook="{item.hook}",reason="{r}"}} {int(r in reasons)}' for r in REASONS]
-    for hook in sorted(expected - hooks):
+    for hook in sorted((hooks | expected) - {item.hook for item in rows}):
         found += [f'{UNHEALTHY_NAME}{{hook="{hook}",reason="{r}"}} {int(r == "not_compared")}' for r in REASONS]
     found += [
         f"# HELP {AGE_NAME} Seconds since the webhook's list of deliveries was compared.",
@@ -533,13 +617,18 @@ def lines(connection: Any, now: datetime, hooks: frozenset[str], expected: froze
         found += [
             f'{OPEN_NAME}{{hook="{item.hook}",reason="failed"}} {item.open_failed}',
             f'{OPEN_NAME}{{hook="{item.hook}",reason="signature"}} {item.open_signature}',
+            f'{OPEN_NAME}{{hook="{item.hook}",reason="unstored"}} {item.open_unstored}',
         ]
-    return [*found, *STATS.lines()]
+    return [*found, *STATS.lines(hooks)]
 
 
 def run_job(context: Any) -> None:
-    """The job `deliveryledger.compare`: one pass of every hook while the switch is on."""
+    """The job `deliveryledger.compare`: one pass of every hook while the switch is on, one after another; a pass that
+    fails is logged and the next hook's pass runs (module docstring)."""
     if not context.config.features.enabled(GITHUB_DELIVERY_LEDGER):
         return
     for source in sources.of(context.config):
-        pass_hook(context.pool, source, context.clock)
+        try:
+            pass_hook(context.pool, source, context.clock)
+        except Exception:
+            LOG.exception("deliveryledger.compare hook=%s pass failed", source.hook)

@@ -64,9 +64,10 @@ _NUMBER_RE = re.compile(r"[0-9]{1,15}")
 HOOK_TIMEOUT_SECONDS = 10.0
 """The reader App's client timeout of each phase of a request (`_AppHttp`)."""
 HOOK_BODY_SECONDS = HOOK_TIMEOUT_SECONDS
-"""The time the body of a list answer of `AppHookDeliveries` may take from its headers on."""
-HOOK_PAGE_SECONDS = 4 * HOOK_TIMEOUT_SECONDS + HOOK_BODY_SECONDS
-"""The longest one list request of `AppHookDeliveries` lasts: pool, connect, send and headers, then the body."""
+"""The time the body of a list answer of `AppHookDeliveries` may take from its headers on; checked after each piece."""
+HOOK_PAGE_SECONDS = 4 * HOOK_TIMEOUT_SECONDS + HOOK_BODY_SECONDS + HOOK_TIMEOUT_SECONDS
+"""The longest one list request of `AppHookDeliveries` lasts (60 s): pool, connect, send and headers, the body's
+deadline, and the one read of a piece that began before the deadline and may take the client's timeout."""
 RECORD_FIELDS = ("origin", "org", "key", "api", "writer")
 _REPO_PATH_RE = re.compile(r"/repos/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?P<name>[A-Za-z0-9._-]{1,100})(?:/|$)")
 IN_EFFECT = (
@@ -481,13 +482,14 @@ class InstalledRepositories(_AppHttp):
 class AppHookDeliveries(_AppHttp):
     """The list of deliveries of the installation's App's own webhook, with the App's JWT, which needs no permission
     (ADR-2032 S1a, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body and `Link` header.
-    One request lasts at most `HOOK_PAGE_SECONDS` (50 s): the client's 10 seconds for each of the pool, the connect, the
-    send and the headers, and the body within 10 seconds of the headers, read piece by piece and bounded by
-    `MAX_BODY_BYTES`, as the shared provider reads it. A request that GitHub does not answer is `listing.Failed`
-    (`unreachable`, `timeout`, counted as `no_answer` by S0's counter), a body too large or too slow `invalid_answer` or
-    `timeout`. Counted as every request of this client (`github_calls.INSTALLATION`, resource `app`). It keeps the
-    reading of the App's JWT limit its own answers name (`budget`) and holds itself, sending nothing, until the time a
-    rate limit answer names (`throttled`): the reader's guard is never touched."""
+    One request lasts at most `HOOK_PAGE_SECONDS` (60 s): the client's 10 seconds for each of the pool, the connect, the
+    send and the headers, the body's deadline of 10 seconds from the headers, checked after each piece and so passed by
+    at most one read of the client's 10 seconds, the body bounded by `MAX_BODY_BYTES` as the shared provider reads it. A
+    request that GitHub does not answer is `listing.Failed` (`unreachable`, `timeout`, counted as `no_answer` by S0's
+    counter), a body too large or too slow `invalid_answer` or `timeout`. Counted as every request of this client
+    (`github_calls.INSTALLATION`, resource `app`). It keeps the reading of the App's JWT limit its own answers name
+    (`budget`; a reset at most `github_app.MAX_WAIT_SECONDS` ahead, as the provider bounds it) and holds itself, sending
+    nothing, until the time a rate limit answer names (`throttled`): the reader's guard is never touched."""
 
     kind = "app"
     _remaining: int | None = None
@@ -511,7 +513,7 @@ class AppHookDeliveries(_AppHttp):
         import httpx  # noqa: PLC0415
 
         from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
-        from agent_hub.pulls.github_app import MAX_BODY_BYTES, _hold_until  # noqa: PLC0415 - the reader's bounds
+        from agent_hub.pulls.github_app import MAX_BODY_BYTES, _bounded, _hold_until  # noqa: PLC0415 - the bounds
 
         if self._hold_until > self._clock():
             raise listing.Failed("throttled")
@@ -537,7 +539,7 @@ class AppHookDeliveries(_AppHttp):
             raise listing.Failed("unreachable") from None
         remaining, reset = headers.get("x-ratelimit-remaining", ""), headers.get("x-ratelimit-reset", "")
         if _NUMBER_RE.fullmatch(remaining) and _NUMBER_RE.fullmatch(reset):
-            self._remaining, self._reset_at = int(remaining), float(reset)
+            self._remaining, self._reset_at = int(remaining), _bounded(float(reset), self._clock())
         until = _hold_until(status, headers, bytes(body), self._clock())
         if until is not None and status in (403, 429):
             self._hold_until = until

@@ -15,16 +15,20 @@
     ["walk_missing", "integer"],
     ["walk_floor", "timestamp with time zone"],
     ["walk_sweep", "boolean"],
+    ["walk_accepted_at", "timestamp with time zone"],
     ["stored_seq", "bigint"],
-    ["accepted_at", "timestamp with time zone"],
     ["listed_at", "timestamp with time zone"],
     ["error", "text"],
     ["error_at", "timestamp with time zone"],
     ["budget_unknown", "boolean"],
     ["import_reason", "text"],
     ["import_at", "timestamp with time zone"],
+    ["import_since", "timestamp with time zone"],
+    ["import_until", "timestamp with time zone"],
+    ["import_before", "timestamp with time zone"],
     ["open_failed", "integer"],
-    ["open_signature", "integer"]
+    ["open_signature", "integer"],
+    ["open_unstored", "integer"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

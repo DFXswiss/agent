@@ -1080,7 +1080,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "gh_delivery_gap": (
             "kept",
-            "never deleted; a gap is appended once, its asks counted and closed_at and closed_by set once (ADR-2032 S1,"
+            "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
             " 20261222182000_github_delivery_ledger)",
         ),
         "github_budget_word": (

@@ -32,13 +32,14 @@
           },
           "reasons": {
             "type": "array",
-            "maxItems": 6,
+            "maxItems": 7,
             "items": {
               "enum": [
                 "not_compared",
                 "list_failed",
                 "missing",
                 "signature",
+                "unstored",
                 "import",
                 "budget_unknown"
               ]
@@ -67,11 +68,16 @@
               "signature": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "unstored": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [
               "failed",
-              "signature"
+              "signature",
+              "unstored"
             ],
             "additionalProperties": false
           },
@@ -148,7 +154,8 @@
           "reason": {
             "enum": [
               "failed",
-              "signature"
+              "signature",
+              "unstored"
             ]
           },
           "http_status": {

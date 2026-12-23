@@ -16,7 +16,8 @@
       "listed_at": "2026-12-22T18:00:29.000Z",
       "open": {
         "failed": 1,
-        "signature": 0
+        "signature": 0,
+        "unstored": 0
       },
       "error": {
         "code": "rate_limited",

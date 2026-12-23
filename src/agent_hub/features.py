@@ -286,9 +286,10 @@ snapshots of the open history count their pull requests per age whatever the swi
 GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
 """The ledger of GitHub's deliveries (ADR-2032 package S1, W3 of ADR-1937, `agent_hub.deliveryledger`): the job
 `deliveryledger.compare` compares the list of deliveries of every App webhook the hub may list with the stored
-deliveries every 30 seconds, asks GitHub to redeliver each missing one and writes `hub.gh_hook_health` and
-`hub.gh_delivery_gap`, and the route `GET /v1/platform/github-mirror` shows them. Off, the job sends nothing and writes
-nothing, and the route does not exist; the rows written while it was on stay stored."""
+deliveries every 30 seconds and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`, and the route
+`GET /v1/platform/github-mirror` shows them; it asks GitHub for nothing again (the redelivery is S1c's), so the
+switch is activated only after S1c (plan section 8, S1). Off, the job sends nothing and writes nothing, and the route
+does not exist; the rows written while it was on stay stored."""
 PLACEMENT_FREE_FIGURE = "placement_free_figure"
 """The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
 2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
