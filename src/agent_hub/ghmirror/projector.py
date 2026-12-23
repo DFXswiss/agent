@@ -10,8 +10,9 @@ like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. 
 3. `NEXT` reads the next stored delivery by the primary key of `hub.github_delivery_raw`;
 4. its facts (`agent_hub.ghmirror.facts.read`) are written in a savepoint (`agent_hub.ghmirror.store.apply`) - during
    a rebuild's replay up to `replay_until` the rows and the event, without new reasons;
-5. `COUNT` counts the delivery per UTC day by its outcome and name in `hub.gh_count` (not during a replay: each delivery
-   is counted once), and `ADVANCE` moves the position and ends a replay that reached its end.
+5. `COUNT` counts the delivery per UTC day by its outcome and name in `hub.gh_count` and in its running total of
+   `hub.gh_total` in one statement (`agent_hub.ghmirror.totals`; not during a replay: each delivery is counted once),
+   and `ADVANCE` moves the position and ends a replay that reached its end.
 
 A delivery the projector cannot apply does not stop it: the savepoint is rolled back alone, the failure is recorded in
 `hub.gh_sync_reason` - `unreadable` for a body that is no JSON object, `field_missing` with the field for a known event
@@ -42,7 +43,7 @@ import psycopg
 
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_MIRROR
-from agent_hub.ghmirror import facts, rebuild, store
+from agent_hub.ghmirror import facts, rebuild, store, totals
 
 LOG = logging.getLogger("agent_hub.ghmirror")
 PASS_SECONDS = 1.0
@@ -60,9 +61,17 @@ ADVANCE = (
     " WHERE name = 'projector' AND seq < %s"
 )
 COUNT = (
-    "INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%s, %s, %s, %s)"
-    " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count"
+    "WITH day AS (INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%(day)s, %(outcome)s, %(name)s, %(by)s)"
+    " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count)"
+    " INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'count', %(outcome)s, CASE WHEN EXISTS (SELECT 1"
+    " FROM hub.gh_total t WHERE t.figure = 'count' AND t.label = %(outcome)s AND t.name = %(name)s) OR (SELECT"
+    " count(*) FROM (SELECT 1 FROM hub.gh_total t WHERE t.figure = 'count' AND t.label = %(outcome)s LIMIT %(names)s)"
+    " n) < %(names)s THEN %(name)s ELSE %(other)s END, %(by)s"
+    " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
 )
+"""The count of a delivery or a tie on its UTC day in `hub.gh_count` and in its running total (`agent_hub.ghmirror.
+totals`) in one statement: a name the outcome's total does not hold yet is added as its own while the outcome holds
+fewer than `totals.NAMES_MAX` names, else to `totals.OTHER`; both reads go by the primary key of `hub.gh_total`."""
 STATEMENTS = (LOCK, STATE, NEXT, ADVANCE, COUNT)
 """The projector's own statements beside those of `store.STATEMENTS`."""
 DATABASE_ERRORS: tuple[type[Exception], ...] = (
@@ -104,8 +113,20 @@ def payload_of(body: bytes) -> dict[str, Any] | None:
 
 
 def count(connection: Any, outcome: str, name: str, now: datetime, by: int = 1) -> None:
-    """Add `by` to the count of `outcome` and `name` on the UTC day of `now`."""
-    connection.execute(COUNT, (now.date(), outcome, name, by))
+    """Add `by` to the count of `outcome` and `name` on the UTC day of `now` and to its running total (`COUNT`)."""
+    connection.execute(COUNT, count_params(outcome, name, now, by))
+
+
+def count_params(outcome: str, name: str, now: datetime, by: int = 1) -> dict[str, Any]:
+    """The parameters of `COUNT`."""
+    return {
+        "day": now.date(),
+        "outcome": outcome,
+        "name": name,
+        "by": by,
+        "names": totals.NAMES_MAX,
+        "other": totals.OTHER,
+    }
 
 
 def _project(

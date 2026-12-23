@@ -22,7 +22,8 @@
 -- `received_at` of its delivery): an overwritten fact is rebuilt from the delivery its row named in `seq`, so no trigger copies it into
 -- `hub.row_history`, whose selection would put one owner's facts into every organization's export (kind `hub`).
 -- `gh_sync_reason` is appended and closed once; `gh_count` only adds; `gh_position` holds the positions;
--- `gh_compare` is the current result of the comparison, its changes counted in `gh_count`. The scope of the import
+-- `gh_compare` is the current result of the comparison, its changes counted in `gh_count`; `gh_total` keeps the
+-- running totals of these three that the figures read (bounded rows, moved with them). The scope of the import
 -- (`gh_table_scope`) comes with the import that writes it (S3c), the owner mapping of section 4.5 with the route of an
 -- organization's administrator that creates it (S3b).
 --
@@ -223,10 +224,25 @@ CREATE TABLE hub.gh_compare (
 );
 CREATE INDEX gh_compare_differs ON hub.gh_compare (subject, cause) WHERE cause <> 'equal';
 
+-- The running totals the figures read (`agent_hub.ghmirror.figures`: the textfile and GET /v1/platform/github-mirror),
+-- moved in the same statement and transaction as the rows they total, so no read counts rows that grow with the data:
+-- `count` per outcome and name of `gh_count` over every day (the projector's and the comparison's COUNT; a name of an
+-- event or action beyond the first `figures.NAMES_MAX` of an outcome is added to the name `other`), `difference` per
+-- subject and cause of `gh_compare` (the comparison's COUNT, from the stored cause to the new one), `reason` per kind
+-- and cause of the open reasons of `gh_sync_reason` (OPEN, CLOSE, REPAIR). `agent-hub ghmirror totals` checks them
+-- against the rows (`agent_hub.ghmirror.totals`).
+CREATE TABLE hub.gh_total (
+  figure  text    NOT NULL CHECK (figure IN ('count', 'difference', 'reason')),
+  label   text    NOT NULL CHECK (label ~ '^[a-z][a-z_]{0,31}$'),
+  name    text    NOT NULL CHECK (name ~ '^[a-z][a-z0-9_.]{0,128}$'),
+  count   bigint  NOT NULL,
+  PRIMARY KEY (figure, label, name)
+);
+
 REVOKE ALL ON hub.gh_repo, hub.gh_pull, hub.gh_pull_event, hub.gh_label, hub.gh_comment, hub.gh_a38_review,
-  hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare FROM PUBLIC;
+  hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare, hub.gh_total FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.gh_repo, hub.gh_pull, hub.gh_label, hub.gh_comment, hub.gh_a38_review,
-  hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare TO {writer};
+  hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare, hub.gh_total TO {writer};
 GRANT SELECT, INSERT ON hub.gh_pull_event TO {writer};
 -- the projector's rebuild empties the tables of the class `projection` in batches before it replays the stored
 -- deliveries (`agent_hub.ghmirror.rebuild`, `agent-hub ghmirror rebuild`); nothing else deletes a row of the mirror

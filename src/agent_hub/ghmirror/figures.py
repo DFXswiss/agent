@@ -28,6 +28,11 @@ projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements t
 `GET /v1/platform/github-mirror` of package S1 shows the same `Figures` as its field `mirror` while the switch
 `github_mirror` is on (`as_dict`, `agent_hub.deliveryledger.routes`); there the outcomes by name are cut at
 `MAX_DELIVERIES` (`deliveries_truncated`), since a skipped delivery is counted by the name of any event GitHub sends.
+
+`measure` runs two statements whatever the mirror holds: the projector's position by the keys of `hub.gh_position` and
+`hub.github_delivery_raw`, and the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`: at most
+`totals.ROWS_MAX` rows, moved by the statements that change the counted rows). No figure counts rows of `hub.gh_count`,
+`hub.gh_compare` or `hub.gh_sync_reason`; the names of an outcome beyond `totals.NAMES_MAX` are shown as `other`.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_hub.features import GITHUB_MIRROR
+from agent_hub.ghmirror import totals
 
 POSITION = (
     "SELECT p.seq, (SELECT max(r.seq) FROM hub.github_delivery_raw r),"
@@ -48,16 +54,10 @@ REBUILD_STATES = ("none", "requested", "clearing", "replaying")
 """The states of a rebuild of the mirror by its projector (`agent_hub.ghmirror.rebuild`), the fixed label set of
 `agent_hub_github_mirror_rebuild`: none runs, an operator requested one, the projector empties the tables, the projector
 replays the stored deliveries up to the position it had."""
-COUNTS = "SELECT outcome, name, sum(count) FROM hub.gh_count GROUP BY outcome, name ORDER BY outcome, name"
-REASONS = (
-    "SELECT kind, cause, count(*) FROM hub.gh_sync_reason WHERE closed_at IS NULL GROUP BY kind, cause"
-    " ORDER BY kind, cause"
-)
-DIFFERENCES = (
-    "SELECT subject, cause, count(*) FROM hub.gh_compare WHERE cause <> 'equal' GROUP BY subject, cause"
-    " ORDER BY subject, cause"
-)
-STATEMENTS = (POSITION, COUNTS, REASONS, DIFFERENCES)
+TOTALS = totals.READ
+"""The running totals of the counts, the open reasons and the comparison's rows (`agent_hub.ghmirror.totals`): at most
+`totals.ROWS_MAX` rows, whatever the counted tables hold."""
+STATEMENTS = (POSITION, TOTALS)
 DELIVERY_OUTCOMES = ("projected", "skipped", "failed", "unreadable")
 SUBJECTS = ("pull", "review")
 MAX_DELIVERIES = 100
@@ -109,9 +109,10 @@ def rebuild_state(requested: bool, clearing: bool, replaying: bool) -> str:
 def measure(connection: Any, now: datetime) -> Figures:
     """The figures of the mirror at `now`."""
     position, newest, oldest, requested, clearing, replaying = connection.execute(POSITION).fetchone()
-    counted = [(str(o), str(n), int(c)) for o, n, c in connection.execute(COUNTS).fetchall()]
-    reasons = [(str(k), str(c), int(n)) for k, c, n in connection.execute(REASONS).fetchall()]
-    differences = [(str(s), str(c), int(n)) for s, c, n in connection.execute(DIFFERENCES).fetchall()]
+    rows = [(str(f), str(a), str(b), int(n)) for f, a, b, n in connection.execute(TOTALS).fetchall()]
+    counted = [(a, b, n) for f, a, b, n in rows if f == "count"]
+    reasons = [(a, b, n) for f, a, b, n in rows if f == "reason"]
+    differences = [(a, b, n) for f, a, b, n in rows if f == "difference" and b != "equal"]
     return Figures(
         int(position),
         max(int(newest or 0) - int(position), 0),

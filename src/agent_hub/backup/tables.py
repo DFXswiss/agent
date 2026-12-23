@@ -769,6 +769,10 @@ EXCLUDED: Mapping[str, str] = {
     "gh_compare": (
         "the comparison's result per row of core_pull and core_review (ADR-2032 S3a), recomputed by its next pass"
     ),
+    "gh_total": (
+        "the running totals of gh_count, gh_compare and the open reasons (ADR-2032 S3a): no org's data; like the rows"
+        " they total no export carries them, so a restored hub starts at none against empty tables"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"

@@ -20,7 +20,7 @@ import psycopg
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
-from agent_hub.ghmirror import projector
+from agent_hub.ghmirror import projector, totals
 from agent_hub.webhooks import deliveries, store
 
 Connection = psycopg.Connection[Any]
@@ -36,6 +36,27 @@ REVIEWS = Path(__file__).parents[2] / "fixtures" / "a38_review_comments"
 """The shared review comments of the hub's parser (`agent_hub.pulls.a38_reviews`)."""
 MARKER = "invented-text-marker-7d1f"
 """A word every text of the fixtures holds, which no row of the mirror may hold (texts are no columns)."""
+RETOTAL = (
+    "INSERT INTO hub.gh_total (figure, label, name, count) SELECT * FROM unnest(%s::text[], %s::text[], %s::text[],"
+    " %s::bigint[]) ON CONFLICT (figure, label, name) DO UPDATE SET count = EXCLUDED.count"
+)
+
+
+def retotal(connection: Connection) -> None:
+    """Set the running totals to what their rows give (`agent_hub.ghmirror.totals.expected`), for a test that seeds the
+    counted tables directly instead of through the statements that move the totals: an outcome holds the names it held
+    and, in their order, further ones up to `totals.NAMES_MAX`, as the projector's `COUNT` would have taken them."""
+    stored = {(str(f), str(a), str(b)): int(n) for f, a, b, n in connection.execute(totals.STORED).fetchall()}
+    held = dict(stored)
+    for outcome, name in sorted({(row[0], row[1]) for row in totals._counts(connection, totals.PAGE)}):
+        names = sum(1 for key in held if key[:2] == ("count", outcome) and key[2] != totals.OTHER)
+        if ("count", outcome, name) not in held and names < totals.NAMES_MAX:
+            held["count", outcome, name] = 0
+    found = totals.expected(connection, held)
+    keys = sorted(set(stored) | {key for key, count in found.items() if count})
+    if keys:
+        figures, labels, names_of = ([key[index] for key in keys] for index in range(3))
+        connection.execute(RETOTAL, (figures, labels, names_of, [found[key] for key in keys]))
 
 
 def double() -> Repo:

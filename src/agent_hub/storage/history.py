@@ -992,6 +992,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " core_review, moved by their jobs (ADR-2032 S3a, ghmirror/projector.py, ghmirror/compare.py)",
         ),
         "gh_count": ("additive", "an update only adds (ADR-2032 S3a, ghmirror/projector.py)"),
+        "gh_total": (
+            "3c",
+            "the running totals of gh_count, gh_compare and the open reasons of gh_sync_reason, moved with their rows;"
+            " agent-hub ghmirror totals counts them again from those rows (ADR-2032 S3a, ghmirror/totals.py)",
+        ),
         "gh_sync_reason": (
             "kept",
             "never deleted; closed_at and closed_seq are set once by a newer fact of the object, or as the reason is"

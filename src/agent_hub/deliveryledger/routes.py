@@ -18,9 +18,9 @@ secret is wrong), `unstored` (open gaps of deliveries GitHub lists as answered `
 with later packages and are not part of it.
 
 While the switch `github_mirror` is on as well, the answer carries the figures of the mirror's projector and comparison
-as `mirror` (ADR-2032 S3a, `agent_hub.ghmirror.figures.Figures.as_dict`, four more statements: the projector's
-position by key, the counts of `hub.gh_count` and the differences of `hub.gh_compare`, both full reads of their small
-groups by design, and the open reasons by their partial index): its position, how many stored deliveries it is behind
+as `mirror` (ADR-2032 S3a, `agent_hub.ghmirror.figures.Figures.as_dict`, two more statements: the projector's
+position by key and the running totals of `hub.gh_total`, at most `ghmirror.totals.ROWS_MAX` rows - no row of the
+counted tables is read, whatever they hold): its position, how many stored deliveries it is behind
 and the age of the oldest of them, its outcomes by name (at most `figures.MAX_DELIVERIES`, `deliveries_truncated`),
 its ties by table, the open reasons, the current differences and those counted so far by subject and cause, and the
 state of a rebuild. While `github_mirror` is off the key is absent and no statement of the mirror runs, as the answer

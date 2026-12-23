@@ -29,7 +29,9 @@ unique index or the partial index of the open reasons: the try lock (`LOCK`; a s
 counts nothing), the position with the state of a rebuild of the mirror (`POSITION`, share-locking the projector's
 row for the page; while one is requested, clears or replays, `agent_hub.ghmirror.rebuild`, no page is taken), the
 page with the mirror's rows (`PULLS`, `REVIEWS`), the stored results of its rows (`STORED`), the changed results
-(`WRITE`), the new differences by cause in one statement (`COUNT`) and the new position (`MOVE`). The job runs every
+(`WRITE`), the new differences by cause with the moves of the running totals in one statement (`COUNT`,
+`agent_hub.ghmirror.totals`: each changed row's cause moves from its stored cause to the new one) and the new position
+(`MOVE`). The job runs every
 `PASS_SECONDS` while the switch `github_mirror` is on, at most `PAGES` pages per table.
 """
 
@@ -83,10 +85,16 @@ WRITE = (
     " ON CONFLICT (id) DO UPDATE SET cause = EXCLUDED.cause, fields = EXCLUDED.fields, since = EXCLUDED.since"
 )
 COUNT = (
-    "INSERT INTO hub.gh_count (day, outcome, name, count)"
-    " SELECT %s, %s, t.name, t.count FROM unnest(%s::text[], %s::bigint[]) AS t(name, count)"
-    " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count"
+    "WITH day AS (INSERT INTO hub.gh_count (day, outcome, name, count)"
+    " SELECT %(day)s, %(subject)s, t.name, t.count FROM unnest(%(found)s::text[], %(found_counts)s::bigint[])"
+    " AS t(name, count) ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count)"
+    " INSERT INTO hub.gh_total (figure, label, name, count) SELECT t.figure, %(subject)s, t.name, t.count"
+    " FROM unnest(%(figures)s::text[], %(names)s::text[], %(counts)s::bigint[]) AS t(figure, name, count)"
+    " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
 )
+"""The page's new differences on their UTC day in `hub.gh_count` and the moves of the running totals
+(`agent_hub.ghmirror.totals`) in one statement: `count` by each new difference's cause, `difference` by each changed
+row's stored cause (-1) and new cause (+1)."""
 POSITION = (
     "SELECT p.after_id, r.replay_until IS NOT NULL OR r.clearing OR r.rebuild_requested_at IS NOT NULL"
     " FROM hub.gh_position p, hub.gh_position r WHERE p.name = %s AND r.name = 'projector' FOR SHARE OF r"
@@ -162,6 +170,7 @@ def _page(
     stored = {UUID(str(row[0])): (str(row[1]), tuple(row[2])) for row in kept}
     changed: list[tuple[UUID, str, str]] = []
     new = Counter[str]()
+    moved = Counter[str]()
     for row in rows:
         key = UUID(str(row[0]))
         cause, fields = cause_of(row)
@@ -169,16 +178,34 @@ def _page(
         if before == (cause, fields):
             continue
         changed.append((key, cause, ",".join(fields)))
-        if cause != "equal" and (before is None or before[0] != cause):
-            new[cause] += 1
+        if before is None or before[0] != cause:
+            moved[cause] += 1
+            if before is not None:
+                moved[before[0]] -= 1
+            if cause != "equal":
+                new[cause] += 1
     if changed:
         connection.execute(
             WRITE,
             (subject, now, [item[0] for item in changed], [item[1] for item in changed], [item[2] for item in changed]),
         )
-    if new:
-        found = sorted(new.items())
-        connection.execute(COUNT, (now.date(), subject, [item[0] for item in found], [item[1] for item in found]))
+    found = sorted(new.items())
+    totals = [("count", name, count) for name, count in found] + [
+        ("difference", name, count) for name, count in sorted(moved.items()) if count
+    ]
+    if totals:
+        connection.execute(
+            COUNT,
+            {
+                "day": now.date(),
+                "subject": subject,
+                "found": [item[0] for item in found],
+                "found_counts": [item[1] for item in found],
+                "figures": [item[0] for item in totals],
+                "names": [item[1] for item in totals],
+                "counts": [item[2] for item in totals],
+            },
+        )
 
 
 def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE) -> int:

@@ -17,7 +17,18 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import GITHUB_MIRROR, Switches
 from agent_hub.ghmirror import compare, jobs, projector
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
-from tests.platform.hub.ghmirror.support import HEAD, Connection, Sent, counts, deliver, double, one, pull, review_text
+from tests.platform.hub.ghmirror.support import (
+    HEAD,
+    Connection,
+    Sent,
+    counts,
+    deliver,
+    double,
+    one,
+    pull,
+    retotal,
+    review_text,
+)
 
 ORG = UUID("01a2a000-0000-7000-8000-0000000000c0")
 NOW = FIXED_NOW
@@ -410,6 +421,7 @@ def test_only_an_open_tie_reads_as_a_tie(writer: Connection, owner: Connection) 
         " (gen_random_uuid(), 'pull', 1212, 7, 'future', 'as_of', 1, now(), NULL, NULL),"
         " (gen_random_uuid(), 'comment', 41, 7, 'future', 'as_of', 1, now(), NULL, NULL)"
     )
+    retotal(writer)  # the reasons seeded directly: their totals as OPEN and CLOSE would have moved them
     hooked = core_repo(owner, "invented-org/mirror")
     differs = core_pull(owner, hooked, 12, 2000, labels=["other"])
     review = core_review(owner, hooked, 41, model="another-model")

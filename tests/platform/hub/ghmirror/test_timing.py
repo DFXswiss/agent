@@ -8,23 +8,24 @@ statement"). Seeded: `KNOWN_REPOS` repositories, `REPOS` of them with `PULLS` pu
 `COMMENTS` comments each, every tenth comment an A38 record), `RAW` stored deliveries (more than a day at the measured
 peak of 6 417 an hour), `REASONS` reasons of which every `REASONS_EVERY`th is open, a year of
 counts, the pull reader's rows of the same pull requests and their review records, and the comparison's results of
-both subjects: `DIFFERING` rows that differ - until the import of S3c nearly every row is `not_projected`.
-Measured: every statement of `store.STATEMENTS`, `projector.STATEMENTS`, `compare.STATEMENTS`, `figures.STATEMENTS`
-and `rebuild.STATEMENTS`, each call, never an average; and every step of a rebuild by the projector, with bodies of the
-sizes GitHub sends. The plan of each reads by its index, but two:
-`figures.COUNTS` sums every row of `hub.gh_count` - the counters of every day since the first, a full read by design,
-measured at a year of counts - and `figures.DIFFERENCES` counts the differing rows through their partial index, which at
-this volume is every row of `hub.gh_compare`, so the planner may read the table instead; both are measured each call.
+both subjects: 1 000 000 rows of `hub.gh_compare` that differ - until the import of S3c nearly every row is
+`not_projected` -, with the running totals of all three (`agent_hub.ghmirror.totals`).
+Measured: every statement of `store.STATEMENTS`, `projector.STATEMENTS`, `compare.STATEMENTS`, `figures.STATEMENTS`,
+`rebuild.STATEMENTS` and `totals.STATEMENTS`, each call, never an average; every statement of a check of the totals at
+this volume; and every step of a rebuild by the projector, with bodies of the sizes GitHub sends. The plan of each
+reads by its index or key; the one table a plan may read whole is `hub.gh_total`, which holds at most
+`totals.ROWS_MAX` rows whatever the counted tables hold (asserted).
 """
 
 from __future__ import annotations
 
 import functools
 import json
+import re
 import threading
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import date, timedelta
 from types import ModuleType
 from typing import Any
 from uuid import UUID
@@ -33,9 +34,9 @@ import psycopg
 import pytest
 
 from agent_doubles.github import webhooks as gh
-from agent_hub.ghmirror import cli, compare, figures, projector, rebuild, store
+from agent_hub.ghmirror import cli, compare, figures, projector, rebuild, store, totals
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
-from tests.platform.hub.ghmirror.support import Sent, deliver, double, pull
+from tests.platform.hub.ghmirror.support import Sent, deliver, double, pull, retotal
 from tests.platform.hub.quiet import quiet
 
 BOUND = 0.100
@@ -48,12 +49,13 @@ PULLS = 50_000
 EVENTS = 6
 COMMENTS = 6
 RAW = 160_000
-REASONS = 200_000
+REASONS = 300_000
 REASONS_EVERY = 10
-"""Every tenth reason is open (20,000), the others closed by a newer fact of their object."""
+"""Every tenth reason is open (30,000), the others closed by a newer fact of their object."""
 DAYS = 365
-REVIEWS_COMPARED = 50_000
-"""Results of the review records' comparison; with the 50 000 pull requests about 100 000 differing rows."""
+REVIEWS_COMPARED = 950_000
+"""Results of the review records' comparison; with the 50 000 pull requests 1 000 000 rows of `hub.gh_compare`, every
+one a difference: the figures read none of them (`agent_hub.ghmirror.totals`)."""
 ORG = UUID("01a2a000-0000-7000-8000-0000000000d0")
 NOW = FIXED_NOW
 SEEDED = (
@@ -66,6 +68,7 @@ SEEDED = (
     "hub.gh_sync_reason",
     "hub.gh_count",
     "hub.gh_compare",
+    "hub.gh_total",
     "hub.github_delivery_raw",
     "hub.core_repo",
     "hub.core_pull",
@@ -175,6 +178,7 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
         " 'not_projected', '{}', %s FROM generate_series(1, %s - (SELECT count(*) FROM hub.core_review))",
         (NOW, REVIEWS_COMPARED),
     )
+    retotal(owner)  # the counted tables seeded directly: their running totals as their statements would have moved them
     owner.execute("ANALYZE " + ", ".join(SEEDED))
 
 
@@ -198,16 +202,30 @@ def _name(module: ModuleType, statement: str) -> str:
     return f"{module.__name__.rsplit('.', 1)[-1]}.{found[0]}"
 
 
-def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...]) -> str:
+def _plan(connection: psycopg.Connection[Any], statement: str, params: Any) -> str:
     rows = connection.execute("EXPLAIN " + statement, params).fetchall()
     return " ".join(str(row[0]) for row in rows)
 
 
-def _uses(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...], *indexes: str) -> None:
+BOUNDED = "gh_total"
+"""The one table a plan may read whole: at most `totals.ROWS_MAX` rows (`_bounded_rows`)."""
+
+
+def _uses(connection: psycopg.Connection[Any], statement: str, params: Any, *indexes: str) -> None:
+    """The plan of `statement` names each index, and it reads no table whole but `hub.gh_total`."""
     plan = _plan(connection, statement, params)
     for index in indexes:
         assert index in plan, (index, plan)
-    assert "Seq Scan" not in plan, plan
+    assert set(re.findall(r"Seq Scan on (\w+)", plan)) <= {BOUNDED}, plan
+
+
+def _bounded_rows(connection: psycopg.Connection[Any]) -> int:
+    """The rows of `hub.gh_total`: at most `totals.ROWS_MAX`, whatever the counted tables hold."""
+    found = connection.execute("SELECT count(*) FROM hub.gh_total").fetchone()
+    assert found is not None
+    rows = int(found[0])
+    assert rows <= totals.ROWS_MAX, rows
+    return rows
 
 
 @pytest.mark.timing
@@ -227,6 +245,10 @@ def test_every_statement_of_the_mirror_stays_within_100_ms(
     print(
         f"clearing with a held snapshot: {CLEARING['steps']:.0f} steps, slowest {CLEARING['slowest']:.1f} ms,"
         f" all {CLEARING['total']:.0f} ms"
+    )
+    print(
+        f"check of the totals: {CHECK['statements']:.0f} statements, slowest {CHECK['slowest']:.1f} ms,"
+        f" all {CHECK['total']:.0f} ms"
     )
     for label, plan in PLANS.items():
         print(f"plan {label}: {plan}")
@@ -250,7 +272,8 @@ def _projector(writer: psycopg.Connection[Any]) -> None:
     _uses(writer, projector.STATE, (), "gh_position_pkey")
     _uses(writer, projector.NEXT, (RAW - 100,), "github_delivery_raw_pkey")
     _uses(writer, projector.ADVANCE, (RAW, NOW, RAW, RAW), "gh_position_pkey")
-    _uses(writer, projector.COUNT, (NOW.date(), "projected", "pull_request", 1), "gh_count_pkey")
+    counted = projector.count_params("projected", "pull_request", NOW)
+    _uses(writer, projector.COUNT, counted, "gh_count_pkey", "gh_total_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("projector.LOCK", lambda: writer.execute(projector.LOCK).fetchone())
         _each_call("projector.STATE", lambda: writer.execute(projector.STATE).fetchone())
@@ -277,6 +300,10 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     }
     for statement, (params, index) in finds.items():
         _uses(writer, statement, params, index)
+    for statement in (store.CLOSE, store.REPAIR):  # the move of the reasons' totals in the same statement
+        _uses(writer, statement, finds[statement][0], "gh_total_pkey")
+    opened = (UUID(int=2), "pull", MIDDLE, 25, "tie", None, 2, NOW)
+    _uses(writer, store.OPEN, opened, "gh_total_pkey")
     repo = (
         REPOS // 2,
         70,
@@ -385,6 +412,18 @@ def _held_by_pages(writer: psycopg.Connection[Any], migrated_db: HubDatabase) ->
     thread.join()
 
 
+COMPARE_COUNT = {
+    "day": NOW.date(),
+    "subject": "pull",
+    "found": ["mirror_behind", "not_projected", "tie"],
+    "found_counts": [3, 2, 1],
+    "figures": ["count", "count", "count", "difference", "difference"],
+    "names": ["mirror_behind", "not_projected", "tie", "equal", "not_projected"],
+    "counts": [3, 2, 1, 6, -6],
+}
+"""A page's `compare.COUNT`: three new differences counted and six rows moved from one cause to another."""
+
+
 def _compare(writer: psycopg.Connection[Any]) -> None:
     """The comparison: a page of each table by its primary key, the stored results and the changed ones."""
     _uses(
@@ -403,6 +442,7 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
     _uses(writer, compare.STORED, (ids,), "gh_compare_pkey")
     _uses(writer, compare.POSITION, ("compare_pull",), "gh_position_pkey")
     _uses(writer, compare.MOVE, (None, NOW, "compare_pull"), "gh_position_pkey")
+    _uses(writer, compare.COUNT, COMPARE_COUNT, "gh_count_pkey", "gh_total_pkey")
     page = (compare.FIRST, compare.PAGE)
     with writer.transaction(force_rollback=True):
         _each_call("compare.PULLS", lambda: writer.execute(compare.PULLS, page).fetchall())
@@ -413,8 +453,7 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
         written = ("pull", NOW, ids, ["mirror_behind"] * len(ids), ["draft"] * len(ids))
         _each_call("compare.WRITE", lambda: writer.execute(compare.WRITE, written))
         _each_call("compare.LOCK", lambda: writer.execute(compare.LOCK).fetchone())
-        found = (NOW.date(), "pull", ["mirror_behind", "not_projected", "tie"], [3, 2, 1])
-        _each_call("compare.COUNT", lambda: writer.execute(compare.COUNT, found))
+        _each_call("compare.COUNT", lambda: writer.execute(compare.COUNT, COMPARE_COUNT))
         _each_call("compare.compare_page pull", lambda: compare.compare_page(writer, "pull", NOW))
         _each_call("compare.compare_page review", lambda: compare.compare_page(writer, "review", NOW))
     assert set(compare.STATEMENTS) == {
@@ -430,17 +469,40 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
 
 
 PLANS: dict[str, str] = {}
-"""The plans of the two statements that read more than an index range (module docstring), printed at the end."""
+"""The plans of the totals the figures read (module docstring), printed at the end."""
+CHECK: dict[str, float] = {}
+"""A check of the totals at the volume: its statements and their slowest and total time in ms."""
+
+
+def _fetch(connection: psycopg.Connection[Any], statement: str, params: Any) -> list[Any]:
+    return connection.execute(statement, params).fetchall()
+
+
+class _Timed:
+    """A connection whose every statement is timed and held to the bound (a check's walk)."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+
+    def execute(self, statement: str, params: Any = None) -> Any:
+        started = time.perf_counter()
+        found = self.connection.execute(statement, params)
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"a statement of the totals' check took {took * 1000:.1f} ms (ADR-1191)"
+        CHECK["statements"] = CHECK.get("statements", 0) + 1
+        CHECK["slowest"] = max(CHECK.get("slowest", 0.0), took * 1000)
+        CHECK["total"] = CHECK.get("total", 0.0) + took * 1000
+        return found
 
 
 def _figures(writer: psycopg.Connection[Any]) -> None:
-    """The figures of the textfile."""
+    """The figures of the textfile and of the route: the position and the running totals, never a count of rows; and
+    the check of the totals, page by page."""
     _uses(writer, figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
-    _uses(writer, figures.REASONS, (), "gh_sync_reason_open")
-    PLANS["figures.COUNTS"] = _plan(writer, figures.COUNTS, ())
-    PLANS["figures.DIFFERENCES"] = _plan(writer, figures.DIFFERENCES, ())
-    assert "gh_count" in PLANS["figures.COUNTS"]
-    assert "gh_compare" in PLANS["figures.DIFFERENCES"]
+    PLANS["figures.TOTALS"] = _plan(writer, figures.TOTALS, ())
+    _uses(writer, figures.TOTALS, ())
+    assert not {"gh_count", "gh_compare", "gh_sync_reason"} & set(re.findall(r" on (\w+)", PLANS["figures.TOTALS"]))
+    rows = _bounded_rows(writer)
     found = figures.measure(writer, NOW)
     assert (found.behind, len(found.deliveries)) == (100, 80)
     assert sum(count for _subject, _cause, count in found.differences) == PULLS + REVIEWS_COMPARED
@@ -448,6 +510,21 @@ def _figures(writer: psycopg.Connection[Any]) -> None:
     for statement in figures.STATEMENTS:
         _each_call(_name(figures, statement), functools.partial(writer.execute, statement))
     _each_call("figures.measure", lambda: figures.measure(writer, NOW))
+    first = {
+        totals.COUNTS: ((date(1, 1, 1), "", "", totals.PAGE), "gh_count_pkey"),
+        totals.COMPARED: ((compare.FIRST, totals.PAGE), "gh_compare_pkey"),
+        totals.OPEN_REASONS: (("", 0, totals.PAGE), "gh_sync_reason_open"),
+        totals.STORED: ((), ""),
+        totals.READ: ((), ""),
+    }
+    assert set(first) == set(totals.STATEMENTS)
+    for statement, (params, index) in first.items():
+        _uses(writer, statement, params, *([index] if index else []))
+        _each_call(_name(totals, statement), functools.partial(_fetch, writer, statement, params))
+    with writer.transaction():
+        writer.execute(totals.SNAPSHOT)
+        assert totals.check(_Timed(writer)) == []
+    print(f"gh_total rows: {rows}")
 
 
 CLEARING: dict[str, float] = {}

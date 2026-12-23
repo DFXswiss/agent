@@ -11,6 +11,8 @@ deliveries in the same order write the same rows (the projector's rebuild replay
   the open reasons of the object (`CLOSE`), and a tie or a refusal reads them (`FIND_OPEN`) to open its reason only
   once; a comment's write also writes its A38 review record (`WRITE_REVIEW`) or ends one it no longer holds
   (`END_REVIEW`);
+- `OPEN`, `CLOSE` and `REPAIR` move the running totals of the open reasons by kind and cause in the same statement
+  (`hub.gh_total`, `agent_hub.ghmirror.totals`), so the figures count no reason;
 - a pull request event is inserted once (`ADD_EVENT`, the unique index `gh_pull_event_once` makes a second hook's
   copy nothing - and so an identical action of the same actor in the same second is one row);
 - the labels a pull request or a `label` `created` names are inserted when they are new (`ADD_LABELS`, one statement
@@ -162,19 +164,27 @@ END_REVIEW = (
     "UPDATE hub.gh_a38_review SET ended = true, seq = %s, as_of = %s, written_at = %s, source = 'delivery'"
     " WHERE id = %s AND NOT ended"
 )
+_MOVE_REASONS = (
+    " INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cause, {sign}count(*) FROM {rows}"
+    " GROUP BY kind, cause ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
+)
+"""The move of the open reasons' totals (`agent_hub.ghmirror.totals`, figure `reason`) by the rows a statement opened
+or closed, in the same statement."""
 CLOSE = (
-    "UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
-    " WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
+    "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
+    " WHERE kind = %s AND object_id = %s AND closed_at IS NULL RETURNING kind, cause)"
+    + _MOVE_REASONS.format(sign="-", rows="c")
 )
 REPAIR = (
-    "UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
+    "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
     " WHERE kind = %s AND object_id = %s AND closed_at IS NULL AND cause IN ('failed', 'field_missing') AND seq <= %s"
+    " RETURNING kind, cause)" + _MOVE_REASONS.format(sign="-", rows="c")
 )
 """A replay's close of the reasons a failed first projection left: of the delivery replayed and of earlier ones, never
 of a later delivery that fails again in the replay."""
 OPEN = (
-    "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+    "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)" + _MOVE_REASONS.format(sign="", rows="o")
 )
 FIND_OPEN = "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
 RECORD = (

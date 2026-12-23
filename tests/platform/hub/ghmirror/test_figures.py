@@ -19,7 +19,16 @@ from agent_hub.scheduler import settings
 from agent_hub.storage import textfile
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.ghmirror.support import Connection, Sent, deliver, double, pull, stored, stored_body
+from tests.platform.hub.ghmirror.support import (
+    Connection,
+    Sent,
+    deliver,
+    double,
+    pull,
+    retotal,
+    stored,
+    stored_body,
+)
 
 NOW = FIXED_NOW
 
@@ -42,6 +51,7 @@ def test_the_figures_name_the_position_the_lag_the_outcomes_the_reasons_and_the_
     writer.execute(
         "INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%s, 'pull', 'mirror_behind', 1)", (NOW.date(),)
     )
+    retotal(writer)  # the comparison's rows seeded directly: their totals as its COUNT would have moved them
     found = figures.measure(writer, NOW + timedelta(seconds=40))
     assert (found.position, found.behind, found.lag_seconds) == (4, 1, 30.0)
     assert found.deliveries == (
@@ -78,6 +88,7 @@ def test_the_figures_never_go_below_zero_and_count_only_open_reasons(writer: Con
         " (gen_random_uuid(), 'pull', 1, 'tie', 1, now(), now(), 2), (gen_random_uuid(), 'pull', 2, 'tie', 1, now(),"
         " NULL, NULL)"
     )
+    retotal(writer)
     assert figures.measure(writer, NOW).reasons == (("pull", "tie", 1),)
 
 

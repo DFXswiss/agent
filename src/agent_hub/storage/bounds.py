@@ -806,6 +806,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_count": ("record", "the projector's deliveries and the comparison's differences per UTC day (ADR-2032)"),
         "gh_position": ("latest", "three rows: the positions of the projector and of the comparison (ADR-2032)"),
         "gh_compare": ("latest", "one row per row of core_pull and core_review: the comparison's result (ADR-2032)"),
+        "gh_total": (
+            "latest",
+            "the mirror's running totals: at most ghmirror.totals.ROWS_MAX rows, names folded at NAMES_MAX (ADR-2032)",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_hook_delivered": (
             "latest",

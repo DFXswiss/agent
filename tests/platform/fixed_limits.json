@@ -2035,6 +2035,10 @@
   "src/agent_hub/ghmirror/figures.py": {
    "MAX_DELIVERIES": "page"
   },
+  "src/agent_hub/ghmirror/totals.py": {
+   "NAMES_MAX": "answer",
+   "ROWS_MAX": "answer"
+  },
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
   },

@@ -187,7 +187,7 @@
     },
     "mirror": {
       "type": "object",
-      "description": "ADR-2032 S3a, only while the switch github_mirror is on (absent while it is off): the figures of the mirror's projector and comparison (agent_hub.ghmirror.figures), as the hub's textfile names them.",
+      "description": "ADR-2032 S3a, only while the switch github_mirror is on (absent while it is off): the figures of the mirror's projector and comparison (agent_hub.ghmirror.figures), as the hub's textfile names them, read from their running totals (agent_hub.ghmirror.totals); an outcome names at most 60 events or actions, every further one under the name other.",
       "properties": {
         "position": {
           "type": "integer",

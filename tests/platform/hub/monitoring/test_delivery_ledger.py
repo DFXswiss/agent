@@ -27,7 +27,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
 from agent_hub.deliveryledger import jobs, ledger, listing, sources, store
 from agent_hub.features import FEATURES, GITHUB_DELIVERY_LEDGER, GITHUB_MIRROR, Switches
-from agent_hub.ghmirror import figures, rebuild
+from agent_hub.ghmirror import figures, projector, rebuild
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import NO_CONTRACT, PATH, create, repo, secret_of
@@ -786,7 +786,7 @@ def test_the_route_shows_the_mirror_s_figures_while_its_switch_is_on(scene: Scen
         connection.execute(
             "UPDATE hub.gh_position SET seq = 2, rebuild_requested_at = NULL, replay_until = 2 WHERE name = 'projector'"
         )
-        connection.execute("INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (now(), 'skipped', 'push', 2)")
+        projector.count(connection, "skipped", "push", scene.watch.hub.clock(), by=2)  # the projector's COUNT
     mirror = operator.browser.get("/v1/platform/github-mirror").json()["mirror"]
     assert (mirror["position"], mirror["behind"], mirror["rebuild"]) == (2, 0, "replaying")
     assert mirror["deliveries"] == [{"outcome": "skipped", "name": "push", "count": 2}]
