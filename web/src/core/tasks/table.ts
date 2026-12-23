@@ -31,6 +31,7 @@ import {
 import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
 import { HANDLING_COLUMN, taskHandling } from './handling';
 import { selectWorkState, STATE_COLUMN } from './workStates';
+import { isDay } from '../work/days';
 
 export const BUILTIN_COLUMNS = [
   'number',
@@ -174,8 +175,11 @@ export interface RangeCheck {
  * bound not above the upper one. A bound that is not of that form (`1.5`, `0` of the number, a partly typed day) or a
  * reversed range is a problem the input marks: the filter then narrows nothing – never an emptied or silently widened
  * result – and a view with it is refused (`range_invalid`).
+ * With `hub` (the hub has work management on) a range the hub evaluates (`hubRange`) takes only the hub's days: a day
+ * outside the years 1900 to 2999 (`isDay`, `agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`) is a problem as well, so no clause
+ * the hub would refuse is sent; while it is off every calendar day counts, as before (invariant 11).
  */
-export function checkRange(filter: RangeFilter): RangeCheck {
+export function checkRange(filter: RangeFilter, hub = false): RangeCheck {
   const [low, high] = [stripped(filter.min), stripped(filter.max)];
   const numbers =
     filter.column === 'number' ||
@@ -186,7 +190,7 @@ export function checkRange(filter: RangeFilter): RangeCheck {
     side === '' ||
     (numbers
       ? INTEGER_RE.test(side) && Number.isSafeInteger(Number(side)) && (filter.column !== 'number' || Number(side) >= 1)
-      : isDate(side));
+      : isDate(side) && (!hub || !hubRange(filter) || isDay(side)));
   const reversed = low !== '' && high !== '' && (numbers ? Number(low) > Number(high) : low > high);
   const problem: RangeProblem | null = !fits(low) ? 'min' : !fits(high) ? 'max' : reversed ? 'order' : null;
   return { bounds: problem !== null || (low === '' && high === '') ? null : [low, high, numbers], problem };
@@ -330,13 +334,13 @@ export const hubRange = (filter: ColumnFilter): filter is RangeFilter =>
 /**
  * The conditions of the hub's ranges among `filters`, as clauses of the hub part of a query: the number as integers,
  * creation and last activity as the reader's days (`>=` from the first instant of the lower day, `<=` up to the last
- * of the upper one). A range with a problem narrows nothing (`checkRange`) and gives no clause.
+ * of the upper one). A range with a problem narrows nothing (`checkRange` with the hub's days) and gives no clause.
  */
 export function hubRangeClauses(filters: readonly ColumnFilter[]): Record<string, unknown>[] {
   const clauses: Record<string, unknown>[] = [];
   for (const filter of filters) {
     if (!hubRange(filter)) continue;
-    const { bounds } = checkRange(filter);
+    const { bounds } = checkRange(filter, true);
     if (bounds === null) continue;
     const [low, high, numbers] = bounds;
     const field = HUB_RANGE_FIELDS[filter.column]!;
@@ -353,13 +357,56 @@ export function hubRangeClauses(filters: readonly ColumnFilter[]): Record<string
  * range applies.
  */
 export function withTableQuery(query: string | null, filters: readonly ColumnFilter[]): string | null {
+  return joined(query, filters) ?? query;
+}
+
+/** The bounds of a tree of the hub's parameter `query` (`agent_hub.tasks.query.MAX_TEXT`, `MAX_DEPTH`, `MAX_LEAVES`). */
+const TREE_TEXT_MAX = 8192;
+const TREE_DEPTH_MAX = 8;
+const TREE_LEAVES_MAX = 50;
+
+/** How deep a node of a tree is and how many clauses it holds (a clause is one level, as the hub counts them). */
+function measure(node: unknown): { depth: number; leaves: number } {
+  const record = node as Record<string, unknown>;
+  const children = Array.isArray(record.and) ? record.and : Array.isArray(record.or) ? record.or : null;
+  const below = children ?? ('not' in record ? [record.not] : null);
+  if (below === null) return { depth: 1, leaves: 1 };
+  const found = below.map(measure);
+  return {
+    depth: 1 + Math.max(0, ...found.map((item) => item.depth)),
+    leaves: found.reduce((sum, item) => sum + item.leaves, 0),
+  };
+}
+
+/** The joined text (`withTableQuery`), null when no range is sent or the joined tree breaks a bound of the hub's. */
+function joined(query: string | null, filters: readonly ColumnFilter[]): string | null {
   const ranges = hubRangeClauses(filters);
-  if (ranges.length === 0) return query;
+  if (ranges.length === 0) return null;
   const tree = query === null ? {} : (JSON.parse(query) as { where?: Record<string, unknown>; order?: unknown });
   const given = tree.where === undefined ? [] : Array.isArray(tree.where.and) ? tree.where.and : [tree.where];
   const parts = [...(given as unknown[]), ...ranges];
-  return JSON.stringify({ ...tree, where: parts.length === 1 ? parts[0] : { and: parts } });
+  const where = parts.length === 1 ? parts[0] : { and: parts };
+  const text = JSON.stringify({ ...tree, where });
+  const { depth, leaves } = measure(where);
+  return text.length > TREE_TEXT_MAX || depth > TREE_DEPTH_MAX || leaves > TREE_LEAVES_MAX ? null : text;
 }
+
+/**
+ * Whether the hub's ranges among `filters` join the query field's hub part `query` within the hub's bounds of a tree
+ * (characters, depth, clauses) - or there is no range to send. When they do not, the table sends the query alone and the
+ * ranges stay the browser's over the loaded rows, as while the switch is off: the hub never gets a tree it refuses.
+ */
+export function hubRangesFit(query: string | null, filters: readonly ColumnFilter[]): boolean {
+  return hubRangeClauses(filters).length === 0 || joined(query, filters) !== null;
+}
+
+/**
+ * Whether the browser leaves `filter` out of its filters over the loaded rows while the hub has work management on
+ * (`on`): a hub range the list key sends (`sent`, `hubRangesFit`), or one with a problem of the hub's days, which is
+ * marked and narrows nothing. While the switch is off, and for a range kept in the browser, nothing is left out.
+ */
+export const leftToHub = (filter: ColumnFilter, on: boolean, sent: boolean): boolean =>
+  on && hubRange(filter) && (sent || checkRange(filter, true).problem !== null);
 
 // --- settings ---
 

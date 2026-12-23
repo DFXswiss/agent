@@ -55,7 +55,8 @@ import {
   fieldOf,
   HUB_COLUMNS,
   hubOrder,
-  hubRange,
+  hubRangesFit,
+  leftToHub,
   withTableQuery,
   isColumn,
   type TableConfig,
@@ -383,20 +384,22 @@ export function OverviewScreen() {
   const queryText = personOn ? address[QUERY]! : '';
   const query = useQuery(org, queryText, userId, personOn);
   // the ranges over the number, the creation and the last activity join the query's hub part while the hub has work
-  // management on (WM-25a): the hub lists and counts them, for the reader's zone
+  // management on (WM-25a): the hub lists and counts them, for the reader's zone; joined beyond the bounds of a hub
+  // tree they stay the browser's (`hubRangesFit`)
   const key = withQuery(
     withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
     personOn ? withTableQuery(query.hub, table.filters) : query.hub,
   );
+  const rangesSent = personOn && hubRangesFit(query.hub, table.filters);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it
   const listFilters = useMemo(
     () => [
       ...labelFilters(labels),
-      ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !(personOn && hubRange(item))),
+      ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !leftToHub(item, personOn, rangesSent)),
     ],
-    [labels, table.filters, personOn],
+    [labels, table.filters, personOn, rangesSent],
   );
   // the hub counts what the database holds (owner rule 2026-12-10): the chosen workgroups, or the organizations a view
   // chose, or every organization of the user – whether this browser has verified its log yet changes no counter
@@ -974,6 +977,7 @@ export function OverviewScreen() {
               githubOrg={tickets.githubOrg}
               githubRepo={tickets.githubRepo}
               query={query.part}
+              rangesSent={rangesSent}
               labelFilter={labels}
               onLabelFilter={setLabels}
               config={table}

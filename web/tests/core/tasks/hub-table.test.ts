@@ -12,6 +12,7 @@ import {
   hubRange,
   hubRangeClauses,
   hubRangesFit,
+  leftToHub,
   withTableQuery,
 } from '../../../src/core/tasks/table';
 import { NO_VIEW_FILTERS, saveView, type ViewBody } from '../../../src/core/tasks/views';
@@ -129,11 +130,34 @@ describe('the hub ranges of the table', () => {
     const deepest = JSON.stringify({ where: deep });
     expect(hubRangesFit(deepest, ranges)).toBe(false);
     expect(withTableQuery(deepest, ranges)).toBe(deepest);
+    // a NOT is a level as well: a NOT over that OR is one level too many already, one over a clause fits
+    expect(hubRangesFit(JSON.stringify({ where: { not: deep } }), ranges)).toBe(false);
+    const negated = JSON.stringify({ where: { not: leaf(1) } });
+    expect(JSON.parse(withTableQuery(negated, ranges)!)).toEqual({
+      where: { and: [{ not: leaf(1) }, { field: 'number', op: '>=', value: 2 }] },
+    });
     // 8192 characters at most (`MAX_TEXT`)
     const long = JSON.stringify({ where: { field: 'title', op: '~', value: 'x'.repeat(8150) } });
     expect(hubRangesFit(long, ranges)).toBe(false);
     // no range to send fits always
     expect(hubRangesFit(full, [range('number', '0', '')])).toBe(true);
+  });
+
+  it('leaves a hub range out of the browser filters only while the hub applies it or it is a marked problem', () => {
+    const sent = range('number', '2', '');
+    const old = range('created', '1800-01-01', '');
+    expect([leftToHub(sent, true, true), leftToHub(sent, true, false), leftToHub(sent, false, true)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    // a day the hub does not take narrows nothing while the switch is on, sent or not; off, the browser applies it
+    expect([leftToHub(old, true, true), leftToHub(old, true, false), leftToHub(old, false, false)]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(leftToHub(range(DATE_FIELD, '2026-01-01', ''), true, true)).toBe(false);
   });
 
   it('refuses to save a view with a day the hub does not take while the switch is on, and saves it while off', async () => {

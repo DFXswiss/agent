@@ -30,6 +30,7 @@ import { SendError } from './send';
 import { checkRange, type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
 import { GITHUB_ORG_RE, GITHUB_REPO_RE } from './tickets';
 import { viewBodyProblem } from './viewcheck';
+import { workManagementOn } from '../work/features';
 
 export const VIEW_KIND = 'view.profile';
 export const VIEW_NAME_MAX = 100;
@@ -398,15 +399,16 @@ function checkedBody(body: ReturnType<typeof viewBody>): ReturnType<typeof viewB
 /**
  * The body of `view` as written, or `request_invalid` for a name that is not one or a bound the contract refuses;
  * `range_invalid` for a range with a problem (`checkRange`: a bound not of its form, or a reversed range), as the agent
- * tool refuses it – never saved emptied or widened.
+ * tool refuses it – never saved emptied or widened. While the hub has work management on (`hub`), a day of a range the
+ * hub evaluates is one of the hub's years, as the table marks it (`checkRange`, WM-25a).
  */
-function namedBody(view: ViewBody) {
+function namedBody(view: ViewBody, hub: boolean) {
   const name = viewName(view.name);
   if (name === null) throw new SendError('request_invalid');
   const ranges = [...view.filters.ranges, ...view.filters.fields].flatMap((filter) =>
     filter.kind === 'range' ? [filter] : [],
   );
-  if (ranges.some((filter) => checkRange(filter).problem !== null)) throw new SendError('range_invalid');
+  if (ranges.some((filter) => checkRange(filter, hub).problem !== null)) throw new SendError('range_invalid');
   if (textFilterProblem(view.filters)) throw new SendError('request_invalid');
   return checkedBody(viewBody({ ...view, name }));
 }
@@ -436,7 +438,7 @@ function textFilterProblem(filters: ViewFilters): boolean {
  * (`loadViews`); a name of another own listed view is refused (`nameFree`).
  */
 export async function saveView(context: TasksContext, org: string, view: ViewBody): Promise<string> {
-  const named = namedBody(view);
+  const named = namedBody(view, workManagementOn(context.store.getState()));
   await loadViews(context, org);
   nameFree(context.store.getState(), org, named.name, null);
   return writeOrgEvent(context, org, VIEW_KIND, named);
@@ -500,7 +502,7 @@ export async function changeView(
 ): Promise<void> {
   await loadViews(context, org);
   return writeOwnView(context, org, id, (view, _raw, state) => {
-    const body = namedBody(change(view));
+    const body = namedBody(change(view), workManagementOn(state));
     if (renamed(view.name, body.name)) nameFree(state, org, body.name, id);
     return body;
   });
