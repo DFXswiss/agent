@@ -245,10 +245,14 @@ function useResolutions(org: string) {
   );
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dialog, setDialog] = useState<{ readonly row?: ResolutionRow } | null>(null);
-  const [moving, setMoving] = useState(false);
+  const [acting, setActing] = useState(false);
+  // a move or an archive is on its way, or its re-read has not answered: the rows are the old read, so nothing that is
+  // computed from them (a move's writes, a row's place) is offered until the hub's order is read again
+  const held = acting || page.read.status === 'loading';
   const say = (tone: Notice['tone'], text: string, focus = false) =>
     setNotice((before) => ({ tone, text, focus, seq: (before?.seq ?? 0) + 1 }));
   const archive = async (row: ResolutionRow, label: string, archived: boolean, leaves: boolean) => {
+    setActing(true);
     try {
       await archiveConfig(app.tasks, org, 'resolutions', row.id, archived);
       say(
@@ -262,11 +266,12 @@ function useResolutions(org: string) {
         t('workconfig.resolutions.action-failed', { name: label, reason: reason(requestErrorCode(error)) }),
       );
     }
+    setActing(false);
     page.reload();
   };
   const move = async (row: ResolutionRow, label: string, by: -1 | 1) => {
     const writes = moveWrites(rows, row.id, by);
-    setMoving(true);
+    setActing(true);
     try {
       // one at a time, in the order of the new list: a failure leaves the order the hub then holds
       for (const write of writes) await putResolution(app.tasks, org, write.id, write.position);
@@ -275,7 +280,7 @@ function useResolutions(org: string) {
     } catch (error) {
       say('failed', t('workconfig.resolutions.move-failed', { reason: reason(requestErrorCode(error)) }), true);
     }
-    setMoving(false);
+    setActing(false);
     page.reload();
   };
   const live = rows.filter((row) => !row.archived);
@@ -288,6 +293,7 @@ function useResolutions(org: string) {
           {
             id: 'restore',
             label: t('workconfig.resolutions.restore'),
+            disabled: held,
             onSelect: () => void archive(row, label, false, false),
             testId: 'workconfig.resolution.restore',
           },
@@ -302,20 +308,21 @@ function useResolutions(org: string) {
           {
             id: 'up',
             label: t('workconfig.resolutions.up'),
-            disabled: index === 0 || moving,
+            disabled: index === 0 || held,
             onSelect: () => void move(row, label, -1),
             testId: 'workconfig.resolution.up',
           },
           {
             id: 'down',
             label: t('workconfig.resolutions.down'),
-            disabled: index === live.length - 1 || moving,
+            disabled: index === live.length - 1 || held,
             onSelect: () => void move(row, label, 1),
             testId: 'workconfig.resolution.down',
           },
           {
             id: 'archive',
             label: t('workconfig.resolutions.archive'),
+            disabled: held,
             onSelect: () => void archive(row, label, true, true),
             testId: 'workconfig.resolution.archive',
           },

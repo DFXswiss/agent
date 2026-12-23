@@ -358,9 +358,14 @@ function useTypes(org: string) {
   );
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dialog, setDialog] = useState<{ readonly row?: OwnTypeRow } | null>(null);
+  const [acting, setActing] = useState(false);
+  // an archive or a restore is on its way, or its re-read has not answered: the rows are the old read, so a row's
+  // archive or restore is not offered again until the hub's rows are read again
+  const held = acting || page.read.status === 'loading';
   const say = (tone: Notice['tone'], text: string, focus = false) =>
     setNotice((before) => ({ tone, text, focus, seq: (before?.seq ?? 0) + 1 }));
   const archive = async (row: OwnTypeRow, label: string, archived: boolean, leaves: boolean) => {
+    setActing(true);
     try {
       await archiveConfig(app.tasks, org, 'issue-types', row.id, archived);
       say(
@@ -371,6 +376,7 @@ function useTypes(org: string) {
     } catch (error) {
       say('failed', t('workconfig.types.action-failed', { name: label, reason: reason(requestErrorCode(error)) }));
     }
+    setActing(false);
     page.reload();
   };
   /** The items of the rows; `leaves` says whether a row leaves the shown list when it is archived (the landing page
@@ -391,12 +397,14 @@ function useTypes(org: string) {
             ? {
                 id: 'restore',
                 label: t('workconfig.types.restore'),
+                disabled: held,
                 onSelect: () => void archive(row, label, false, false),
                 testId: 'workconfig.type.restore',
               }
             : {
                 id: 'archive',
                 label: t('workconfig.types.archive'),
+                disabled: held,
                 onSelect: () => void archive(row, label, true, leaves),
                 testId: 'workconfig.type.archive',
               },
