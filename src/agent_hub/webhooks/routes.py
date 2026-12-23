@@ -5,7 +5,7 @@
 | `POST /v1/github/webhooks` | `anon`: verified by the hook's signature; rate class `webhook` |
 | `GET /v1/device/github-events?after=` | `device`: platform devices only (the central executors, ADR-538) |
 | `POST /v1/platform/github-hooks` | `platform:operator`: a new hook of a GitHub owner, its secret answered once |
-| `GET /v1/platform/github-hooks` | `platform:admin`: every hook with its deliveries (never a secret) |
+| `GET /v1/platform/github-hooks` | `platform:admin`: every hook with its kind and deliveries (never a secret) |
 | `POST /v1/platform/github-hooks/{id}/retire` | `platform:operator` |
 
 **A delivery** (`POST /v1/github/webhooks`, body at most `MAX_BODY`, its HMACs, parse and digest off the event loop;
