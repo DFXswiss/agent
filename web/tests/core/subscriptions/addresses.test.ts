@@ -94,6 +94,7 @@ function eventsHub(t: CredWorld) {
 }
 
 const PROGRAM_REC = '0190f000-0000-7000-8000-0000000000a7';
+const KAS_REC = '0190f000-0000-7000-8000-0000000000a8';
 
 /** An access token as the provider issues it: a JWT whose payload carries `claims` (its signature is not read). */
 function jwt(claims: Record<string, unknown>): string {
@@ -206,6 +207,25 @@ describe('the address of a subscription sealed for the members', () => {
     expect(await syncOrgAddresses(t.context, t.org)).toBe(0);
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
     expect(t.client.calls.length).toBeGreaterThan(reads);
+  });
+
+  it("leaves the organization's KAS login in program_records out: no missing address, no read of the wraps", async () => {
+    const { t, hub: subs, key, answer } = await orgWorld();
+    // the organization's KAS login (ADR-418 as amended on 2026-12-23) beside its program login in `program_records`
+    const kas = await sealed(t, {
+      id: KAS_REC,
+      owner: t.org,
+      kind: 'kas',
+      body: { login: 'w0000009', password: 'made-up-kas-password-9' },
+      key,
+    });
+    withSealed(t, subs, { ...answer, subscriptions: [], program_records: [{ kind: 'kas', record: kas }] });
+    eventsHub(t);
+    expect(await syncOrgAddresses(t.context, t.org)).toBe(0);
+    // its ID never counts as a missing address, so the key's wraps are not read for it and nothing is written
+    expect(t.client.calls.filter((call) => call.target.startsWith('/v1/wraps'))).toEqual([]);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    expect(findAddress(t.store.getState(), KAS_REC, t.org)).toBeNull();
   });
 
   it('writes nothing for a plain member, who cannot open the records', async () => {

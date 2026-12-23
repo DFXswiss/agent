@@ -117,17 +117,20 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
 }
 
 /** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
- *  its record of the second program (`program_records`), by ID. */
+ *  its record of the second program, by ID. `program_records` may also hold the organization's KAS login (kind
+ *  `kas`, ADR-418 as amended on 2026-12-23), which is no subscription and has no address: only the item of the kind
+ *  `PROGRAM_KIND` is taken, as the agent tool's `orgsubs._program_rows` does. */
 function sealedOf(body: unknown): { readonly records: Map<string, unknown>; readonly program: Map<string, unknown> } {
   const records = new Map<string, unknown>();
   const program = new Map<string, unknown>();
   if (!isRecord(body)) return { records, program };
-  for (const [list, into] of [
-    [body.records, records],
-    [body.program_records, program],
+  for (const [list, into, kind] of [
+    [body.records, records, null],
+    [body.program_records, program, PROGRAM_KIND],
   ] as const) {
     if (!Array.isArray(list)) continue;
     for (const item of list) {
+      if (kind !== null && (!isRecord(item) || item.kind !== kind)) continue;
       const record = isRecord(item) ? item.record : null;
       const id = isRecord(record) && isRecord(record.header) ? record.header.id : null;
       if (typeof id === 'string') into.set(id, record);
@@ -161,7 +164,8 @@ async function programAddress(
  * sealed for its members (ADR-1892 amendment of 2026-12-23, `core/subscriptions/addresses.ts`): an active admin's
  * browser reads the organization's subscriptions with every record sealed as stored in ONE request
  * (`GET /v1/orgs/{org}/subscriptions?records=sealed`), opens the records without an address with the organization's
- * key - also its record of the second program, whose address its access token carries - and sends their addresses in
+ * key - also its record of the second program, whose address its access token carries; the organization's KAS login,
+ * which `program_records` may hold as well, is no subscription and is left out (`sealedOf`) - and sends their addresses in
  * one request. So the sync is a fixed number of requests (the key's wraps, the list, the write) whatever the number of
  * records. A record that does not open, or names no address, is left out: its rows keep saying that the address is
  * missing. Returns the number written; nothing for a non-admin or while the switch is off. The organization's
