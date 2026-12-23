@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto import context
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
 from tests.platform.hub.contexts.test_pr_stale_people_timing import (
@@ -37,17 +38,20 @@ SECOND_KEY = bytes(range(32, 64))
 
 
 def marked(checkpoints: Checkpoints) -> str:
-    """`seed` and the marks of `MARKED` open links; the task a session opened."""
-    task = seed(checkpoints)
-    desk, wg = checkpoints.outbox.desk, checkpoints.scene.wg
-    desk.execute(
-        f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {TAG} AS tag,"
-        f" {TAG.replace('i::text', '(i - 1)::text').replace('(i + 7)', '(i + 6)')} AS root"
-        " FROM generate_series(2, %s, 2) i) m WHERE l.wg_id = %s AND l.epoch = 1 AND l.tag = m.tag",
-        2 * MARKED,
-        wg,
-    )
-    desk.execute("ANALYZE hub.pr_link")
+    """`seed` and the marks of `MARKED` open links, as marked fixture setup (`tests/platform/hub/statement_budget.py`,
+    as `test_pr_stale_people_timing.seeded`): the bulk writes are the test's own SQL, not hub work; the task a session
+    opened."""
+    with statement_budget.fixture_setup("marked"):
+        task = seed(checkpoints)
+        desk, wg = checkpoints.outbox.desk, checkpoints.scene.wg
+        desk.execute(
+            f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {TAG} AS tag,"
+            f" {TAG.replace('i::text', '(i - 1)::text').replace('(i + 7)', '(i + 6)')} AS root"
+            " FROM generate_series(2, %s, 2) i) m WHERE l.wg_id = %s AND l.epoch = 1 AND l.tag = m.tag",
+            2 * MARKED,
+            wg,
+        )
+        desk.execute("ANALYZE hub.pr_link")
     return task
 
 
