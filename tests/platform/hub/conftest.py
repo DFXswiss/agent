@@ -55,6 +55,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
+from agent_hub.automerge import review_columns
 from agent_hub.automerge.rules import policy
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
@@ -558,6 +559,16 @@ switched_off = pytest.mark.parametrize("switches", [SWITCHED_OFF], ids=["switche
 `hub` and every fixture built on them belong to that hub. Every package tests both states (rule 2 of
 work-management-work-packages.md, from ADR-906 section 11 and invariants 10 and 11): its function switched on, which
 is the test hub's own state, and with this mark the `404`, the refused fields and the unchanged old behaviour."""
+
+
+@pytest.fixture(autouse=True)
+def records_switch_unbound() -> Iterator[None]:
+    """The process switch `records_decide` (`agent_hub.automerge.review_columns.bind`) starts and ends every hub test
+    off, as for code that runs without an app: a test hub built by the test binds its own switches when the app is
+    built, and no test inherits the binding of a hub an earlier test built."""
+    review_columns._BOUND[0] = False
+    yield
+    review_columns._BOUND[0] = False
 
 
 @pytest.fixture

@@ -56,10 +56,13 @@ _FACTS = (
     "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
-    + " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    + ", (r.unlisted_at IS NULL AND r.coordinated)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
+_IN_SCOPE = 13 + review_columns.COUNT
+"""The column of `_FACTS` that says whether the repository is listed and coordinated (the scope of `records_decide`)."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
@@ -122,10 +125,14 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
 
 @dataclass(frozen=True)
 class FactsAssessor:
-    """The assessor of the hub's own facts of the head (module docstring); with `records` (the switch
-    `records_decide`) its reviews are those of the pull request's review columns (`from_records`)."""
+    """The assessor of the hub's own facts of the head (module docstring). With the switch `records_decide` its reviews
+    are those of the pull request's review columns (`from_records`), for a pull request of a listed coordinated
+    repository only (the switch's scope, `_IN_SCOPE`). `records` None (the default) follows the switch of this process
+    (`review_columns.records`, bound at the hub's start), so every caller - the flow's passes, its live re-check, Ready
+    and auto-merge's Ready - decides as the switch says; True or False names it for the caller that reads its own
+    switches."""
 
-    records: bool = False
+    records: bool | None = None
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         """The assessment of the head, None without fresh facts of exactly it and of the base the view names (a pull
@@ -140,6 +147,7 @@ class FactsAssessor:
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())
-        if self.records:
+        records = review_columns.records() if self.records is None else self.records
+        if records and row[_IN_SCOPE] is True:
             facts = from_records(facts, row)
         return assessment_of(facts, now, kept.facts)

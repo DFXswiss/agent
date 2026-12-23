@@ -1097,7 +1097,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         with transaction(context.pool) as connection:
             keep(connection, org_id, pull, now, built=built, failure=failure)
         kept += 1
-        if built is not None and hubdecide.finished_of(built):
+        if built is not None and hubdecide.finished_of(built, records=review_columns.records()):
             finished.append((pull.repo_id, pull.number))
     if finished:
         # the hub decides the links of a pull request this pass found finished at once, not at a device's next report

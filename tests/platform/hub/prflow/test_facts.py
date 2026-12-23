@@ -10,11 +10,13 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import facts, jobs, store
+from agent_hub.operations import readying
+from agent_hub.prflow import facts, jobs, live, store
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -334,6 +336,119 @@ def test_with_records_the_assessor_reads_the_review_columns(owner: psycopg.Conne
     assert (built.review1, built.review2, built.merge_allowed) == ("clean", "clean", True)
     # the seed's row has no review of the head: without a record nothing is reviewed and nothing is merged
     assert (recorded.review1, recorded.review2, recorded.merge_allowed) == ("missing", "missing", False)
+
+
+RECORDED = (
+    "UPDATE hub.core_pull SET review1_result = 'no_defect', review1_on_head = true, review2_result = 'no_defect',"
+    " review2_on_head = true WHERE repo_id = %s"
+)
+"""The review columns of a clean Review 1 and Review 2 of the head, as review records set them."""
+UNCOMMENTED = {"review1": "missing", "review2": "missing"}
+"""The kept facts of a head without a review comment: the build parsed no review."""
+
+
+def _facts_set(owner: psycopg.Connection[Any], pulls: list[UUID], values: dict[str, Any]) -> None:
+    """Change kept facts of the seeded pull requests as a build would have kept them."""
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE repo_id = ANY(%s)", (json.dumps(values), pulls)
+    )
+
+
+def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull]:
+    """Two seeded pull requests: one reviewed only by comments, one only by records (its review columns)."""
+    comment_only = _seed(owner, built_ago=timedelta(seconds=1))
+    record_only = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute(RECORDED, (record_only.repo_id,))
+    _facts_set(owner, [record_only.repo_id], UNCOMMENTED)
+    return comment_only, record_only
+
+
+def test_the_default_assessor_follows_the_switch_of_the_process(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 3 of #2296: every caller that builds `FactsAssessor()` - the live re-check, Ready (H3e),
+    auto-merge's Ready and the flow's Ready pass - follows `records_decide` as the hub's start bound it
+    (`review_columns.records`); off, the comments the build parsed decide, as before."""
+    comment_only, record_only = _record_only(owner)
+
+    def reviews(pull: store.Pull) -> tuple[str, str]:
+        found = facts.FactsAssessor().assess(owner, pull)
+        assert found is not None
+        return found.review1, found.review2
+
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert reviews(comment_only) == ("clean", "clean")
+    assert reviews(record_only) == ("missing", "missing")
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    assert reviews(comment_only) == ("missing", "missing")
+    assert reviews(record_only) == ("clean", "clean")
+    # an explicit switch of a caller that reads its own switches wins over the process's
+    found = facts.FactsAssessor(records=False).assess(owner, comment_only)
+    assert found is not None
+    assert found.review1 == "clean"
+
+
+def test_the_live_re_check_of_a_dispatch_follows_the_switch(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 3 of #2296, defect 1: the live job re-checks a planned `ci_dispatch` with the shipped assessor
+    (`jobs.ASSESSOR`, `live._revalidated`). With `records_decide` on, the dispatch a Review 1 record planned for a head
+    without a review comment is carried out, not `stale`, and a head with only a comment is stale; off, the comment
+    decides, as before."""
+    comment_only, record_only = _record_only(owner)
+    # the light checks of the head have not run: the dispatch is wanted while Review 1 is clean
+    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
+
+    def outcome(pull: store.Pull) -> str:
+        row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "ci_dispatch", f"key-{pull.repo_id}", {})
+        found = live._revalidated(owner, row, jobs.ASSESSOR[0])
+        return found if isinstance(found, str) else found.kind
+
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert (outcome(comment_only), outcome(record_only)) == ("ci_dispatch", "stale")
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    assert (outcome(comment_only), outcome(record_only)) == ("stale", "ci_dispatch")
+
+
+def test_ready_follows_the_switch(owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 pass 3 of #2296, defect 2: Ready of a session (H3e, `readying._reason`) and auto-merge's Ready
+    (`readying.ordered`) assess the head with `FactsAssessor()`. With `records_decide` on, a draft whose reviews are
+    only records passes and a draft whose reviews are only comments is refused (`review1_missing`); off, the comments
+    decide, as before."""
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
+    draft = {"draft": True, hubfacts.REVIEW2_MODEL_READ: True, hubfacts.READY_HOLD: {"state": "none"}}
+    comment_only, record_only = _record_only(owner)
+    pulls = [comment_only.repo_id, record_only.repo_id]
+    owner.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = ANY(%s)", (pulls,))
+    _facts_set(owner, pulls, draft)
+
+    def reasons(repo: UUID) -> tuple[str | None, str]:
+        pull = store.read_pull(owner, repo, 7)
+        assert pull is not None
+        kept = readying._reason(owner, pull, HEAD, None)
+        found = readying.ordered(owner, repo, 7, HEAD, head_key=f"head-{repo}", now=NOW)
+        return kept, found
+
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert reasons(comment_only.repo_id) == (None, readying.RECORDED)
+    assert reasons(record_only.repo_id) == ("review1_missing", readying.NOT_NOW)
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    assert reasons(comment_only.repo_id) == ("review1_missing", readying.NOT_NOW)
+    assert reasons(record_only.repo_id) == (None, readying.RECORDED)
+
+
+def test_with_records_a_repository_outside_the_switch_s_scope_keeps_its_comments(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The switch acts only on a listed coordinated repository: one the hub reads only for the overview keeps the
+    reviews of its comments, also with the switch on and also for a caller that names it."""
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", (pull.repo_id,))
+    for assessor in (facts.FactsAssessor(), facts.FactsAssessor(records=True)):
+        found = assessor.assess(owner, pull)
+        assert found is not None
+        assert (found.review1, found.review2) == ("clean", "clean")
 
 
 def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psycopg.Connection[Any]) -> None:
