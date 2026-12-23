@@ -268,6 +268,8 @@ report of the device of the hosted orchestrator, which sends higher counters alo
 record with the same bot set the state back to `unchecked`. The read `read.me.telegram` comes from INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
+# ADR-2032 S3a (contracts/changes/ADR-2032-S3a.md): the operator asks the projector to rebuild the GitHub mirror.
+ADR2032_S3A_AUDIT = "ghmirror.rebuild"
 # ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
 ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.

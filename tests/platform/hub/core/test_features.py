@@ -87,6 +87,7 @@ ALL = frozenset(
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_mirror",
         "pr_outcomes_compare",
         "work_through",
     }
@@ -193,6 +194,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_mirror",
         "pr_outcomes_compare",
         "work_through",
     )
@@ -295,6 +297,14 @@ def test_a_ci_check_anywhere_is_a_feature_without_an_event_kind() -> None:
     assert features.CI_CHECK_ANYWHERE not in features.KIND_FEATURES.values()
 
 
+def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
+    """ADR-2032 package S3: the mirror of GitHub's pull request facts is a feature of its own; it names no sealed event
+    kind and no route."""
+    assert features.GITHUB_MIRROR == "github_mirror"
+    assert features.GITHUB_MIRROR in features.FEATURES
+    assert features.GITHUB_MIRROR not in features.KIND_FEATURES.values()
+
+
 def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
     """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
     assert features.HEAD_READ_INSTALLATION == "head_read_installation"
@@ -368,7 +378,7 @@ def test_switches_of_an_environment() -> None:
             " coordinator_check_triage, coordinator_default, coordinator_light_on_push, coordinator_review1_scope,"
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_write_echo,"
+            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror, github_write_echo,"
             " head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
@@ -564,6 +574,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "work_vm_anywhere",
                 "github_hook_kinds",
                 "github_write_echo",
+                "github_mirror",
                 "pr_outcomes_compare",
                 "work_through",
             }

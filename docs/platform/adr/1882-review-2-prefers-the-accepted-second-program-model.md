@@ -5,6 +5,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 Amended again by ADR-1932 (2026-12-21, WP-29c): the merge pre-check no longer reads it, and a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), fails closed.
 Amended on 2026-12-21 by the owner's decision on the subscription of the second program (section "Amendment of 2026-12-21: the organization's subscription"): decision 4 takes the organization's subscription of the family first, the task owner's own record after it.
 Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no subagent's model; the hub's check H4b alone does.
+Amended on 2026-12-23 by the owner's decision on the stored subscription of the second program (section "Amendment of 2026-12-23: held exactly like the first-program subscriptions"): the organization's record takes the one release and access rule of the organization's first-program subscriptions, at any time, and a person's own login of it moves to the organization without a new login.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
@@ -149,13 +150,73 @@ This amendment follows that rule for the organization's record of the second pro
 - A deleted organization record is withdrawn from a running session by the hub's next order, not by the runner's purge listener, which names the owner's sessions only.
 - There is no logout or removal route of the organization's record yet; a new login over it replaces the login.
 
+## Amendment of 2026-12-23: held exactly like the first-program subscriptions
+
+### Defect
+
+- Since the release of 2026-12-23 the hub decides `gpt-6.3-astra` for Review 2 into `develop`, and the reviewer of decision 4 was refused `combination_unavailable` for every task whose owner holds no own record of the family (DFXswiss/intern#787).
+- The organization's record of the amendment of 2026-12-21 could not help: it was released only through the relay of a central executor (section "Decision" point 3 of that amendment, `access.org_relayed`), and its login went only to a central executor (`agent_hub.requests.store.ORG_CENTRAL_KINDS`, the runner's `CENTRAL_ORG_KINDS`).
+- Production runs no relay (`RELAY_URL`/`RELAY_LISTEN` unset), so the record could neither be logged in nor reach any session.
+- The organization's first-program subscriptions are still released by the rule of before gate 3 of central-executor.md section 13.1: the session's own device holds the organization's credential key (`eligibility.eligible_owners`, `ORG_KEY_HOLDER`).
+- The two records of one organization were held by two different rules.
+
+### Owner decision (verbatim)
+
+"das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos"
+
+Meaning, as the order states it: the subscription of the second program's family that the owner stored as their own record becomes a subscription of the organization DFX and serves every DFX session of that family, with the same ownership, access, release to sessions, measurement, renewal, display and administration as the organization's first-program subscriptions have in production today.
+This is the owner's consent to use it for the tasks of every member.
+It must work in production as it is now, without the relay.
+
+### Decision
+
+1. **One rule for both.**
+   The organization's record of the second program's family is released to a session by exactly the function that releases the organization's first-program subscriptions (`agent_hub.models.access.released_owners`, the rule of `eligibility.eligible_owners`): the session's device holds the organization's credential key.
+   `access._shared`, `access._served` and `access.org_program_step` (through `org_released`) call that one function; `org_relayed` is gone.
+   When gate 3 brings the relay of [KONZEPT E-95](../KONZEPT.md#e-95), that change is made in `released_owners` for both, never for one of them alone.
+   A refusal by the runner of the session's device bars the record for the session, as for every own and shared record (`limits.refused_by` with the session's device).
+2. **Access on the device.**
+   The runner of the session's device opens the organization's record with the organization's credential key, as it opens the organization's first-program subscriptions (`agent_runner.model.ordered._program_org` on the direct path for an order `shared` of the family).
+   It opens only exactly the ordered record ID, else `unreadable`; never another record and never the owner's own (`model.gateways._ordered_entry` renews it in place).
+   In the relay form nothing changes: the central executor opens it as before (`relay.resolver.ExecutorResolver._organization`).
+   Every device that holds the organization's key re-reads the record on its change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`), and the hub notices every such holder, as for every record of the organization (`credentials.notices.note_change` without the former `central_kinds`).
+3. **Login, read, write and renewal.**
+   An admin's `program.login` naming the organization goes to every device that holds the organization's key, as its `claude.login` (`requests.store.org_device`; `ORG_CENTRAL_KINDS` is gone, the runner's `CENTRAL_ORG_KINDS` is empty, `GET /v1/me/devices?purpose=program_login&org=` lists every key holder).
+   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request is the elected device's (`renewal.measures_owner`), the one renewing party of the organization's first-program subscriptions.
+   The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
+4. **The move without a new login.**
+   `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
+   It keeps the record ID and seals the record again under the organization's newest epoch with the next version, updated in place - one record, so never two live copies of one login, whose refresh token the provider rotates.
+   `--back --job <id>` is the way back by the same job, the dry run shows the record and moves nothing.
+   A job towards an owner that holds a primary record of the kind already is `409 conflict` (`exists`).
+   A renewal during the move: a renewal stored before the item's write is a newer version, so the hub refuses the write `version_conflict`, and the tool opens the renewed version and seals that one.
+   The tool moves no login whose access token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` (`renewal_due` with `retry_after`), so no renewal can start between the read and the write and be lost to the former owner.
+   The moved record keeps its reading (`subscription_quota` follows it); the person's sessions on the former own record are decided again after the item's write.
+   This replaces the subsection "The existing own login" of the amendment of 2026-12-21 (a new login of the organization, the own login kept as a fallback): the owner chose the move.
+5. **Display.**
+   The list of the organization's subscriptions a member's sessions may use (`subscriptions.shared.usable_by`) names the organization's record beside its first-program subscriptions.
+   So "My subscriptions" (`GET /v1/me/subscriptions` `shared`, `GET /v1/me/subscriptions/summary`) shows it to every member as a subscription of the organization (source `shared`, provider of the family), and never as the person's own subscription ("Dein ChatGPT-Abo", source `program`).
+   The session page names it by its ID to such a member, as the organization's other subscriptions (`models.explain`); `agent-platform subscriptions org` lists it under the organization (`program_subscriptions`).
+6. **What stays.**
+   ADR-775 section 3 holds unchanged: a task that read production logs gets no session of the family and no reviewer (`review_child.LOGS_READ`), whichever record exists; for such tasks the isolated review of DFXswiss/agent#2221 remains.
+   No model, program or credential falls back to another (decision 9).
+   The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2227.json` of both packages): an older runner refuses the order `shared` of the family on its direct path (`order_invalid`, the hub then orders the owner's own record or a wait), reads the organization's record only as a central executor and refuses the organization's `program.login` on any other device.
+   Since every holder of the organization's key is noticed of a change of the record (decision 2), such an older holder that is no central executor keeps the notice it never clears by a read, lists the organization in `credentials_changed` and refreshes at every reconcile until it is updated; this ends with the roll-out.
+
+### What it means for [KONZEPT E-95](../KONZEPT.md#e-95)
+
+- E-95 ("Jedes Abo misst und erneuert nur der zentrale Ausführer"; among devices only central executors read an organization's key) is still not built: its row in part D names the built state, an open gap, not an exception.
+- The amendment of 2026-12-21 had applied E-95 to the organization's record of the second program alone, ahead of gate 3; this amendment withdraws that early application, so the record shares the open gap of the organization's first-program subscriptions: today every device that holds the organization's key reads, opens and may renew it.
+- It widens no deviation: no other kind of record and no other device reads anything new, and no person's record is sealed to more devices.
+- When gate 3 is built and the relay activated (central-executor.md section 13), both kinds of subscriptions of the organization move to E-95 together, by the one function `access.released_owners` and the login and read rules of ADR-1892 section 6.
+
 ## What remains before the preferred model applies
 
 - The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
 - The release with that record reaches the hub and the devices, whose goldens then announce the program.
 - Every device the hub gives gate work takes the hub's decision ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22, `policy.gates_take_decision` with `policy.GATE_WORK_MINIMUM` at 7, `agent_hub.automerge.rules.policy.in_effect`).
   This holds since #2104 (amendment of 2026-12-22 below); without it the hub names the base's `review2_model`.
-- The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once), or the task owner an own record of it.
+- The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once, or moves an own login there with `agent-platform subscriptions transfer --org <org_id> --program`, amendment of 2026-12-23), or the task owner an own record of it.
 
 ## Consequences
 
