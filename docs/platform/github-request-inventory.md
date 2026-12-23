@@ -252,10 +252,13 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   The projector empties the tables in batches, each a transaction of its own, then replays the stored deliveries from the start in its normal steps up to the position it had, and the comparison pauses until then.
   Each row's `written_at` is its delivery's `received_at`, so the replay writes the rows the projector wrote.
   Amended on 2026-12-23 (S3a, #2110, after the second review): the replay also writes each pull request's event, and a second copy is nothing (the unique index `gh_pull_event_once`), so a delivery whose first projection failed gets its event now and a second rebuild writes none.
-  The replay opens no reason of any kind, also none of kind `delivery`; when it writes an object's fact it closes the object's open `failed` and `field_missing` reasons of that delivery and earlier ones, never a `tie` reason, which stays open through a rebuild.
+  The replay opens no reason of any kind, also none of kind `delivery` (amended below the same day: a delivery that fails again keeps or opens its object's reason); when it writes an object's fact it closes the object's open `failed` and `field_missing` reasons of that delivery and earlier ones, never a `tie` reason, which stays open through a rebuild.
   `gh_count` keeps each delivery's count as its first projection counted it, also as `failed`; a rebuild is idempotent.
   The clearing goes forward by the primary key from the last cleared ID, which the projector's row of `gh_position` keeps, so no batch passes over the rows deleted before, also while another transaction's snapshot keeps them.
   A page of the comparison share-locks the projector's row, so a rebuild's start waits for the page in flight and no page reads tables being cleared.
+  Amended on 2026-12-23 (S3a, #2110, after the second review's fourth pass): a reason of a failed delivery names the newest failing delivery of its object and cause - a later failure supersedes the open one, which is closed and replaced by one at the later delivery -, so a replay's repair of an earlier delivery never closes it.
+  A delivery that fails again in the replay keeps its object's reason open or opens one when the object has none of that cause; only a reason of kind `delivery` is not recorded again.
+  A replayed delivery that applies without error repairs its object's reasons up to its own `seq` when its fact is new, newer or no change, and a `label` `created` repairs its label's; a tie repairs nothing.
 
 ### 4.2 The projector
 
@@ -879,9 +882,15 @@ What the packages add before anything is removed:
   At 250 000 open gaps of one hook, 4 000 open `failed` and `unstored` gaps of the same hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 4.1 ms and its route at most 7.2 ms in three runs on one core, measured on the code of commit 6855157a of #2090 (`hub-call-inventory/M-PR2090.md`).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
+  Amended on 2026-12-23 (S3a, #2110): no route and no figure counts rows that grow with the data.
+  The mirror's figures on `GET /v1/platform/github-mirror` are read from running totals (`hub.gh_total`, at most 303 rows, all read) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and its position by key.
+  The route is measured with 1 000 000 compared rows, 300 000 reasons and a year of counts.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.
 - A wait holds no request and no connection: it is a row, and the notice of the finished operation ends it.
 - A replay of the stored deliveries runs into shadow tables, so it never delays the live projection and writes no history of overwritten rows.
+  Amended on 2026-12-23 (S3a, #2110), because the code is the fact: the rebuild of S3a replays into the live tables, not into shadow tables (`agent_hub.ghmirror.rebuild`).
+  It empties them in batches and replays every stored delivery up to the position it had, one transaction each within 100 ms; deliveries stored after its start wait for the replay's end - about six minutes at 160 000 stored deliveries - and the comparison pauses until then.
+  It writes no history of overwritten rows (the tables are of the class `projection`); a replay beside the live tables, for a projector that reads more fields, stays the plan of section 4.1 for a later package.
 - The frontend reads only these routes; no page and no live view calls GitHub.
 - A replay needs the disk of one more copy of the tables it rebuilds; the table it replaces is kept under an archive name and no longer written, because the hub deletes nothing (E-66).
 - Growth of the stored deliveries: the measured hour stored 6 417 rows; the bytes per day are figure F7.
