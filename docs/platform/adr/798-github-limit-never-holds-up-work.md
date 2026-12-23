@@ -185,7 +185,7 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   A write of
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
   answer that was on its way during the write is stale).
-  Amendment of 2026-12-23: the repository's own answer keeps a write generation and an event scope of its own (`quota.FACTS`).
+  Amendment of 2026-12-23: the repository's own answer has a scope (`quota.FACTS`) and a write generation (`fact_generations`) of its own, and no event generation (A1.4).
   Its readers take only access, `permissions`, `default_branch`, `private`, `fork`, `parent`, `full_name`, `html_url`, `owner` and `allow_forking`, which no push changes.
   So only a write that may change them ends it (`quota.changes_facts`: the repository itself, `forks`, `merge-upstream` and every write outside `FACT_FREE_WRITES` - git objects and refs, issues, pulls, comments, labels, statuses, check runs, actions), and a `push` event no longer does (A1.4).
   Before, the writes and pushes of DFXswiss/agent ended it almost at once: 767 of 6,919 counted `core` requests in 70 minutes were `GET /repos/{r}` (about 657 an hour, 11 %).
@@ -454,12 +454,14 @@ route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of
 Amendment of 2026-12-23: a `push` changes the repository's `pushed_at`, but none of the facts the readers of its own answer take (`quota.FACTS`, section 4), so it no longer ends that answer.
 No event of the feed changes those facts, so the window alone bounds them.
 
-The response cache of section 4 keeps an event generation per repository and per commit's checks (`sha:<commit>`); an
+The response cache of section 4 keeps an event generation per repository (all of its kept answers but its own, since 2026-12-23) and per commit's checks (`sha:<commit>`); an
 answer is fresh only while neither changed since its request (at most 100 000 scopes are counted; a dropped one counts
 as an event of its repository).
 While an owner's webhooks are live, the fresh window of the repository and of the
 checks of a commit is `FRESH_LIVE_S` = 10 minutes: every event that can change such an answer ends it, so the window is
 only the fallback for a delivery that never came.
+Amendment of 2026-12-23: the repository's own answer (`GET /repos/{r}`, `quota.FACTS`) has no event generation, because no event ends it; for it the window of 10 minutes is the only bound, not a fallback.
+So while an owner's webhooks are live, every expiry of that window counts in `agent_runner_github_fallback_reads_total{endpoint="GET /repos/{r}"}`, and that series no longer tells of stopped deliveries for this endpoint (A1.6).
 The state a session reads (`pending`, `failure`, `success`) is never
 older than the event that changed it; a single run's details may lag by up to the window.
 A pull request gets no fresh
@@ -506,6 +508,7 @@ Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.m
   `woken_poll`).
 - A hook whose deliveries stop shows in `agent-platform github webhook list` (`last_delivery_at`) and as rising
   fallback reads.
+- Amendment of 2026-12-23: the fallback reads of `GET /repos/{r}` rise with every expiry of its live window whether deliveries come or not (A1.4), so only the other endpoints of the series tell of stopped deliveries; no alert rule reads the series.
 
 ### A1.7 The owner's checklist (replaces step 5 of section 7)
 

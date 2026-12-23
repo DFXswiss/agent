@@ -123,7 +123,7 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
   `GET /repos/{r}/commits/<full sha>/check-runs` and `.../status` are fresh for 60 s, or 600 s while live.
   Nothing else has a window: a pull request never has one, and a read of the checks by a branch name does not match the pattern.
   A window of the checks ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
-  Since 2026-12-23 the window of `GET /repos/{r}` has a write generation and an event scope of its own (`quota.FACTS`), and it ends early only on a write that `quota.changes_facts`, never on a `push` event.
+  Since 2026-12-23 the window of `GET /repos/{r}` has a scope (`quota.FACTS`) and a write generation (`fact_generations`) of its own and no event generation, and it ends early only on a write that `quota.changes_facts`, never on an event.
   Such a write is one to the repository itself, `forks`, `merge-upstream` or any other path outside `FACT_FREE_WRITES` (git objects and refs, issues, pulls, comments, labels, statuses, check runs, actions).
   Its readers take only access, `permissions`, `default_branch`, `private`, `fork`, `parent`, `full_name`, `html_url`, `owner` and `allow_forking`, which no push changes.
   Before, it was 767 of 6,919 counted core requests in 70 minutes (about 657 an hour, 11 %), because DFXswiss/agent's writes and pushes ended its window almost at once.
@@ -381,7 +381,7 @@ The routed fields (repository, head SHA, number, state) arrive sealed for the pl
 
 | Event | Ends which kept answers | Wakes |
 |---|---|---|
-| `push` | Everything of the repository: the fresh `GET /repos/{r}` and every fresh check answer of it. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
+| `push` | Every fresh check answer of the repository; not `GET /repos/{r}` (since 2026-12-23). | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
 | `check_suite`, `workflow_run`, `status` (every action) | The check runs and the status of that SHA (`sha:<sha>`). | `events.wait` of that commit, which is `merge.get_checks`. |
 | `check_run` `created` or `rerequested` | The same. | The same. |
 | `check_run` `completed` with a conclusion that is no success | The same. | The same. |
@@ -394,6 +394,7 @@ The routed fields (repository, head SHA, number, state) arrive sealed for the pl
 
 Liveness: `events.route` marks the owners of hooks with `delivered_at` live for `LIVE_S`, and only while the device can open what the hub seals.
 `fresh_for` and `events.fallback_s` then use 600 s instead of 300 s and 60 s.
+No event ends `GET /repos/{r}` since 2026-12-23, so its 600 s window is its only bound while live, and each of its expiries counts as a fallback read (`agent_runner_github_fallback_reads_total{endpoint="GET /repos/{r}"}`).
 
 What still polls GitHub after this:
 
@@ -401,7 +402,7 @@ What still polls GitHub after this:
 - Every read of a pull request asks GitHub each time: R-027, R-037, R-039, R-040, R-043, R-050, R-054, R-062, R-099, R-106, R-119 and R-123.
   A `pull_request` event ends nothing, because no answer of a pull request is kept fresh; only the `ETag` can make such a read a free `304`.
 - The comments, reviews, timeline, files and commits of a pull request are asked each time (R-029, R-041, R-048, R-055, R-057, R-107, R-108, R-114); no event is routed to them.
-- Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's answers, but no tip is kept fresh.
+- Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's kept answers but its own (`GET /repos/{r}`, since 2026-12-23), and no tip is kept fresh.
 - `mergeable` costs up to two timed repeated reads (1 s, 2 s) per read of a pull request.
 - Workflow runs and jobs are asked each time (R-118, R-120, R-121).
 - The brief `github.get_pull_request` of a core repository is the one read already answered from the hub's state (`hubpull.brief`, note 10).
@@ -609,7 +610,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-135, register a signing key: before R-134; after none.
 - R-136, revoke a token: no read.
 
-Any write to a repository ends every fresh answer of that repository on the daemon and puts the rest of its step into the write lane.
+Any write to a repository ends every fresh answer of that repository on the daemon but its own (`GET /repos/{r}`, which since 2026-12-23 only a write of `quota.changes_facts` ends, section 1.4) and puts the rest of its step into the write lane.
 `github.merge` itself is no write of the device (note 13).
 
 ## 7. Verdict per row

@@ -208,7 +208,7 @@
 - names: `agent_runner.github.client:GitHubClient.request`, `agent_runner.github.client:GitHubSettings.cache`, `agent_runner.github.client:GitHubSettings.flights`, `agent_runner.github.client:GitHubSettings.fresh`
 - kind: local-state, threshold
 - decides: when a kept answer is given again as fresh (`quota.fresh_for` windows), when it is revalidated with `If-None-Match`, and when concurrent reads are joined.
-- inputs: per-daemon response cache, per-repository write generation (only writes of this device end freshness), the device clock.
+- inputs: per-daemon response cache, per-repository write generation (only writes of this device end freshness) and, since 2026-12-23, a write generation of the repository's own answer that only a write of `quota.changes_facts` moves (`quota.FACTS`), the device clock.
 - hub knows today: nothing.
 - two devices differ: a write on device A does not end the freshness on device B: B's merge gate or checks read can decide on a stale repository or checks answer.
 - verdict: moves

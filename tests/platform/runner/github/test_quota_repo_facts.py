@@ -143,12 +143,28 @@ def test_a_push_event_keeps_the_repository_answer_and_ends_the_checks() -> None:
             assert events.apply(world.settings.cache, events.Waiters(), push) == (False, True)
             await client.request("GET", PATH)
             await client.request("GET", CHECKS)
-            world.settings.cache.touch(events.repo_path(REPO), quota.FACTS)  # an event of the facts ends it
+
+    world = run(body)
+    assert world.reads(PATH) == 1
+    assert world.reads(CHECKS) == 2
+
+
+def test_while_webhooks_are_live_each_expiry_of_the_repository_answer_is_a_fallback_read() -> None:
+    """The side effect of 2026-12-23: no event ends the repository's own answer, so every expiry of its live window
+    counts in `agent_runner_github_fallback_reads_total{endpoint="GET /repos/{r}"}`."""
+
+    async def body(world: World) -> None:
+        world.settings.cache.set_live([REPO.split("/")[0].lower()], world.now + 10 * quota.FRESH_LIVE_S)
+        async with world.client() as client:
+            await client.request("GET", PATH)
+            push = {"seq": 1, "event": "push", "repo": REPO, "head_sha": SHA}
+            events.apply(world.settings.cache, events.Waiters(), push)
+            world.now += quota.FRESH_LIVE_S
             await client.request("GET", PATH)
 
     world = run(body)
     assert world.reads(PATH) == 2
-    assert world.reads(CHECKS) == 2
+    assert world.settings.meter.fallbacks == {"GET /repos/{r}": 1}
 
 
 def test_the_window_still_ends_the_repository_answer() -> None:

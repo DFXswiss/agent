@@ -80,13 +80,16 @@ matches) is given again without asking for `FRESH_REPO_S`, the check runs and th
 its SHA for `FRESH_CHECKS_S` (sessions waiting for CI ask for them every few seconds, and they change with every job).
 Any write of this daemon to the repository ends the checks' window at once (`ResponseCache.written`); the reads of a
 merge's gates (`github.merge`, an auto-merge attempt) always ask (`UNFRESH_KINDS`). The meter counts such an answer as
-`fresh`. Since 2026-12-23 the repository's own answer has a write generation and an event scope of its own (`FACTS`):
-what its readers take of it - access itself, `permissions`, `default_branch`, `private`, `fork`, `parent`,
-`full_name`, `html_url`, `owner` and `allow_forking` - changes with no push, so neither a `push` event nor a write of
-`FACT_FREE_WRITES` (git objects and refs, issues, pull requests, comments, labels, statuses, check runs, actions) ends
-it; every other write to the repository does (the repository itself, a fork, `merge-upstream`, any write not named
-there), and since the feed carries no event that changes those fields, the window alone bounds the rest. In
-DFXswiss/agent the old rule asked for the repository 657 times an hour (11 % of the counted `core` requests).
+`fresh`. Since 2026-12-23 the repository's own answer has a scope (`FACTS`, `scope_of`) and a write generation
+(`ResponseCache.fact_generations`) of its own, and no event generation: what its readers take of it - access itself,
+`permissions`, `default_branch`, `private`, `fork`, `parent`, `full_name`, `html_url`, `owner` and `allow_forking` -
+changes with no push, so neither a `push` event nor a write of `FACT_FREE_WRITES` (git objects and refs, issues, pull
+requests, comments, labels, statuses, check runs, actions) ends it; every other write to the repository does
+(`changes_facts`: the repository itself, a fork, `merge-upstream`, any write not named there), and since the feed
+carries no event that changes those fields, its window alone bounds the rest - `FRESH_LIVE_S` too while the owner's
+webhooks are live. So while they are live every expiry of that window counts as a fallback read of
+`GET /repos/{r}` (`Meter.fallbacks`), which then no longer tells of deliveries that stopped. In DFXswiss/agent the old
+rule asked for the repository 657 times an hour (11 % of the counted `core` requests).
 
 **One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
 same token (another session waiting for the same checks, the conflict watch and a session reading the same pull request)
@@ -180,8 +183,8 @@ FRESH_LIVE_S = 600.0
 """The fresh window of the repository and of the checks of a commit while GitHub's webhooks of the repository's owner
 are live (ADR-798 A1.4): every event that can change such an answer ends it (a check run, check suite, workflow run or
 status of the commit its checks), so the window is only the slow fallback for a delivery that never came. The
-repository's own answer keeps this window as well, though no event of the feed ends it since 2026-12-23 (a `push`
-changes none of its `FACTS`): none of its facts is older than the window, as before."""
+repository's own answer keeps this window as well, but no event ends it since 2026-12-23 (a `push` changes none of its
+`FACTS`): for it the window is the only bound, and none of its facts is older than the window, as before."""
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
 EVENT_KEYS = 100_000
@@ -198,8 +201,9 @@ _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
 _REPO_ONLY_RE = re.compile(r"^/repos/[^/]+/[^/]+$")
 _CHECKS_RE = re.compile(rf"^/repos/[^/]+/[^/]+/commits/({gitobj.OID})/(check-runs|status)$")
 FACTS = "facts"
-"""The scope of the repository's own answer (`scope_of`, module docstring, "Fresh answers"): its write generation and
-its events are its own, so what changes only the repository's content leaves it fresh."""
+"""The scope of the repository's own answer (`scope_of`, module docstring, "Fresh answers"): its write generation is
+its own (`ResponseCache.fact_generations`) and no event ends it, so what changes only the repository's content leaves
+it fresh."""
 FACT_FREE_WRITES = frozenset(
     {"actions", "check-runs", "check-suites", "comments", "git", "issues", "labels", "pulls", "statuses"}
 )
@@ -354,7 +358,7 @@ def fresh_for(method: str, path: str, kind: str, *, live: bool = False) -> float
 def scope_of(path: str) -> str | None:
     """What of the repository a kept answer is (ADR-798 A1.4): `sha:<sha>` for the check runs and the status of a
     commit, which an event of that commit ends beside one of its whole repository; `FACTS` for the repository itself,
-    which only a write that `changes_facts` and an event of `FACTS` end; None for anything else."""
+    which only a write that `changes_facts` ends (no event, `ResponseCache.touched`); None for anything else."""
     if _REPO_ONLY_RE.match(path):
         return FACTS
     found = _CHECKS_RE.match(path)
@@ -652,7 +656,9 @@ class Meter:
     sessions: OrderedDict[str, int] = field(default_factory=OrderedDict)
     fallbacks: dict[str, int] = field(default_factory=dict)
     """Reads by endpoint that asked GitHub again only because a fresh window ran out while the webhooks of the
-    repository's owner were live (ADR-798 A1: the slow fallback poll; no event ended the answer)."""
+    repository's owner were live (ADR-798 A1: the slow fallback poll; no event ended the answer). Since 2026-12-23
+    no event ends the repository's own answer (`FACTS`), so every expiry of its window counts here for
+    `GET /repos/{r}`: only the other endpoints tell of deliveries that stopped."""
 
     webhooks: dict[str, int] = field(default_factory=dict)
     """What GitHub's webhooks did on this daemon (ADR-798 A1, `github.events`): `events` applied from the hub's feed,
@@ -759,30 +765,22 @@ class ResponseCache:
     events: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
     live: dict[str, float] = field(default_factory=dict)
     fact_generations: dict[str, int] = field(default_factory=dict)
-    """The write generation of each repository's own answer (`FACTS`): only the writes that `changes_facts`."""
-    fact_events: dict[str, int] = field(default_factory=dict)
-    """The event generation of each repository's own answer (`FACTS`): not bounded by `EVENT_KEYS`, as
-    `repo_events`, so no answer of it is ever fresh again after an event."""
+    """The write generation of each repository's own answer (`FACTS`): only the writes that `changes_facts`. That
+    answer has no event generation: no event of the feed changes its facts, so its window alone bounds it."""
 
     def touched(self, repo: str | None, scope: str | None) -> tuple[int, int]:
         """The event generation of an answer of `repo` and `scope`: the events of the whole repository and those of
-        the scope; for the repository's own answer (`FACTS`) only the events of its facts - a `push` changes none of
-        them."""
-        if repo is None:
+        the scope; none for the repository's own answer (`FACTS`), whose facts no event of the feed changes - a `push`
+        changes only its `pushed_at`."""
+        if repo is None or scope == FACTS:
             return (0, 0)
-        if scope == FACTS:
-            return (self.fact_events.get(repo, 0), 0)
         whole = self.repo_events.get(repo, 0)
         return (whole, 0 if scope is None else self.events.get((repo, scope), 0))
 
     def touch(self, repo: str, scope: str | None = None) -> None:
-        """An event changed `scope` of `repo` (every answer of the repository but its own for None; that one only
-        for `FACTS`): no answer of it kept before is fresh. At most `EVENT_KEYS` scopes are counted; the one touched
-        least recently goes first, and its repository counts an event for it, so no answer kept before it went is
-        fresh again."""
-        if scope == FACTS:
-            self.fact_events[repo] = self.fact_events.get(repo, 0) + 1
-            return
+        """An event changed `scope` of `repo` (every answer of the repository but its own for None, `touched`): no
+        answer of it kept before is fresh. At most `EVENT_KEYS` scopes are counted; the one touched least recently goes
+        first, and its repository counts an event for it, so no answer kept before it went is fresh again."""
         if scope is None:
             self.repo_events[repo] = self.repo_events.get(repo, 0) + 1
             return
@@ -841,7 +839,7 @@ class ResponseCache:
     def fresh(self, entry: Cached, window: float, now: float) -> bool:
         """Whether `entry` is given again without asking GitHub: younger than `window`, no write of this daemon to its
         repository since and no event of GitHub's webhooks that changed it (ADR-798 A1) - for the repository's own
-        answer (`FACTS`) none that changed its facts."""
+        answer (`FACTS`) no write that changed its facts, and no event counts."""
         return (
             window > 0
             and now - entry.at < window

@@ -86,7 +86,8 @@ method and path with names, numbers and SHAs replaced; `outcome`:
 ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
 and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
 `agent_runner_github_fallback_reads_total{endpoint}` (reads that asked again only because a fresh window ran out
-while the webhooks were live: the slow fallback poll) and
+while the webhooks were live: the slow fallback poll; since 2026-12-23 every expiry of the window of `GET /repos/{r}`,
+which no event ends, `quota.FACTS`) and
 `agent_runner_github_webhook_total{what}` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits
 for checks that read again after an event or after their fallback time); since ADR-2032 S0
 `agent_runner_github_owner_requests_total{type,hooked}` (the requests of a `GitHubClient` GitHub answered but a `304`,

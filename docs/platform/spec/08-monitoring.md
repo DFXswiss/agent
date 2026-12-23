@@ -349,6 +349,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   waits for checks that read again after an event or after their fallback time)
   - Type: counter
   - Labels: `endpoint` / `what`
+  - Since 2026-12-23 no event ends the kept answer of `GET /repos/{r}` (ADR-798 section 4 and A1.4, `quota.FACTS`), so while webhooks are live every expiry of its 600 s window counts in `agent_runner_github_fallback_reads_total{endpoint="GET /repos/{r}"}`: that endpoint of the series no longer signals stopped deliveries, the endpoints of the checks still do; no alert rule reads the series.
 - Metric: `agent_runner_github_owner_requests_total` (the requests of a `GitHubClient` GitHub answered but a `304`, downloads and Git fetches included, by type of work and whether the hub's feed names the webhooks of the repository's owner live; not the anonymous Git fetch of an external build rule, the installer or `web.request`; ADR-2032 S0;
   not figure F11 of `github-request-inventory.md`, which counts by the anchor's scope a device does not hold: `yes` also holds reads for repositories of hooked owners outside the scope, and `no` also holds reads for listed repositories whose owner has no live hook; the split by the scope is measured on the hub with S11)
   - Type: counter
