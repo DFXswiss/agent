@@ -1,10 +1,9 @@
-"""U-DBL-github-hook-deliveries (ADR-2032 S1): the webhook of a GitHub App in the double - its deliveries, their list
-newest first with GitHub's cursor, their redelivery under the same delivery ID, GitHub's three days, a deactivated
-hook, a delivery listed late - and the two routes of the App's JWT that serve them."""
+"""U-DBL-github-hook-deliveries (ADR-2032 S1a): the webhook of a GitHub App in the double - its deliveries, their
+list newest first with GitHub's cursor, GitHub's three days, a deactivated hook, a delivery listed late - and the
+route of the App's JWT that serves them."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -86,26 +85,6 @@ def test_the_list_pages_with_a_cursor_and_keeps_three_days() -> None:
     assert hooks.page(999, None, 2, now) == ([], None)
 
 
-def test_a_redelivery_keeps_the_delivery_id_and_is_signed_with_the_secret_of_now() -> None:
-    hooks = HookLedger()
-    hooks.configure(APP_ID, "https://hub.invalid/hook", SECRET)
-    seen, sink = recorder(401)
-    refused = hooks.send(APP_ID, "ping", ping(), sink=sink, now=NOW, secret=b"w" * 32)
-    assert refused is not None
-    assert refused.status_code == 401
-    hooks.configure(APP_ID, "https://hub.invalid/hook", b"n" * 32)
-    _later, accepting = recorder(200)
-    assert hooks.redeliver(APP_ID, refused.id, sink=accepting, now=NOW + 1) == 202
-    items, _ = hooks.page(APP_ID, None, 100, NOW + 1)
-    assert [(item["guid"], item["redelivery"], item["status_code"]) for item in items] == [
-        (refused.delivery.delivery_id, True, 200),
-        (refused.delivery.delivery_id, False, 401),
-    ]
-    assert len(seen) == 1
-    assert hooks.redeliver(APP_ID, 999, sink=accepting, now=NOW) == 404
-    assert hooks.redeliver(APP_ID, refused.id, sink=accepting, now=NOW + hookdeliveries.WINDOW_SECONDS + 1) == 422
-
-
 def test_a_dropped_delivery_a_late_one_and_a_deactivated_hook() -> None:
     hooks = HookLedger()
     seen, sink = recorder()
@@ -123,7 +102,6 @@ def test_a_dropped_delivery_a_late_one_and_a_deactivated_hook() -> None:
     assert len(hooks.page(APP_ID, None, 100, NOW)[0]) == 2
     hooks.configure(APP_ID, "https://hub.invalid/hook", SECRET, active=False)
     assert hooks.send(APP_ID, "ping", ping(), sink=sink, now=NOW) is None
-    assert hooks.redeliver(APP_ID, dropped.id, sink=sink, now=NOW) == 202
     assert len(seen) == 1
     hooks.reset()
     assert hooks.hook(APP_ID) is None
@@ -137,11 +115,11 @@ def test_the_http_sink_answers_the_receiver_s_status_or_zero(start_github: Calla
     assert hookdeliveries.http_sink("http://127.0.0.1:9/hook", {}, b"{}") == 0
 
 
-def test_the_routes_of_the_app_jwt_list_and_redeliver(start_github: Callable[..., Any], seed: Any) -> None:
+def test_the_route_of_the_app_jwt_lists(start_github: Callable[..., Any], seed: Any) -> None:
     started = start_github(app_seed(seed()))
     double = started.double
     assert started.api("GET", "/app/hook/deliveries", token=jwt()).status == 404  # the App has no webhook
-    seen, sink = recorder()
+    _seen, sink = recorder()
     double.hook_sink = sink
     double.hooks.configure(APP_ID, "https://hub.invalid/hook", SECRET)
     now = int(double.clock())
@@ -156,16 +134,6 @@ def test_the_routes_of_the_app_jwt_list_and_redeliver(start_github: Callable[...
     rest = started.api("GET", f"/app/hook/deliveries?per_page=2&cursor={cursor}", token=jwt())
     assert [item["guid"] for item in rest.json()] == [sent[0].delivery.delivery_id]
     assert "link" not in rest.headers
-    asked = started.api("POST", f"/app/hook/deliveries/{sent[0].id}/attempts", token=jwt())
-    assert (asked.status, asked.json()) == (202, {})
-    assert len(seen) == 4
-    assert json.loads(seen[-1][2]) == ping(0)
-    assert started.api("POST", "/app/hook/deliveries/999/attempts", token=jwt()).status == 404
-    double.advance(hookdeliveries.WINDOW_SECONDS + 1)
-    later = int(double.clock())
-    fresh = jwt(iat=later - 60, exp=later + 540)
-    too_old = started.api("POST", f"/app/hook/deliveries/{sent[0].id}/attempts", token=fresh)
-    assert too_old.status == 422
     assert started.api("GET", "/app/hook/deliveries").status == 401  # a user token on an App route
     double.reset()
     assert double.hooks.hook(APP_ID) is None

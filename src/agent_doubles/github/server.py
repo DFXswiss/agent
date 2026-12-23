@@ -307,7 +307,6 @@ ROUTES = (
     Route("GET", "/app/installations/{installation_id}", "api", "app_installation"),
     Route("POST", "/app/installations/{installation_id}/access_tokens", "api", "app_access_token"),
     Route("GET", "/app/hook/deliveries", "api", "app_hook_deliveries"),
-    Route("POST", "/app/hook/deliveries/{attempt_id}/attempts", "api", "app_hook_redeliver"),
     Route("GET", "/installation/repositories", "api", "token_repositories"),
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
@@ -446,7 +445,6 @@ JWT_ROUTES = frozenset(
         "app_access_token",
         "repo_installation",
         "app_hook_deliveries",
-        "app_hook_redeliver",
     }
 )
 """The routes an App answers with its JWT (ADR-681); every other route refuses a JWT."""
@@ -1406,19 +1404,6 @@ class _Handler(DoubleHandler):
             query = urlencode({"per_page": str(per_page), "cursor": following})
             headers.append(("link", f'<{self.double.urls.api}{call.entry.path}?{query}>; rel="next"'))
         return 200, items, headers
-
-    def _r_app_hook_redeliver(self, call: Call) -> Result:
-        """``POST /app/hook/deliveries/{id}/attempts`` with the App's JWT: ``202 {}``, ``404`` for an unknown attempt,
-        ``422`` for one outside GitHub's three days (`hookdeliveries.HookLedger.redeliver`)."""
-        assert call.app is not None
-        status = self.double.hooks.redeliver(
-            call.app.id, int(call.params["attempt_id"]), sink=self.double.hook_sink, now=int(self.double.clock())
-        )
-        if status == 404:
-            raise not_found()
-        if status == 422:
-            raise unprocessable("This delivery can no longer be redelivered.")
-        return 202, {}, []
 
     def _r_repo_installation(self, call: Call) -> Result:
         """``GET /repos/{owner}/{repo}/installation`` with the App's JWT: the App's installation that covers the

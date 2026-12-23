@@ -10,9 +10,10 @@ stored delivery's arrival (`newest_delivery_at`); per hook (`store.health`, at m
 walk is in progress, its last answered list request, its last failure, an import it asked for and its open gaps by
 reason; and the newest open gaps of every hook (`gaps`, at most `store.MAX_GAPS`, `truncated` when older ones were left
 out), each with GitHub's recorded answer of the route (`http_status`). A hook is healthy when its list was compared
-within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open and
-no import was asked for within `ledger.IMPORT_SECONDS`; the reasons are `not_compared`, `list_failed`, `missing` (open
-`failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong) and `import`. The other signals of
+within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open, no
+import was asked for within `ledger.IMPORT_SECONDS` and the last pass had a reading of the App's budget; the reasons
+are `not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's
+secret is wrong), `import` and `budget_unknown`. The other signals of
 section 5.1 (the projector, the lag by event time, the echo of own writes) come with later packages and are not part
 of it.
 """
@@ -79,7 +80,7 @@ def view(connection: Any, now: datetime) -> dict[str, Any]:
         "truncated": truncated,
     }
     if newest is not None:
-        found["newest_delivery_at"] = format_time(newest)
+        found["newest_delivery_at"] = format_time(newest[1])
     return found
 
 

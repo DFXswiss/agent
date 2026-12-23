@@ -34,8 +34,8 @@ this module, with the organization it acts for.
   executor's token source (`InstallationTokens`) where no shared provider is configured; without it the executor's
   writer is wired only on the shared provider, whose scope is that of its own installation (`merging.jobs`), never
   this installation's.
-- **The App's own webhook** (`AppHookDeliveries`, ADR-2032 S1): the list and the redelivery of the deliveries of the
-  installation's App's webhook with the App's JWT, for the job `deliveryledger.compare` only; no token is minted.
+- **The App's own webhook** (`AppHookDeliveries`, ADR-2032 S1a): the list of the deliveries of the installation's
+  App's webhook with the App's JWT, for the job `deliveryledger.compare` only; no token is minted.
 """
 
 from __future__ import annotations
@@ -61,6 +61,12 @@ _ORIGIN_RE = re.compile(r"https?://[a-z0-9.-]+(?::[0-9]{1,5})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _KEY_RE = re.compile(r"[0-9a-f]{64}")
 _NUMBER_RE = re.compile(r"[0-9]{1,15}")
+HOOK_TIMEOUT_SECONDS = 10.0
+"""The reader App's client timeout of each phase of a request (`_AppHttp`)."""
+HOOK_BODY_SECONDS = HOOK_TIMEOUT_SECONDS
+"""The time the body of a list answer of `AppHookDeliveries` may take from its headers on."""
+HOOK_PAGE_SECONDS = 4 * HOOK_TIMEOUT_SECONDS + HOOK_BODY_SECONDS
+"""The longest one list request of `AppHookDeliveries` lasts: pool, connect, send and headers, then the body."""
 RECORD_FIELDS = ("origin", "org", "key", "api", "writer")
 _REPO_PATH_RE = re.compile(r"/repos/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?P<name>[A-Za-z0-9._-]{1,100})(?:/|$)")
 IN_EFFECT = (
@@ -331,7 +337,7 @@ class _AppHttp:
         self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
             httpx.Client(
                 base_url=installation.api_url,
-                timeout=10.0,
+                timeout=HOOK_TIMEOUT_SECONDS,
                 transport=transport,
                 follow_redirects=False,
                 headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
@@ -473,11 +479,14 @@ class InstalledRepositories(_AppHttp):
 
 
 class AppHookDeliveries(_AppHttp):
-    """The list of deliveries of the installation's App's own webhook and their redelivery, with the App's JWT, which
-    needs no permission (ADR-2032 S1, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body
-    and `Link` header, `redeliver` GitHub's status; a request that GitHub does not answer is `listing.Failed`
-    (`unreachable`). Counted as every request of this client (`github_calls.INSTALLATION`, resource `app`). It keeps
-    the reading of the App's limit its own answers name (`budget`) and holds itself, sending nothing, until the time a
+    """The list of deliveries of the installation's App's own webhook, with the App's JWT, which needs no permission
+    (ADR-2032 S1a, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body and `Link` header.
+    One request lasts at most `HOOK_PAGE_SECONDS` (50 s): the client's 10 seconds for each of the pool, the connect, the
+    send and the headers, and the body within 10 seconds of the headers, read piece by piece and bounded by
+    `MAX_BODY_BYTES`, as the shared provider reads it. A request that GitHub does not answer is `listing.Failed`
+    (`unreachable`, `timeout`, counted as `no_answer` by S0's counter), a body too large or too slow `invalid_answer` or
+    `timeout`. Counted as every request of this client (`github_calls.INSTALLATION`, resource `app`). It keeps the
+    reading of the App's JWT limit its own answers name (`budget`) and holds itself, sending nothing, until the time a
     rate limit answer names (`throttled`): the reader's guard is never touched."""
 
     kind = "app"
@@ -498,42 +507,41 @@ class AppHookDeliveries(_AppHttp):
             return None
         return self._remaining
 
-    def _sent(self, method: str, path: str, params: dict[str, str | int] | None = None) -> Any:
+    def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
         import httpx  # noqa: PLC0415
 
         from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
-        from agent_hub.pulls.github_app import _hold_until  # noqa: PLC0415 - the reader's reading of a rate limit
+        from agent_hub.pulls.github_app import MAX_BODY_BYTES, _hold_until  # noqa: PLC0415 - the reader's bounds
 
-        now = self._clock()
-        if self._hold_until > now:
+        if self._hold_until > self._clock():
             raise listing.Failed("throttled")
-        try:
-            answer = self._client.request(
-                method, path, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
-            )
-        except httpx.HTTPError:
-            raise listing.Failed("unreachable") from None
-        remaining, reset = answer.headers.get("x-ratelimit-remaining", ""), answer.headers.get("x-ratelimit-reset", "")
-        if _NUMBER_RE.fullmatch(remaining) and _NUMBER_RE.fullmatch(reset):
-            self._remaining, self._reset_at = int(remaining), float(reset)
-        until = _hold_until(answer.status_code, answer.headers, answer.content, self._clock())
-        if until is not None and answer.status_code in (403, 429):
-            self._hold_until = until
-        return answer
-
-    def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
-        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
-
         params: dict[str, str | int] = {"per_page": listing.PER_PAGE}
         if cursor is not None:
             params["cursor"] = cursor
-        answer = self._sent("GET", listing.DELIVERIES_PATH, params)
-        return answer.status_code, answer.content, answer.headers.get("link")
-
-    def redeliver(self, attempt_id: int) -> int:
-        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
-
-        return int(self._sent("POST", listing.attempts_path(attempt_id)).status_code)
+        body = bytearray()
+        try:
+            with self._client.stream(
+                "GET", listing.DELIVERIES_PATH, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
+            ) as answer:
+                deadline = time.monotonic() + HOOK_BODY_SECONDS
+                for chunk in answer.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BODY_BYTES:
+                        raise listing.Failed("invalid_answer")
+                    if time.monotonic() > deadline:
+                        raise listing.Failed("timeout")
+                status, headers = answer.status_code, answer.headers
+        except httpx.TimeoutException:
+            raise listing.Failed("timeout") from None
+        except httpx.HTTPError:
+            raise listing.Failed("unreachable") from None
+        remaining, reset = headers.get("x-ratelimit-remaining", ""), headers.get("x-ratelimit-reset", "")
+        if _NUMBER_RE.fullmatch(remaining) and _NUMBER_RE.fullmatch(reset):
+            self._remaining, self._reset_at = int(remaining), float(reset)
+        until = _hold_until(status, headers, bytes(body), self._clock())
+        if until is not None and status in (403, 429):
+            self._hold_until = until
+        return status, bytes(body), headers.get("link")
 
 
 class _Process:

@@ -32,14 +32,15 @@
           },
           "reasons": {
             "type": "array",
-            "maxItems": 5,
+            "maxItems": 6,
             "items": {
               "enum": [
                 "not_compared",
                 "list_failed",
                 "missing",
                 "signature",
-                "import"
+                "import",
+                "budget_unknown"
               ]
             }
           },
@@ -160,10 +161,6 @@
           },
           "listed_at": {
             "$ref": "../common.json#/$defs/time"
-          },
-          "asks": {
-            "type": "integer",
-            "minimum": 0
           }
         },
         "required": [
@@ -172,8 +169,7 @@
           "reason",
           "http_status",
           "delivered_at",
-          "listed_at",
-          "asks"
+          "listed_at"
         ],
         "additionalProperties": false
       }

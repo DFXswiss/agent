@@ -6,7 +6,7 @@ which needs no permission (plan section 7, "until decided"):
 - the App of the installation this hub reads with (`github_access.installation_of`, the reader App of the provisioning
   record), through `github_access.AppHookDeliveries` (counted as `github_calls.INSTALLATION`);
 - the one App of DFX Agent while its provider is verified (`dfx_app.shared.current()`, `ready`), through
-  `DfxAppProvider.hook_page` and `hook_redeliver` (counted as `github_calls.DFX_APP`), under the provider's rate guard.
+  `DfxAppProvider.hook_page` (counted as `github_calls.DFX_APP`), under the provider's rate guard.
 
 **The kinds of a hook, in this one place.** A hook's key is `<kind>:<key>` and its kind is the key's prefix (the
 tables' CHECK holds both together): `app` for the webhook of a GitHub App (`app:<App ID>`; each App has one webhook,
@@ -49,12 +49,6 @@ class ProviderHook:
         except DfxAppError as failed:
             raise listing.Failed(failed.code) from None
 
-    def redeliver(self, attempt_id: int) -> int:
-        try:
-            return self._provider.hook_redeliver(attempt_id)
-        except DfxAppError as failed:
-            raise listing.Failed(failed.code) from None
-
     def budget(self, now: float) -> int | None:
         return self._provider.hook_budget(now)
 
@@ -78,6 +72,22 @@ def organization_hooks(config: Any) -> list[listing.Source]:
     """The owners' webhooks the hub may list (kind `owner`): none until open decision O-3 (module docstring)."""
     del config
     return []
+
+
+def expected(config: Any) -> frozenset[str]:
+    """The hooks of the Apps the hub is configured for, compared now or not: the reader App whose credentials the
+    configuration names (also while its installation's setting is incomplete) and DFX Agent while its provider exists
+    (also while it is unverified or refused). A hook of `expected` that `of` does not name is one that dropped out."""
+    found: set[str] = set()
+    credentials = getattr(config, "github_app", None)
+    if credentials is not None:
+        found.add(f"app:{credentials.app_id}")
+    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider's holder imports the configuration
+
+    provider = shared.current()
+    if provider is not None:
+        found.add(f"app:{provider.identity.app_id}")
+    return frozenset(found)
 
 
 def of(config: Any) -> list[listing.Source]:

@@ -1,8 +1,7 @@
-"""The webhook of a GitHub App in the double: its deliveries, their list and their redelivery (ADR-2032 S1).
+"""The webhook of a GitHub App in the double: its deliveries and their list (ADR-2032 S1a).
 
-GitHub keeps for every webhook the list of its delivery attempts and sends one again on request (`GET
-/app/hook/deliveries`, `POST /app/hook/deliveries/{id}/attempts`, both with the App's JWT). The double keeps one
-`AppHook` per App (`HookLedger`):
+GitHub keeps for every webhook the list of its delivery attempts (`GET /app/hook/deliveries` with the App's JWT); its
+redelivery comes with S1c. The double keeps one `AppHook` per App (`HookLedger`):
 
 - `configure`: the hook's URL, the secret it signs with and whether it is active; a deactivated hook sends nothing and
   lists nothing new (GitHub has no event for a deactivation; plan section 5.2 assumes that it lists nothing, which the
@@ -12,10 +11,8 @@ GitHub keeps for every webhook the list of its delivery attempts and sends one a
   answered (0 when nothing answered). `drop` records a failed attempt without posting (GitHub tried and failed);
   `listed` false keeps an attempt out of the list until `publish` (GitHub lists a delivery minutes after it was sent).
 - `page`: the attempts newest first, at most `per_page`, from `cursor` on, only those of the past `WINDOW_SECONDS`
-  (GitHub's three days); the cursor of the next page or None. Every attempt has its own ID; a redelivery keeps the
-  delivery ID (`guid`) and is marked `redelivery`.
-- `redeliver`: send the attempt's delivery again with its delivery ID, signed with the hook's secret of now: `202`,
-  `404` for an unknown attempt, `422` for one outside the three days.
+  (GitHub's three days); the cursor of the next page or None. Every attempt has its own ID and the delivery ID
+  (`guid`).
 
 The sink is a function `(url, headers, body) -> status` (`http_sink` posts with the standard library; a test passes
 one that posts to the hub it runs in process).
@@ -35,7 +32,7 @@ from typing import Any
 from agent_doubles.github import webhooks
 
 WINDOW_SECONDS = 3 * 86_400
-"""GitHub lists and redelivers the deliveries of the past three days."""
+"""GitHub lists the deliveries of the past three days."""
 Sink = Callable[[str, Mapping[str, str], bytes], int]
 
 
@@ -143,7 +140,7 @@ class HookLedger:
             return None
         delivery = webhooks.deliver(event, payload, hook.secret if secret is None else secret)
         status = 0 if drop else sink(hook.url, delivery.headers, delivery.body)
-        return self._record(hook, self._attempt(delivery, payload, now, status, redelivery=False, listed=listed))
+        return self._record(hook, self._attempt(delivery, payload, now, status, listed=listed))
 
     @staticmethod
     def _attempt(
@@ -152,7 +149,6 @@ class HookLedger:
         now: int,
         status: int,
         *,
-        redelivery: bool,
         listed: bool = True,
     ) -> Attempt:
         installation = payload.get("installation")
@@ -162,7 +158,7 @@ class HookLedger:
             0,
             delivery,
             now,
-            redelivery,
+            False,  # no redelivery in the double before S1c
             status,
             action if isinstance(action, str) else None,
             installation.get("id") if isinstance(installation, dict) else None,

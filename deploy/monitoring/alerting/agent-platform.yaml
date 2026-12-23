@@ -178,7 +178,8 @@
 #
 # agent-hub-github-deliveries-lost (warning, 0m). The ledger closed a gap as
 # expired or import within the last hour (agent_hub_github_delivery_gaps_closed_total):
-# a delivery GitHub no longer sends, or an import the owner's state needs.
+# a delivery that did not arrive within GitHub's three days, or an import the
+# owner's state needs.
 #
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
@@ -1182,8 +1183,10 @@ groups:
             not compared within 90 seconds), list_failed (GitHub refused the
             list), missing (deliveries GitHub could not deliver are open),
             signature (the route refused deliveries for their signature: the
-            hook's secret is wrong) or import (a walk asked for an import within
-            the last 10 minutes; it clears by itself). GET /v1/platform/github-mirror names the
+            hook's secret is wrong), import (a walk asked for an import within
+            the last 10 minutes; it clears by itself) or budget_unknown (GitHub's
+            answers named no remaining budget of the App; the ledger reads one
+            page a pass). GET /v1/platform/github-mirror names the
             hook and its gaps (runbook hub-operation.md).
         data:
           - refId: A
@@ -1234,10 +1237,10 @@ groups:
           summary: GitHub deliveries could not be had again ({{ $labels.closed_by }})
           description: >-
             Within the last hour the ledger of GitHub's deliveries (ADR-2032 S1)
-            closed a gap as expired (GitHub no longer sends the delivery, or
-            every redelivery failed) or import (more deliveries were missing in
-            one walk than redeliveries are worth, or the hub was down for longer
-            than GitHub's three days): the owner's state is to be read again
+            closed a gap as expired (the delivery did not arrive within GitHub's
+            three days) or import (more than 2 000 deliveries were missing in
+            one walk, or the hub compared nothing for longer than GitHub's three
+            days): the owner's state is to be read again
             (runbook hub-operation.md).
         data:
           - refId: A

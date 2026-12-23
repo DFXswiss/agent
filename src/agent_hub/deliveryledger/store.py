@@ -1,23 +1,23 @@
-"""The statements of the ledger (ADR-2032 S1, migration `20261222182000_github_delivery_ledger`).
+"""The statements of the ledger (ADR-2032 S1a, migration `20261222182000_github_delivery_ledger`).
 
-Every statement reads or writes by key, by the unique `(hook, delivery_id)` or through a partial index of the open
-gaps that starts with `hook`, so it reads only the hook's own open gaps; every one that changes gaps changes at most
-`BATCH` of them, so each stays within 100 ms whatever the table holds (ADR-1191; the job's statements are timed as the
-job's, `agent_hub.http.timing`; `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` asserts each plan). The
-open gaps per hook and reason are counted on the hook's row as they open and close (`open_failed`, `open_signature`), so
-no reader counts them.
+Every statement reads or writes by key, by the unique `(hook, delivery_id)`, through a partial index of the open gaps
+that starts with `hook`, or by a range of the primary key of `hub.github_delivery_raw`, so it reads only the hook's own
+gaps; every one that changes gaps changes at most `BATCH` of them, so each stays within 100 ms whatever the tables hold
+(ADR-1191; the job's statements are timed as the job's, `agent_hub.http.timing`;
+`tests/platform/hub/monitoring/test_delivery_ledger_timing.py` asserts each plan). The open gaps per hook and reason are
+counted on the hook's row as they open and close (`open_failed`, `open_signature`), so no reader counts them.
 
 - `claim`: the lease of one hook until `until` for the pass `holder`, its row made on first use; None while another
   pass holds it. `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
   still holds it, so no write of a pass whose lease ran out lands (`ledger.LeaseLost`). `release` ends it.
-- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index).
+- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index); `known_gaps`: which
+  of them are gaps of the hook already.
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once; the reasons of the
   rows that were new.
-- `close_stored`: close as `stored` the asked gaps whose delivery is stored now; their listing and arrival times.
-- `due`: the open gaps a redelivery is asked for now, newest first; `asked_one` counts an ask GitHub accepted,
-  `close_gone` closes a gap GitHub can no longer send.
-- `close_expired`, `close_exhausted`, `close_for_import`, `close_signature_for_import`: close what cannot be had again,
-  or what an import replaces.
+- `close_stored`: close as `stored` the open gaps whose delivery arrived, reading the stored deliveries after the hook's
+  cursor `stored_seq` in the order they arrived; `set_stored` moves the cursor.
+- `close_expired`, `close_for_import`, `close_signature_for_import`: close what GitHub no longer lists or what an import
+  replaces.
 - `save_walk`, `end_walk`, `failed`, `count_open`: the hook's row.
 - `health`, `newest_gaps`, `newest_delivery`: what the operator's route, the textfile and a first walk read.
 """
@@ -35,8 +35,11 @@ from agent_hub.deliveryledger.listing import Attempt
 BATCH = 50
 """Gaps one closing statement changes at most; the job repeats it while it changed `BATCH`. On one core 500 took 102 ms
 in the test of 2 001 missing deliveries, and 100 took up to 124 ms beside three more test workers under coverage."""
+STORED_BATCH = 200
+"""Stored deliveries `close_stored` reads after the hook's cursor at most: four passes' worth at the measured peak of
+6 417 deliveries an hour (54 a pass)."""
 SETTLED = {400: "request", 403: "owner", 413: "size"}
-"""The answers of the route that a redelivery would get again, by the reason a gap keeps (plan section 5.1)."""
+"""The answers of the route that GitHub would get again, by the reason a gap keeps (plan section 5.1)."""
 HELD = (409,)
 """Answers besides `2XX` that mean the hub holds the delivery: `409` is the route's replay guard."""
 OPEN_REASONS = ("failed", "signature")
@@ -48,22 +51,16 @@ class Claimed:
 
     compared_through: datetime | None
     compared_at: datetime | None
+    swept_through: datetime | None
     walk_cursor: str | None
     walk_top_at: datetime | None
     walk_started_at: datetime | None
     walk_missing: int
     walk_floor: datetime | None
+    walk_sweep: bool
+    stored_seq: int | None
     accepted_at: datetime | None
     open_signature: int
-
-
-@dataclass(frozen=True)
-class Due:
-    """An open gap to ask a redelivery for."""
-
-    delivery_id: str
-    attempt_id: int
-    asks: int
 
 
 def reason_of(http_status: int) -> str | None:
@@ -81,8 +78,8 @@ CLAIM = (
     " VALUES (%(hook)s, %(kind)s, %(now)s, %(now)s, %(until)s, %(holder)s)"
     " ON CONFLICT (hook) DO UPDATE SET lease_until = EXCLUDED.lease_until, lease_holder = EXCLUDED.lease_holder,"
     " updated_at = EXCLUDED.updated_at WHERE h.lease_until IS NULL OR h.lease_until <= %(now)s"
-    " RETURNING compared_through, compared_at, walk_cursor, walk_top_at, walk_started_at, walk_missing, walk_floor,"
-    " accepted_at, open_signature"
+    " RETURNING compared_through, compared_at, swept_through, walk_cursor, walk_top_at, walk_started_at, walk_missing,"
+    " walk_floor, walk_sweep, stored_seq, accepted_at, open_signature"
 )
 
 
@@ -93,7 +90,9 @@ def claim(connection: Any, hook: str, kind: str, *, holder: UUID, until: datetim
     ).fetchone()
     if row is None:
         return None
-    return Claimed(row[0], row[1], row[2], row[3], row[4], int(row[5]), row[6], row[7], int(row[8]))
+    return Claimed(
+        row[0], row[1], row[2], row[3], row[4], row[5], int(row[6]), row[7], bool(row[8]), row[9], row[10], int(row[11])
+    )
 
 
 HOLD = "SELECT 1 FROM hub.gh_hook_health WHERE hook = %s AND lease_holder = %s AND lease_until > %s FOR UPDATE"
@@ -120,6 +119,17 @@ def stored_of(connection: Any, delivery_ids: Sequence[str]) -> frozenset[str]:
     rows = connection.execute(
         "SELECT delivery_id FROM hub.github_delivery_raw WHERE delivery_id = ANY(%s)", (list(delivery_ids),)
     ).fetchall()
+    return frozenset(str(row[0]) for row in rows)
+
+
+KNOWN_GAPS = "SELECT delivery_id FROM hub.gh_delivery_gap WHERE hook = %s AND delivery_id = ANY(%s)"
+
+
+def known_gaps(connection: Any, hook: str, delivery_ids: Sequence[str]) -> frozenset[str]:
+    """The listed delivery IDs that are gaps of the hook already, open or closed (the unique `(hook, delivery_id)`)."""
+    if not delivery_ids:
+        return frozenset()
+    rows = connection.execute(KNOWN_GAPS, (hook, list(delivery_ids))).fetchall()
     return frozenset(str(row[0]) for row in rows)
 
 
@@ -161,78 +171,39 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
 
 
 CLOSE_STORED = (
-    "UPDATE hub.gh_delivery_gap g SET closed_at = %(now)s, closed_by = 'stored' FROM ("
-    "SELECT o.id, r.received_at FROM hub.gh_delivery_gap o"
-    " JOIN hub.github_delivery_raw r ON r.delivery_id = o.delivery_id"
-    " WHERE o.hook = %(hook)s AND o.closed_at IS NULL AND o.asked_at IS NOT NULL ORDER BY o.asked_at LIMIT %(n)s) s"
-    " WHERE g.id = s.id AND g.closed_at IS NULL"
-    " RETURNING g.reason, g.listed_at, s.received_at"
+    "WITH r AS (SELECT seq, delivery_id, received_at FROM hub.github_delivery_raw WHERE seq > %(after)s"
+    " ORDER BY seq LIMIT %(n)s),"
+    " c AS (UPDATE hub.gh_delivery_gap g SET closed_at = %(now)s, closed_by = 'stored' FROM r"
+    " WHERE g.hook = %(hook)s AND g.delivery_id = r.delivery_id AND g.closed_at IS NULL RETURNING g.reason)"
+    " SELECT (SELECT count(*) FROM r), (SELECT max(seq) FROM r WHERE received_at < %(settled)s),"
+    " ARRAY(SELECT reason FROM c)"
 )
 
 
-def close_stored(connection: Any, hook: str, now: datetime) -> list[tuple[str, datetime, datetime]]:
-    """Close at most `BATCH` asked gaps of the hook whose delivery is stored now (the index `gh_delivery_gap_asked`):
-    `(reason, listed_at, received_at)` of each."""
-    rows = connection.execute(CLOSE_STORED, {"hook": hook, "now": now, "n": BATCH}).fetchall()
-    return [(str(row[0]), row[1], row[2]) for row in rows]
+@dataclass(frozen=True)
+class Stored:
+    """What one `close_stored` read and closed."""
+
+    read: int
+    settled_seq: int | None
+    closed: list[str]
 
 
-DUE = (
-    "SELECT delivery_id, attempt_id, asks FROM hub.gh_delivery_gap"
-    " WHERE hook = %(hook)s AND closed_at IS NULL AND reason = %(reason)s AND delivered_at < %(before)s"
-    " AND delivered_at >= %(window)s AND asks < %(max)s AND (asked_at IS NULL OR asked_at < %(reask)s)"
-    " ORDER BY delivered_at DESC LIMIT %(n)s"
-)
+def close_stored(connection: Any, hook: str, *, after: int, settled: datetime, now: datetime) -> Stored:
+    """Close as `stored` the open gaps of the hook whose delivery is among the next `STORED_BATCH` stored deliveries
+    after `after` (by `seq`): how many it read, the newest `seq` among them that arrived before `settled` (the cursor
+    may move there: a delivery that arrived since may still be committed out of order), the closed gaps' reasons."""
+    row = connection.execute(
+        CLOSE_STORED, {"after": after, "n": STORED_BATCH, "hook": hook, "settled": settled, "now": now}
+    ).fetchone()
+    return Stored(int(row[0]), row[1], [str(reason) for reason in row[2]])
 
 
-def due(
-    connection: Any,
-    hook: str,
-    reason: str,
-    *,
-    before: datetime,
-    window: datetime,
-    max_asks: int,
-    reask: datetime,
-    limit: int,
-) -> list[Due]:
-    """The open gaps of `reason` sent before `before` and inside GitHub's `window`, asked fewer than `max_asks` times
-    and not since `reask`, newest first, at most `limit` (the partial index of the reason)."""
-    rows = connection.execute(
-        DUE,
-        {
-            "hook": hook,
-            "reason": reason,
-            "before": before,
-            "window": window,
-            "max": max_asks,
-            "reask": reask,
-            "n": limit,
-        },
-    ).fetchall()
-    return [Due(str(row[0]), int(row[1]), int(row[2])) for row in rows]
-
-
-ASKED_ONE = (
-    "UPDATE hub.gh_delivery_gap SET asks = asks + 1, asked_at = %s WHERE hook = %s AND delivery_id = %s"
-    " AND closed_at IS NULL"
-)
-
-
-def asked_one(connection: Any, hook: str, delivery_id: str, now: datetime) -> None:
-    """Count an ask GitHub accepted (`202`)."""
-    connection.execute(ASKED_ONE, (now, hook, delivery_id))
-
-
-CLOSE_GONE = (
-    "UPDATE hub.gh_delivery_gap SET closed_at = %s, closed_by = 'expired' WHERE hook = %s AND delivery_id = %s"
-    " AND closed_at IS NULL RETURNING reason"
-)
-
-
-def close_gone(connection: Any, hook: str, delivery_id: str, now: datetime) -> list[str]:
-    """Close as `expired` the gap GitHub answered `404` or `422` to (it cannot send it again)."""
-    return [str(row[0]) for row in connection.execute(CLOSE_GONE, (now, hook, delivery_id)).fetchall()]
+def set_stored(connection: Any, hook: str, seq: int, now: datetime) -> None:
+    """Move the hook's cursor of the stored deliveries to `seq`."""
+    connection.execute(
+        "UPDATE hub.gh_hook_health SET stored_seq = %s, updated_at = %s WHERE hook = %s", (seq, now, hook)
+    )
 
 
 CLOSE_EXPIRED = (
@@ -241,28 +212,13 @@ CLOSE_EXPIRED = (
     " AND delivered_at < %(window)s ORDER BY delivered_at LIMIT %(n)s) s"
     " WHERE g.id = s.id AND g.closed_at IS NULL RETURNING g.reason"
 )
-CLOSE_EXHAUSTED = (
-    "UPDATE hub.gh_delivery_gap g SET closed_at = %(now)s, closed_by = 'expired' FROM ("
-    "SELECT id FROM hub.gh_delivery_gap WHERE hook = %(hook)s AND closed_at IS NULL AND asked_at IS NOT NULL"
-    " AND asked_at < %(reask)s AND asks >= %(max)s ORDER BY asked_at LIMIT %(n)s) s"
-    " WHERE g.id = s.id AND g.closed_at IS NULL RETURNING g.reason"
-)
 
 
 def close_expired(connection: Any, hook: str, reason: str, window: datetime, now: datetime) -> list[str]:
-    """Close as `expired` at most `BATCH` open gaps of the hook and `reason` sent before `window` (GitHub sends them no
+    """Close as `expired` at most `BATCH` open gaps of the hook and `reason` sent before `window` (GitHub keeps them no
     more; the index of the reason)."""
     rows = connection.execute(
         CLOSE_EXPIRED, {"hook": hook, "reason": reason, "window": window, "now": now, "n": BATCH}
-    ).fetchall()
-    return [str(row[0]) for row in rows]
-
-
-def close_exhausted(connection: Any, hook: str, max_asks: int, reask: datetime, now: datetime) -> list[str]:
-    """Close as `expired` at most `BATCH` open gaps of the hook asked `max_asks` times, the last before `reask`, and not
-    stored (the index `gh_delivery_gap_asked`)."""
-    rows = connection.execute(
-        CLOSE_EXHAUSTED, {"hook": hook, "max": max_asks, "reask": reask, "now": now, "n": BATCH}
     ).fetchall()
     return [str(row[0]) for row in rows]
 
@@ -316,8 +272,8 @@ def count_open(connection: Any, hook: str, opened: Iterable[str], closed: Iterab
 
 SAVE_WALK = (
     "UPDATE hub.gh_hook_health SET walk_cursor = %s, walk_top_at = %s, walk_started_at = %s, walk_missing = %s,"
-    " walk_floor = %s, accepted_at = GREATEST(accepted_at, %s), listed_at = %s, error = NULL, error_at = NULL,"
-    " updated_at = %s WHERE hook = %s"
+    " walk_floor = %s, walk_sweep = %s, accepted_at = GREATEST(accepted_at, %s), listed_at = %s, error = NULL,"
+    " error_at = NULL, budget_unknown = %s, updated_at = %s WHERE hook = %s"
 )
 
 
@@ -330,17 +286,24 @@ def save_walk(
     started_at: datetime,
     missing: int,
     floor: datetime | None,
+    sweep: bool,
     accepted_at: datetime | None,
+    budget_unknown: bool,
     now: datetime,
 ) -> None:
     """Keep the walk in progress for the next pass, and the hook's answered list request."""
-    connection.execute(SAVE_WALK, (cursor, top_at, started_at, missing, floor, accepted_at, now, now, hook))
+    connection.execute(
+        SAVE_WALK,
+        (cursor, top_at, started_at, missing, floor, sweep, accepted_at, now, budget_unknown, now, hook),
+    )
 
 
 END_WALK = (
     "UPDATE hub.gh_hook_health SET compared_through = COALESCE(%(through)s, compared_through), compared_at = %(now)s,"
+    " swept_through = CASE WHEN %(sweep)s THEN COALESCE(%(through)s, swept_through) ELSE swept_through END,"
     " walk_cursor = NULL, walk_top_at = NULL, walk_started_at = NULL, walk_missing = 0, walk_floor = NULL,"
-    " accepted_at = GREATEST(accepted_at, %(accepted)s), listed_at = %(now)s, error = NULL, error_at = NULL,"
+    " walk_sweep = false, accepted_at = GREATEST(accepted_at, %(accepted)s), listed_at = %(now)s, error = NULL,"
+    " error_at = NULL, budget_unknown = %(unknown)s,"
     " import_reason = CASE WHEN %(reason)s::text IS NOT NULL THEN %(reason)s"
     " WHEN import_at <= %(consumed)s THEN NULL ELSE import_reason END,"
     " import_at = CASE WHEN %(reason)s::text IS NOT NULL THEN %(now)s"
@@ -354,19 +317,23 @@ def end_walk(
     hook: str,
     *,
     through_at: datetime | None,
+    sweep: bool,
     accepted_at: datetime | None,
     import_reason: str | None,
+    budget_unknown: bool,
     consumed: datetime,
     now: datetime,
 ) -> None:
-    """End the walk: the list is compared through `through_at` at `now`; an import it asks for is recorded, and an
-    import recorded before `consumed` is cleared (`ledger.IMPORT_SECONDS`)."""
+    """End the walk: the list is compared through `through_at` at `now`, and swept through it when the walk was a sweep;
+    an import it asks for is recorded, and an import recorded before `consumed` is cleared (`ledger.IMPORT_SECONDS`)."""
     connection.execute(
         END_WALK,
         {
             "through": through_at,
+            "sweep": sweep,
             "accepted": accepted_at,
             "reason": import_reason,
+            "unknown": budget_unknown,
             "consumed": consumed,
             "now": now,
             "hook": hook,
@@ -374,11 +341,11 @@ def end_walk(
     )
 
 
-def failed(connection: Any, hook: str, code: str, now: datetime) -> None:
+def failed(connection: Any, hook: str, code: str, budget_unknown: bool, now: datetime) -> None:
     """Record that the hook's list request failed with `code`; the walk stays where it was."""
     connection.execute(
-        "UPDATE hub.gh_hook_health SET error = %s, error_at = %s, updated_at = %s WHERE hook = %s",
-        (code, now, now, hook),
+        "UPDATE hub.gh_hook_health SET error = %s, error_at = %s, budget_unknown = %s, updated_at = %s WHERE hook = %s",
+        (code, now, budget_unknown, now, hook),
     )
 
 
@@ -404,11 +371,13 @@ class Health:
     import_at: datetime | None
     open_failed: int
     open_signature: int
+    budget_unknown: bool
 
 
 HEALTH = (
     "SELECT hook, kind, compared_through, compared_at, walk_started_at IS NOT NULL, listed_at, error, error_at,"
-    " import_reason, import_at, open_failed, open_signature FROM hub.gh_hook_health ORDER BY hook LIMIT %s"
+    " import_reason, import_at, open_failed, open_signature, budget_unknown FROM hub.gh_hook_health"
+    " ORDER BY hook LIMIT %s"
 )
 
 
@@ -416,18 +385,32 @@ def health(connection: Any) -> list[Health]:
     """Every hook's row, by key, at most `MAX_HOOKS`."""
     rows = connection.execute(HEALTH, (MAX_HOOKS,)).fetchall()
     return [
-        Health(str(r[0]), str(r[1]), r[2], r[3], bool(r[4]), r[5], r[6], r[7], r[8], r[9], int(r[10]), int(r[11]))
+        Health(
+            str(r[0]),
+            str(r[1]),
+            r[2],
+            r[3],
+            bool(r[4]),
+            r[5],
+            r[6],
+            r[7],
+            r[8],
+            r[9],
+            int(r[10]),
+            int(r[11]),
+            bool(r[12]),
+        )
         for r in rows
     ]
 
 
 _NEWEST_OF = (
-    "(SELECT hook, delivery_id, event, action, reason, http_status, delivered_at, listed_at, asks"
+    "(SELECT hook, delivery_id, event, action, reason, http_status, delivered_at, listed_at"
     " FROM hub.gh_delivery_gap WHERE hook = h.hook AND closed_at IS NULL AND reason = '{reason}'"
     " ORDER BY delivered_at DESC LIMIT %(n)s)"
 )
 NEWEST_GAPS = (
-    "SELECT g.hook, g.delivery_id, g.event, g.action, g.reason, g.http_status, g.delivered_at, g.listed_at, g.asks"
+    "SELECT g.hook, g.delivery_id, g.event, g.action, g.reason, g.http_status, g.delivered_at, g.listed_at"
     " FROM (SELECT hook FROM hub.gh_hook_health ORDER BY hook LIMIT %(hooks)s) h CROSS JOIN LATERAL ("
     + _NEWEST_OF.format(reason="failed")
     + " UNION ALL "
@@ -451,16 +434,15 @@ def newest_gaps(connection: Any) -> tuple[list[dict[str, Any]], bool]:
             "http_status": int(r[5]),
             "delivered_at": r[6],
             "listed_at": r[7],
-            "asks": int(r[8]),
         }
         for r in rows[:MAX_GAPS]
     ], len(rows) > MAX_GAPS
 
 
-NEWEST_DELIVERY = "SELECT received_at FROM hub.github_delivery_raw ORDER BY seq DESC LIMIT 1"
+NEWEST_DELIVERY = "SELECT seq, received_at FROM hub.github_delivery_raw ORDER BY seq DESC LIMIT 1"
 
 
-def newest_delivery(connection: Any) -> datetime | None:
-    """When the newest stored delivery arrived (the primary key's last row)."""
+def newest_delivery(connection: Any) -> tuple[int, datetime] | None:
+    """The `seq` and arrival of the newest stored delivery (the primary key's last row)."""
     row = connection.execute(NEWEST_DELIVERY).fetchone()
-    return None if row is None else row[0]
+    return None if row is None else (int(row[0]), row[1])

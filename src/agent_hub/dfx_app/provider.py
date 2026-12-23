@@ -68,10 +68,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   verification is at most `VERIFY_SECONDS` old (`head_read_stale`). Any refusal - also a removed authorization or a
   refusal of the provider's own binding - ends it and drops its tokens at once; no other operation, role or writer
   ever reaches it.
-- **The App's own webhook** (ADR-2032 S1): `hook_page` and `hook_redeliver` list and redeliver the deliveries of the
-  App's webhook with the App's JWT, which needs no permission and mints no token, under the same rate guard and bounds;
-  only the job `deliveryledger.compare` calls them, and only while the provider is verified
-  (`agent_hub.deliveryledger.sources`).
+- **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
+  which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
+  reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
+  and only while the provider is verified (`agent_hub.deliveryledger.sources`).
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -304,6 +304,15 @@ def _account(value: object) -> Account | None:
     return Account(account_id, login)
 
 
+def _reading(headers: httpx.Headers, now: float) -> tuple[int, float] | None:
+    """The remaining points and the reset (at most `MAX_WAIT_SECONDS` ahead) an answer names, None without both."""
+    remaining, reset = headers.get("x-ratelimit-remaining", ""), headers.get("x-ratelimit-reset", "")
+    found = remaining + reset
+    if not (remaining.isdigit() and reset.isdigit() and found.isascii() and len(found) <= 30):
+        return None
+    return int(remaining), _bounded(float(reset), now)
+
+
 def _repo_parts(repo: str) -> tuple[str, str]:
     owner, separator, name = repo.partition("/")
     if (
@@ -367,6 +376,8 @@ class DfxAppProvider:
         self.guard = RateGuard()
         self._ledger_hold = 0.0
         """Until when a rate limit answer to a request of the ledger holds the ledger's requests (`_send`)."""
+        self._ledger_reading: tuple[int, float] | None = None
+        """The remaining points and the reset of the App's JWT limit as the ledger's own last answer named them."""
         self.meter_identity = hub_meter.identity_of(self._app.installation_id)
         """The installation as the hub's meter names it (`hub_meter`, ADR-1914 section 2a)."""
         self.app_meter_identity = hub_meter.app_identity_of(self._app.app_id)
@@ -532,9 +543,9 @@ class DfxAppProvider:
     ) -> tuple[int, httpx.Headers, bytes]:
         """One request; `app` marks one with the App's JWT, whose answer the meter takes as the App's own bucket, and
         `installation` the installation whose token it carries when that is not the provider's own (`_meter_of`). A
-        request of the ledger (`ledger`, `hook_page`, `hook_redeliver`) waits also for the ledger's own hold, and a
-        rate limit answer to it holds only the ledger (`_ledger_hold`): the meter takes GitHub's word, but the guard
-        the token mints use is neither held nor given that reading (ADR-2032 S1, the App's budget)."""
+        request of the ledger (`ledger`, `hook_page`) waits also for the ledger's own hold; its answer goes to the meter
+        and to the ledger's own reading of the App's JWT limit (`_ledger_reading`), never to the guard, and a rate limit
+        answer to it holds only the ledger (`_ledger_hold`) (ADR-2032 S1a, the App's budget)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
         self._admitted(resource, app=app, installation=installation)
         if ledger and self._ledger_hold > self._clock():
@@ -548,8 +559,9 @@ class DfxAppProvider:
         now = self._clock()
         until = _hold_until(status, answer_headers, body, now)
         limited = until is not None and status in (403, 429)
-        if ledger and limited:
+        if ledger:
             hub_meter.METER.headers(self._meter_of(app, installation), answer_headers, default=resource, status=status)
+            self._ledger_reading = _reading(answer_headers, now) or self._ledger_reading
         else:
             self._observe(answer_headers, resource=resource, app=app, installation=installation, status=status)
         if until is not None and limited:
@@ -846,27 +858,17 @@ class DfxAppProvider:
         )
         return status, body, headers.get("link")
 
-    def hook_redeliver(self, attempt_id: int) -> int:
-        """Ask GitHub to send the App webhook's attempt `attempt_id` again, with the App's JWT (`hook_page`); GitHub's
-        status. A redelivery is a write at GitHub that this hub's job sends as the central executor of E-93 point 7."""
-        status, _headers, _body = self._send(
-            "POST",
-            ledger_listing.attempts_path(attempt_id),
-            f"Bearer {app_jwt(self._app, self._clock())}",
-            app=True,
-            ledger=True,
-        )
-        return status
-
     def hook_budget(self, now: float) -> int | None:
-        """The points the guard's reading leaves at `now` for the ledger (`listing.Source.budget`): 0 while the guard
-        or the ledger's own hold holds, None without a reading of the current window."""
+        """The points of the App's own JWT limit the ledger's last answer left at `now` (`listing.Source.budget`): 0
+        while the guard or the ledger's own hold holds, None without a reading of the current window. Only the ledger's
+        own answers make the reading (`_send` with `ledger`); the guard's, fed by every other answer of the provider,
+        is never it."""
         if not self.guard.admits(now) or self._ledger_hold > now:
             return 0
-        guard = self.guard
-        if guard.remaining is None or guard.reset_at is None or now >= guard.reset_at:
+        reading = self._ledger_reading
+        if reading is None or now >= reading[1]:
             return None
-        return guard.remaining
+        return reading[0]
 
     # --- the head read installation --------------------------------------------------------------------------------
 

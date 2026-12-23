@@ -37,8 +37,7 @@
       "reason": "failed",
       "http_status": 0,
       "delivered_at": "2026-12-22T18:00:05.000Z",
-      "listed_at": "2026-12-22T18:00:29.000Z",
-      "asks": 1
+      "listed_at": "2026-12-22T18:00:29.000Z"
     }
   ],
   "truncated": false
