@@ -2763,6 +2763,9 @@
    "NAME_MAX": "size",
    "REPO_MAX": "size",
    "STARTS_MAX": "answer"
+  },
+  "src/agent_hub/subscriptions/shared.py": {
+   "ADMIN_PRIVATE_LIMIT": "rate"
   }
  },
  "slices": {

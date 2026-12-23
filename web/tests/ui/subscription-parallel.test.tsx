@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { A, body, reading, type SubHub, world } from '../core/credentials/sub-hub';
+import { adminPrivateTexts, configured } from './admin-private';
 import { mount } from './chat-world';
 import { device, features, PARALLEL } from './device-requests';
 
@@ -21,12 +22,12 @@ const MAILBOX = {
   email: 'sub@example.com',
 };
 
-async function page(options: { seed?: (hub: SubHub) => Promise<void> } = {}) {
+async function page(options: { seed?: (hub: SubHub) => Promise<void>; locale?: 'en' | 'de' } = {}) {
   const { t, hub } = await world();
   await options.seed?.(hub);
   features(t, PARALLEL);
   const d = device(t);
-  mount(t, [{ path: '/s', element: <SubscriptionManager /> }], '/s');
+  mount(t, [{ path: '/s', element: <SubscriptionManager /> }], '/s', options.locale);
   return { t, hub, d };
 }
 
@@ -137,6 +138,26 @@ describe('adding one subscription on a parallel device', () => {
     await waitFor(() => expect(screen.getByTestId('claude.code.failed')).toHaveAttribute('data-code', 'rate_limited'));
     expect(screen.queryByTestId('claude.verify.clicked')).toBeNull();
   });
+});
+
+describe("the note on a release for an admin's private organization (ADR-1907)", () => {
+  for (const [locale, text] of adminPrivateTexts) {
+    it(`adding a subscription shows it only while the hub has the switch on (${locale})`, async () => {
+      const { t } = await page({ locale });
+      fireEvent.click(await screen.findByTestId('submanage.add'));
+      const orgs = await screen.findByTestId('subadd.orgs');
+      expect(within(orgs).getByTestId(`subadd.orgs.${t.org}`)).toBeVisible();
+      // an older hub's configuration names no such switch, and a hub with it off: no note
+      for (const on of [undefined, false] as const) {
+        configured(t, on);
+        expect(within(orgs).queryByTestId('subadd.orgs.admin-private')).toBeNull();
+      }
+      configured(t, true);
+      expect(within(orgs).getByTestId('subadd.orgs.admin-private')).toHaveTextContent(text);
+      configured(t, false);
+      expect(within(orgs).queryByTestId('subadd.orgs.admin-private')).toBeNull();
+    });
+  }
 });
 
 describe('adding several subscriptions', () => {
