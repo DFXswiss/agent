@@ -35,7 +35,7 @@ The reason for the second part is that reviews hold pull requests today which im
   A task has no list of what remains to be done.
 - Besides reviews, these records are posted as comments today: the local CI report, the visual review, the release record, the coordinator's closing comment, the lists of findings a session posts, notices that a pull request waits or is blocked, and, in repositories that run the guard workflow, the guard's own records.
 
-Measured on the production hub on 2026-12-22 ([GitHub request inventory](github-request-inventory.md), section 0): the sessions of the platform's main workgroup made 28 comment operations in the measured hour, each counted with about 6 GitHub requests.
+Measured on the production hub on 2026-12-22 ([GitHub request inventory](github-request-inventory.md), section 0): the sessions of the platform's main workgroup made 28 comment operations in the measured hour; section 6.1 reckons each at about 6 GitHub requests.
 In the hour 11:43 to 12:43 UTC the hub received 65 `issue_comment` deliveries, all of its deliveries of that event and not only those of the main workgroup, and its reader answers each with a read of the pull request.
 
 ## Principles
@@ -109,6 +109,7 @@ A record has two halves.
   It is extended by the clear half; no second operation appears.
 - The registration of the operation carries the clear facts beside the sealed parameters, as the registration of a review comment carries its facts (review, run, head, defects, `blocks_merge`, posted) today ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
   Unlike that registration, which names the pull request only as a sealed link tag, it names repository and number in clear, as the hub already keeps them for every linked pull request of a core repository (`hub.core_pull_task`).
+  For a pull request outside the core repositories the registration stays as today: the pull request only as the sealed link tag, no record row, and the review is still a comment.
   The hub checks them: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding, the row of `hub.core_review` and the review columns of `hub.core_pull`.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
@@ -130,6 +131,7 @@ A record has two halves.
 - The code, the title and the text with the link, and the checks of GitHub Actions.
 - What people write there by hand; the hub keeps reading it, and no rule depends on a comment.
 - Records posted before the change stay where they are; the hub has parsed them already and keeps their rows.
+- The review comments of pull requests outside the core repositories, whose repository and number the hub does not keep in clear.
 
 ### Who sees a record
 
@@ -237,6 +239,8 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
 - Merge: Review 1 and Review 2 exist at the head, and neither has an open merge blocker; the other conditions (checks, conflicts, approvals) stay as they are.
   The count of to-dos is no condition.
   This replaces "Review 2 reports zero defects" in [a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) and the field `blocks_merge` of the review's machine block, which becomes the count of merge blockers.
+- Ready: the same holds for Ready.
+  The condition "a clean Review 2 comment" of [no Ready before Review 1 and Review 2](adr/1298-no-ready-before-review-1-and-review-2.md) becomes a Review 2 record without an open merge blocker at the head, and its refusal `review2_defects` counts merge blockers only.
 - Done: a task is finished when none of its pull requests is open and its list has no open to-do.
   Both bookings of a finished task get this second condition: the `task.complete` a session requests, and the booking the hub makes by itself once the task's pull requests are merged or closed (`agent_hub.tasks.completion`, job `contexts.pulls_done`).
 - Self-contained pull requests: the quality rule of [`docs/a38.md`](../a38.md) that a finding is fixed in the pull request holds for merge blockers.
