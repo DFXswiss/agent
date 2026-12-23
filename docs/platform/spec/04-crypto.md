@@ -420,6 +420,12 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org admin
+- Kind: `subscription.address` (`ref` = the subscription's record ID; `wg`, `task` empty; the e-mail address `{email}` of a subscription the organization's sessions may use, for its members, ADR-1892 amendment of 2026-12-23;
+  the hub takes it only from an author who may open the record - an active admin for one the organization owns, the owner or the owner's agent for a person's -, at most 10 per record and scope;
+  a reader checks it once more: an active admin for one the organization owns, the owner for a person's, a holder of the platform role `operator` for one of the pool)
+  - Scope: org
+  - Author: user
+  - Right required at `lh` and at receipt: org member
 - Kind: `milestone.profile` / `milestone.item` (`ref` = the milestone or item ID, a UUIDv7; `wg`, `task` empty; the title and goal of a milestone of the organization and the texts of its checklist items, ADR-1049 §2; taken by the hub only through the milestone routes, which check the manager's or contributor's right, and only while the feature `milestones` is on)
   - Scope: org
   - Author: user
@@ -2300,6 +2306,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b;
   never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`;
   never repository, number, branch, path or text
+  - Writer: for a closed task's link the hub writes the state (`merged`, `closed`, `checking`) and both times itself from its reader's row of the pull request the link's watch row names, and clears the conflict key (ADR-608 amendment of 2026-12-22); it learns nothing beyond what the watch row already names.
   - Purpose: the order of the assignment, `pr list`/`pr show` without a device read (except `pr show` of a kept conflict), once per conflict, the notice for a session that ended (relayed to the task's next session)
 - Data: Repository overview (ADR-1035): per watched entry its ID, organization, workgroup, epoch, the sealed name (§4.11c), who added and removed it and when, the time, device and error code of the newest report; per repository snapshot whether it is private, the count of open issues and the CI state (`success`, `failure`, `pending`, `none` or absent) of `develop`, `staging` and `main`;
   per version of a pull request its opaque tag, `state`, `class`, `draft`, `release`, `counted`, `ci`, `mergeable`, `review`, the epoch, the sealed body, the opaque `fp` and the opaque `pr_link` tags of the pull request (which tie it to a task's link, ADR-608); every change (`opened`, `merged`, `closed`, a class change, a branch's CI change) with its time;

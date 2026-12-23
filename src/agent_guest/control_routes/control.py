@@ -30,7 +30,10 @@ the first Stop ends a subagent). The end of a turn also closes the session's com
 compaction the client starts after it sends its own ``PreCompact``. The op answers the session state after the call.
 ``final_text`` (only with ``failed`` false) is the turn's final text of a ``Stop``: for a main session started with the
 hub's moved-target rule the ``idle`` record names the rule's version as ``moved_target`` when the text matches it
-(``agent_guest.moved_target``, ADR-1316 D-5); the text itself is neither journaled nor kept.
+(``agent_guest.moved_target``, ADR-1316 D-5); the text itself is neither journaled nor kept. For a main session
+started with the hub's early-stop rule whose text the moved-target rule did not match, the ``idle`` record names
+``early_stop {rule, cause}`` when the text ends the turn early while the last instruction of a person asked for work
+(``agent_guest.early_stop``, pull request #2194); again only the rule's version and the kind, never the text.
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
-from agent_guest import contexts, delivery, moved_target, registry, sessions, tmux
+from agent_guest import contexts, delivery, registry, sessions, tmux, turn_rules
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
@@ -155,10 +158,12 @@ def mark_idle(
     claude_session_id: str | None,
     stop_error: str | None = None,
     moved_target: int | None = None,
+    *,
+    early: dict[str, Any] | None = None,
 ) -> bool:
-    """``working`` -> ``idle`` (journal and cache in one transaction, with the ``stop_error`` of a failed turn and the
-    version of the moved-target rule its final text matched, ``moved_target``); ``False`` when the session was not
-    working."""
+    """``working`` -> ``idle`` (journal and cache in one transaction, with the ``stop_error`` of a failed turn, the
+    version of the moved-target rule its final text matched, ``moved_target``, and the early stop it ended with,
+    ``early_stop``); ``False`` when the session was not working."""
     at = iso_ms(context.journal.clock.now())
     with context.journal.transaction() as db:
         session = context.state.session(session_id)
@@ -176,22 +181,10 @@ def mark_idle(
             body["stop_error"] = stop_error
         if moved_target is not None:
             body["moved_target"] = moved_target
+        if early is not None:
+            body["early_stop"] = early
         context.journal.insert(db, "session.state", body, session_id)
     return True
-
-
-def _moved_target(context: ControlContext, session_id: str, final_text: str | None) -> int | None:
-    """The version of the hub's moved-target rule the final text of a main session's turn matches
-    (``agent_guest.moved_target``, ADR-1316 D-5); None for a subagent, a session started without a rule, a turn without
-    a final text or one that does not match. A rule that cannot be applied changes nothing about the turn's end."""
-    if final_text is None or _subagent(context, session_id):
-        return None
-    try:
-        return moved_target.matches(moved_target.rule_of(sessions.manager(context)._meta(session_id)), final_text)
-    except Exception:  # the end of the turn never fails for the check
-        sys.stderr.write("agent-guest-control: moved-target check failed\n")
-        traceback.print_exc(file=sys.stderr)
-        return None
 
 
 def subagent_stop_handlers() -> list[SubagentStop]:
@@ -206,9 +199,7 @@ def subagent_stop_handlers() -> list[SubagentStop]:
 
 
 def _subagent(context: ControlContext, session_id: str) -> bool:
-    identity = sessions.manager(context)._meta(session_id).get("identity")
-    depth = identity.get("depth") if isinstance(identity, dict) else None
-    return type(depth) is int and depth > 0
+    return turn_rules.subagent(sessions.manager(context)._meta(session_id))
 
 
 def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -228,8 +219,11 @@ def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     ):
         raise StateError("request_invalid")
     turns.close(context, session_id)
-    matched = _moved_target(context, session_id, final_text)
-    ended = mark_idle(context, session_id, claude_session_id, stop_error, matched)
+    # the same reading as the piped programs' worker (`agent_guest.turn_rules`): a turn end the moved-target rule
+    # matched gets that answer alone (ADR-497); only another one can be an early stop
+    meta = sessions.manager(context)._meta(session_id)
+    matched, early = turn_rules.turn_ended(context, meta, session_id, final_text)
+    ended = mark_idle(context, session_id, claude_session_id, stop_error, matched, early=early)
     if ended and not failed and _subagent(context, session_id):
         _subagent_stopped(context, session_id, subagent_stop_handlers())
     return {"state": _live(context, session_id)}

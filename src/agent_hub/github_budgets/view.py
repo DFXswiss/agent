@@ -81,8 +81,8 @@ FAIR_DEMAND_FACTOR = 1.25
 """The reads' demand until the reset that the `fair` floor keeps (`floors`), as a multiple of their measured rate. The
 rate is measured over the last hour (`RATE_S`) and counts only the reads that were sent: a read the scheduler held is
 no demand of the rate until it goes. In the hour from 11:00 UTC on 2026-12-23 (DFX App installation, `core`, 7 850)
-365 reads were held next to about 2 300 sent, about 16 % on top of the rate; a quarter covers that and a burst of the
-same size."""
+365 reads were held next to about 2 300 sent, about 16 % on top of the rate; a quarter (575 on 2 300) covers that and
+leaves about 9 % of the rate (about 210 an hour) for a burst."""
 HELD_S = 900.0
 """The time over which holds are shown and alarmed."""
 BUCKET_S = 60.0

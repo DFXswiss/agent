@@ -196,6 +196,7 @@ def test_a_journal_failure_of_the_operation_request(monkeypatch: pytest.MonkeyPa
     )
     monkeypatch.setattr(control_hooks, "session_depth", lambda context, session_id: 0)
     monkeypatch.setattr(control_hooks, "session_profile", lambda context, session_id: None)
+    monkeypatch.setattr(control_hooks, "refuses_ask", lambda context, session_id: False)  # no question rule (ADR-2194)
     with pytest.raises(JournalError) as error:
         control_hooks.pre_tool_use(
             cast(ControlContext, context),
