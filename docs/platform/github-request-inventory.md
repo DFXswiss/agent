@@ -785,11 +785,17 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Added on 2026-12-22 (#2092, Review 1): S5 also replaces S2's self-declared binding of an `app` hook's installations (`hub.github_app.installation_id`, an organization admin's unverified choice) by GitHub's own installation facts in `gh_installation`.
   Only then it lifts `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`, with its tests, so an `app` hook's deliveries reach the pull reader; until then they are stored for the projection and replay, not read.
 - Amended on 2026-12-23 (#2251): S5 is delivered in parts, each behind its switch.
-  S5a (#2251) is the installations: `gh_owner`, `gh_installation`, `gh_installation_repo` from the App's own webhook only (a delivery of these events through an `owner` hook or naming another App is refused), written by a walk of its own (`agent_hub.ghinstall`, job `ghinstall.pass`, its own position and the partial index `github_delivery_raw_installations`), so its switch and failures never touch S3a's projector; behind `github_mirror_refs`.
-  Its comparison is "the installation's repositories against the 300-second read": the answers the scope's read gives anyway are compared by repository ID, with no request added; a difference counts only when two answers at least 120 seconds apart show it, so no settling-free count decides; a clean day is a UTC day on which `agent_hub_github_installation_differences_total` rose by nothing while comparisons ran.
+  S5a (#2251) is the installations: `gh_owner`, `gh_installation` and `gh_installation_repo` from the App's own webhook only, behind `github_mirror_refs`.
+  A delivery of these events through an `owner` hook, or one naming another App, is refused.
+  A walk of its own writes them (`agent_hub.ghinstall`, job `ghinstall.pass`, its own position and the partial index `github_delivery_raw_installations`), so its switch and its failures never touch S3a's projector.
+  Its comparison is "the installation's repositories against the 300-second read": the answers the scope's read gives anyway are compared by repository ID, with no request added.
+  A difference counts only when two answers at least 120 seconds apart show it, so no settling-free count decides.
+  A clean day is a UTC day on which `agent_hub_github_installation_differences_total` rose by nothing while comparisons ran.
   An installation that sent no `created` since the hook, or whose set a change of the selection made unknown (cap 19), is seeded from that read; this is the cap's "one read of the installation's repositories at that event", taken from the read the hub makes anyway.
   An installation's row follows GitHub's `installation.updated_at`; its repositories and its account's login follow the order of arrival, since their payload carries no time, and a pair out of order shows as a difference until the next read.
-  Remaining parts: S5b, the binding of an `app` hook's installations from `gh_installation` instead of `hub.github_app.installation_id`, compared first, then the lift of `APP_HOOK_HANDOFF`; S5c, `gh_ref`, `gh_commit` and `gh_ref_commit` with "behind" and "ahead" from the commit lists and their comparisons; S5d, the removal of the installation reads behind `github_mirror_installations` after seven clean days.
+  Remaining part S5b: the binding of an `app` hook's installations from `gh_installation` instead of `hub.github_app.installation_id`, compared first, then the lift of `APP_HOOK_HANDOFF`.
+  Remaining part S5c: `gh_ref`, `gh_commit` and `gh_ref_commit` with "behind" and "ahead" from the commit lists, and their comparisons.
+  Remaining part S5d: the removal of the installation reads behind `github_mirror_installations`, after seven clean days.
 
 ### S6: the reads by key and by event
 
