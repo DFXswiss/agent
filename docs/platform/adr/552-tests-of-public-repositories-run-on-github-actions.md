@@ -241,7 +241,7 @@ operation.
 
 A session's own tests, lint and formatting checks of a public repository run in a test VM of `test.run`, never in the work VM.
 
-The ban left a session no place for its own checks of a public repository but its work VM, which has one core, or a run on GitHub that starts only after Review 1.
+The ban left a session no place for its own checks of a public repository but its work VM or a run on GitHub that starts only after Review 1.
 A formatting error in this repository therefore showed late, and its correction needed another round.
 
 - Section 1 is withdrawn: the runner refuses neither `test.run` nor `agent a38 run` because a repository is public, and the pre-checks of `github.checkout`, `github.bundle` and `github.merge_base` no longer record `public`.

@@ -450,7 +450,7 @@ Items that name a file another package owns (the item's package makes the edit a
 - WP-11 -> WP-06: DV-04 in `sessions/events.py`
 - WP-15 -> WP-07: AR-05 in `terminal/attached.py`
 - WP-17 -> WP-11: CT-10 in `contexts/checkpoint.py`
-- WP-19 -> WP-03: WV-03, WV-38, WV-39, WV-42 in `workvm/manager.py`; WV-03 in `workvm/testrun.py`
+- WP-19 -> WP-03: WV-03, WV-39, WV-42 in `workvm/manager.py`; WV-03 in `workvm/testrun.py`
 - WP-21 -> WP-06: DV-02 in `sessions/desired.py`; MI-09 in `sessions/service.py`
 - WP-21 -> WP-22: MQ-32 in `model/revocation.py`; MQ-38 in `model/tasks.py`
 - WP-21 -> WP-25: MI-09 in `login/requests.py`
