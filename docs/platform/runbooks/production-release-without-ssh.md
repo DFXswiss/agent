@@ -21,8 +21,10 @@ The hub only carries sealed entries and never decides a release.
 The runner package of own devices belongs to the same release ([ADR-2207](../adr/2207-one-approved-release-publishes-the-hub-and-its-runner-package.md)):
 a holder of a release key builds and notarises it from exactly the approved commit on a Mac and uploads its four files
 (package, `release.json`, `latest.json`, `latest.json.sig`) as the GitHub release `runner-<version>` of DFXswiss/agent;
-after the hub runs that commit, the gate publishes them into the hub's download area once the feed's signature verifies
-with a key `release_keys.py` of that commit lists and the feed, manifest and package name that commit.
+once the hub runs that commit and no release runs, a timer of the device (`agent-hub-runner-publish`) publishes them
+into the hub's download area when the feed's signature verifies with a key `release_keys.py` of that commit lists and
+the feed, manifest and package name that commit.
+A commit that raises the minimum runner version publishes its package by hand before the hub (ADR-2207 §4a).
 The approval never signs the package, and the release key never decides when a commit goes live.
 Until the gate's publication step is built, the package is published by hand
 ([own-device-release.md §4](own-device-release.md#4-publish)).

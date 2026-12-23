@@ -1,13 +1,13 @@
 # ADR-2207: One approved production release publishes the hub and its runner package
 
 Status: Proposed (2026-12-23), on the owner side's requirements of 2026-12-23 (a person presses a button on agent.dfx.swiss, approves with an allowlisted key, and the release runs to its end without a session or an agent; one release of the platform publishes the hub and the matching runner package of own devices).
-Amends [ADR-074](074-own-device-without-terminal.md) section 1 (several holders of release keys side by side, and how a device comes to trust a new holder's key) and section 7 (the device's gate, not only an operator, places a release into the download area).
+Amends [ADR-074](074-own-device-without-terminal.md) section 1 (several holders of release keys side by side, and how a device comes to trust a new holder's key) and section 7 (the production device itself, not only an operator, places a release into the download area).
 Builds on [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) (deploy targets, the sealed mailbox, the approval page, the receiving device's gate) and on the correction of 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) (one valid approval from an allowlisted key releases production).
 It does not switch on [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) (two approvals before the merge, the hub merges); that path stays as proposed.
 
 - [KONZEPT](../KONZEPT.md): [E-11](../KONZEPT.md#e-11), [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: After the merge into `main` the production device proposes the new commit, one allowlisted key approves it on agent.dfx.swiss, and the device's gate releases the hub of exactly that commit and then publishes the runner package built and signed for exactly that commit; the approval decides that a commit goes live, the release key decides which code own devices may run, and neither private key is ever on the hub or the device.
+- Summary: After the merge into `main` the production device proposes the new commit, one allowlisted key approves it on agent.dfx.swiss, the device's gate releases the hub of exactly that commit, and the device then publishes the runner package built and signed for exactly that commit; the approval decides that a commit goes live, the release key decides which code own devices may run, and neither private key is ever on the hub or the device.
 
 ## Context
 
@@ -35,25 +35,33 @@ It does not switch on [ADR-1821](1821-one-step-production-release-of-dfxswiss-ag
    This step may come before or after step 4.
 4. A person with a key of the allowlist approves the request on agent.dfx.swiss.
 5. The gate releases the hub of `C` (hook mode `approved-commit`, `auto-release.sh` with backup); the hub reports `C` in `/v1/health`.
-6. Then the gate publishes the runner package of `C` (section 3) into the hub's download area, package first, feed last.
+6. Then a timer of the same device (`agent-hub-runner-publish`, DFXServer/dfxstuff `agent-hub/bin/publish-runner-package.py`) publishes the runner package of `C` (section 3) into the hub's download area, package first, feed last.
 
-The hub of a release comes before its runners (platform-release.md §0.2); a package of `C` is never published before the hub runs `C`.
+The hub of a release comes before its runners (platform-release.md §0.2); outside the case of section 4a the device publishes a package of `C` only while the hub runs `C`.
 
-### 3. What the gate checks before it publishes a package
+### 3. What the device checks before it publishes a package
 
-The gate reads the four assets of the GitHub release for `C` anonymously and publishes them only when all of this holds, else nothing:
+The publication runs as root on the production device, beside the gate, every ten minutes.
+It reads the four assets of the GitHub release for `C` anonymously and publishes them only when all of this holds, else nothing:
 
-- `latest.json.sig` verifies over the exact bytes of `latest.json` with a key that `release_keys.py` of `C` lists (read from the gate's own mirror at `C`, never from the hub or the release);
+- `C` is the commit the hub's release wrote (`RELEASE_COMMIT` of the stack), no release runs (it holds the release's lock while it works), and `GET /v1/health` of the hub names `C`: a release that is still building, or one that failed and went back, publishes nothing;
+- `latest.json.sig` verifies over the exact bytes of `latest.json` with a key that `release_keys.py` of `C` lists, read from the source of `C` the hub's release fetched onto the device (`<stack>/src/<C>`), never from the hub or the GitHub release;
 - the SHA-256 of `release.json` is the feed's `manifest_sha256`, and `release.json` names `commit` = `C` and `hub` = the production origin;
 - the SHA-256 of the package is the feed's `package_sha256`, and its name is the feed's `package`;
 - the feed has not expired and its `version` is newer than the published one.
 
-The check needs no secret, and a device verifies the same signature again with the keys of its installed release (ADR-074 section 2): the gate only keeps a package of another commit or a broken upload out of the download area.
+The check needs no secret, and a device verifies the same signature again with the keys of its installed release (ADR-074 section 2): the publication only keeps a package of another commit or a broken upload out of the download area.
 
 ### 4. A package that is not there yet
 
-- When the hub release of `C` ends before a verified package of `C` exists, the request is done for the hub; the device's status names the missing package (`runner_package missing`), and the gate publishes the package of `C` as soon as its assets verify, without a second approval: the approval covered `C`, and the package is bound to `C` by a release key.
-- A package of a commit other than the one the hub runs is never published.
+- When the hub release of `C` ends before a verified package of `C` exists, the request is done for the hub; the publication's journal names it (`missing <version>`), and the timer publishes the package of `C` as soon as its assets verify, without a second approval: the approval covered `C`, and the package is bound to `C` by a release key.
+- A package of a commit other than the one the hub runs is never published by the device.
+
+### 4a. A release that raises the runner minimum
+
+- A commit that raises the hub's minimum runner version (`MINIMUM`, ADR-1299, ADR-1932) releases its runners before its hub (platform-release.md §1.2); its own-device package must reach the devices first, or they get no work until they install it.
+- For such a commit the holder of a release key publishes the package of `C` by hand while the hub still runs the previous commit ([own-device-release.md §4](../runbooks/own-device-release.md#4-publish), with the owner's go for that step on the device), and the approver approves the request only once `agent-platform device list` shows the own devices on the new version, or their owners accepted the wait.
+- The timer then finds the package of `C` published (`current`) and does nothing.
 
 ### 5. Several holders of release keys
 
@@ -67,15 +75,15 @@ The check needs no secret, and a device verifies the same signature again with t
 
 - A person: the merge of the release pull request, and the approval with an allowlisted key.
 - A holder of a release key: the build, the notarisation and the upload of the assets (section 2 step 3).
-- The device's gate: the proposal, the hub release and the publication; nothing else.
-- An operator, once and with the owner's go for each step on the device: the gate, its configuration, the allowlist, the hook (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+- The production device: the proposal and the hub release (the gate and its hook), and the publication (its timer); nothing else.
+- An operator, once and with the owner's go for each step on the device: the gate, its configuration, the allowlist, the hook, the publication timer (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
 
 ## Consequences
 
 - One approval releases the hub and, with the assets of its commit, the runner package; no session, agent or SSH connection is in the path.
 - A release key holder can publish a package without the other holder, and own devices move to a new holder's key once.
-- The hub stays a store of release files that it never signs or changes (ADR-074 section 7); the gate's publication is a second writer of the download area beside the operator.
-- Until the gate's publication step is built (DFXServer/dfxstuff), the package of a released commit is published by hand as [own-device-release.md](../runbooks/own-device-release.md) §4 says.
+- The hub stays a store of release files that it never signs or changes (ADR-074 section 7); the device's publication is a second writer of the download area beside the operator.
+- Until the publication timer runs on the device (DFXServer/dfxstuff), the package of a released commit is published by hand as [own-device-release.md](../runbooks/own-device-release.md) §4 says.
 
 ## Alternatives considered
 
