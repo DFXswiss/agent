@@ -68,19 +68,6 @@ REVIEW2_ANSWER = (
 )
 """The replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` for a subagent of the profile
 `review` (`answers`): Review 1, and Review 2 where the policy governs it (ADR-1882)."""
-POSTING_TAIL = " post the A38" + REVIEW2_POSTING
-"""The sentence of `REVIEW_PROMPT` that orders the A38 comment of a review run without a defect."""
-RECORD_TAIL = (
-    " give the review record of run {run} for exactly this head: review.verdict passed for exactly this head with its"
-    " record (run {run}, the complete passes, the model number of each lane in models, and the findings), and post no"
-    " review comment on GitHub (records decide the reviews of this pull request)."
-)
-"""The replacement of `POSTING_TAIL` while the switch `records_decide` is on (`run_prompt`;
-docs/platform/pull-request-records.md, images/harness/RULES.md "Where records decide", case (a)): the coordinator
-drives only pull requests of listed, coordinated core repositories, whose reviews are records only, so the subagent
-gives its verdict with the record itself and nobody posts a review comment."""
-CLASSES_RECORDS = CLASSES_PROMPT.split(" In the machine block", 1)[0].replace("hold the comment", "hold the record")
-"""`CLASSES_PROMPT` while the switch `records_decide` is on: no comment and no machine block, only the record."""
 REVIEW2_PROFILE = "review"
 """The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
 and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination,
@@ -106,8 +93,6 @@ SCOPE_RECORD = (
     " Your A38 comment names the full head {head} and counts as Review 1 of this head, as always; its record carries"
     " the line `{line}` right after the `Runs` line."
 )
-SCOPE_RECORDED = " Your review record is given for the full head {head} and counts as Review 1 of this head, as always."
-"""`SCOPE_RECORD` while the switch `records_decide` is on: the record has no `Runs` line to carry the scope."""
 REASON_TEXT = {
     machine.ROUNDS_REASON: f"it took {machine.ROUNDS} rounds of fixes (review findings, red checks, conflicts)"
     " without finishing",
@@ -123,23 +108,14 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
-def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False, records: bool = False) -> str:
+def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False) -> str:
     """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
     (`hand_back`). `classes` is the switch `finding_classes` (ADR-2294): the review prompts then name the classes of
-    finding (`CLASSES_PROMPT`). `records` is the switch `records_decide` (docs/platform/pull-request-records.md): the
-    review subagent then gives `review.verdict` with its record in place of a comment (`RECORD_TAIL`, `RECORD_LOOP`),
-    and the jobs name the reviews by their records (`_of_records`); off, every job is as before. A `hand_back` stays as
-    it is: its pull request is no coordinated one, so it keeps its comments."""
+    finding (`CLASSES_PROMPT`)."""
     if order.kind == machine.HAND_BACK:
         return hand_back(order, repo, number)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes, records), END))
-
-
-def _of_records(line: str, records: bool) -> str:
-    """`line`, filled in, as a job names it while the switch `records_decide` is on: the ID a job names for a review
-    is its record's, so a "comment" of it is a "record"; off, `line` unchanged."""
-    return line.replace("comment", "record") if records else line
+    return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
 
 
 HAND_BACK_REASON = {
@@ -215,11 +191,6 @@ FINDINGS_STEP = (
 )
 """The step of a fix job for a light check that went red after Review 1 found defects (ADR-1478): one push fixes
 both."""
-FINDINGS_RECORDED = (
-    "1a. Review 1 of this head found defects as well: its review record {comment} holds them, and the review"
-    " subagent's answer lists each with its file and line; fix every one of them in the same push as the failed check."
-)
-"""`FINDINGS_STEP` while the switch `records_decide` is on: no comment to read."""
 LIGHT_STEP = (
     "0a. Start the light checks of this head now, in parallel with the review (ADR-1478): request"
     " github.workflow_dispatch once with each of {calls}. A refused or failed dispatch does not stop the review: go on"
@@ -241,13 +212,6 @@ REVIEWING_STEP = (
     " check of this head fails again."
 )
 """Step 2 of a `rerun` job that a red light check gave while a review of the head runs (ADR-1478)."""
-REVIEWING_RECORDED = (
-    "2. {title} of this head may still be running in your review subagent: let it run to its end - when it gave"
-    " review.verdict with its record there is nothing more to do, and nobody posts a review comment; when it lists"
-    " defects, fix them and push as its review job says. Change nothing else and read no logs: the hub reads the result"
-    " of the re-run and gives a fix job only when a check of this head fails again."
-)
-"""`REVIEWING_STEP` while the switch `records_decide` is on."""
 CONFLICT_STEPS = (
     "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
     " changed.",
@@ -348,32 +312,21 @@ HUB_LABEL = (
 """The step of a `review_2` job whose label `ci` the hub sets (`Order.hub`)."""
 
 
-def _steps(order: Order, repo: str, number: int, classes: bool = False, records: bool = False) -> list[str]:
+def _steps(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     kind = order.kind
     if kind in (machine.REVIEW_1, machine.REVIEW_2):
-        return _review(order, repo, number, classes, records)
+        return _review(order, repo, number, classes)
     if kind == machine.FIX_REVIEW:
-        return [_fix_review(order, records), *FIX_REVIEW_STEPS]
+        title = RUN_TITLE[cast(int, order.run)]
+        first = f"1. {title} of this head found defects: its review comment {order.comment_id} lists them"
+        return [f'{first} (github.get_pull_request with "brief": false).', *FIX_REVIEW_STEPS]
     if kind in (machine.FIX_CHECKS, machine.RERUN):
-        return _red(order, repo, records)
+        return _red(order, repo)
     if kind == machine.CONFLICT:
         return _conflict(order, f'{{"repo": "{repo}", "number": {number}}}')
     if kind in (machine.CLOSING, machine.WRITE_BACK):
-        return _closing(order, repo, number, classes, records)
+        return _closing(order, repo, number, classes)
     return _ask(order, repo, number)
-
-
-def _fix_review(order: Order, records: bool) -> str:
-    """Step 1 of a `fix_review` job: where its findings stand - the review comment, or while the switch
-    `records_decide` is on the review record and the review subagent's answer."""
-    title = RUN_TITLE[cast(int, order.run)]
-    if records:
-        return (
-            f"1. {title} of this head found defects: its review record {order.comment_id} holds them, and the review"
-            " subagent's answer lists each with its file and line."
-        )
-    first = f"1. {title} of this head found defects: its review comment {order.comment_id} lists them"
-    return f'{first} (github.get_pull_request with "brief": false).'
 
 
 WRITE_BACK_LABEL = (
@@ -389,14 +342,9 @@ WRITE_BACK_REVIEW = (
     ' with github.comment and "a38_review": true, unchanged:'
 )
 """The steps of a job `write_back`: the hub's write the machine gives back to the session (`machine._given_back`)."""
-WRITE_BACK_RECORDED = (
-    "1. The hub could not post the A38 review comment of run {run} of this head ({outcome}). Records decide the reviews"
-    " of this pull request: post no review comment; the review record of run {run} of this head counts."
-)
-"""`WRITE_BACK_REVIEW` while the switch `records_decide` is on: the record counts, and no comment is posted."""
 
 
-def _closing(order: Order, repo: str, number: int, classes: bool = False, records: bool = False) -> list[str]:
+def _closing(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     """The closing job - the hub posts the comment itself (`Order.hub`), else the session does - or a hub's write
     given back (`write_back`)."""
     if order.kind == machine.CLOSING:
@@ -406,8 +354,6 @@ def _closing(order: Order, repo: str, number: int, classes: bool = False, record
     if order.reason == machine.LABEL_CI:
         labels = ", ".join(f'"{label}"' for label in order.labels or ("ci",))
         return [WRITE_BACK_LABEL.format(outcome=outcome, labels=labels)]
-    if order.reason == machine.REVIEW_COMMENT and order.write is not None and records:
-        return [WRITE_BACK_RECORDED.format(run=order.write.run, outcome=outcome)]
     if order.reason == machine.REVIEW_COMMENT and order.write is not None:
         record = review_record(order.write, repo, number, order.base, classes=classes)
         return [WRITE_BACK_REVIEW.format(run=order.write.run, outcome=outcome), record]
@@ -415,32 +361,30 @@ def _closing(order: Order, repo: str, number: int, classes: bool = False, record
     return [WRITE_BACK_CLOSING.format(outcome=outcome), closing_comment(closing, repo, number)]
 
 
-def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False, records: bool = False) -> str:
-    """The fixed prompt of the review run of `order` (with `CLASSES_PROMPT` while `classes`, with `RECORD_TAIL` while
-    `records`); for a scoped Review 1 the fixed prompt with the hub's scope (`SCOPE_PROMPT`, the moved merge base, the
-    earlier findings, the record line and the touched files, one a line), its reviews named by their records while
-    `records` (`_of_records`, `SCOPE_RECORDED`)."""
+def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False) -> str:
+    """The fixed prompt of the review run of `order` (with `CLASSES_PROMPT` while `classes`); for a scoped Review 1
+    the fixed prompt with the hub's scope (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line
+    and the touched files, one a line)."""
     run = cast(int, order.run)
-    prompt = run_prompt(run, repo, number, order.head, order.base, classes=classes, records=records)
+    prompt = run_prompt(run, repo, number, order.head, order.base, classes=classes)
     scope = order.scope
     if scope is None:
         return prompt
-    text = _of_records(SCOPE_PROMPT.format(reviewed=scope.reviewed, comment=scope.comment_id, head=order.head), records)
+    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, comment=scope.comment_id, head=order.head)
     if scope.base_from is not None and scope.base_to is not None and scope.base_from != scope.base_to:
         text += BASE_MOVED.format(base_from=scope.base_from, base_to=scope.base_to)
     if scope.findings:
-        text += _of_records(FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings)), records)
+        text += FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings))
     line = SCOPE_LINE.format(reviewed=_short(scope.reviewed), head=_short(order.head), files=len(scope.files))
-    text += SCOPE_RECORDED.format(head=order.head) if records else SCOPE_RECORD.format(head=order.head, line=line)
+    text += SCOPE_RECORD.format(head=order.head, line=line)
     touched = [f"- {path}" for path in scope.files] or ["- (none: no file of the pull request changed since then)"]
     return "\n".join((prompt, text, "Touched files:", *touched))
 
 
-def _red(order: Order, repo: str, records: bool = False) -> list[str]:
+def _red(order: Order, repo: str) -> list[str]:
     """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478), with the
     findings of a Review 1 with defects (its comment, ADR-1478) - or `rerun` with the runs it names (ADR-1467), and with
-    the review that may still run (its run, ADR-1478); while `records` the review is named by its record."""
-    findings, reviewing = (FINDINGS_RECORDED, REVIEWING_RECORDED) if records else (FINDINGS_STEP, REVIEWING_STEP)
+    the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
         if light.manual_retry(repo):
@@ -450,7 +394,7 @@ def _red(order: Order, repo: str, records: bool = False) -> list[str]:
                 " repository leaves the retry to a person)."
             )
         if order.comment_id is not None:
-            steps.insert(1, findings.format(comment=order.comment_id))
+            steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
     if light.manual_retry(repo):
         # A retry job may already have been queued when the hub upgraded.
@@ -461,7 +405,7 @@ def _red(order: Order, repo: str, records: bool = False) -> list[str]:
     runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
     first = f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}."
     if order.run is not None:  # ADR-1478: a review of the head may still run, whose findings the session pushes
-        return [first, reviewing.format(title=RUN_TITLE[order.run]), RERUN_STEPS[1]]
+        return [first, REVIEWING_STEP.format(title=RUN_TITLE[order.run]), RERUN_STEPS[1]]
     return [first, *RERUN_STEPS]
 
 
@@ -493,19 +437,13 @@ def review2_model(repo: str, base: str | None) -> str | None:
         return None
 
 
-def _first_step(order: Order, classes: bool = False, records: bool = False) -> str:
+def _first_step(order: Order, classes: bool = False) -> str:
     """Step 0 of a Review 1 job: the scoped round (ADR-1476), else the reduced review of a later head, with the finding
-    classes while the switch `finding_classes` is on (ADR-2294); while the switch `records_decide` is on a record
-    counts only for its own head, so a later head has no reduced review."""
+    classes while the switch `finding_classes` is on (ADR-2294)."""
     if order.scope is not None:
         return (
             f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
             " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
-        )
-    if records:
-        return (
-            "0. Records decide the reviews of this pull request, and a record counts only for its own head: run no"
-            " agent a38 review-scope and give the subagent the prompt below, also for a later head."
         )
     if classes:  # ADR-2294: the reduced prompt carries the finding classes too
         return (
@@ -520,12 +458,12 @@ def _first_step(order: Order, classes: bool = False, records: bool = False) -> s
     )
 
 
-def _review(order: Order, repo: str, number: int, classes: bool = False, records: bool = False) -> list[str]:
+def _review(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     run = cast(int, order.run)
-    prompt = review_prompt(order, repo, number, classes=classes, records=records)
+    prompt = review_prompt(order, repo, number, classes=classes)
     steps = []
     if run == 1:
-        steps.append(_first_step(order, classes, records))
+        steps.append(_first_step(order, classes))
     if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
         steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     if run != 1:
@@ -535,8 +473,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False, records
                 " head: the hub proved its own diff unchanged (ADR-1468)."
             )
         else:
-            clean = f"0. Review 1 of this head reports no defect (comment {order.comments[0]})."
-            steps.append(_of_records(clean, records))
+            steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
         if order.labels is not None:
             labels = ", ".join(f'"{label}"' for label in order.labels)
             steps.append(
@@ -567,18 +504,10 @@ def _review(order: Order, repo: str, number: int, classes: bool = False, records
             "---",
             prompt,
             "---",
-            *_loop(run, repo, order.base, records),
+            *(REVIEW2_LOOP if answers(run, repo, order.base) else REVIEW_LOOP),
         )
     )
     return steps
-
-
-def _loop(run: int, repo: str, base: str | None, records: bool) -> tuple[str, ...]:
-    """The steps after the review subagent's start: it gives its record itself while `records` (`RECORD_LOOP`), else
-    it answers with its comment for the session (`REVIEW2_LOOP`, `answers`) or posts it (`REVIEW_LOOP`)."""
-    if records:
-        return RECORD_LOOP
-    return REVIEW2_LOOP if answers(run, repo, base) else REVIEW_LOOP
 
 
 def answers(run: int, repo: str, base: str | None) -> bool:
@@ -601,12 +530,6 @@ REVIEW2_LOOP = (
 )
 """The loop of Review 2 (ADR-1882): its subagent of the profile `review` answers with the comment, the session posts
 it; the platform checks every pass lane against the model it recorded for that subagent (KONZEPT E-80)."""
-RECORD_LOOP = (
-    *REVIEW_LOOP[:-1],
-    "4. When it gave review.verdict with its record, there is nothing more to do: the hub reads the record, and nobody"
-    " posts a review comment.",
-)
-"""The loop of either review run while the switch `records_decide` is on: the subagent gives its record itself."""
 
 
 def _ask(order: Order, repo: str, number: int) -> list[str]:
@@ -683,21 +606,14 @@ CONFIRMED = "Auto-merge class confirmed: {klass}"
 """The line of a record that confirms the declared auto-merge class (ADR-1276), outside the machine block."""
 
 
-def run_prompt(
-    run: int, repo: str, number: int, head: str, base: str | None, *, classes: bool = False, records: bool = False
-) -> str:
+def run_prompt(run: int, repo: str, number: int, head: str, base: str | None, *, classes: bool = False) -> str:
     """The fixed prompt of review run `run` for exactly `head` (`REVIEW_PROMPT`, with the answering sentence where the
     subagent runs under the profile `review`, `answers`, and with `CLASSES_PROMPT` while the switch `finding_classes`
-    is on, `classes`), as the job gives it and the record of the hub names it. While the switch `records_decide` is on
-    (`records`) the subagent gives its record in place of any comment (`RECORD_TAIL`, `CLASSES_RECORDS`)."""
+    is on, `classes`), as the job gives it and the record of the hub names it."""
     prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=head)
-    if records:
-        prompt = prompt.replace(POSTING_TAIL.format(run=run), RECORD_TAIL.format(run=run))
-    elif answers(run, repo, base):
+    if answers(run, repo, base):
         prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
-    if not classes:
-        return prompt
-    return prompt + (CLASSES_RECORDS if records else CLASSES_PROMPT)
+    return prompt + CLASSES_PROMPT if classes else prompt
 
 
 def review_record(write: machine.Write, repo: str, number: int, base: str | None, *, classes: bool = False) -> str:
