@@ -629,15 +629,18 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "delivery_seq": None,
     }
     connection.execute(
-        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, {_PULL_COLUMNS}) VALUES (%s, %s, %s, %s, "
+        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, node_id, {_PULL_COLUMNS})"
+        " VALUES (%s, %s, %s, %s, %s, "
         + ", ".join(["%s"] * len(_COLUMNS))
-        + ") ON CONFLICT (repo_id, number) DO UPDATE SET "
+        # GitHub's node ID (WP-29b): an answer without one keeps the one read before
+        + ") ON CONFLICT (repo_id, number) DO UPDATE SET node_id = COALESCE(EXCLUDED.node_id, hub.core_pull.node_id), "
         + ", ".join(f"{name} = EXCLUDED.{name}" for name in _COLUMNS),
         (
             new_id(now),
             repo.org_id,
             repo.id,
             pull.number,
+            pull.node_id,
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )

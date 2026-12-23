@@ -91,6 +91,8 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
     defaults = conditions.Conditions()
     missing = conditions.first_missing(facts, defaults, now, enabled=True, account=True)
     holds = ("draft_hold:held",) if facts.draft_hold == "held" else ()
+    model_read = (kept or {}).get(hubfacts.REVIEW2_MODEL_READ)
+    ready_hold = (kept or {}).get(hubfacts.READY_HOLD)
     return Assessment(
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
@@ -101,6 +103,8 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
         holds=holds,
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
+        review2_model_read=model_read if isinstance(model_read, bool) else None,
+        ready_hold=ready_hold if isinstance(ready_hold, Mapping) and isinstance(ready_hold.get("state"), str) else None,
     )
 
 

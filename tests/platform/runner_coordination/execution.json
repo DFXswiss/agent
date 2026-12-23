@@ -57,6 +57,7 @@
     "central_device_builds": "execution:CI",
     "central_minted": "credential",
     "central_operations": "credential",
+    "ci_placed_checks": "execution:CI",
     "credentials": "credential",
     "dfx_keys": "credential",
     "github_revoke": "credential",
@@ -133,6 +134,9 @@
     },
     "agent_runner.ci.central_build": {
       "/v1/device/central-builds/reports": "execution:CI"
+    },
+    "agent_runner.ci.placed": {
+      "/v1/device/ci-placements": "execution:CI"
     },
     "agent_runner.contexts.checkpoint": {
       "/v1/device/contexts/{}/chunks/{}": "execution:session",
@@ -337,7 +341,6 @@
     "agent_runner.github.push": "execution:session",
     "agent_runner.github.quota": "execution:support",
     "agent_runner.github.reach": "execution:session",
-    "agent_runner.github.ready_rule": "execution:session",
     "agent_runner.github.ready_shapes": "execution:session",
     "agent_runner.github.rebase": "execution:session",
     "agent_runner.github.repos": "execution:session",

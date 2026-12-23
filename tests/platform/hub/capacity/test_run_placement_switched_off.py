@@ -88,8 +88,8 @@ def test_the_job_ends_every_live_run_once_the_switch_is_off(scene: Moves) -> Non
     assert jobs.switched_off(_context(scene, ON)) == 0
     assert {name: attempts(scene, session) for name, session in runs.items()} == before
     assert _tickets(scene, runs["waiting"]) == [(False, None)]
-    # two attempts ended (running, placed), three tickets closed (placed, waiting, and none for the running one, closed
-    # at its start; the cancelled one was closed by its cancel)
+    # two attempts ended (running, placed) and two tickets closed (placed, waiting); the running one's ticket closed at
+    # its start and the cancelled one's by its cancel
     assert jobs.switched_off(_context(scene, OFF)) == 2 + 2
     assert attempts(scene, runs["cancelled"]) == [(before["cancelled"][0][0], "cancelled", "operation_ended")]
     for name in ("running", "placed"):

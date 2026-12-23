@@ -1232,3 +1232,12 @@ def test_a_pull_request_with_more_comments_than_one_page_is_stored(scene: Scene)
     ]
     assert asked == [(True, True), (True, False)]
     assert scene.pull(11, "comments, review1_count, comment_id, ci_counts") == (101, 1, 1100, {"success": 2})
+
+
+def test_the_reader_keeps_the_node_id_of_every_pull_request_it_read(scene: Scene) -> None:
+    """WP-29b (E-93, Review 1 of #1939): the hub's Ready write takes the node ID from the reader's row; the reader
+    keeps it with every read of a pull request."""
+    scene.run()
+    rows = scene.writer.execute("SELECT number, node_id FROM hub.core_pull ORDER BY number").fetchall()
+    assert rows
+    assert all(node == f"PR_node{number}" for number, node in rows)

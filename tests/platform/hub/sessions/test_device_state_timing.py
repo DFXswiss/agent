@@ -91,10 +91,16 @@ FROM hub.session s, generate_series(0, %(history)s - 1) k
 WHERE s.vm_id IS NOT NULL
 """
 _LATEST = """
-INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)
-SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, device_id, session_id, state
+INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state, mem_used_bytes,
+  guest_mem_available_bytes, mem_reserve_bytes, load1, mem_psi_some_avg60, mem_psi_full_avg60)
+SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, device_id, session_id, state, mem_used_bytes,
+  guest_mem_available_bytes, mem_reserve_bytes, load1, mem_psi_some_avg60, mem_psi_full_avg60
 FROM hub.metric_sample ORDER BY entity_kind, entity_id, ts DESC
-ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts WHERE hub.metric_latest.ts < EXCLUDED.ts
+ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts, mem_used_bytes = EXCLUDED.mem_used_bytes,
+  guest_mem_available_bytes = EXCLUDED.guest_mem_available_bytes, mem_reserve_bytes = EXCLUDED.mem_reserve_bytes,
+  load1 = EXCLUDED.load1, mem_psi_some_avg60 = EXCLUDED.mem_psi_some_avg60,
+  mem_psi_full_avg60 = EXCLUDED.mem_psi_full_avg60
+WHERE hub.metric_latest.ts < EXCLUDED.ts
 """
 TABLES = ("hub.vm", "hub.session", "hub.metric_sample", "hub.metric_latest", "hub.device")
 

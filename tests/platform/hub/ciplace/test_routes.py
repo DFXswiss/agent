@@ -1,0 +1,783 @@
+"""ML-20 (`agent_hub.ciplace`): the hub places a CI check on any eligible device with room, never bound to its
+controller's device; real PostgreSQL, the routes as a device calls them and the job `ciplace.place` as the hub runs it.
+
+The scene of the capacity suites (`tests/platform/hub/capacity/test_moves.Moves`): the session of the pull request runs
+on `S` (`scene.short`), whose CI controller asks; `R` (`scene.room`) and further devices of the workgroup may take the
+check. Every device announced `ci.placed_check`. A request is stored `requested`; the job's round (`decided`) places it.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.ciplace import jobs, store
+from agent_hub.features import CI_CHECK_ANYWHERE
+from agent_hub.scheduler import load
+from agent_hub.scheduler.core import Candidate, Capacity, Load
+from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.conftest import HubDatabase, switched_off
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.tasks.support import Desk
+
+BASE = "/v1/device/ci-placements"
+FULL = {**ROOM, "vm_slots_free": 0}
+"""A device without a free VM slot: no room for a check."""
+ORDER = "c2VhbGVkLW9yZGVy"
+RESULT = "c2VhbGVkLXJlc3VsdA"
+
+
+@pytest.fixture
+def scene(world: World, fleet: Fleet) -> Moves:
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device, ROOM)
+    desk.online(desk.scene.other_device, ROOM)
+    return Moves(desk, fleet)
+
+
+def announce(scene: Moves) -> None:
+    """Every device of the scene announced `ci.placed_check`."""
+    scene.desk.execute("UPDATE hub.device SET features = array_append(features, %s)", store.FEATURE)
+
+
+def linked(scene: Moves) -> str:
+    """A working main session on `S` whose pull request a session registered (`hub.pr_link`)."""
+    task, session = scene.task(state="working")
+    scene.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        scene.desk.wg,
+        "tag-" + session,
+        task,
+        session,
+        scene.now(),
+    )
+    announce(scene)
+    return session
+
+
+def place(scene: Moves, session: str, ticket: int = 1, cpus: int = 2, caller: Actor | None = None) -> Any:
+    body = {"session_id": session, "ticket": f"{ticket:032x}", "cpus": cpus, "epoch": 1, "order_sealed": ORDER}
+    return scene.fleet.client(caller or scene.short).post(BASE, json=body)
+
+
+def decided(scene: Moves) -> int:
+    """One round of the job `ciplace.place`; the number of rows it decided."""
+    return jobs.run(scene.context)
+
+
+def placed(scene: Moves, session: str, ticket: int = 1, cpus: int = 2) -> dict[str, Any]:
+    """The request stored (`requested`, no target yet), one round of the job, and the placement as the source polls
+    it."""
+    answer = place(scene, session, ticket, cpus).json()
+    assert (answer["state"], answer["target_id"], answer["result_sealed"]) == ("requested", None, None)
+    decided(scene)
+    return poll(scene, answer["id"])
+
+
+def poll(scene: Moves, ident: str) -> dict[str, Any]:
+    response = scene.fleet.client(scene.short).post(BASE + "/poll", json={"ids": [ident]})
+    assert response.status_code == 200, response.text
+    [found] = response.json()["placements"]
+    return dict(found)
+
+
+def report(scene: Moves, device: Actor, ident: str, state: str, sealed: str | None = None) -> Any:
+    body: dict[str, Any] = {"id": ident, "state": state}
+    if sealed is not None:
+        body["result_sealed"] = sealed
+    return scene.fleet.client(device).post(BASE + "/report", json=body)
+
+
+def orders(scene: Moves, device: Actor) -> list[dict[str, Any]]:
+    return list(scene.state(device).get("ci_placements") or [])
+
+
+def test_a_check_without_room_on_its_controller_runs_on_a_device_with_room(scene: Moves) -> None:
+    """The acceptance of ML-20 at the hub: `S` has no room, `R` has; the request is stored, the job's next round places
+    it on `R`, `R` reads it in its desired state with the sealed order only, and the result reaches `S` sealed as it
+    came."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    client = scene.fleet.client(scene.short)
+    assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": True}
+    answer = placed(scene, session)
+    assert (answer["state"], answer["target_id"], answer["result_sealed"]) == ("placed", scene.room.id, None)
+    [order] = orders(scene, scene.room)
+    assert order == {
+        "id": answer["id"],
+        "wg_id": scene.desk.wg,
+        "epoch": 1,
+        "ticket": f"{1:032x}",
+        "cpus": 2,
+        "state": "placed",
+        "cancel": None,
+        "order_sealed": ORDER,
+    }
+    assert orders(scene, scene.short) == []
+    # the switch is on: every device of the feature reads `ci_place` true, also one without open placements
+    assert (scene.state(scene.short)["ci_place"], scene.state(scene.room)["ci_place"]) == (True, True)
+    claimed = {"state": "running", "cancel": None, "claimed": True}
+    assert report(scene, scene.room, answer["id"], "running").json() == claimed
+    assert poll(scene, answer["id"])["state"] == "running"
+    assert report(scene, scene.room, answer["id"], "running").json() == claimed  # a repeated claim: acknowledged again
+    assert report(scene, scene.room, answer["id"], "ended", RESULT).json() == {
+        "state": "ended",
+        "cancel": None,
+        "claimed": False,
+    }
+    assert poll(scene, answer["id"]) == {
+        "id": answer["id"],
+        "state": "ended",
+        "reason": None,
+        "target_id": scene.room.id,
+        "result_sealed": RESULT,
+    }
+    assert orders(scene, scene.room) == []
+    # E-66: the row is kept, and every change of its state is in the history (placed, running, ended)
+    assert scene.desk.rows("SELECT state FROM hub.ci_placement WHERE id = %s", answer["id"]) == [("ended",)]
+    kept = scene.desk.rows(
+        "SELECT count(*) FROM hub.row_history WHERE table_name = 'ci_placement' AND row_key ->> 'id' = %s",
+        answer["id"],
+    )
+    assert kept == [(3,)]
+    with scene.desk.hub.pool.connection() as connection:
+        assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST, now=scene.now()) == 0
+
+
+def test_the_controller_s_own_device_is_one_candidate_like_every_other(scene: Moves) -> None:
+    """No device is preferred and none left out: with room only on `S`, the check goes to `S`."""
+    session = linked(scene)
+    scene.desk.online(scene.room, FULL)
+    assert placed(scene, session)["target_id"] == scene.short.id
+
+
+def test_the_least_occupied_device_with_room_comes_first(scene: Moves) -> None:
+    """ADR-1452: `S` runs the session (one unit), `R` nothing: `R` takes the check, and a second check goes to the
+    device that is then least occupied."""
+    session = linked(scene)
+    assert placed(scene, session, 1)["target_id"] == scene.room.id
+    assert placed(scene, session, 2)["target_id"] in {scene.short.id, scene.room.id}
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(2,)]
+
+
+def test_among_equally_occupied_devices_the_free_figure_orders_while_every_one_has_it(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ML-22 (ADR-2020 D-2020-15): the placement orders like every other (`core.free_key`). With the switch
+    `placement_free_figure` on - `load.candidates` then gives every device its stored figure - the freer of two devices
+    of equal occupancy comes first, not the lower score; with the switch off (no figure) the lower score comes first as
+    before, and so it does while one device lacks a figure."""
+    announce(scene)
+    room = Capacity(vm_memory_budget_mib=16384, vm_slots_free=1)
+    busy = Load(score=80, measured_at=scene.now())
+    idle = Load(score=10, measured_at=scene.now())
+    freer = Candidate(device_id=scene.short.id, online=True, capacity=room, load=busy, free_milli=900)
+    bound = Candidate(device_id=scene.room.id, online=True, capacity=room, load=idle, free_milli=100)
+    found: list[Candidate] = []
+    monkeypatch.setattr(load, "candidates", lambda db, wg, now, seconds: found)
+    with scene.desk.hub.pool.connection() as connection:
+
+        def order() -> list[str]:
+            chosen = store.eligible(connection, scene.desk.wg, 2, scene.now(), 90, locked=False)
+            return [device for device, _class in chosen]
+
+        found[:] = [bound, freer]  # the switch on
+        assert order() == [scene.short.id, scene.room.id]
+        found[:] = [dataclasses.replace(bound, free_milli=None), dataclasses.replace(freer, free_milli=None)]  # off
+        assert order() == [scene.room.id, scene.short.id]
+        found[:] = [bound, dataclasses.replace(freer, free_milli=None)]  # one device without a figure
+        assert order() == [scene.room.id, scene.short.id]
+        connection.rollback()
+
+
+def test_without_room_anywhere_the_request_ends_no_room(scene: Moves) -> None:
+    """The job finds no device with room: the request ends `gone` with `no_room`, and its source runs the check."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    client = scene.fleet.client(scene.short)
+    assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": False}
+    found = placed(scene, session)
+    assert (found["state"], found["reason"], found["target_id"]) == ("gone", "no_room", None)
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(1,)]
+    with scene.desk.hub.pool.connection() as connection:
+        assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST, now=scene.now()) == 0
+
+
+def test_a_device_without_the_feature_is_no_target(scene: Moves) -> None:
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", store.FEATURE, scene.room.id
+    )
+    found = placed(scene, session)
+    assert (found["state"], found["reason"]) == ("gone", "no_room")
+
+
+def test_only_a_device_of_the_workgroup_asks_for_a_linked_pull_request(scene: Moves) -> None:
+    """The condition of the hub's admission of a CI VM (`starts._owner`, kind `ci`): no link, no placement."""
+    _task, session = scene.task(state="working")
+    announce(scene)
+    assert place(scene, session).status_code == 403
+    response = scene.fleet.client(scene.short).post(BASE + "/room", json={"session_id": session, "cpus": 2})
+    assert response.status_code == 403
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(0,)]
+
+
+def test_a_repeated_request_answers_its_row_as_it_stands(scene: Moves) -> None:
+    session = linked(scene)
+    first = place(scene, session).json()
+    assert place(scene, session).json() == first  # still requested
+    decided(scene)
+    again = place(scene, session).json()
+    assert again == poll(scene, first["id"])
+    assert again["state"] == "placed"
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(1,)]
+
+
+def test_a_refused_vm_goes_to_the_next_device_and_back_to_its_source_when_none_is_left(scene: Moves) -> None:
+    """ADR-1774 section 1.4: the target refused the VM before it existed; the row is `requested` again, the job places
+    it on the next device with room, and when none is left the check is `gone` with `refused` and its controller runs
+    it itself."""
+    third = scene.device(ROOM)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    first = answer["target_id"]
+    assert first in {scene.room.id, third.id}
+    other = third if first == scene.room.id else scene.room
+    first_actor = scene.room if first == scene.room.id else third
+    back = {"state": "requested", "cancel": None, "claimed": False}
+    assert report(scene, first_actor, answer["id"], "refused").json() == back
+    assert orders(scene, first_actor) == []
+    decided(scene)
+    assert poll(scene, answer["id"])["target_id"] == other.id
+    assert [item["id"] for item in orders(scene, other)] == [answer["id"]]
+    # a late copy of the first refusal changes nothing, and a late claim of the first device is refused
+    assert report(scene, first_actor, answer["id"], "refused").json() == {
+        "state": "placed",
+        "cancel": None,
+        "claimed": False,
+    }
+    assert report(scene, first_actor, answer["id"], "running").json()["claimed"] is False
+    assert poll(scene, answer["id"])["state"] == "placed"
+    # the second device claimed it, then its VM was refused before it existed: nothing ran, back to the job
+    assert report(scene, other, answer["id"], "running").json()["claimed"] is True
+    assert report(scene, other, answer["id"], "refused").json() == back
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "refused")
+
+
+def test_a_lost_target_s_check_that_never_ran_is_placed_anew(scene: Moves) -> None:
+    third = scene.device(ROOM)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    lost = scene.room if answer["target_id"] == scene.room.id else third
+    scene.desk.offline(lost)
+    scene.desk.hub.clock.advance(int(store.PLACED_LOST.total_seconds()))
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(third if lost is scene.room else scene.room, ROOM)  # the other device stayed online
+    assert poll(scene, answer["id"])["target_id"] == lost.id  # a poll reads only
+    assert decided(scene) == 1
+    found = poll(scene, answer["id"])
+    assert found["state"] == "placed"
+    assert found["target_id"] not in {lost.id, scene.short.id}
+
+
+def test_a_running_check_whose_target_is_lost_ends_vm_lost(scene: Moves) -> None:
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    assert report(scene, scene.room, answer["id"], "running").status_code == 200
+    scene.desk.offline(scene.room)
+    scene.desk.hub.clock.advance(int(store.RUNNING_LOST.total_seconds()))
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "vm_lost")
+
+
+def test_a_claimed_check_whose_target_is_offline_past_the_placed_bound_is_never_placed_anew(scene: Moves) -> None:
+    """Review 1 pass 3, defect 1: the target claimed the check (`running`, before it obtains the VM) and then went
+    offline. Past `PLACED_LOST` - and up to just before `RUNNING_LOST` - the job neither places it anew nor ends it
+    `lost`: it may have started, so it stays `running` on its target; a late claim of another device is refused."""
+    third = scene.device(ROOM)  # room elsewhere, so a placed check would be placed anew
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    target = scene.room if answer["target_id"] == scene.room.id else third
+    other = third if target is scene.room else scene.room
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is True
+    scene.desk.offline(target)
+    clock = scene.desk.hub.clock
+    placed_lost = int(store.PLACED_LOST.total_seconds())
+    for seconds in (placed_lost, int(store.RUNNING_LOST.total_seconds()) - placed_lost - 1):
+        clock.advance(seconds)
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(other, ROOM)
+        with scene.desk.hub.pool.connection() as connection:
+            assert store.due(connection, clock(), scene.context.config.device_online_seconds) == []
+        decided(scene)
+        found = poll(scene, answer["id"])
+        assert (found["state"], found["target_id"], found["reason"]) == ("running", target.id, None)
+        assert orders(scene, other) == []
+        assert report(scene, other, answer["id"], "running").status_code == 404  # never placed there
+    clock.advance(1)  # the running bound: `vm_lost`, never a second start
+    scene.desk.online(scene.short, FULL)
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "vm_lost")
+
+
+def test_offline_rows_within_their_bound_never_hold_back_one_past_it(scene: Moves) -> None:
+    """Review 1 pass 3, defect 2: 21 placements on offline targets; the 20 older ones are within their bound (their
+    target dropped its connection a minute ago), the newest is past it (its target has been away longer than
+    `PLACED_LOST`). `due` selects only the newest, so the first round decides it."""
+    third = scene.device(ROOM)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    ids = [place(scene, session, ticket).json()["id"] for ticket in range(1, 22)]
+    now = scene.now()
+    for index, ident in enumerate(ids):
+        newest = index == len(ids) - 1
+        scene.desk.execute(
+            "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = 4096, placed_at = %s"
+            " WHERE id = %s",
+            third.id if newest else scene.room.id,
+            now - timedelta(seconds=300 if newest else 3600 - index),
+            ident,
+        )
+    scene.desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+        now - timedelta(seconds=60),
+        scene.room.id,
+    )
+    scene.desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+        now - store.PLACED_LOST - timedelta(seconds=10),
+        third.id,
+    )
+    with scene.desk.hub.pool.connection() as connection:
+        due = store.due(connection, now, scene.context.config.device_online_seconds)
+    assert due == [store.Due(ids[-1], "placed")]
+    assert decided(scene) == 1
+    found = poll(scene, ids[-1])
+    assert (found["state"], found["reason"]) == ("gone", "lost")  # no other device has room: back to its source
+    assert {poll(scene, ident)["state"] for ident in ids[:-1]} == {"placed"}
+
+
+def test_a_short_disconnect_of_an_old_placement_neither_places_it_anew_nor_ends_it(scene: Moves) -> None:
+    """Defect 4 of Review 1: the bounds count from the time the target went offline (`disconnected_at`), never from the
+    placement's age. A check placed ten minutes ago (or running for twenty) whose target dropped its connection ten
+    seconds ago stays where it is; only once the target stays away for the bound does the job act."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    assert answer["target_id"] == scene.room.id
+    clock = scene.desk.hub.clock
+
+    def away_briefly() -> None:
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(scene.room, ROOM)
+        scene.desk.offline(scene.room)
+        clock.advance(10)
+
+    clock.advance(600)
+    away_briefly()
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["target_id"]) == ("placed", scene.room.id)
+    assert report(scene, scene.room, answer["id"], "running").json()["state"] == "running"
+    clock.advance(1200)
+    away_briefly()
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["target_id"]) == ("running", scene.room.id)
+    # away for the bound, counted from the disconnect: the running check ends `vm_lost`
+    clock.advance(int(store.RUNNING_LOST.total_seconds()) - 10)
+    scene.desk.online(scene.short, FULL)
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "vm_lost")
+
+
+def test_a_stale_heartbeat_counts_from_the_last_heartbeat(scene: Moves) -> None:
+    """A target whose connection stayed open but whose heartbeat stopped is offline since its last heartbeat."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    clock = scene.desk.hub.clock
+    clock.advance(int(store.PLACED_LOST.total_seconds()) - 5)  # the target's heartbeat is that old now
+    scene.desk.online(scene.short, FULL)
+    with scene.desk.hub.pool.connection() as connection:
+        since = store.offline_since(connection, [scene.room.id, scene.short.id], clock(), 30)
+    assert since[scene.short.id] is None
+    room_since = since[scene.room.id]
+    assert room_since is not None
+    assert clock() - room_since >= store.PLACED_LOST - timedelta(seconds=5)
+    decided(scene)
+    assert poll(scene, answer["id"])["target_id"] == scene.room.id  # not yet the bound
+    clock.advance(5)
+    scene.desk.online(scene.short, FULL)
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "lost")  # no other device has room: back to its source
+
+
+@pytest.mark.parametrize("state", ["placed", "running"])
+def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """Defect 5 of Review 1, in the job: the round read the placement of a lost target as due; before its step locks
+    the row, the target's report commits (`running` for a placed check, `ended` for a running one). The step reads the
+    row again under its lock and the report wins: the running check is not placed anew, the ended one not `vm_lost`."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
+    answer = placed(scene, session)
+    target = scene.room if answer["target_id"] == scene.room.id else third
+    if state == "running":
+        assert report(scene, target, answer["id"], "running").status_code == 200
+    scene.desk.offline(target)
+    lost = store.PLACED_LOST if state == "placed" else store.RUNNING_LOST
+    scene.desk.hub.clock.advance(int(lost.total_seconds()))
+    scene.desk.online(scene.short, FULL)
+    for device in (scene.room, third):
+        if device is not target:
+            scene.desk.online(device, ROOM)
+    real = store.due
+    reported = "running" if state == "placed" else "ended"
+
+    def racing(db: Any, now: Any, online_seconds: int) -> list[store.Due]:
+        found = real(db, now, online_seconds)
+        assert [item.id for item in found] == [answer["id"]]
+        body = {"id": answer["id"], "state": reported, "result_sealed": RESULT}
+        with scene.desk.hub.pool.connection() as other:  # another request of the target, committed meanwhile
+            store.report(other, UUID(target.id), body, now)
+        return found
+
+    monkeypatch.setattr(store, "due", racing)
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["target_id"]) == (reported, target.id)
+    assert found["reason"] is None
+
+
+def test_one_round_decides_at_most_due_max_rows(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 8 of Review 1 (ADR-1191), in the job: each step takes the placement lock and reads the candidates, so a
+    round decides at most `DUE_MAX` rows; the next round takes the rest."""
+    monkeypatch.setattr(store, "DUE_MAX", 1)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    first, second = place(scene, session, 1).json(), place(scene, session, 2).json()
+    assert decided(scene) == 1
+    states = sorted(poll(scene, ident)["state"] for ident in (first["id"], second["id"]))
+    assert states == ["placed", "requested"]
+    assert decided(scene) == 1
+    assert {poll(scene, ident)["state"] for ident in (first["id"], second["id"])} == {"placed"}
+
+
+def test_a_round_waits_for_no_audit_lock_another_transaction_holds(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: while another transaction holds the global audit lock, the job's step is only tried
+    (`try_audit_lock`): it is rolled back and skipped within the round's bound, the request stays `requested`, and the
+    next round after the holder let go places it."""
+    monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 0.05)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    skipped = jobs.SKIPPED
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert decided(scene) == 0
+        assert poll(scene, answer["id"])["state"] == "requested"  # the routes answer while the lock is held
+    assert skipped + 1 == jobs.SKIPPED
+    assert decided(scene) == 1
+    assert poll(scene, answer["id"])["target_id"] == scene.room.id
+
+
+def test_a_cancel_ends_a_requested_or_placed_check_and_reaches_a_running_one(scene: Moves) -> None:
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    client = scene.fleet.client(scene.short)
+    requested = place(scene, session, 3).json()
+    ended = client.post(BASE + "/cancel", json={"id": requested["id"], "reason": "closed"}).json()
+    assert (ended["state"], ended["reason"], ended["target_id"]) == ("ended", "cancelled", None)
+    decided(scene)
+    assert poll(scene, requested["id"])["state"] == "ended"  # the job leaves an ended request alone
+    first = placed(scene, session, 1)
+    ended = client.post(BASE + "/cancel", json={"id": first["id"], "reason": "superseded"}).json()
+    assert (ended["state"], ended["reason"]) == ("ended", "cancelled")
+    second = placed(scene, session, 2)
+    target = scene.room if second["target_id"] == scene.room.id else scene.short
+    report(scene, target, second["id"], "running")
+    running = client.post(BASE + "/cancel", json={"id": second["id"], "reason": "closed"}).json()
+    assert running["state"] == "running"
+    assert [item["cancel"] for item in orders(scene, target)] == ["closed"]
+    assert report(scene, target, second["id"], "running").json() == {
+        "state": "running",
+        "cancel": "closed",
+        "claimed": True,
+    }
+
+
+def test_a_check_cancelled_after_its_claim_and_then_refused_ends_cancelled(scene: Moves) -> None:
+    """Review 1 pass 4, defect 2: the target claimed the check, the controller cancelled it, and then the target's VM
+    was refused before it existed. Nothing ran and nothing is to run: the check ends `ended` with `cancelled` and is
+    never requested or placed again."""
+    third = scene.device(ROOM)  # room elsewhere, so a requested check would be placed anew
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    client = scene.fleet.client(scene.short)
+    answer = placed(scene, session)
+    target = scene.room if answer["target_id"] == scene.room.id else third
+    other = third if target is scene.room else scene.room
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is True
+    assert client.post(BASE + "/cancel", json={"id": answer["id"], "reason": "superseded"}).json()["state"] == "running"
+    assert report(scene, target, answer["id"], "refused").json() == {
+        "state": "ended",
+        "cancel": "superseded",
+        "claimed": False,
+    }
+    assert decided(scene) == 0
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"], found["target_id"]) == ("ended", "cancelled", target.id)
+    assert orders(scene, target) == []
+    assert orders(scene, other) == []
+    # a late copy of the refusal or of the claim changes nothing
+    assert report(scene, target, answer["id"], "refused").json()["state"] == "ended"
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is False
+    assert poll(scene, answer["id"])["state"] == "ended"
+
+
+def test_the_job_never_places_a_request_that_carries_a_cancel(scene: Moves) -> None:
+    """Review 1 pass 4, defect 2, in the job: a `requested` row that carries the controller's cancel (as a cancelled and
+    then refused check of an older hub left it) is ended `ended` with `cancelled` at once, never placed."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    scene.desk.execute("UPDATE hub.ci_placement SET cancel = 'closed' WHERE id = %s", answer["id"])
+    assert decided(scene) == 1
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"], found["target_id"]) == ("ended", "cancelled", None)
+    assert orders(scene, scene.room) == []
+    assert decided(scene) == 0
+
+
+def test_a_claimed_check_keeps_its_room_until_the_capacity_sample_shows_its_vm(scene: Moves) -> None:
+    """Review 1 pass 4, defect 1: the target claims a check (`running`) before its VM exists, so the capacity sample
+    the hub holds still shows the slot free. Until a sample taken after the claim comes, the claimed check keeps its
+    room: no second check is placed into the same slot, and the room route says no."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    one_slot = {**ROOM, "vm_slots_free": 1}
+    scene.desk.online(scene.room, one_slot)
+    client = scene.fleet.client(scene.short)
+
+    def room() -> bool:
+        response = client.post(BASE + "/room", json={"session_id": session, "cpus": 2})
+        assert response.status_code == 200, response.text
+        return bool(response.json()["room"])
+
+    def sampled(at: Any, capacity: dict[str, int]) -> None:
+        scene.desk.execute(
+            "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s",
+            Jsonb(capacity),
+            at,
+            scene.room.id,
+        )
+
+    clock = scene.desk.hub.clock
+    sampled(scene.now() - timedelta(seconds=10), one_slot)
+    assert room() is True
+    answer = placed(scene, session, 1)
+    assert answer["target_id"] == scene.room.id
+    assert room() is False  # placed: its slot is taken
+    clock.advance(5)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, one_slot)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
+    assert report(scene, scene.room, answer["id"], "running").json()["claimed"] is True
+    assert room() is False  # claimed, no VM yet, the sample older than the claim: it keeps its room
+    second = placed(scene, session, 2)
+    assert (second["state"], second["reason"]) == ("gone", "no_room")
+    # the device's next report after the claim shows the check's VM: the sample decides alone
+    clock.advance(5)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, one_slot)  # its heartbeat stays fresh; the stored sample's time is `sampled`'s
+    sampled(scene.now(), {**one_slot, "vm_slots_free": 0})
+    assert room() is False
+    sampled(scene.now(), {**one_slot, "vm_slots_free": 1})  # another slot came free beside the check's VM
+    assert room() is True
+
+
+def test_a_request_the_job_cannot_place_ends_unplaced_after_the_hub_s_bound(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 defect 1 (E-76): the bound of a request is the hub's. While another transaction holds the audit lock
+    for every try, a request within `store.UNPLACED_AFTER` stays `requested`; past it, the job's step that places
+    nothing ends it `gone` `unplaced` without the lock, and its source runs it. The source cannot withdraw it: the
+    cancel reason `withdrawn` is gone."""
+    monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 0.05)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert decided(scene) == 0
+        assert poll(scene, answer["id"])["state"] == "requested"  # within the bound
+        scene.desk.hub.clock.advance(int(store.UNPLACED_AFTER.total_seconds()))
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(scene.room, ROOM)
+        assert decided(scene) == 1
+        found = poll(scene, answer["id"])
+        assert (found["state"], found["reason"], found["target_id"]) == ("gone", store.UNPLACED, None)
+    assert decided(scene) == 0  # a gone request is never placed afterwards
+    assert orders(scene, scene.room) == []
+    client = scene.fleet.client(scene.short)
+    refused = client.post(BASE + "/cancel", json={"id": answer["id"], "reason": "withdrawn"})
+    assert refused.status_code == 400, refused.text
+
+
+def _switched(scene: Moves, monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    """The switch `ci_check_anywhere` of the scene's hub for the job and the device state (the routes the app was
+    built with stay)."""
+    context = scene.context
+    switches = context.config.features
+    names = switches.on | {CI_CHECK_ANYWHERE} if on else switches.on - {CI_CHECK_ANYWHERE}
+    config = dataclasses.replace(context.config, features=dataclasses.replace(switches, on=frozenset(names)))
+    monkeypatch.setattr(scene.desk.hub.app.state, "hub", dataclasses.replace(context, config=config))
+
+
+def test_switching_off_ends_the_requests_unplaced_and_lets_the_open_placements_finish(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 defect 3: the switch gates only new placements. Switched off with one placement `placed`, one
+    `running` and one `requested`: the job ends the request `gone` `unplaced` at once (its source runs it) and places
+    nothing; the target still reads its two orders, claims the placed one, both end and are reported, the source reads
+    the results, and the target's occupancy drops to nothing."""
+    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scene's hub configures the scheduler
+
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    waiting_placed = placed(scene, session, 1)
+    running = placed(scene, session, 2)
+    assert {waiting_placed["target_id"], running["target_id"]} == {scene.room.id}
+    assert report(scene, scene.room, running["id"], "running").json()["claimed"] is True
+    requested = place(scene, session, 3).json()
+    with scene.desk.hub.pool.connection() as connection:
+        before = occupancy.counts(connection, [scene.room.id], locked=False).get(scene.room.id, 0)
+    _switched(scene, monkeypatch, on=False)
+    assert decided(scene) == 1
+    found = poll(scene, requested["id"])
+    assert (found["state"], found["reason"], found["target_id"]) == ("gone", store.UNPLACED, None)
+    assert {item["id"]: item["state"] for item in orders(scene, scene.room)} == {
+        waiting_placed["id"]: "placed",
+        running["id"]: "running",
+    }
+    assert orders(scene, scene.short) == []  # a device without open placements reads no field while the switch is off
+    assert "ci_placements" not in scene.state(scene.short)
+    assert "ci_place" not in scene.state(scene.short)
+    # Review 1 pass 10, defect 2: the target still reads its open orders, but `ci_place` false - its own controller
+    # hands no check to the hub (`agent_runner.ci.area.Area._anywhere`)
+    assert scene.state(scene.room)["ci_place"] is False
+    claimed = report(scene, scene.room, waiting_placed["id"], "running").json()
+    assert claimed == {"state": "running", "cancel": None, "claimed": True}
+    for ident in (waiting_placed["id"], running["id"]):
+        assert report(scene, scene.room, ident, "ended", RESULT).json()["state"] == "ended"
+        assert (poll(scene, ident)["state"], poll(scene, ident)["result_sealed"]) == ("ended", RESULT)
+    assert "ci_placements" not in scene.state(scene.room)  # nothing open on it any more
+    with scene.desk.hub.pool.connection() as connection:
+        after = occupancy.counts(connection, [scene.room.id], locked=False).get(scene.room.id, 0)
+    assert before - after == 2
+    assert decided(scene) == 0
+
+
+@switched_off
+def test_with_the_switch_off_only_the_routes_of_a_new_placement_are_gone(scene: Moves) -> None:
+    """Review 2 defect 3, a hub built with every feature off: `room` and `place` do not exist, while `poll`,
+    `cancel` and `report` answer for a placement made before (inserted here as the switched-on hub stored it), and the
+    target lists it in its device state until it ended."""
+    session = linked(scene)
+    client = scene.fleet.client(scene.short)
+    assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).status_code == 404
+    assert place(scene, session).status_code == 404
+    ident = "0193000c-0000-7000-8000-00000000c1a0"
+    scene.desk.execute(
+        "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,"
+        " target_id, state, created_at, placed_at) VALUES (%s, %s, %s, %s, %s, 1, 2, 4096, %s, %s, 'placed', %s, %s)",
+        ident,
+        scene.short.id,
+        f"{1:032x}",
+        session,
+        scene.desk.wg,
+        ORDER,
+        scene.room.id,
+        scene.now(),
+        scene.now(),
+    )
+    assert [item["id"] for item in orders(scene, scene.room)] == [ident]
+    assert scene.state(scene.room)["ci_place"] is False  # open rows exist, but no new placement (Review 1 pass 10)
+    assert report(scene, scene.room, ident, "running").json()["claimed"] is True
+    assert report(scene, scene.room, ident, "ended", RESULT).json()["state"] == "ended"
+    assert poll(scene, ident)["result_sealed"] == RESULT
+    assert client.post(BASE + "/cancel", json={"id": ident, "reason": "closed"}).json()["state"] == "ended"
+    assert "ci_placements" not in scene.state(scene.room)
+
+
+def test_a_claimed_check_whose_result_its_target_cannot_seal_ends_gone_unsealed(scene: Moves) -> None:
+    """Review 2 pass 2, defect 1: the target claimed the check and holds the workgroup key of the order's epoch no
+    longer, so it reports `gone` without a result. The row ends `gone` `unsealed` (never placed anew: it may have run),
+    leaves its target's list and occupancy, and its source reads the end; `gone` with a result is refused."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    assert answer["target_id"] == scene.room.id  # the one device with room
+    target = scene.room
+    assert report(scene, target, answer["id"], "gone", RESULT).status_code == 400
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is True
+    ended = report(scene, target, answer["id"], "gone")
+    assert ended.status_code == 200, ended.text
+    assert ended.json() == {"state": "gone", "cancel": None, "claimed": False}
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"], found["result_sealed"]) == ("gone", store.UNSEALED, None)
+    assert answer["id"] not in [item["id"] for item in orders(scene, target)]
+    again = report(scene, target, answer["id"], "gone")  # a repeated report changes nothing
+    assert again.json()["state"] == "gone"
+    assert decided(scene) == 0  # the job never places it anew
+
+
+def test_a_device_reads_and_reports_only_its_own_placements(scene: Moves) -> None:
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    stranger = scene.device(ROOM)
+    assert report(scene, stranger, answer["id"], "running").status_code == 404
+    response = scene.fleet.client(stranger).post(BASE + "/poll", json={"ids": [answer["id"]]})
+    assert response.json() == {"placements": []}
+    response = scene.fleet.client(stranger).post(BASE + "/cancel", json={"id": answer["id"], "reason": "closed"})
+    assert response.status_code == 404
+
+
+def test_a_placed_check_counts_in_its_target_s_occupancy(scene: Moves) -> None:
+    """ADR-1452: an open placement is a work unit of its target, an ended one is not."""
+    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scene's hub configures the scheduler
+
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    with scene.desk.hub.pool.connection() as connection:
+        before = occupancy.counts(connection, [scene.room.id], locked=False)
+    report(scene, scene.room, answer["id"], "ended", RESULT)
+    with scene.desk.hub.pool.connection() as connection:
+        after = occupancy.counts(connection, [scene.room.id], locked=False)
+    assert before.get(scene.room.id, 0) == after.get(scene.room.id, 0) + 1
