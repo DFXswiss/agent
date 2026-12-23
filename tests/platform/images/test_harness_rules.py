@@ -789,7 +789,8 @@ def test_every_question_the_rules_ask_for_names_a_reason_of_the_closed_list(text
     and the reason is one of the closed list; the example of the operation list carries one too."""
     flat = " ".join(text.split())
     rest = flat.replace(work_through_section(text), "")
-    pattern = r"(?<!did not )ask (?:the person |a person )?with (?:type )?`human\.question`([^.;:]*)"
+    # the clause up to its end; a dot inside a name such as `human.approval` does not end it
+    pattern = r"(?<!did not )ask (?:the person |a person )?with (?:type )?`human\.question`((?:[^.;:]|\.(?=[a-z]))*)"
     asks = list(re.finditer(pattern, rest))
     assert len(asks) >= 5
     for found in asks:
