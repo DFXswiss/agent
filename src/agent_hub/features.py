@@ -354,6 +354,14 @@ them with the pull reader's tables and counts each difference by cause, and the 
 `GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
+GITHUB_MIRROR_READS = "github_mirror_reads"
+"""The synchronizer's reads of ADR-2032 package S6, in comparison (`agent_hub.ghmirror.merges`): on, the job
+`ghmirror.merges` reads after each stored `push` whether the open pull requests of the pull reader's listed repositories
+whose head or base is that branch can be merged, keeps each answer for its pair of head commit and base tip, compares it
+with the pull reader's answer for the same pair and counts each cause, and the textfile shows its figures. Nothing reads
+the kept answers yet, and no route is behind it. Off, the job reads and writes nothing and sends no request, and the
+textfile names none of it; the rows stay, and the job goes on from its position when it is on again. It stops these
+reads without stopping the mirror's projector (`github_mirror`)."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -417,6 +425,7 @@ FEATURES = (
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
+    GITHUB_MIRROR_READS,
     PR_OUTCOMES_COMPARE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
