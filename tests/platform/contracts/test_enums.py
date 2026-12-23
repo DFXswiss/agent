@@ -678,6 +678,8 @@ contracts/changes/ADR-1914.md)."""
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
+FOLLOW_RETRY_AUDIT = "task.follow_retry"
+"""A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
