@@ -24,6 +24,7 @@ import { held } from '../task-page/kit';
 import {
   address,
   C1,
+  C2,
   E1,
   E2,
   E3,
@@ -366,6 +367,61 @@ describe('the children of an epic', () => {
     );
     fireEvent.click(screen.getByTestId('timeline.children.read.reload'));
     expect(await screen.findByTestId('timeline.children.read.failed')).toBeInTheDocument();
+  });
+});
+
+describe('reads answered out of order', () => {
+  /** The reads of the route whose address `hold` names wait for the test, each with its own answer. */
+  function holding(w: TimelineWorld, hold: (target: string) => boolean) {
+    const waiting: { target: string; answer: ReturnType<typeof held<unknown>> }[] = [];
+    w.t.client.on(READ(w), (_body, target) => {
+      if (!hold(target)) return timelineAnswer(w, target);
+      const answer = held<unknown>();
+      waiting.push({ target, answer });
+      return answer.promise;
+    });
+    return waiting;
+  }
+
+  it('shows the answer of the newest period, never that of an older read answered after it', async () => {
+    const w = await timelineWorld();
+    await opened(w);
+    const waiting = holding(w, (target) => target.includes('from='));
+    fireEvent.click(screen.getByTestId('timeline.later'));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('timeline.earlier'));
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    const [later, earlier] = waiting as [(typeof waiting)[0], (typeof waiting)[0]];
+    expect(later.target).toContain('from=2027-03-24');
+    // "Earlier" pages back from the period still shown, while the later one is read
+    expect(earlier.target).toContain('from=2026-09-23');
+    // the newer read is answered first, the older one after it
+    await act(async () => earlier.answer.resolve(timelineAnswer(w, earlier.target)));
+    await act(async () => later.answer.resolve(timelineAnswer(w, later.target)));
+    expect(address()).toBe(`${timelinePath(w.t)}?from=2026-09-23`);
+    expect(screen.getByTestId('timeline.window')).toHaveTextContent('Sep 23, 2026 to Dec 22, 2026');
+    expect(screen.getByTestId('timeline')).toHaveAttribute('data-read', 'true');
+  });
+
+  it('shows the children of the newest period, never those of an older read answered after it', async () => {
+    const w = await timelineWorld();
+    await opened(w);
+    fireEvent.click(within(row(E1)).getByTestId('timeline.row.toggle'));
+    await waitFor(() => expect(within(row(E1)).getAllByTestId('timeline.row')).toHaveLength(2));
+    const waiting = holding(w, (target) => target.includes('parent='));
+    fireEvent.click(screen.getByTestId('timeline.later'));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('timeline.earlier'));
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    const [later, earlier] = waiting as [(typeof waiting)[0], (typeof waiting)[0]];
+    // the two periods have other children: the newer one both, the older one only the first
+    w.pages[E1] = [C1, C2];
+    const newer = timelineAnswer(w, earlier.target);
+    w.pages[E1] = [C1];
+    const older = timelineAnswer(w, later.target);
+    await act(async () => earlier.answer.resolve(newer));
+    await act(async () => later.answer.resolve(older));
+    expect(within(row(E1)).getAllByTestId('timeline.row')).toHaveLength(2);
   });
 });
 
