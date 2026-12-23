@@ -153,8 +153,11 @@ def test_a_retry_after_the_attempts_ran_out_lets_the_job_move_the_rest(
         subs,
     )
     assert actors == [(admin.id,)]
-    # the retry's own audit row: who retried which task's follow, the reason it had failed with
-    assert _retries(desk) == [("user", admin.id, story, {"reason": "attempts_exhausted", "state": "running"})]
+    # the retry's own audit row: who retried which task's follow, the reason it had failed with, and that a person
+    # (the writer, who moved the story) had requested it before
+    assert _retries(desk) == [
+        ("user", admin.id, story, {"reason": "attempts_exhausted", "state": "running", "from_kind": "user"})
+    ]
 
 
 def test_a_failed_follow_with_nothing_left_ends_done_at_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,7 +171,7 @@ def test_a_failed_follow_with_nothing_left_ends_done_at_once(desk: Desk, monkeyp
     found = answer.json()["follow"]
     assert (found["state"], found["pending"], found["reason"], found["attempts"]) == ("done", 0, None, 0)
     assert found["finished_at"] == found["requested_at"]
-    assert _retries(desk)[-1][3] == {"reason": "attempts_exhausted", "state": "done"}
+    assert _retries(desk)[-1][3] == {"reason": "attempts_exhausted", "state": "done", "from_kind": "user"}
     assert _run(desk) == 0
     # frames still owed (a move under another epic): it runs, and the job sends them and ends it
     desk.execute(FAILED, desk.hub.clock(), "attempts_exhausted", story)
@@ -190,7 +193,7 @@ def test_a_retry_of_numbers_that_ran_out_fails_again(desk: Desk) -> None:
     assert _run(desk) == 0
     assert _row(desk, story)[:3] == ("failed", 1, "keys_exhausted")
     assert _retry(desk, story).json()["follow"]["state"] == "running"
-    assert _retries(desk)[-1][3] == {"reason": "keys_exhausted", "state": "running"}
+    assert _retries(desk)[-1][3] == {"reason": "keys_exhausted", "state": "running", "from_kind": "user"}
     assert _run(desk) == 0
     assert _row(desk, story)[:3] == ("failed", 1, "keys_exhausted")
     assert _topics(desk, subs) == {a}
@@ -202,7 +205,8 @@ def test_a_retry_of_numbers_that_ran_out_fails_again(desk: Desk) -> None:
 
 def test_a_rule_s_failed_follow_retried_by_a_person_is_the_person_s(desk: Desk) -> None:
     """A follow a rule's action caused names the hub with the rule and the run; the person who retries it becomes its
-    requester, the rule and the run are cleared, and the job's rows name the person."""
+    requester, the rule and the run are cleared from the follow but named in the retry's audit row, and the job's rows
+    name the person."""
     a, b = topic(desk), topic(desk)
     story, subs = _story(desk, a, 2)
     rule, run = UUID(new_id()), UUID(new_id())
@@ -221,6 +225,21 @@ def test_a_rule_s_failed_follow_retried_by_a_person_is_the_person_s(desk: Desk) 
     writer = desk.scene.writer.id
     assert _row(desk, story)[:2] == ("running", 0)
     assert _row(desk, story)[4:] == ("user", writer, None, None)
+    # the rule stays traceable: the retry's audit row names the rule and the run whose follow the person took over
+    assert _retries(desk) == [
+        (
+            "user",
+            writer,
+            story,
+            {
+                "reason": "attempts_exhausted",
+                "state": "running",
+                "from_kind": "hub",
+                "rule_id": str(rule),
+                "run_id": str(run),
+            },
+        )
+    ]
     assert _run(desk) == 2
     details = desk.rows(
         "SELECT actor_kind, actor_id::text, detail ? 'rule_id' FROM hub.audit WHERE task_id = ANY(%s::uuid[])"

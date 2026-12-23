@@ -482,23 +482,33 @@ FOLLOW_NOT_FAILED = "follow_not_failed"
 """`detail.reason` of `409 conflict` for a retry of a follow that did not end `failed`: a running one is being worked
 by the job, a done one needs nothing."""
 RETRY_ACTION = "task.follow_retry"
-"""The audit action of a retry: who took which task's failed follow up again (its detail: the reason it had failed
-with and the state the retry left it in)."""
+"""The audit action of a retry: who took which task's failed follow up again (its detail: `retried`)."""
 _RETRY = (
     "UPDATE hub.task_follow f SET state = CASE WHEN w.owed THEN 'running' ELSE 'done' END, attempts = 0,"
     " reason = NULL, finished_at = CASE WHEN w.owed THEN NULL ELSE %s END, next_at = %s, requested_at = %s,"
     " requested_kind = 'user', requested_by = %s, rule_id = NULL, run_id = NULL, generation = f.generation + 1"
-    " FROM (SELECT o.task_id, o.reason, o.frames OR EXISTS (SELECT 1 FROM hub.task t JOIN hub.task p"
-    " ON p.id = o.task_id WHERE t.parent_id = o.task_id AND hub.task_level(t.issue_type, t.type_id) = 'subtask'"
-    " AND t.topic_id IS DISTINCT FROM p.topic_id) AS owed"
+    " FROM (SELECT o.task_id, o.reason, o.requested_kind, o.rule_id, o.run_id, o.frames OR EXISTS (SELECT 1"
+    " FROM hub.task t JOIN hub.task p ON p.id = o.task_id WHERE t.parent_id = o.task_id"
+    " AND hub.task_level(t.issue_type, t.type_id) = 'subtask' AND t.topic_id IS DISTINCT FROM p.topic_id) AS owed"
     " FROM hub.task_follow o WHERE o.task_id = %s AND o.state = 'failed' FOR UPDATE OF o) w"
-    " WHERE f.task_id = w.task_id RETURNING f.state, w.reason"
+    " WHERE f.task_id = w.task_id RETURNING f.state, w.reason, w.requested_kind, w.rule_id, w.run_id"
 )
 """The retry's one write of the follow's row: the failed follow, locked, becomes a new follow of the same move - the
 failed steps in a row 0, no reason and no end, due now, a new `generation`, requested by the person who retries
 (`user`, no rule, no run; the trigger `task_follow_requester_kind` makes the same of any row that names a person) - or
 ends `done` at once when nothing is left to move and no frames are owed (as `settled` ends a follow the request just
-recorded). `RETURNING` names the state it left and the reason the follow had failed with."""
+recorded). `RETURNING` names the state it left, the reason the follow had failed with and its requester before
+(`requested_kind`, and the rule and the run of a rule's follow), which the audit row keeps (`retried`)."""
+
+
+def retried(state: str, reason: str, kind: str, rule: UUID | None, run: UUID | None) -> dict[str, Any]:
+    """The detail of the audit row `task.follow_retry`: the state the retry left, the reason the follow had failed with,
+    and who it had been requested by before the person took it over (`from_kind` `user` or `hub`, and for a rule's
+    follow the rule and the run, owner's rule: a rule stays traceable when the hub acted for it), IDs and codes only."""
+    detail: dict[str, Any] = {"reason": reason, "state": state, "from_kind": kind}
+    if rule is not None:
+        detail |= {"rule_id": str(rule), "run_id": str(run)}
+    return detail
 
 
 def retry(connection: Connection, user: UUID, task: UUID, *, now: datetime) -> dict[str, Any]:
@@ -523,7 +533,8 @@ def retry(connection: Connection, user: UUID, task: UUID, *, now: datetime) -> d
 
     A follow failed `keys_exhausted` may be retried as well: unless the topic got numbers back meanwhile, its next step
     fails the same way and it ends `failed` again. Nothing is deleted: the failed follow stays in `hub.row_history`
-    (`task_follow_history`, rule E-66), and the audit row names who retried it."""
+    (`task_follow_history`, rule E-66), and the audit row names who retried it and who had requested the follow
+    before (`retried`: a rule's follow names its rule and run)."""
     row = readable_task(connection, user, task)
     rights.require(connection, user, rights.TASK_WRITE, wg_id=row.wg_id, write=True)
     store.lock_tree(connection, row.wg_id)
@@ -533,6 +544,5 @@ def retry(connection: Connection, user: UUID, task: UUID, *, now: datetime) -> d
         if found is None:
             raise HubError("not_found")
         raise HubError("conflict", detail={"reason": FOLLOW_NOT_FAILED})
-    state, reason = done
-    audit(connection, Actor("user", user), RETRY_ACTION, row, now, detail={"reason": reason, "state": state})
+    audit(connection, Actor("user", user), RETRY_ACTION, row, now, detail=retried(*done))
     return {"task_id": str(row.id), "follow": answer(connection, row.id)}

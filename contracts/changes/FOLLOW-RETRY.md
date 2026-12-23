@@ -24,4 +24,4 @@ A new refusal reason of `409 conflict`, `follow_not_failed`, refuses the retry o
 
 ## Audit
 
-- `task.follow_retry` (group `task`): a person retried the follow of the task; `reason` (the reason it had failed with) and `state` (`running`, or `done` at once).
+- `task.follow_retry` (group `task`): a person retried the follow of the task; `reason` (the reason it had failed with), `state` (`running`, or `done` at once) and `from_kind` (who had requested the follow before: `user` or `hub`), with `rule_id` and `run_id` when it was a rule's follow, so the rule stays traceable.

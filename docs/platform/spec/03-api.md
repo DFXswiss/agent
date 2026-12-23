@@ -2398,7 +2398,8 @@ A follow that runs or is done is `409 conflict` with `detail.reason` `follow_not
 followed it answers `404 not_found` like an unknown task or one the caller does not read.
 A follow failed `keys_exhausted` may be retried and ends `failed` again after its next step until the topic has key
 numbers for its sub-tasks.
-Audit `task.follow_retry` (`reason`, the reason it had failed with; `state`, `running` or `done`).
+Audit `task.follow_retry` (`reason`, the reason it had failed with; `state`, `running` or `done`; `from_kind`, who had
+requested the follow before, `user` or `hub`, with `rule_id` and `run_id` for a rule's follow).
 The job ends a follow only while it is still the follow it worked on (its `generation`), so a new move never inherits
 an end meant for the follow it replaced; should a follow still say `done` while `pending` is above 0, a reader sees
 those sub-tasks all the same - the task page names how many lack the task's topic and `task subtasks-follow` answers

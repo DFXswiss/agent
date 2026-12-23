@@ -480,8 +480,9 @@ the contract changes `contracts/changes/WM-03.md`).
   retried as its requester (a rule's follow loses its rule and run), all in one statement on its row under
   `TREE_LOCK`; with no sub-task left off the parent's topic and no frames owed it ends `done` in that request.
   A follow that runs or is done is refused (`409 conflict`, `follow_not_failed`); the request moves no sub-task, and
-  its audit row `task.follow_retry` names who retried and the reason the follow had failed with; the failed follow
-  stays in the row history (E-66).
+  its audit row `task.follow_retry` names who retried, the reason the follow had failed with and its requester before
+  (`from_kind` `user` or `hub`, and for a rule's follow its `rule_id` and `run_id`, so the rule stays traceable when
+  the hub acted for it); the failed follow stays in the row history (E-66).
   A follow failed `keys_exhausted` may be retried as well, and fails again after its next step until the topic has
   numbers for its sub-tasks; the agent tool's `task subtasks-follow-retry` and "Try again" on the task page send it.
   Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
