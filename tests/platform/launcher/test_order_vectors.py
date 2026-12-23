@@ -358,8 +358,16 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     report = definitions["report"]["properties"]
     assert int(_go_value(state, "MaxInstances")) == models.INSTANCES_MAX == report["instances"]["maxItems"]
     assert int(_go_value(state, "MaxImages")) == models.IMAGES_MAX == report["images"]["maxItems"]
-    # the capacity names one disk per instance at most
+    # the capacity names one disk per instance at most, and an installation allows no more VMs than a report names
     assert models.INSTANCES_MAX <= definitions["capacity"]["properties"]["vm_disks"]["maxItems"]
+    config = (ROOT / "launcher/internal/config/config.go").read_text(encoding="utf-8")
+    assert int(_go_value(config, "MaxVMs")) == models.INSTANCES_MAX
+    # validAddress checks AddressPattern by hand with its bound
+    address = _GO_PATTERN.search(source)
+    assert address, "orders.go names no AddressPattern"
+    address_rest = re.fullmatch(r"\^https://\[!-~\]\{1,(\d+)\}\$", address.group(1))
+    assert address_rest, "AddressPattern changed its form"
+    assert _go_value(source, "addressRestMax") == address_rest.group(1)
     host = (ROOT / "launcher/internal/host/host.go").read_text(encoding="utf-8")
     command = re.search(r"len\(out\) < (\d+)", host)
     command_pattern = definitions["evidence_process"]["properties"]["command"]["pattern"]
@@ -391,7 +399,8 @@ def test_the_launchers_names_and_patterns_are_their_sources() -> None:
     """The names and patterns the launcher copies are their sources': the disk names of a Lima instance (`DISK_NAMES`
     of `agent_runner.workvm.shell`, read from its text because importing it loads the runner's VM code), the schemas
     of an order, a result and a report, a result's outcomes, the states of an instance, the triggers of an evidence
-    snapshot, the network of a start, and the patterns of IDs, times, keys, signatures, boot data and error codes
+    snapshot, the network of a start, the keys of an order and of its parameters, and the patterns of IDs, times, keys,
+    signatures, boot data and error codes
     (`contracts/common.json`, `contracts/launcher/objects.json`)."""
     shell = (ROOT / "src/agent_runner/workvm/shell.py").read_text(encoding="utf-8")
     runner = re.search(r"^DISK_NAMES = \(([^)]*)\)$", shell, re.M)
@@ -425,6 +434,14 @@ def test_the_launchers_names_and_patterns_are_their_sources() -> None:
     assert re.findall(r'= "(\w+)"', states.group(1)) == definitions["instance"]["properties"]["state"]["enum"]
     triggers = {found for text in source.values() for found in re.findall(r'(?:Snapshot|Take)\("(\w+)"\)', text)}
     assert triggers == set(definitions["evidence"]["properties"]["trigger"]["enum"])
+    listed = dict(re.findall(r"^\t(\w+Keys)\s*=\s*\[\]string\{([^}]*)\}", orders_go, re.M))
+    order_keys = set(re.findall(r'"(\w+)"', listed["orderKeys"]))
+    assert all(set(branch["properties"]) == order_keys for branch in definitions["order"]["anyOf"])
+    assert set(re.findall(r'"(\w+)"', listed["startKeys"])) == set(definitions["start_params"]["properties"])
+    one_key = {*definitions["stop_params"]["properties"]}
+    for branch in definitions["delete_params"]["anyOf"]:
+        one_key |= set(branch["properties"])
+    assert set(re.findall(r'exactKeys\(params, \[\]string\{"(\w+)"\}\)', orders_go)) == one_key
     network = definitions["start_params"]["properties"]["network"]["const"]
     assert re.findall(r'params\["network"\] != "(\w+)"|Network: "(\w+)"', orders_go) == [("", network), (network, "")]
     copies = (
@@ -538,6 +555,21 @@ def test_the_launchers_files_are_the_runners_and_the_installations() -> None:
     assert go_key, "config.go builds no key ID"
     assert runner_key, "agent_runner.identity builds no key ID"
     assert go_key.group(1) == runner_key.group(1)
+    device_fields = re.search(r"^type deviceFile struct \{(.*?)\n\}", config, re.M | re.S)
+    key_fields = re.search(r"^type keyFile struct \{(.*?)\n\}", config, re.M | re.S)
+    runner_device = re.search(r"fields = \(([^)]*)\)", inspect.getsource(runner_identity.parse_device))
+    runner_keys = re.search(r"set\(parsed\) != \{([^}]*)\}", inspect.getsource(runner_identity.parse_keys))
+    key_version = re.search(r"keys\.V != (\d+)", config)
+    assert device_fields, "config.go has no deviceFile"
+    assert key_fields, "config.go has no keyFile"
+    assert runner_device, "agent_runner.identity.parse_device names no fields"
+    assert runner_keys, "agent_runner.identity.parse_keys names no fields"
+    assert key_version, "config.go checks no version of the key file"
+    device_names = set(re.findall(r'"(\w+)"', runner_device.group(1)))
+    key_names = set(re.findall(r'"(\w+)"', runner_keys.group(1)))
+    assert set(re.findall(r'json:"(\w+)"', device_fields.group(1))) == device_names
+    assert set(re.findall(r'json:"(\w+)"', key_fields.group(1))) == key_names
+    assert int(key_version.group(1)) == runner_identity.KEY_VERSION
     install = (ROOT / "images/launcher/install.sh").read_text(encoding="utf-8")
     settings = re.search(r'^settings="([^"]+)"$', install, re.M)
     written = re.search(r'^(\{"schema":"([^"]+)",.*\})$', install, re.M)
