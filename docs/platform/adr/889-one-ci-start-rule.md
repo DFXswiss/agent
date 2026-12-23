@@ -188,6 +188,7 @@ A
 new control workflow needs the owner's decision and an entry there.
 A job that builds or tests anything is light or
 heavy and follows rules 1 to 5.
+One control workflow starts another since the addendum of [ADR-943](943-release-pull-request-within-seconds.md): the release step dispatches the release source check of each release pull request it opens, and nothing else (`SOURCE_DISPATCH` of the same test).
 
 **No deadlock of the lifecycle.**
 `platform-pr-check` is the required workflow of `.github/pr-guard.json`.

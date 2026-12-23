@@ -59,3 +59,12 @@ waiting run.
   A private repository would need the
   workflow token in the fetch.
 - Who may merge into `main` does not change (ADR-758).
+
+## Addendum: the release source check starts with the release pull request
+
+GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the `opened` run of `release source branch` waited, and without a newer commit no result stood on the head until a person marked the draft ready for review, which started the check once more.
+So the job dispatches `platform-release-source.yml` on the head branch with the number of each release pull request it opened; the workflow token may start a dispatch, with the permission `actions: write`.
+A dispatch that fails fails the run, after the other pair, and the run names how to start the check by hand.
+The dispatched run reads the facts of the pull request fresh from GitHub and fails when the pull request's head is no longer the commit it checks.
+The check no longer runs on `ready_for_review`.
+No action is added: the dispatch is one more `gh` call of the same step, and the step stays within its seconds.

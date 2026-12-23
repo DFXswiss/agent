@@ -24,7 +24,7 @@ Packages under `src/`:
 Top-level directories and files:
 
 - `.agent/`: no request (`P1`: 0 files); `ci.json` names four commands of `scripts/agent_ci_check.py`, whose one fetch is row X-191.
-- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232 and X-238 below).
+- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232 and X-238 to X-240 below).
 - `.github/actions/a38-guard/`: calls GitHub at run time through the guard of `src/agent_cli` (rows X-001 to X-071); no workflow of this repository uses the action.
 - `contracts/`: no request (`P1`: 3 files, all schema descriptions and change notes that name operations).
 - `deploy/`: calls GitHub at run time (row X-200, the queue exporter of the monitoring host); the monitoring test stack downloads release archives from `github.com` (row X-236), and `deploy/runner/Dockerfile` downloads the `gh` program from a GitHub host at image build (row X-237).
@@ -125,7 +125,7 @@ Files of `deploy/` and `e2e/`:
 
 Workflows:
 
-- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-release-suites.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-231).
+- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-release-suites.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-231, X-239 and X-240).
 - `platform-guest-linux.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
@@ -413,6 +413,8 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-236 | `deploy/monitoring/test-stack/archive.sh` | the script | HTTPS download | release archives of two monitoring programs on `github.com`, named in `versions.env` | `fetch.sh` or `provision.sh` of the monitoring test stack, started by a person | once per archive, kept by digest | unauthenticated, no API bucket; not counted | the programs of the test stack | immutable |
 | X-237 | `deploy/runner/Dockerfile` | the first `RUN` step | HTTPS download | keyring and package of the `gh` program from `cli.github.com` | a build of the legacy runner image | once per image build | unauthenticated, no API bucket; not counted | the `gh` program of the legacy runner | none (build) |
 | X-238 | .github/workflows/ and `.github/actions/a38-guard` | every `uses:` step of an action | HTTPS download | the pinned archive of each action, fetched by the Actions runner (61 steps, 9 actions) | each job that has the step | once per action per job | the job's own token, no API bucket; not counted | the code of the action | immutable |
+| X-239 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Open the missing release pull requests | gh CLI | `gh workflow run platform-release-source.yml --ref {head} -f pr={n}` | push to `develop` or `staging`, `workflow_dispatch` | once per release pull request it opened | workflow `GITHUB_TOKEN` (note 3); not counted | starts the release source check | none (write) |
+| X-240 | `.github/workflows/platform-release-source.yml` | source / The head is the branch before the base on the release path | gh CLI | `gh api repos/{repo}/pulls/{n}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | state, base, head, author | current at the judgment |
 
 Notes:
 
@@ -437,7 +439,7 @@ Notes:
 
 Runs on the platform or in its CI today:
 
-- The workflows of rows X-201 to X-232; they are the CI and release automation of this repository.
+- The workflows of rows X-201 to X-232, X-239 and X-240; they are the CI and release automation of this repository.
 - `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
 - `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
 - `scripts/release/runner_update.py` (rows X-193, X-194 and X-233): run on a device when a release is rolled out.
@@ -586,6 +588,8 @@ Workflows:
 - X-223, X-225, X-227, X-229: write.
 - X-230 to X-232: content read over Git.
 - X-233 to X-238: content read (a download of an archive or a package).
+- X-239: write.
+- X-240: `pull_request`.
 
 A workflow cannot read the hub's stored deliveries, so the workflow rows keep their requests unless the platform takes the job over; they spend the workflow token's budget, not the platform's.
 
@@ -798,29 +802,31 @@ A range holds only rows of the same verdict, scope and reason.
 | X-233 to X-236 | `c-content` | `outside` | a download of an archive or package from a GitHub host | stays |
 | X-237 | `c-content` | `legacy` | a download of an archive or package from a GitHub host | not planned |
 | X-238 | `c-content` | `outside` | a download of an archive or package from a GitHub host | stays |
+| X-239 | `write` | `outside` | a write at GitHub | stays |
+| X-240 | `a` | `outside` | `pull_request` carries head, base, state and author | stays; a candidate if the platform takes the job over |
 
 The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
 The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
 The verdicts those rows get are given there; the verdicts of X-001 to X-030 here say what each guard read asks for, so the two can be compared.
 The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs and evaluated branch rules, and three kinds the ADR does not list: the reactions of a comment, the kind of an owner and the account of a token; the effective permission of a person is `b`, read at the delivery that needs it.
 
-Counts per verdict (238 rows):
+Counts per verdict (240 rows):
 
-- `a`: 102 rows.
+- `a`: 103 rows.
 - `b`: 18 rows.
 - `c-key`: 20 rows.
 - `c-event`: 5 rows.
 - `c-content`: 42 rows.
 - `c-token`: 6 rows.
-- `write`: 45 rows.
+- `write`: 46 rows.
 
 Counts per scope:
 
 - `runner`: 30 rows (`a` 7, `b` 4, `c-key` 8, `c-content` 10, `c-token` 1).
 - `legacy`: 145 rows (`a` 80, `b` 4, `c-key` 8, `c-event` 5, `c-content` 14, `c-token` 5, `write` 29).
-- `outside`: 63 rows (`a` 15, `b` 10, `c-key` 4, `c-content` 18, `write` 16).
+- `outside`: 65 rows (`a` 16, `b` 10, `c-key` 4, `c-content` 18, `write` 17).
 
-Of the `outside` rows, 12 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218 and X-220.
+Of the `outside` rows, 13 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218, X-220 and X-240.
 
 Candidates outside the plan:
 
