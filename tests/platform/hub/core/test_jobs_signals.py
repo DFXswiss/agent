@@ -8,6 +8,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -506,6 +507,111 @@ def test_a_stop_beside_a_direct_pass_does_not_block_the_loop() -> None:
     took, done = asyncio.run(scenario())
     assert took < 1.0, f"the stop blocked the loop for {took:.2f} s"
     assert done is True
+    assert wait_until_gone(began) == []
+
+
+def test_a_direct_pass_admitted_after_the_stop_leaves_no_thread() -> None:
+    """With one worker a direct `run_once(a)` blocks and `run_once(b)` waits for admission; the stop returns at once.
+    Both callers get their pass: once `a` ends, `b` is admitted and runs on threads made after the stop, and the last
+    direct pass after the stop ends those threads, so the stopped runner keeps none without a second stop. Before, the
+    executor `b` made stayed with an idle thread."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+    order: list[str] = []
+
+    def blocked(_context: Any) -> None:
+        began.append(threading.current_thread())
+        order.append("a")
+        release.wait(10)
+
+    def quick(_context: Any) -> None:
+        began.append(threading.current_thread())
+        order.append("b")
+
+    first, second = Job("test.after.a", 3600, blocked), Job("test.after.b", 3600, quick)
+    runner = JobRunner([first, second], None, workers=1)
+
+    async def scenario() -> tuple[float, list[bool]]:
+        deadline = time.monotonic() + 5
+        try:
+            blocking = asyncio.create_task(runner.run_once(first))
+            while not began and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert began, "the pass of a never began"
+            waiting = asyncio.create_task(runner.run_once(second))
+            while not runner._waiters and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert runner._waiters, "b never waited for admission"
+            started = time.monotonic()
+            await runner.stop(grace_seconds=0.1)
+            took = time.monotonic() - started
+        finally:
+            release.set()
+        return took, list(await asyncio.gather(blocking, waiting))
+
+    took, outcomes = asyncio.run(scenario())
+    assert took < 1.0, f"the stop waited {took:.2f} s for the direct passes"
+    assert outcomes == [True, True]
+    assert order == ["a", "b"]
+    assert runner._executor is None, "the threads made for b after the stop were not ended"
+    assert wait_until_gone(began) == []
+    assert len({thread.name for thread in began}) == 2  # b ran on threads made after the stop
+
+
+def test_the_admission_reserves_its_slot_before_the_hand_over() -> None:
+    """Two event loops on two threads share one runner of one worker. The first caller is admitted and is held between
+    its admission and its hand-over to the threads (as a thread switch can hold it); the second caller is not admitted
+    meanwhile but waits until the first pass ended, because the admission reserves the first pass's slot under the
+    lock. Before, the check and the hand-over were apart, so the second caller was admitted in that gap."""
+    entered = threading.Event()
+    proceed = threading.Event()
+    lock = threading.Lock()
+    order: list[str] = []
+    began: list[threading.Thread] = []
+
+    class Held(JobRunner):
+        @property
+        def executor(self) -> ThreadPoolExecutor:
+            if threading.current_thread().name == "caller-a":
+                entered.set()
+                proceed.wait(10)
+            return super().executor
+
+    def run(name: str) -> Callable[[Any], None]:
+        def pass_(_context: Any) -> None:
+            with lock:
+                began.append(threading.current_thread())
+                order.append(name)
+
+        return pass_
+
+    jobs = [Job("test.gap.a", 3600, run("a")), Job("test.gap.b", 3600, run("b"))]
+    runner = Held(jobs, None, workers=1)
+    outcomes: dict[str, bool] = {}
+
+    def call(job: Job, key: str) -> None:
+        outcomes[key] = asyncio.run(runner.run_once(job))
+
+    caller_a = threading.Thread(target=call, args=(jobs[0], "a"), name="caller-a")
+    caller_b = threading.Thread(target=call, args=(jobs[1], "b"), name="caller-b")
+    try:
+        caller_a.start()
+        assert entered.wait(5), "a was never admitted"
+        caller_b.start()
+        deadline = time.monotonic() + 2
+        while not runner._waiters and caller_b.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        b_waited = len(runner._waiters) == 1
+        b_ran_first = order == ["b"]
+    finally:
+        proceed.set()
+        caller_a.join(10)
+        caller_b.join(10)
+        asyncio.run(runner.stop())
+    assert not b_ran_first, "b was admitted while a held its admission"
+    assert b_waited, "b did not wait for the slot a was admitted to"
+    assert outcomes == {"a": True, "b": True}
+    assert order == ["a", "b"]
     assert wait_until_gone(began) == []
 
 
