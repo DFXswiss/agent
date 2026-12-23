@@ -61,7 +61,10 @@ def test_the_parents_device_is_one_candidate_like_any_other(placed: Any, anywher
     assert placed(STUDIO, calm, busy) == (UUID(ULTRA) if anywhere else UUID(STUDIO))
 
 
-def test_with_no_room_anywhere_the_child_waits_only_while_the_switch_is_on(placed: Any, anywhere: bool) -> None:  # noqa: F811
+def test_with_no_room_anywhere_the_child_waits_only_while_the_switch_is_on(
+    placed: Any,  # noqa: F811
+    anywhere: bool,
+) -> None:
     """No device has room. On, no device is named: the child waits (`Waits`, routable while another device takes a
     remote child). Off, the parent's device is the fallback, as before ML-17, also a full one."""
     full_parent = device(STUDIO, studio(**FULL), 10)
