@@ -2559,7 +2559,7 @@ When the subscriptions' addresses are mail accounts of one KAS account at the ma
 own is refused, `owner_only`).
 The KAS login belongs to the organization (ADR-418 as amended on 2026-12-23), on a hub whose `GET /v1/config` names
 `org_kas` on: an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
-key; `--org <org_id>` when your user is in several team organizations), and every active admin reads it alike -
+key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
 panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
 organization's audit, never the value), `credentials delete-kas` removes it.
@@ -2572,7 +2572,10 @@ A KAS login your user stored for itself before stays until it is moved: `credent
 With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
 organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
 Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
-The other answers of the KAS login: `kas_org_missing` or `kas_org_ambiguous` - name the organization with `--org`;
+Without `--org` the commands take your user's only team organization (whatever its role there), among several the
+only one your user is an admin of, never the private organization; `kas_org_missing` - no team organization,
+`kas_org_ambiguous` - several and an admin of several of them or of none: name the organization with `--org`.
+The other answers of the KAS login:
 `org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
 login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
 your user's own login does not open here, so it was not moved; in a `--from-kas` run `unchanged` `candidate_changed`

@@ -526,6 +526,14 @@ def test_the_organization_is_the_only_team_organization_or_named(hub: Hub) -> No
     assert ambiguous.value.fields["reason"] == "kas_org_ambiguous"
     one_admin = Person(hub, "alice", [_team(hub.org, "admin"), _team(OTHER_ORG, "member")])
     assert orgkas.resolve_org(cast(Any, one_admin), None) == hub.org
+    # several team organizations and an admin of none of them: no organization is the obvious one
+    no_admin = Person(hub, "bob", [_team(hub.org, "member"), _team(OTHER_ORG, "member")])
+    with pytest.raises(PlatformError) as none_admin:
+        orgkas.resolve_org(cast(Any, no_admin), None)
+    assert none_admin.value.fields["reason"] == "kas_org_ambiguous"
+    # the only team organization is taken whatever the role there (the hub answers a member that is no admin `404`)
+    member = Person(hub, "bob", [_team(OTHER_ORG, "member"), {"org_id": uuid7(), "role": "admin", "private": True}])
+    assert orgkas.resolve_org(cast(Any, member), None) == OTHER_ORG
     alone = Person(hub, "alice", [{"org_id": uuid7(), "role": "admin", "private": True}])
     with pytest.raises(PlatformError) as missing:
         orgkas.resolve_org(cast(Any, alone), None)

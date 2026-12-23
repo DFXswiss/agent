@@ -198,7 +198,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   Its mailbox still counts as `in_use`.
 - Without the organization's KAS login the command is `invalid_argument` with reason `org_kas_login_missing` (its `next` names `credentials set-kas` and `credentials move-kas`); on the user's own path of before it stays `kas_missing`.
 - `--org` belongs to `--from-kas`: without it `--org` is `invalid_argument` `kas_org_option`, and while `org_kas` is off `--org` is `hub_refused` `org_kas_off`.
-- The other reasons of the tool for the KAS login: `kas_org_missing` and `kas_org_ambiguous` (no organization, or several: name one with `--org`), `org_kas_missing` (no record, or no active admin), `org_kas_exists` (a move while the organization holds one).
+- The other reasons of the tool for the KAS login: `kas_org_missing` (no team organization) and `kas_org_ambiguous` (several team organizations and an admin of several of them or of none; name one with `--org`), `org_kas_missing` (no record, or no active admin), `org_kas_exists` (a move while the organization holds one).
   Also `kas_unverifiable` (the own record does not open on this computer, so it is not moved), `org_owned` (the hub refuses an own record while `org_kas` is on).
   In a run of `--from-kas` a write refused for a changed owner or a mailbox set meanwhile is `store_failed` with the error `hub_refused` (`owner_changed`, `mailbox_present`).
 - Every safety rule of section 2 stays: the dry run, the exact match, `in_use`, `shared`, `records_unverifiable`, `autologin_unknown`, the flood delay, the order of the writes and the person's own identity.
@@ -210,7 +210,8 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 ### Private organizations
 
 - The hub treats a private organization like any organization: its only member is its admin, so its `kas` record is that person's in effect.
-- The tool's default organization is the caller's only team organization; a private one is taken only when `--org` names it.
+- The tool's organization without `--org`: none of the caller's team organizations is `kas_org_missing`; exactly one is taken whatever the caller's role there (the hub answers a member that is no admin `404`); among several the only one the caller is an admin of is taken, and an admin of several of them or of none is `kas_org_ambiguous`.
+  A private organization is never the default; it is taken only when `--org` names it.
 
 ### Order of deployment
 

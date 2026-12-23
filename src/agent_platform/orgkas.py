@@ -6,9 +6,11 @@ hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub with
 commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
 before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`.
 
-The organization (`--org`): without it the caller's only team organization (not its private one); among several the
-only one the caller is an admin of; else `invalid_argument` `kas_org_ambiguous` (several) or `kas_org_missing` (none).
-A private organization is taken only when `--org` names it; the hub treats it like any organization.
+The organization: `--org` names it (also a private organization, which the hub treats like any organization).
+Without it the tool takes the caller's team organizations (never its private one): none is `invalid_argument`
+`kas_org_missing`; exactly one is taken whatever the caller's role there (the hub answers a member that is no admin
+`404`); among several the only one the caller is an admin of is taken, and an admin of several of them or of none of
+them is `invalid_argument` `kas_org_ambiguous`.
 
 - `credentials set-kas --login <login> [--org <org>]`: the password from stdin only. The record is sealed under the
   organization's newest key epoch (an admin creates the first epoch when the organization has none yet,
@@ -85,13 +87,14 @@ def resolve_org(account: Account, given: str | None) -> str:
     if given is not None:
         return uuid_argument(given)
     team = [item for item in account.me().get("orgs", []) if isinstance(item, dict) and item.get("private") is not True]
-    if len(team) > 1:
-        team = [item for item in team if item.get("role") == "admin"]
     if not team:
         raise PlatformError("invalid_argument", reason="kas_org_missing")
-    if len(team) > 1:
+    if len(team) == 1:
+        return str(team[0]["org_id"])
+    admin = [item for item in team if item.get("role") == "admin"]
+    if len(admin) != 1:  # an admin of several team organizations, or of none of them
         raise PlatformError("invalid_argument", reason="kas_org_ambiguous")
-    return str(team[0]["org_id"])
+    return str(admin[0]["org_id"])
 
 
 def _url(org: str, part: str = "") -> str:

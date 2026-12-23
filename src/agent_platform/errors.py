@@ -428,8 +428,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<org_id>` (`agent-platform org list`)."
     ),
     ("invalid_argument", "kas_org_ambiguous"): (
-        "You are an admin of several team organizations (or of none of them): name the organization of the KAS login "
-        "with `--org <org_id>` (`agent-platform org list`)."
+        "You are in several team organizations and an admin of several of them or of none: name the organization of "
+        "the KAS login with `--org <org_id>` (`agent-platform org list`)."
     ),
     ("invalid_argument", "kas_not_org"): (
         "The KAS login is the organization's, so `--from-kas` takes the organization's subscriptions only. Move your "
