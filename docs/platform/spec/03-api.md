@@ -4655,7 +4655,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - With the switch off it answers as an unknown route.
 - Method and path: `GET /v1/orgs/{org}/records/{record}/findings` **(pull request records, switch `pull_records`)**
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_record_findings`; histogram label `findings`)
-  - Answer: `{record, findings:[{record_id, position, class, harm, todo_id}]}` the record and its findings by position, at most 50; a record of another organization `404 not_found`; two rows by key and one range of the key of `hub.pull_finding`
+  - Answer: `{record, findings:[{record_id, position, class, harm, todo_id}]}` the record and its findings by position, at most 50; a record of another organization, or of a repository the hub no longer lists or does not coordinate (the repositories of the route `…/records`), `404 not_found`; three rows by key and one range of the key of `hub.pull_finding`
   - With the switch off it answers as an unknown route.
 - Method and path: `GET /v1/orgs/{org}/pulls/ignores` **(ADR-1035 amendment 1)**
   - Auth, right: browser, `org:member`
@@ -5966,8 +5966,9 @@ JSON bodies except tar streams.
 - Endpoint: `POST /v1/assign`
   - Request → Response: `{vm_id,org_id,wg_id}` → `{}`; refused if already assigned to another wg (`already_assigned`)
 - Endpoint: `POST /v1/sessions`
-  - Request: `{session_id,task_id,parent_session_id,depth,harness:{context_markdown,personal_rules?,skills?},model:{access,model_id,env:{…}},resume_claude_session_id?,restore?:{claude_session_id,object_id,note?},initial_prompt?:{prompt_id,text,speaker?},limits:{memory_max,cpu_quota,tasks_max,runtime_max_sec,runtime_unbounded?,rest_at_limit?},profile?:{name,operations,reads}|null,fs_key?}`
+  - Request: `{session_id,task_id,parent_session_id,depth,harness,model:{access,model_id,env:{…}},resume_claude_session_id?,restore?:{claude_session_id,object_id,note?},initial_prompt?:{prompt_id,text,speaker?},limits:{memory_max,cpu_quota,tasks_max,runtime_max_sec,runtime_unbounded?,rest_at_limit?},profile?:{name,operations,reads}|null,fs_key?}`
     → Response: `{state:"sandbox_ready",boot_key?}`; further transitions via journal.
+    `harness` is `{context_markdown,personal_rules?,skills?,rule_switches?}`.
     `limits.runtime_unbounded` (ADR-320 section 4, change of 2026-12-19; guests with the change `ORCHESTRATOR-LIFETIME`): only `true`, only for the main session the hub marks `orchestrator_kept` (the user's hosted orchestrator); its unit gets `RuntimeMaxSec=infinity` and `runtime_max_sec` bounds only a turn of the piped second program; a request with it at depth > 0 is `request_invalid`.
     `limits.rest_at_limit` (task 01a29fc0; guests with the change `RUNTIME-LIMIT-RESTS`): only `true`, only for a main session the hub marks `rest_at_limit`; when `RuntimeMaxSec` ends the session's unit while it is `idle`, the guest ends it `suspended` instead of `failed` `agent_exited`; a request with it at depth > 0 is `request_invalid`.
     `boot_key` (ADR-538 section 3, step P3; guests with the change `ADR-538-P3-boot-key`): the public X25519 key of the guest's boot key, 32 bytes as 43 base64url characters - the key pair the guest's control process draws in its memory at each of its starts, so the same in every answer of that process and another one after its restart (`04-crypto.md` §4.15b);
@@ -5975,6 +5976,8 @@ JSON bodies except tar streams.
     `fs_key` (ADR-776 section 4; guests with the change `GUEST-FSCRYPT`): the session folder's fscrypt key, 64 bytes as 86 base64url characters, derived by the runner from the task key and sent with every start and resume; the guest encrypts the new session directory with it and adds it to the file system again on a resume (a refusal of the kernel is `sandbox_failed`).
     `profile` (KOR-51, ADR-094 §3; guest 0.4.0 and later): the session's effective rights profile - the guest does not offer the work VM and browser tools whose type it does not allow and records an operation of another type as locally rejected (`rights_denied`).
     `harness.personal_rules` (ADR-344; guest 0.17.0 and later): the task owner's personal rules verbatim, rendered as the last block of the harness file; an older guest gets them quoted at the end of `context_markdown` instead.
+    `harness.rule_switches` (`docs/platform/pull-request-records.md`; guests with the change `RECORDS-RULES`): the hub's switches of the review records that are on (`pull_records`, `finding_classes`, `task_todos`, `records_decide`, each once).
+    The guest renders the rules file with the blocks of these switches (`agent_guest.harness.switched`); absent, every switch is off, so the session reads the rules as before the records.
     `harness.skills` (ADR-433 §4; guests with the change `ADR-433-skills`): the organization's skill set of this start, `[{name, files: [{path, content_b64u}]}]`, installed root-owned and read-only at `$CLAUDE_CONFIG_DIR/skills/<name>/` (files and directories;
     `.claude` itself belongs to the session user, so the model reads the skills from the harness block, not the directory), replacing any earlier set; absent: no skills directory.
     `restore` (ADR-072 §7, not with `resume_claude_session_id`) creates the sandbox from the context staged for this session ID and resumes its conversation (`note`: the sentence about what changed, delivered as the session notice of 05-runner.md §8); without a matching staging `409 state_conflict`
@@ -6384,6 +6387,7 @@ With the switch off, absent or of any other value the registration is the one it
 An accepted one is answered `pull_page:{prefix}` - the hub's public address, `/github/`, the repository as the hub keeps it and `/pull/` - while the switch `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization (one probe of `hub.core_repo`), also on a repetition; otherwise, and to a registration without the fact, the answer names nothing of it.
 The runner puts that address with the number first in the text it writes; no registration is refused for the fact.
 The switch of the finding classes (ADR-2294): the device state names it as `limits.finding_classes`, true while the switch `finding_classes` is on, read from the hub's switches without a statement; the device's copy of the guard reads the review comments with it, and absent (an older hub) it is off.
+The switches of the session rules (`docs/platform/pull-request-records.md`): the device state names `limits.pull_records`, `limits.task_todos` and `limits.records_decide` in the same way, and with `limits.finding_classes` the runner names those that are exactly true in `harness.rule_switches` of every session start (`agent_runner.rules.switches`); absent (an older hub) each is off.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity).

@@ -15,6 +15,8 @@ import pytest
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
+from agent_guest import harness
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 
@@ -476,7 +478,9 @@ FORBIDDEN = [
 
 @pytest.fixture(scope="module")
 def text() -> str:
-    return RULES.read_text(encoding="utf-8")
+    """The rules as a session reads them while every switch of the review records is off (`harness.switched`): the
+    rules of today; the section "The switches of the review records" below checks each switch on."""
+    return harness.switched(RULES.read_text(encoding="utf-8"))
 
 
 def examples(text: str) -> list[dict[str, Any]]:
@@ -907,3 +911,176 @@ def test_a_refusal_of_the_profile_names_who_is_asked_and_why(text: str) -> None:
         " subagent reports the refusal to its main agent, and a main session asks the person with `human.question` and"
         " the reason `missing_access` \N{EN DASH} never look for another way."
     ) in flat
+
+
+# ------------------------------------------------------------------------------- the switches of the review records
+# docs/platform/pull-request-records.md, "The one activation" point 2: the rules state the record of a review, the
+# classes of finding, the to-do list and the end of the review comments by the hub's switches; while a switch is off a
+# session reads exactly the rules before it (`harness.switched`, the fixture `text`), while it is on the new rules and
+# none of the old sentences they replace.
+
+SWITCHED = {
+    "pull_records": [
+        "## Review records",
+        "A review run also gives its record in the optional parameter `record`",
+        "Start each review run as its own review subagent, with the `profile` `review` and an explicit `model_id`",
+        "a second verdict of the same session at the same head is the `duplicate` of its first, also with other facts",
+        "`review_recorded` (a record of the same run at the same head exists)",
+        "the result's `review_record` names `not_core`",
+        "Until records decide, the review comment stays the review that counts",
+    ],
+    "finding_classes": [
+        "## Three classes of finding",
+        "`merge_blocker`: the target branch is worse after this merge than before it",
+        "`task_todo`: the task is not finished with this pull request, although the merge is a step forward",
+        "the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do",
+        "A missing test is a to-do, never a merge blocker of its own",
+        "Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker;"
+        " the count of to-dos is no condition",
+        "Where these rules name a defect of a review, they mean a merge blocker",
+        "In a review comment `defects` counts the merge blockers only",
+    ],
+    "task_todos": [
+        "## The to-do list of your task",
+        "The platform writes the to-dos of a review itself, from the findings of the class `task_todo` of its record",
+        "A review reads the list first: what stands open there is known and is not reported again.",
+        "Only a person drops a to-do",
+        "An open to-do of your task's list is open as well: `task.complete` is refused while one is open",
+    ],
+    "records_decide": [
+        "A review is never a comment: it is the record of `review.verdict` (section \"Review records\"), and no review"
+        " comment is asked for, posted or needed.",
+        "unless the Review 1 record and a Review 2 record without an open merge blocker exist at exactly the current"
+        " head",
+        "The full test suite of a pull request runs only after the Review 1 record of the same head is stored without a"
+        " merge blocker",
+        "The label `ci` starts nothing: never set it to start a check.",
+        "A record counts only for exactly its head",
+        "keep your pull request a draft, without a review record, Ready or `github.merge`",
+        "The review subagents give `review.verdict` with their records, and no review comment is posted",
+    ],
+}
+"""Sentences each switch adds (line breaks of the Markdown source are spaces)."""
+REPLACED = {
+    "records_decide": [
+        'For an A38 review comment add `"a38_review": true`',
+        "clean Review 2 comment of exactly the current head",
+        "Review 1 and a clean Review 2 name the current head",
+        "the repository re-runs it itself once the Review 1 comment of its head exists",
+        "posting that comment starts its light checks",
+        "The one exception is an A38 review comment",
+        "you post that text unchanged with `github.comment`",
+        "runs only after the Review 1 comment of the same head is posted",
+        "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
+        "So an agent sets `ci` on a draft only after that comment",
+        "and post its defect-free result as the Review 1 comment of the head",
+        "without a review comment, Ready or `github.merge`",
+        "post the review comments and get the checks green",
+        "`Auto-merge class confirmed: <class>` in their comment",
+        "Post review comments and give `review.verdict`",
+        "Until records decide, the review comment stays the review that counts",
+        "In a review comment `defects` counts the merge blockers only",
+    ],
+}
+"""Sentences of the rules of today that a switch replaces: none of them is read while it is on."""
+BOTH = {
+    "Until records decide, the review comment stays the review that counts": ("pull_records", "records_decide"),
+    "In a review comment `defects` counts the merge blockers only": ("finding_classes", "records_decide"),
+}
+"""Sentences that hold only while their first switch is on and their second is off."""
+
+
+def raw() -> str:
+    return RULES.read_text(encoding="utf-8")
+
+
+def flat_of(switches: frozenset[str]) -> str:
+    return " ".join(harness.switched(raw(), switches).split())
+
+
+def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
+    """Every switch of the rules is one of the four of the concept, the guest takes them in `harness.rule_switches`,
+    and every one of them states something."""
+    names = {"pull_records", "finding_classes", "task_todos", "records_decide"}
+    assert names == harness.RULE_SWITCHES == set(SWITCHED)
+    schema = json.loads((REPO_ROOT / "contracts" / "guest" / "sessions-create.request.json").read_text("utf-8"))
+    field = schema["properties"]["harness"]["properties"]["rule_switches"]
+    assert set(field["items"]["enum"]) == harness.RULE_SWITCHES
+
+
+def blocks_of(text: str) -> list[tuple[str, str]]:
+    """The blocks of the rules file: the condition of each and its lines."""
+    found: list[tuple[str, str]] = []
+    condition: str | None = None
+    lines: list[str] = []
+    for line in text.split("\n"):
+        opened = harness.SWITCH_LINE.fullmatch(line)
+        if opened is not None:
+            condition, lines = opened.group(1), []
+        elif line == harness.SWITCH_END and condition is not None:
+            found.append((condition, "\n".join(lines)))
+            condition = None
+        elif condition is not None:
+            lines.append(line)
+    return found
+
+
+def test_with_every_switch_off_a_session_reads_the_rules_of_today(text: str) -> None:
+    """No marker reaches a session, no block of a switch that must be on, and every block of a switch that must be off
+    stands there whole; the rules without the markers and the blocks of a switch that must be on are this text, byte for
+    byte."""
+    assert "<!-- switch" not in text
+    blocks = blocks_of(raw())
+    assert {term.lstrip("!") for condition, _ in blocks for term in condition.split(" ")} == harness.RULE_SWITCHES
+    today = raw()
+    for condition, body in blocks:
+        marked = f"<!-- switch: {condition} -->\n{body}\n{harness.SWITCH_END}\n"
+        assert marked in today, condition
+        if all(term.startswith("!") for term in condition.split(" ")):
+            assert body in text, condition
+            today = today.replace(marked, body + "\n", 1)
+        else:
+            assert body not in text, condition
+            today = today.replace(marked, "", 1)
+    assert today == text
+
+
+@pytest.mark.parametrize("switch", sorted(SWITCHED))
+def test_each_switch_on_its_own_states_its_rules(text: str, switch: str) -> None:
+    """With one switch on, a session reads that switch's sentences and none of the sentences it replaces; a sentence
+    that holds only while another switch is off is read while that one is off; the rest stays as today."""
+    flat = flat_of(frozenset({switch}))
+    today = " ".join(text.split())
+    for sentence in SWITCHED[switch]:
+        assert sentence not in today, sentence
+        held = BOTH.get(sentence, (switch,))
+        assert (sentence in flat) == (held[0] == switch), sentence
+    for sentence in REPLACED.get(switch, []):
+        assert sentence not in flat, sentence
+
+
+def test_every_switch_on_states_the_records_alone() -> None:
+    """The one activation turns all four on: a session reads every new rule and no rule of the review comments."""
+    flat = flat_of(harness.RULE_SWITCHES)
+    for switch, sentences in SWITCHED.items():
+        for sentence in sentences:
+            assert (sentence in flat) == (sentence not in BOTH), (switch, sentence)
+    for sentence in REPLACED["records_decide"]:
+        assert sentence not in flat, sentence
+    assert "a38_review" not in flat
+    assert "Review 1 comment" not in flat
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset({name}) for name in sorted(harness.RULE_SWITCHES)] + [harness.RULE_SWITCHES],
+    ids=[*sorted(harness.RULE_SWITCHES), "all"],
+)
+def test_the_rules_of_a_switch_keep_the_form_of_the_rules(switches: frozenset[str]) -> None:
+    """Every state of the switches keeps one example per operation type, the headings of the modes once and no sentence
+    that tells a session to give up."""
+    on = harness.switched(raw(), switches)
+    assert [example["type"] for example in examples(on)] == list(SPEC_OPERATIONS)
+    assert on.count("\n## Orchestrator session\n") == 1
+    assert on.count("\n## Work your task through to the end\n") == 1
+    assert [statement for statement in FORBIDDEN if statement in on] == []
