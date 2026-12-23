@@ -35,12 +35,14 @@ import base64
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 STATE = "/var/lib/workvm-guestlink"
@@ -59,8 +61,10 @@ CALL_SECONDS = 10
 HELPER_SECONDS = 20
 ENROLL_DEADLINE_S = 8.0
 """The one deadline of the whole sign-in of a `link` ask: the key's creation, the public key, the signature, every
-request to the hub and every wait for a `429`'s `Retry-After` together, each step bounded by the time left. The device
-asks with a bound of 20 s (`agent_runner.workvm.manager.HEALTH_TIMEOUT`), so the job helper's `list` keeps the rest."""
+request to the hub (name lookup, connection, headers and body) and every wait for a `429`'s `Retry-After` together.
+An interval timer interrupts the sign-in when it passes (`within`), and each step is also bounded by the time left. The
+device asks with a bound of 20 s (`agent_runner.workvm.manager.HEALTH_TIMEOUT`), so the job helper's `list` keeps the
+rest."""
 UNIT_START_SECONDS = 2.0
 """The bound of starting the unit after a sign-in (`systemctl start --no-block` returns at once)."""
 
@@ -93,6 +97,31 @@ class Deadline:
         if remaining <= 0:
             raise RuntimeError("deadline")
         return remaining
+
+
+class Expired(Exception):
+    """The interval timer of `within` ran out: the step it interrupted is given up."""
+
+
+def _expire(_signum: int, _frame: object) -> None:
+    raise Expired("deadline")
+
+
+def within(seconds: float, work: Callable[[], bytes | None]) -> bytes | None:
+    """`work()` interrupted after `seconds` of elapsed time (`signal.setitimer`, `ITIMER_REAL`): the handler raises
+    `Expired` wherever the program waits - a program it runs (which `subprocess.run` then kills), a name lookup, a
+    connection or a read of the hub's answer. The timer is disarmed and the former handler restored in any case; a
+    timer armed before keeps its time."""
+    previous = signal.signal(signal.SIGALRM, _expire)
+    started = time.monotonic()
+    held = signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        return work()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        if held[0] > 0:
+            signal.setitimer(signal.ITIMER_REAL, max(held[0] - (time.monotonic() - started), 0.001), held[1])
 
 
 def public_key(seconds: float = CALL_SECONDS) -> bytes:
@@ -139,14 +168,14 @@ def write_private(path: str, data: bytes) -> None:
     os.replace(temporary, path)
 
 
-def enroll(granted: dict) -> None:
-    """The one sign-in with the code (module docstring); a VM that holds a link signs in no more."""
+def enroll(granted: dict, deadline: Deadline) -> bytes | None:
+    """The one sign-in with the code (module docstring), each step bounded by the time `deadline` leaves; the link to
+    keep (`link.json`), or None for a VM that holds a link and signs in no more. It writes no link itself."""
     hub, code = granted.get("hub"), granted.get("code")
     if not isinstance(hub, str) or not HUB_RE.match(hub) or not isinstance(code, str) or not CODE_RE.match(code):
         raise RuntimeError("stdin")
     if os.path.exists(LINK):
-        return
-    deadline = Deadline(ENROLL_DEADLINE_S)
+        return None
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     if not os.path.exists(KEY):
         old = os.umask(0o077)
@@ -171,13 +200,17 @@ def enroll(granted: dict) -> None:
     link, period = found.get("link"), found.get("report_s")
     if not isinstance(link, str) or not isinstance(period, int) or period < 1:
         raise RuntimeError("enroll_answer")
-    write_private(LINK, json.dumps({"hub": hub, "link": link, "report_s": period}).encode("utf-8"))
+    return json.dumps({"hub": hub, "link": link, "report_s": period}).encode("utf-8")
 
 
 def cmd_link() -> None:
     try:
         granted = json.loads(sys.stdin.buffer.read(STDIN_LIMIT) or b"{}")
-        enroll(granted if isinstance(granted, dict) else {})
+        deadline = Deadline(ENROLL_DEADLINE_S)
+        kept = within(ENROLL_DEADLINE_S, lambda: enroll(granted if isinstance(granted, dict) else {}, deadline))
+        if kept is not None:
+            deadline.left()  # a sign-in that ended past the deadline keeps nothing
+            write_private(LINK, kept)  # whole or not at all: a temporary name and one rename
         if os.path.exists(LINK):
             run(["systemctl", "start", "--no-block", UNIT], seconds=UNIT_START_SECONDS)
     except Exception as error:  # the ask is answered as before, whatever the link did

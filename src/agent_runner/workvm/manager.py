@@ -4165,7 +4165,8 @@ class WorkVms:
         (`Deps.guest_end`), so a key copied out of the VM reports no more. The hub decides any retry (E-76): only a
         refusal that names a delay (the `Retry-After` of a `429` while a sign-in of the VM holds its link lock, as the
         hub client caps it, `HubRefusal.retry_after`) is sent again after exactly that delay, in a task of its own
-        (`guest_ends`), so neither the deletion nor the health pass waits; again once per refusal that names one. Any
+        (`guest_ends`), so neither the deletion nor the health pass waits; again once per refusal that names one, and
+        after each wait only while the device state still names `guest_links`. Any
         other failure is logged and changes nothing of the deletion; the link then ends by its supersession or by the
         hub's age bound (`store.LINK_AGE_MAX`)."""
         self.linked.discard(vm.id)
@@ -4192,10 +4193,13 @@ class WorkVms:
         return None
 
     async def _send_guest_end_later(self, vm: WorkVm, delay: float) -> None:
-        """The end sent again after each delay the hub named, until it is sent or refused without one."""
+        """The end sent again after each delay the hub named, until it is sent or refused without one; after each wait
+        only while the device state still names `guest_links` (a switch turned off meanwhile ends it, no call)."""
         next_delay: float | None = delay
         while next_delay is not None:
             await self.deps.sleep(next_delay)
+            if not self.deps.guest_links():
+                return
             next_delay = await self._send_guest_end(vm)
 
     async def _guest_states(self) -> Mapping[str, GuestState] | None:

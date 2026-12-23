@@ -19,7 +19,9 @@ import importlib.util
 import io
 import json
 import shutil
+import signal
 import subprocess
+import time
 import urllib.error
 from collections.abc import Callable
 from email.message import Message
@@ -92,6 +94,8 @@ class Transport:
         answer = self.answers[path].pop(0) if len(self.answers[path]) > 1 else self.answers[path][0]
         if isinstance(answer, BaseException):
             raise answer
+        if isinstance(answer, Answer):
+            return answer
         return Answer(answer if isinstance(answer, bytes) else json.dumps(answer).encode("utf-8"))
 
     def bodies(self, path: str) -> list[dict[str, Any]]:
@@ -393,6 +397,57 @@ def test_delayed_refusals_and_then_a_slow_hub_end_the_sign_in_at_its_deadline(
     assert not (guest.state / "link.json").exists()
     assert guest.executed == [[str(guest.helper), "list"]]
     assert "link_failed error=URLError" in capsys.readouterr().err
+
+
+class Trickle(Answer):
+    """An answer whose body comes one byte every 200 ms: each read of the socket makes progress, so no timeout of a
+    single read would end it, and the whole body takes far longer than the sign-in's deadline."""
+
+    def read(self, limit: int = -1) -> bytes:
+        found = b""
+        for byte in self.body[: limit if limit >= 0 else None]:
+            time.sleep(0.2)
+            found += bytes((byte,))
+        return found
+
+
+def _ed25519_key(guest: Guest) -> None:
+    assert OPENSSL is not None
+    guest.state.mkdir()
+    made = subprocess.run(
+        [OPENSSL, "genpkey", "-algorithm", "ed25519", "-out", str(guest.state / "key.pem")],
+        capture_output=True,
+        check=False,
+    )
+    assert made.returncode == 0, made.stderr
+
+
+@needs_openssl
+@pytest.mark.parametrize("where", ["slow-answer", "mid-request"])
+def test_the_sign_in_is_interrupted_at_its_deadline_and_the_helper_still_answers(
+    guest: Guest, capsys: pytest.CaptureFixture[str], where: str
+) -> None:
+    """Fix 1 of Review 2, fourth pass: the deadline bounds the elapsed time of the whole sign-in, not single socket
+    operations. A hub whose answer makes slow progress, and a request that hangs before its answer, are both
+    interrupted when the deadline passes: no link is kept, no temporary file stays, the interval timer and the signal
+    handler are as before, and the job helper answers the ask."""
+    guest.monkeypatch.setattr(guest.program, "ENROLL_DEADLINE_S", 2.0)
+    _ed25519_key(guest)  # the key is there: the deadline is spent on the request
+    body = json.dumps({"link": LINK, "report_s": 30}).encode()
+    if where == "slow-answer":
+        guest.transport.answers["/v1/guest/enroll"] = [Trickle(body)]
+    else:
+        guest.transport.on_request = lambda _timeout: time.sleep(60)
+    handler = signal.getsignal(signal.SIGALRM)
+    started = time.monotonic()
+    guest.ask(GRANT)
+    assert time.monotonic() - started < 5
+    assert len(guest.transport.requests) == 1
+    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert signal.getsignal(signal.SIGALRM) == handler
+    assert "link_failed error=Expired deadline" in capsys.readouterr().err
 
 
 @needs_openssl

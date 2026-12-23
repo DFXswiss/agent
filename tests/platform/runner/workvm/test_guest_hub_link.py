@@ -220,3 +220,31 @@ def test_an_end_is_sent_again_only_after_the_delay_the_hub_names(
     assert world.sleeps == slept
     found = sum(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)
     assert found == unsent
+
+
+def test_a_deferred_end_sends_nothing_once_the_device_state_no_longer_names_the_links(world: World) -> None:
+    """Fix 2 of Review 2, fourth pass: the switch is turned off while a deferred end waits; after the wait the runner
+    reads the device state again and ends the task without calling the hub."""
+    named = [True]
+    calls: list[str] = []
+
+    def switched_off(_world: World) -> None:
+        named[0] = False
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_end(vm: WorkVm) -> None:
+            calls.append(vm.id)
+            raise _held(1)
+
+        vms.deps.guest_links = lambda: named[0]
+        vms.deps.guest_end = guest_end
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.sleeps.clear()
+        world.on_sleep = switched_off
+        await vms.delete(vm, reason="released")
+        await asyncio.gather(*vms.guest_ends)
+        return vm.id
+
+    vm_id = world.run(body)
+    assert calls == [vm_id]  # the first end only: none after the wait
+    assert world.sleeps == [1.0]
