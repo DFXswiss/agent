@@ -162,7 +162,7 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         # a child that asked for a model of its own keeps it as at its start (ADR-641 section 2)
         restarted = await service.starter.restart(current, await child_model(env, desired_of(env, current)))
     except StartFailed as final:  # a reason a new attempt cannot help (`FINAL_REASONS`, `start.unknown_model`)
-        await _end(context, env, session.id, final.reason, None, final.details)
+        await _end(context, env, session.id, final.reason, None, details=final.details)
         return
     if not restarted:
         await _end(context, env, session.id, _reason(current), None)
@@ -175,7 +175,7 @@ def _requested(context: Any, child_id: str) -> bool:
 
 
 async def _end(
-    context: Any, env: Any, sid: str, reason: str, waited: int | None, details: Mapping[str, object] | None = None
+    context: Any, env: Any, sid: str, reason: str, waited: int | None, *, details: Mapping[str, object] | None = None
 ) -> None:
     """End the start `failed` with `reason` and the `details` of its `session.status` event (the failure of a start
     set up again, `sessions.failure`) unless the journal moved the session on (checked under the row lock), and stop

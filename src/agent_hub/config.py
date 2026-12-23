@@ -770,6 +770,28 @@ def _first_program_defaults(value: object, allowed: Mapping[str, tuple[str, ...]
             raise CatalogInvalid(f"first_program_defaults.{key} must be allowed for api_key and subscription")
 
 
+def _guest_change(entry: Mapping[str, Any]) -> None:
+    """`requires_guest_change` of one model entry (decisions/CLI-355.md decision 9, amendment of 2026-12-23): absent, or
+    the name of a guest contract change."""
+    change = entry.get("requires_guest_change", _ABSENT)
+    if change is not _ABSENT and (not isinstance(change, str) or not _GUEST_CHANGE_RE.fullmatch(change)):
+        raise CatalogInvalid("requires_guest_change must be the name of a guest contract change")
+
+
+def _guest_changes(models: Mapping[str, Any]) -> dict[str, str]:
+    """The model ID -> guest change map of the checked `models` (`ModelCatalog.guest_changes`), at most
+    `GUEST_CHANGES_MAX` entries; a key that is no model ID is never named by an access, so it needs no guest change
+    either."""
+    changes = {
+        model: spec["requires_guest_change"]
+        for model, spec in models.items()
+        if "requires_guest_change" in spec and _MODEL_ID_RE.fullmatch(model)
+    }
+    if len(changes) > GUEST_CHANGES_MAX:
+        raise CatalogInvalid(f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change")
+    return changes
+
+
 def _model_id(value: object, where: str) -> str:
     if not isinstance(value, str) or _MODEL_ID_RE.fullmatch(value) is None:
         raise CatalogInvalid(f"{where} must be a model ID")
@@ -833,9 +855,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
             _label(entry["label"], "label")
         if "retires" in entry and (not isinstance(entry["retires"], str) or not _DAY_RE.fullmatch(entry["retires"])):
             raise CatalogInvalid("retires must be a day YYYY-MM-DD")
-        change = entry.get("requires_guest_change", _ABSENT)
-        if change is not _ABSENT and (not isinstance(change, str) or not _GUEST_CHANGE_RE.fullmatch(change)):
-            raise CatalogInvalid("requires_guest_change must be the name of a guest contract change")
+        _guest_change(entry)
         _token_count(entry["context_window"], "context_window")
         _token_count(entry["max_output"], "max_output")
         prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
@@ -851,19 +871,11 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         if set(top["withheld"]) & listed:
             raise CatalogInvalid("a withheld model must not be a default or an allowed model")
     _first_program_defaults(top.get("first_program_defaults", _ABSENT), allowed)
-    # a key that is no model ID is never named by an access (above), so it needs no guest change either
-    changes = {
-        model: spec["requires_guest_change"]
-        for model, spec in models.items()
-        if "requires_guest_change" in spec and _MODEL_ID_RE.fullmatch(model)
-    }
-    if len(changes) > GUEST_CHANGES_MAX:
-        raise CatalogInvalid(f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change")
     return ModelCatalog(
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),
         document=MappingProxyType(top),
-        guest_change_of=MappingProxyType(changes),
+        guest_change_of=MappingProxyType(_guest_changes(models)),
     )
 
 
