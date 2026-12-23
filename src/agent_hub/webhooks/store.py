@@ -82,7 +82,9 @@ through an `app` hook."""
 
 OWNER, APP = "owner", "app"
 """The kinds of a hook (`hub.github_hook.kind`, ADR-1937 section 4.3): an `owner` hook speaks for its owner, an `app`
-hook for the installations a public organization bound to its App (`bound`, `BOUND_LOCK`)."""
+hook for an installation a public organization bound to its App (`bound`, `BOUND_LOCK`) - an unverified choice of that
+organization's admin, so until ADR-2032 S5 its deliveries are stored and fed, never handed to the pull reader
+(`relay.APP_HOOK_HANDOFF`)."""
 
 
 @dataclass(frozen=True)
