@@ -114,6 +114,7 @@ A record has two halves.
   Recording such a pull request therefore needs the hub to keep repository and number in clear for every pull request it records a review of; this concept names that change of the rule, and it is the last step of the work.
   Until that step the review of a pull request outside the core repositories stays a comment.
 - The hub checks the clear facts: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
+  For a pull request outside the core repositories, from the last step on, the head checked is the head of its row in `hub.pull_record_pull`, and the right to review follows from the task of that row and the task of the session.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
   Everything that reads them today, the merge assessment, the plan of the pull request flow, the coordinator and the Pull Requests page, reads the same columns and does not change.
@@ -226,7 +227,7 @@ Operations, the same for a session, a local agent and the hosted orchestrator, a
 | `task.todo_done` | marks one done, with pull request and head | a session of the task, and a person |
 | `task.todo_drop` | drops one | a person only |
 
-A review does not call `task.todo_add` for its findings: the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (`hub.core_pull_task`).
+A review does not call `task.todo_add` for its findings: the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (`hub.core_pull_task`, or, outside the core repositories, the task of its row in `hub.pull_record_pull`).
 The reviewer cannot forget it, and the finding and the to-do cannot differ.
 
 ### What a review does with the list
@@ -283,14 +284,15 @@ Clear columns only; every text is a sealed event.
 | `hub.core_review` | one review, as today | gets the record as a second possible source |
 | `hub.core_pull` | one pull request, as today | gets the counts below |
 | `hub.core_pull_decision` | one decision, as today | read by its key |
+| `hub.pull_record_pull` | one pull request outside the core repositories, from the last step on | repository and number |
 | `hub.task` | one task, as today | gets the count of open to-dos |
 
 - `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
 - `hub.task_todo` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
-- `hub.core_review`, `hub.core_pull` and `hub.core_pull_decision` exist for the core repositories only.
-  From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear.
+- `hub.core_review`, `hub.core_pull`, `hub.core_pull_task` and `hub.core_pull_decision` exist for the core repositories only.
+  From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request: its head as the registration names it, the task whose session gave the record, and the counts of open merge blockers and to-dos left.
 
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
 - A record has at most 50 findings and a task at most 200 open to-dos.
@@ -303,7 +305,7 @@ Clear columns only; every text is a sealed event.
 | Call | Returns | Read |
 |---|---|---|
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
-| `GET …/pulls/{owner}/{name}/{number}/records` | the records of the pull request, newest first, 50 per page | one index range |
+| `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, 50 per page; outside the core repositories also its row of `hub.pull_record_pull` | one index range, and one row by key |
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | one index range |
 | `GET …/records/{record}/findings` | the findings of one record, at most 50 | one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | one index range |
@@ -311,6 +313,8 @@ Clear columns only; every text is a sealed event.
 - The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
   No route serves it today; serving it is the change of its own on top of package S12 that [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) names, with its contract, rights and read log.
   Until the decision carries the conditions of a single merge request (ADR-1869 section 3: origin, the workgroup's kept constraints, grant, freeze, scope and pin), the page words a stored `merge` as "the pull request's own rules pass", never as "can merge".
+- The route of the first row serves listed core repositories only (`contracts/api/pull.request.json`).
+  From the last step on, the page of a pull request outside them reads its head and counts from its row of `hub.pull_record_pull` by key, returned with the first page of `…/records`, and its records, findings and to-dos through the other calls of this table: each call is one row by key and at most one index range; such a pull request has no stored decision.
 - The texts come through the events of the workgroup, which the browser already reads and opens.
 
 ### Why every call stays within 100 ms
@@ -329,7 +333,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 
 `/github/:owner/:repo/pull/:number` becomes the one place that shows what the platform knows about whether a pull request can merge.
 
-- First the decision the hub stores, with every blocker by name; a stored `merge` reads "the pull request's own rules pass", never "can merge", until the decision carries the conditions of a single merge request (section "The Agent API").
+- First the decision the hub stores, with every blocker by name; a stored `merge` reads "the pull request's own rules pass", never "can merge", until the decision carries the conditions of a single merge request (section "The Agent API"); a pull request outside the core repositories has none.
 - Then the reviews of the current head: run, model, passes, counts per class, and the findings, merge blockers first.
 - Then the task and its to-do list, with the to-dos this pull request left marked.
 - Then the checks, and the other records of the head.
@@ -347,9 +351,11 @@ Each step is complete in itself and behind its own switch.
 - The record decides: the hub takes reviews from records only, and the light checks start on the record.
 - The comments end, repository by repository, and the link line is written.
 - The other kinds of record follow the review, one kind at a time.
-- All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request it records a review of, records them like those of the core repositories, and their comments end.
+- All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request it records a review of.
+  It keeps them together with its head as the registration names it, the task whose session gave the record, and the counts of open merge blockers and to-dos left, in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
+  It records them like those of the core repositories, and their comments end.
 
-Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, per repository the end of the comments, and `pull_records_all_repositories`.
+Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
 
 ## What must be shown when it is built
 
