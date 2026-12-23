@@ -339,7 +339,8 @@ export type TypesAction =
  *  (or, to add, already is or may no longer be added) or the action no longer applies to it. */
 export type AppliedAction =
   | { readonly kind: 'apply'; readonly entries: TopicTypeEntry[]; readonly place: number }
-  | { readonly kind: 'last' | 'changed' };
+  | { readonly kind: 'last' }
+  | { readonly kind: 'changed' };
 
 /** `action` applied to `base`, the entries the topic offers now (`baseEntries`), with `own` the organization's own
  *  types (`AppliedAction`). */
