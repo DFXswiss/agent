@@ -324,8 +324,9 @@ def _image_size_bounds(node: object, definitions: dict[str, Any]) -> list[tuple[
 def test_the_launchers_bounds_are_the_contracts() -> None:
     """The bounds the launcher checks itself are the contract's and the hub's: the sizes of a start (`vm_cpus` of
     `contracts/common.json`, the memory, the disk and the reserve of `start_params`), the size of its image, the boot
-    data (the hub's `BOOT_MAX`), the tail of a result and the bounds of an evidence snapshot. The launcher has no size
-    of its own: each VM gets the size its order names."""
+    data (the hub's `BOOT_MAX` and the contract's length of its text), the tail of a result, the lists of a report (the
+    hub's `INSTANCES_MAX` and `IMAGES_MAX`) and the bounds of an evidence snapshot and of its command names. The
+    launcher has no size of its own: each VM gets the size its order names."""
     source = (ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8")
     common = json.loads((ROOT / "contracts/common.json").read_text(encoding="utf-8"))["$defs"]
     definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
@@ -341,13 +342,103 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     image = re.search(r'number\(image, "size_bytes", (\d+), maxImageBytes\)', source)
     assert image, "orders.go checks no size of a start's image"
     launcher_size = (int(image.group(1)), _go_int(_go_value(source, "maxImageBytes")))
-    assert _image_size_bounds(start["image"], definitions) == [launcher_size]
+    # every size_bytes the image's definition reaches is the launcher's, also one it both references and defines
+    found_sizes = _image_size_bounds(start["image"], definitions)
+    assert found_sizes
+    assert set(found_sizes) == {launcher_size}
     assert _go_value(source, "BootMax") == str(models.BOOT_MAX)
+    boot_text = re.search(r"len\(bootText\) > (\d+)", source)
+    assert boot_text, "orders.go bounds no boot text"
+    assert int(boot_text.group(1)) == definitions["boot"]["maxLength"]
+    state = (ROOT / "launcher/internal/state/state.go").read_text(encoding="utf-8")
+    report = definitions["report"]["properties"]
+    assert int(_go_value(state, "MaxInstances")) == models.INSTANCES_MAX == report["instances"]["maxItems"]
+    assert int(_go_value(state, "MaxImages")) == models.IMAGES_MAX == report["images"]["maxItems"]
+    # the capacity names one disk per instance at most
+    assert models.INSTANCES_MAX <= definitions["capacity"]["properties"]["vm_disks"]["maxItems"]
+    host = (ROOT / "launcher/internal/host/host.go").read_text(encoding="utf-8")
+    command = re.search(r"len\(out\) < (\d+)", host)
+    command_pattern = definitions["evidence_process"]["properties"]["command"]["pattern"]
+    allowed = re.fullmatch(r"\^\[ -~\]\{1,(\d+)\}\$", command_pattern)
+    assert command, "host.go bounds no command name"
+    assert allowed, "the contract's command pattern changed"
+    assert command.group(1) == allowed.group(1)
     run = (ROOT / "launcher/internal/lima/run.go").read_text(encoding="utf-8")
     assert _go_value(run, "TailMax") == str(models.TAIL_MAX)
     evidence = (ROOT / "launcher/internal/watchdog/evidence.go").read_text(encoding="utf-8")
     assert _go_value(evidence, "MaxProcesses") == str(models.EVIDENCE_PROCESSES_MAX)
     assert _go_value(evidence, "MaxGroups") == str(models.EVIDENCE_GROUPS_MAX)
+
+
+def _go_pattern(text: str, name: str) -> str:
+    match = re.search(rf"\b{name}\s*=\s*regexp\.MustCompile\(`([^`]+)`\)", text)
+    assert match, name
+    return match.group(1)
+
+
+def _go_strings(text: str, name: str) -> list[str]:
+    """The items of a Go string list `var <name> = []string{...}`, in their order."""
+    match = re.search(rf"^var {name} = \[\]string\{{([^}}]*)\}}", text, re.M)
+    assert match, name
+    return re.findall(r'"([^"]*)"', match.group(1))
+
+
+def test_the_launchers_names_and_patterns_are_their_sources() -> None:
+    """The names and patterns the launcher copies are their sources': the disk names of a Lima instance (`DISK_NAMES`
+    of `agent_runner.workvm.shell`, read from its text because importing it loads the runner's VM code), the schemas
+    of an order, a result and a report, a result's outcomes, the states of an instance, the triggers of an evidence
+    snapshot, the network of a start, and the patterns of IDs, times, keys, signatures, boot data and error codes
+    (`contracts/common.json`, `contracts/launcher/objects.json`)."""
+    shell = (ROOT / "src/agent_runner/workvm/shell.py").read_text(encoding="utf-8")
+    runner = re.search(r"^DISK_NAMES = \(([^)]*)\)$", shell, re.M)
+    assert runner, "shell.py names no DISK_NAMES"
+    launcher = ROOT / "launcher"
+    source = {
+        path.relative_to(launcher).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(launcher.rglob("*.go"))
+        if not path.name.endswith("_test.go") and "build" not in path.relative_to(launcher).parts
+    }
+    state = source["internal/state/state.go"]
+    assert _go_strings(state, "DiskNames") == re.findall(r'"([^"]*)"', runner.group(1))
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
+    common = json.loads((ROOT / "contracts/common.json").read_text(encoding="utf-8"))["$defs"]
+    orders_go, agent = source["internal/orders/orders.go"], source["internal/agent/agent.go"]
+    assert {branch["properties"]["schema"]["const"] for branch in definitions["order"]["anyOf"]} == {
+        _go_value(orders_go, "SchemaOrder").strip('"')
+    }
+    results = definitions["result"]["anyOf"]
+    assert {branch["properties"]["schema"]["const"] for branch in results} == {
+        _go_value(agent, "ResultSchema").strip('"')
+    }
+    assert {branch["properties"]["outcome"]["const"] for branch in results} == set(
+        re.findall(r'Outcome: "(\w+)"', agent)
+    )
+    schema = re.search(r'^const Schema = "([^"]+)"$', source["internal/report/report.go"], re.M)
+    assert schema, "report.go names no Schema"
+    assert schema.group(1) == definitions["report"]["properties"]["schema"]["const"]
+    states = re.search(r"^// The states of the contract\.\nconst \(\n(.*?)\n\)", state, re.M | re.S)
+    assert states, "state.go names no states"
+    assert re.findall(r'= "(\w+)"', states.group(1)) == definitions["instance"]["properties"]["state"]["enum"]
+    triggers = {found for text in source.values() for found in re.findall(r'(?:Snapshot|Take)\("(\w+)"\)', text)}
+    assert triggers == set(definitions["evidence"]["properties"]["trigger"]["enum"])
+    network = definitions["start_params"]["properties"]["network"]["const"]
+    assert re.findall(r'params\["network"\] != "(\w+)"|Network: "(\w+)"', orders_go) == [("", network), (network, "")]
+    copies = (
+        ("internal/orders/orders.go", "uuidPattern", common["uuid"]),
+        ("internal/orders/orders.go", "timePattern", common["time"]),
+        ("internal/orders/orders.go", "vmPattern", common["vm_id"]),
+        ("internal/orders/orders.go", "shaPattern", common["sha256_hex"]),
+        ("internal/orders/orders.go", "keyPattern", common["hub_key_id"]),
+        ("internal/orders/orders.go", "sigPattern", common["b64u_64"]),
+        ("internal/orders/orders.go", "b64uPattern", definitions["boot"]),
+        ("internal/state/state.go", "vmPattern", common["vm_id"]),
+        ("internal/state/state.go", "shaPattern", common["sha256_hex"]),
+        ("internal/hub/client.go", "hubKeyIDPattern", common["hub_key_id"]),
+        ("internal/hub/client.go", "codePattern", common["error_code"]),
+        ("internal/config/config.go", "deviceIDPattern", common["uuid"]),
+    )
+    for path, name, definition in copies:
+        assert _go_pattern(source[path], name) == definition["pattern"], (path, name)
 
 
 def test_the_contract_names_where_the_boot_data_land() -> None:
