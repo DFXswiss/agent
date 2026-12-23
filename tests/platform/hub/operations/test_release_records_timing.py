@@ -1,4 +1,4 @@
-"""Check H3f for a release record of `POST /v1/device/operations` answers within 100 ms at a production-like volume (the
+"""Check H3f for a release record of `POST /v1/device/operations` answers within 100 ms in every single call (the
 owner's rule for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, kind `release`).
 
 The registration of a `github.comment` with `release_record` adds the statements of check H3f
@@ -9,9 +9,10 @@ held with the link of the session's task (`release_records.PULL`), the probe of 
 (the record alone counts) - since they run the same statements; a repetition reads what its registration decided with
 the audit row it reads anyway.
 
-The volume: `REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links
-of tasks and `HEADS` heads of two review records and two release records each; the measured release pull request with
-`BUSY_HEADS` earlier heads of the same, `BUSY_LINKS` links of other tasks and the link of the session's task.
+The scene of the per-call proof (ADR-1191; no measurement at production's volume, the owner's decision of 2026-12-23):
+`REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links of tasks and
+`HEADS` heads of two review records and two release records each; the measured release pull request with `BUSY_HEADS`
+earlier heads of the same, `BUSY_LINKS` links of other tasks and the link of the session's task.
 
 Measured, `ROUNDS` times, each on a new head of the measured pull request: an accepted record, its repetition, the same
 comment under a new operation ID (`duplicate`), a second record of the same type and head (`release_recorded`), the
@@ -91,7 +92,7 @@ def _head(round_: int) -> str:
 
 
 def _seed(owner: psycopg.Connection[Any], ops: Ops, task: str) -> Any:
-    """The volume (module docstring) and the measured release pull request #7 of `REPO`, linked to `task`."""
+    """The scene (module docstring) and the measured release pull request #7 of `REPO`, linked to `task`."""
     repo = release_pull(ops, task)
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "now": ops.hub.clock(), "repo": repo}
     for statement in OTHERS.split(";"):
