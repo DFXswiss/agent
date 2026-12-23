@@ -716,6 +716,78 @@ describe('the resolutions', () => {
     );
   });
 
+  /** Three resolutions whose positions follow the writes, and a re-read that waits while `held` is set. */
+  function heldOrder(t: World) {
+    let rows = [resolution(id(1), 0), resolution(id(2), 1), resolution(id(3), 2)];
+    let gate: Promise<void> | null = null;
+    let open = () => {};
+    t.client.on(`GET /v1/orgs/${t.org}/resolutions`, async () => {
+      if (gate !== null) await gate;
+      return { resolutions: rows };
+    });
+    name(t, RESOLUTION_KIND, [
+      [id(1), 'Fixed'],
+      [id(2), 'Duplicate'],
+      [id(3), 'Obsolete'],
+    ]);
+    for (const index of [1, 2, 3]) {
+      t.client.on(`PUT /v1/orgs/${t.org}/resolutions/${id(index)}`, (body) => {
+        rows = rows.map((row) =>
+          row.resolution_id === id(index) ? { ...row, position: (body as { position: number }).position } : row,
+        );
+        rows.sort((a, b) => a.position - b.position);
+        return { resolution: rows.find((row) => row.resolution_id === id(index)) };
+      });
+    }
+    return {
+      hold: () => {
+        gate = new Promise<void>((resolve) => {
+          open = resolve;
+        });
+      },
+      release: () => {
+        gate = null;
+        open();
+      },
+    };
+  }
+
+  it('offers no move or archive until the re-read after a move answered', async () => {
+    const t = await world();
+    const order = heldOrder(t);
+    await mount(t, `/o/${t.org}/settings/resolutions`);
+    let items = await screen.findAllByTestId('workconfig.resolutions.list.item');
+    order.hold();
+    await choose(items[0]!, 'workconfig.resolution.menu', 'workconfig.resolution.down');
+    expect(await screen.findByTestId('workconfig.resolutions.notice')).toHaveTextContent('Fixed is now at place 2.');
+    // the re-read has not answered: the rows are the old read, so nothing that is computed from them is offered
+    items = screen.getAllByTestId('workconfig.resolutions.list.item');
+    fireEvent.click(within(items[1]!).getByTestId('workconfig.resolution.menu.more'));
+    for (const action of ['up', 'down', 'archive']) {
+      expect(within(items[1]!).getByTestId(`workconfig.resolution.${action}`)).toBeDisabled();
+    }
+    fireEvent.keyDown(within(items[1]!).getByTestId('workconfig.resolution.menu.menu'), { key: 'Escape' });
+    const puts = () => t.client.calls.filter((call) => call.method === 'PUT').length;
+    const written = puts();
+    order.release();
+    await waitFor(() =>
+      expect(screen.getAllByTestId('workconfig.resolution.name').map((node) => node.textContent)).toEqual([
+        'Duplicate',
+        'Fixed',
+        'Obsolete',
+      ]),
+    );
+    // read again: the moves are offered from the order the hub holds
+    items = screen.getAllByTestId('workconfig.resolutions.list.item');
+    fireEvent.click(within(items[1]!).getByTestId('workconfig.resolution.menu.more'));
+    expect(within(items[1]!).getByTestId('workconfig.resolution.down')).toBeEnabled();
+    fireEvent.click(within(items[1]!).getByTestId('workconfig.resolution.down'));
+    await waitFor(() =>
+      expect(screen.getByTestId('workconfig.resolutions.notice')).toHaveTextContent('Fixed is now at place 3.'),
+    );
+    expect(puts()).toBeGreaterThan(written);
+  });
+
   it('moves a resolution up and down with the writes of the new order, and says a move that failed', async () => {
     const t = await world();
     let rows = [resolution(id(1), 0), resolution(id(2), 0), resolution(id(3), 0)];
