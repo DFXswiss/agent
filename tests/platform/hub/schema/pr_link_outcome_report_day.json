@@ -8,7 +8,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "how many items of devices' reports for links the hub booked agreed with its booking or differed, per UTC day (ADR-1316 P8, F-PR2242, 20261223115226_pr_outcome_booking)"
+      "how many items of devices' reports for links the hub booked agreed with its booking or differed, per UTC day (ADR-1316 P8, F-PR2242, 20261223171153_pr_outcome_booking)"
     ],
     "primary_key": [
       "one row per UTC day and kind (F-PR2242)"

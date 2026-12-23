@@ -68,7 +68,7 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, days, fields, links, obligations, people, queue, read, reader, service
+from agent_hub.tasks import completion, days, fields, kept, links, obligations, people, queue, read, reader, service
 from agent_hub.tasks import query as task_query
 from agent_hub.workgroups.routes import path_id
 
@@ -621,6 +621,26 @@ async def task_counts(
         _counts, wg=chosen, state=state, ticket=ticket, asked=asked, by_person=_people(people), mine=_mine(mine)
     )
     return await asyncio.to_thread(work, context, user, path_id(org))
+
+
+def _counts_status(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return kept.status(connection, readable_workgroups(connection, org, user))
+
+
+@router.get(
+    "/v1/orgs/{org}/tasks/counts/status",
+    auth="browser",
+    right="org:member",
+    read_resource="org.tasks.counts.status",
+)
+async def task_counts_status(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    """The state of the counts the hub keeps for the counters (ADR-108 section 1b, `agent_hub.tasks.kept.status`): the
+    job's, and that of each workgroup of the org the caller reads - `building` while the job counts it (the counters
+    of such a workgroup read every task meanwhile), `ready` after."""
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_counts_status, context, user, path_id(org))
 
 
 EXCLUDED_MAX = 100

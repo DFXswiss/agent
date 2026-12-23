@@ -1290,8 +1290,8 @@ business (addendum 1).
 Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, exit
 code and the log reference (the output's size, `kept: "nowhere"`) are kept outside the VM, the complete output goes with
 the VM (ADR-080 addendum of 2026-12-12).
-The work VM stays unrestricted (E-08), except for tests: an agent's test of a private repository runs in a test run,
-never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
+The work VM stays unrestricted (E-08), except for tests: an agent's test of a repository, private or public, runs in a
+test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
@@ -1321,23 +1321,19 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable).
   Once the command started the
   operation succeeds with the run's state.
-- Public repositories (E-54, ADR-552): a run whose command or `cwd` names `repos/<owner>/<name>` or
-  `bundles/<owner>/<name>` of a repository the task fetched as public (`github.checkout` / `github.bundle` pre-check
-  data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
-  by its pre-check before any VM: its tests run on GitHub Actions.
-  `workvm_exec` of `agent a38 run` for such a
-  repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
+- Public repositories (E-54, ADR-552 addendum of 2026-12-23): a run of a public repository is taken like one of a private
+  repository; the required checks of its pull requests stay on GitHub Actions.
 - Full suite before Review 1 (E-59, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
-  `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
+  `agent a38 job` (every form `a38_command` recognises) is refused `params_invalid` by its pre-check before any VM while
   no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
   `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);
   without a known head as well.
   `workvm_exec` of such a command is the tool error `params_invalid` by the same rule.
   Every other command is a targeted run and stays allowed.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
-  P7): the session's guest makes the two pre-checks above (public repositories, full suite before Review 1) and hands
+  P7): the session's guest makes the pre-check above (full suite before Review 1) and hands
   the runner the refusal code; the runner no longer reads the command or `cwd`.
-  Until then they are the runner's.
+  Until then it is the runner's.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
   `timeout_seconds`, `vault` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
@@ -1417,9 +1413,7 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   `test_rule.hidden`, outside single quotes, escapes, comments and here-documents.
   A quoted argument of another command is no command, and nothing inside single quotes or after a backslash counts.
   Words of the rule's `exempt` (`--version`, `--help`, `--collect-only` and the like) make a command no test run.
-- A command of a public repository stays allowed (the rule of §12.1 "Public repositories" answers a refusal for it):
-  `test.run` refuses that repository, and a targeted test of it may still be debugged in the work VM (ADR-552).
-  This is the device's existing decision WV-38 (runner-logic-inventory.md), which moves with that item.
+- A command of a public repository is refused like one of a private repository (ADR-552 addendum of 2026-12-23).
 - Fidelity: `test.run` exports the session workspace as it is, uncommitted edits included, and names its digest (the
   duplicate key, §12.1); a file changed only inside the work VM is not in it until `workvm_sync` `from_vm` brought it
   back.

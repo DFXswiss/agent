@@ -105,9 +105,11 @@ PREFIX = "review_rule="
 
 @dataclass(frozen=True)
 class Requirement:
-    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any)."""
+    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any); `fallback` the model
+    it may name instead for a link whose task fell back, as the hub names it (ADR-1882 amendment of 2026-12-23)."""
 
     model: str | None = None
+    fallback: str | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,12 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
+def models_named(payload: Mapping[str, Any], model: str, fallback: str | None = None) -> bool:
+    """Whether every pass lane names `model`, or every pass lane names `fallback` - the model the hub named for a link
+    whose task fell back (ADR-1882 amendment of 2026-12-23); lanes of the two models mixed never count."""
+    return model_named(payload, model) or (fallback is not None and model_named(payload, fallback))
+
+
 def review2_of(
     status: str,
     second: Mapping[str, Any] | None,
@@ -155,13 +163,14 @@ def review2_of(
     *,
     head: str,
     carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
 ) -> str:
     """`review2` of the guard's choice of the newest second run for a merge of `head` (module docstring; no waiver, "No
-    waiver"; "Exactly the merged head"; `carried`: "Visual baselines")."""
+    waiver"; "Exactly the merged head"; `carried`: "Visual baselines"; `fallback`: `Requirement.fallback`)."""
     from agent_cli.a38_review import is_stale_review_reason  # noqa: PLC0415
 
     if status == "clear" and second is not None:
-        return _counted(second, model, head, carried)
+        return _counted(second, model, head, carried, fallback)
     if status == "absent":
         return MISSING
     if status == ANCESTRY_UNAVAILABLE:
@@ -171,7 +180,13 @@ def review2_of(
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: frozenset[str] = frozenset()) -> str:
+def _counted(
+    second: Mapping[str, Any],
+    model: str | None,
+    head: str,
+    carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
+) -> str:
     """`review2` of a second run the guard counts as clear (no blocking defect) for a merge of `head`: its model, its
     defects and its head - the one rule of `github.merge` and auto-merge (`automerge.review2_of`). Defects that are no
     integer are no result (`MISSING`: `false == 0` and `0.0 == 0` in Python); any other count than the integer 0 is
@@ -184,7 +199,7 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: f
         payload = parse_review_block(str(second.get("body") or ""))
     except ReviewError:
         return MISSING
-    if model is not None and not model_named(payload, model):
+    if model is not None and not models_named(payload, model, fallback):
         return MODEL
     defects, named = payload.get("defects"), payload.get("head")
     if isinstance(defects, bool | float):
@@ -196,9 +211,11 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: f
     return CLEAN if named.lower() == head.lower() or named.lower() in carried else STALE
 
 
-def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None = None) -> Reviews:
+def read_sync(
+    api: Any, repo: str, number: int, head: str, *, model: str | None = None, fallback: str | None = None
+) -> Reviews:
     """The review facts of `head` (module docstring) with the guard's interface `api`; `UNREAD_FACTS` when they do not
-    read, `Transient` raised."""
+    read, `Transient` raised. `fallback`: `Requirement.fallback`."""
     from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api
@@ -235,7 +252,8 @@ def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None 
         }
         first, reasons = a38_review.select_review_comment(comments, **args)
         status, second = a38_review._second_run_selection(comments, **args)
-        review2 = review2_of(status, second, model, head=head, carried=frozenset(found.lower() for found in visual))
+        carried = frozenset(found.lower() for found in visual)
+        review2 = review2_of(status, second, model, head=head, carried=carried, fallback=fallback)
         named = a38_review._second_run_heads(comments, author_id=snap.author_id, guard_user_id=NO_GUARD)
         if status == "absent" and any(found != head for found in named):
             review2 = STALE  # a second run names another head only (module docstring, "Exactly the merged head")
@@ -330,7 +348,7 @@ async def facts(client: GitHubClient, repo: str, number: int, head: str, need: R
 
     api = approval_gate.GateApi(client, asyncio.get_running_loop())
     try:
-        return await asyncio.to_thread(read_sync, api, repo, number, head, model=need.model)
+        return await asyncio.to_thread(read_sync, api, repo, number, head, model=need.model, fallback=need.fallback)
     except Transient as transient:
         raise transient.error from None
 

@@ -48,7 +48,7 @@ from agent_hub.tasks import completion, obligations
 from agent_hub.tasks.hub_outcomes import Key, Outcome, bookable
 
 Connection = psycopg.Connection[Any]
-MIGRATION = "20261223115226_pr_outcome_booking"
+MIGRATION = "20261223171153_pr_outcome_booking"
 """The migration of the booking's tables."""
 
 _TASK = "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s"

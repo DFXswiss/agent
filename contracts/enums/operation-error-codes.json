@@ -44,6 +44,7 @@
     "vm_size_invalid",
     "merge_release_base",
     "runner_outdated",
-    "params_lost"
+    "params_lost",
+    "question_needs_reason"
   ]
 }
