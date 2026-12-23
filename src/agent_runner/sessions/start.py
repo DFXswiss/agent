@@ -177,24 +177,17 @@ def _hub_value(name: str, what: str) -> Any:
         raise StartFailed(UNEXPECTED, {"step": "model", "decision_missing": missing.field, "cause": cause}) from None
 
 
-MODEL_GUEST_CHANGE = "model_guest_change"
-"""The detail of a start failure whose model the agent program of the VM's golden does not know (`known_model`)."""
-
-
 def _unknown_model(model: str, change: str) -> StartFailed:
-    """The visible failure of a start whose model the agent program of the VM's golden does not know."""
-    cause = (
-        f"The agent program of this VM's golden does not know the model {model}: it needs the guest change {change}"
-        " (decisions/CLI-355.md decision 9)."
-    )
-    return StartFailed(UNEXPECTED, {"step": "model", MODEL_GUEST_CHANGE: change, "cause": cause})
+    """The visible failure of a start whose model the agent program of the VM's golden does not know, with the
+    details of `failure.model_details` (each text within the contract's bound)."""
+    return StartFailed(UNEXPECTED, failure.model_details(model, change))
 
 
 def unknown_model(exc: StartFailed) -> bool:
     """`exc` is the failure of `known_model` for a required model the VM's golden does not know: a start set up again
     on another VM of the same golden cannot help it, so `Starter.restart` raises it like `FINAL_REASONS` and the
     session ends with it and its details, never as a retry (decisions/CLI-355.md decision 9, amendment)."""
-    return exc.details is not None and MODEL_GUEST_CHANGE in exc.details
+    return exc.details is not None and failure.MODEL_GUEST_CHANGE in exc.details
 
 
 async def known_model(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> selection.Choice:
@@ -204,10 +197,12 @@ async def known_model(env: Any, desired: Desired, choice: selection.Choice, vm_i
     the VM it starts or resumes on, which only the runner knows. A model the guest knows, and every model the rule
     names no change for, stays as it is. A model the guest does not know is never passed to it by ID: a required model
     (`Desired.model_required` - a person's choice, a `subagent.request` model, a binding, ADR-641 section 2, ADR-791)
-    fails the start visibly (`agent_start_failed`, details `model_guest_change`), never replaced; a model that is only
-    a preference (a role model or the executor model, ADR-1012 section 4) is left out - the session starts without
-    `--model`, as `selection.choose_model` leaves out a preferred model the catalog lacks - logged
-    `model_guest_unsupported`. Without the hub's rule such a start fails (`decision_missing model_guest_changes`).
+    fails the start visibly (`agent_start_failed`, details `model_guest_change`), never replaced. A role model or the
+    executor model (ADR-1012 section 4) is such a binding here: the hub binds a session with its first order that names
+    an access for a runner that announces `model.access_order`, as this one does. Only a model that still arrives as an
+    unbound preference is left out - the session starts without `--model`, as `selection.choose_model` leaves out a
+    preferred model the catalog lacks - logged `model_guest_unsupported`; a hub of this change sends this runner none,
+    so the branch is a guard. Without the hub's rule such a start fails (`decision_missing model_guest_changes`).
     Called after the access is resolved and before the session record names its model, by every start, start set up
     again and resume."""
     if not _first_on_credential(desired, choice):

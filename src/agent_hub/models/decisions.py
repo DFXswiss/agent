@@ -14,8 +14,9 @@ chosen model instead, and a session with a chosen model still gets exactly that 
 a VM's golden must hold for the first program to know that model (`ModelCatalog.guest_changes`; the two 5.6 models need
 `CLI-355-default-models`, the golden with the program that knows them). Only the runner knows which VM, and so which
 golden, a start goes to, so the hub sends the rule and the runner applies it to the VM it starts on: it passes such a
-model to no guest without the change - a model that is only a preference is left out, a required one fails the start
-visibly (`agent_runner.sessions.start.model_body`). Always sent, empty when no model names a change, so a runner of the
+model to no guest without the change - a required model fails the start visibly, and so does a role or executor model,
+which the hub binds with the session's first order (`agent_hub.models.access.bind`); only an unbound preference is left
+out (`agent_runner.sessions.start.known_model`). Always sent, empty when no model names a change, so a runner of the
 amendment refuses a start without it (`decision_missing model_guest_changes`) instead of assuming any guest knows every
 model.
 

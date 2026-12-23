@@ -278,7 +278,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
   agent_runner.prompts.deliver:WAITING_TERMINAL, agent_runner.subagents.limits:context_limits, agent_runner.subagents.limits:old_guest_depth_refusal, agent_runner.sessions.lifetime:limits, agent_runner.sessions.lifetime:LIFETIME
 - kind: fallback, choose
 - decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`,
-  and - by the hub's rule `decisions.model_guest_changes`, decisions/CLI-355.md decision 9 amendment of 2026-12-23 - a start without `--model` for a preferred model the program of the VM's golden does not know, or a visible failure for such a required one).
+  and - by the hub's rule `decisions.model_guest_changes`, decisions/CLI-355.md decision 9 amendment of 2026-12-23 - a visible failure for a required or bound model the program of the VM's golden does not know - a role model is bound with the session's first order - or a start without `--model` for such an unbound preference).
 - inputs: `runner.golden.guest_version` and `guest_changes` of the VM, the guest's refusal, the hub's `model_guest_changes` and `model_required`.
 - hub knows today: the outcome only where it is reported (alert `speaker_unsupported`).
 - two devices differ: behaviour differs by the golden of each VM, not by device policy; an old VM gets less.

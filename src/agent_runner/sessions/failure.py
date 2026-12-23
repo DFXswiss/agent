@@ -12,6 +12,8 @@ task's chat, which the web and `task show` read:
   with spaces - field names of the runner's own request, never a value; the root pointer (the request itself, e.g. a
   missing field) is left out;
 - `restored_from`: the checkpoint the request restored (`restore.object_id`), when it restored one;
+- `model_guest_change`: at the step `model`, the guest change the session's required model needs and the VM's golden
+  lacks (`model_details`);
 - `cause`: one English sentence of all that, for the tool (`task show` returns the event); the web composes its own
   text in the reader's language from the fields above.
 
@@ -80,6 +82,22 @@ def vm_details(code: str, name: str | None) -> dict[str, object] | None:
     text = CAPACITY_TEXT.get(resource, f"capacity for its VM ({resource})")
     cause = f"The device had no {text} (capacity_exhausted, {resource})."
     return {"step": "vm", "capacity": resource, "cause": _text(cause)}
+
+
+MODEL_GUEST_CHANGE = "model_guest_change"
+"""The detail of a start failure whose model the agent program of the VM's golden does not know."""
+
+
+def model_details(model: str, change: str) -> dict[str, object]:
+    """The `details` of a start refused at the step `model` because the agent program of the VM's golden does not know
+    its required model (`sessions.start.known_model`, decisions/CLI-355.md decision 9, amendment): `step` `model`,
+    `model_guest_change` the guest change the model needs and `cause`, one English sentence of both; each text within
+    the contract's bound (`_text`), whatever the length of the hub's model ID and change name."""
+    cause = (
+        f"The agent program of this VM's golden does not know the model {model}: it needs the guest change {change}"
+        " (decisions/CLI-355.md decision 9)."
+    )
+    return {"step": "model", MODEL_GUEST_CHANGE: _text(change), "cause": _text(cause)}
 
 
 def log_text(details: Mapping[str, object] | None) -> str:

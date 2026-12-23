@@ -252,9 +252,13 @@ orchestrator session delegates to a subagent.
   An organization's row keeps the models it names, also the 5.5 model (its own choice), and a task or subagent keeps
   the role or executor model it was stored with; the change applies to what the hub stores from then on.
   A role model is passed to the runner by ID, so the runner passes such a model only to a guest whose golden's
-  program knows it, by the hub's rule `decisions.model_guest_changes`: a preference (`model_by_role`,
-  `requested_by_role`) that the VM's golden does not know is left out and the session runs on the program's own
-  default; a required model fails the start visibly.
+  program knows it, by the hub's rule `decisions.model_guest_changes`.
+  The hub binds a session with a role or executor model (`model_by_role`, `requested_by_role`) with its first order
+  that names an access (ADR-791), and the runner treats a binding as required: on a VM whose golden does not know the
+  model the start fails visibly (`agent_start_failed`, details `step: model`, `model_guest_change`), as for every
+  required model.
+  Only a model that reaches the runner as an unbound preference is left out (`model_guest_unsupported`), a guard that a
+  hub and runner of this change do not reach; so no VM of an older golden may run when the value is released.
 
 ### 5. Clients
 

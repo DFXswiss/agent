@@ -3619,11 +3619,13 @@ The guest takes both or none on these accesses and sets nothing when none came.
 On these accesses the runner also applies the hub's `decisions.model_guest_changes` `{model_id: change}` (the catalog's
 `requires_guest_change`; the two 5.6 models need `CLI-355-default-models`; decisions/CLI-355.md decision 9, amendment of
 2026-12-23) to the VM it starts or resumes on (`agent_runner.sessions.start.known_model`, by every start, start set up
-again and resume): a model whose change the VM's golden does not hold is never passed by ID - a preference (a role or
-executor model, `model_required` false) is left out and the session starts without `--model`
-(`model_guest_unsupported`), a required model or a binding fails the start (`agent_start_failed`, details
-`model_guest_change`; a start set up again on another VM ends the session with it as well, never as
-`capacity_exhausted`) -, and the default variables go only to a guest that holds the change of both default models.
+again and resume): a model whose change the VM's golden does not hold is never passed by ID - a required model or a
+binding fails the start (`agent_start_failed`, details `model_guest_change`; a start set up again on another VM ends the
+session with it as well, never as `capacity_exhausted`), and a role or executor model is such a binding, because the hub
+binds the session with its first order that names an access (`model.access_order`); only a model that arrives as an
+unbound preference (`model_required` false) is left out and the session starts without `--model`
+(`model_guest_unsupported`), a guard that a hub of this change does not reach -, and the default variables go only to a
+guest that holds the change of both default models.
 Without the field it refuses such a start (`decision_missing model_guest_changes`).
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
