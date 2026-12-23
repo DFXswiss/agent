@@ -325,8 +325,8 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await marketCard.click();
   // on the board a card opens the task's preview dialog at every width, whose "Open task" leads to it (#1608)
   const dialog = page.getByTestId('tasks.preview-dialog');
-  await expect(dialog.or(page.getByTestId('task.title'))).toBeVisible();
-  if (await dialog.isVisible()) await dialog.getByTestId('tasks.preview.open').click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId('tasks.preview.open').click();
   await expect(page).toHaveURL(/\?tab=details$/);
   await expect(page.getByTestId('task.title')).toHaveText(MARKET);
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);

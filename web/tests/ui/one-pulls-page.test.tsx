@@ -114,6 +114,11 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveTextContent('older than 24 h 1 · should be 0');
     expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveAttribute('data-tone', 'bad');
     expect(screen.getByTestId('pulls.one.person.all')).toHaveAttribute('aria-current', 'true');
+    // "All" is a 44 px target below `md` also as a short word (`devices/pulls.spec.ts`), its word in the middle; jsdom
+    // has no layout, so its classes
+    const all = screen.getByTestId('pulls.one.person.all');
+    for (const name of ['min-h-11', 'min-w-11', 'justify-center']) expect(all.classList).toContain(name);
+    expect(all.classList).not.toContain('min-w-0');
     expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('filters everything this page shows');
     expect(screen.queryByTestId('pulls.stale.people.table')).toBeNull();
     // the whole list; the merged ones with reviews or fixes pending; the lookup, the release and the link

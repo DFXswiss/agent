@@ -41,6 +41,7 @@ import {
 import { keepMove } from '../../core/store/slices/work';
 import { type DragAction, type DragState, dragReducer, IDLE, refusalOf, stepTarget } from '../../core/work/dnd';
 import { LiveRegion } from '../a11y/LiveRegion';
+import { CONTENT_ID } from '../a11y/SkipLink';
 import { useI18n } from '../i18n';
 import { useAppEnvOrNull } from '../shell/context';
 import '../../core/i18n/lazy/work';
@@ -786,9 +787,9 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
     // the keyboard (their view is theirs then), at the latest after `SETTLE_MS`
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => showAboveBottomNav(element));
-    // the page's content column (`#content` of the shell) changes its height when the place above the refusal grows or
+    // the page's content column (`CONTENT_ID` of the shell) changes its height when the place above the refusal grows or
     // a part above it closes; the body only where the shell has no such column (the shell's grid keeps its height)
-    observer.observe(document.getElementById('content') ?? document.body);
+    observer.observe(document.getElementById(CONTENT_ID) ?? document.body);
     const stop = () => {
       observer.disconnect();
       for (const kind of PERSON_SCROLLS) window.removeEventListener(kind, stop, true);
