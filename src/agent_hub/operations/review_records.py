@@ -58,8 +58,9 @@ workflows read them); the facts (`store.check`); no row (`not_kept`, held `FOR N
 another head than the row's (`stale_head`); a session whose task is not the row's task (`not_reviewer`); a review
 record of the run at the head (`store.review_recorded_outside`, `review_recorded`). An accepted record names the row
 (`NewRecord.outside`), and its counts go into the row in the same transaction (`store.insert_record`). No comparison
-with a review comment runs for it, and the record decides nothing of Ready, CI or merge there (`store.decide_review`
-writes nothing). While the switch is off such a repository answers `not_core` as before.
+with a review comment runs for it, and the record decides nothing of Ready, CI or merge there: `record` calls no
+`store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. While the switch is off
+such a repository answers `not_core` as before.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -338,14 +339,17 @@ def record(
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
     # opens (`todo_task`) and the findings with their `reopens` here; until then the findings are stored as rows only
     stored = store.insert_record(connection, decision.record)
+    found = stored.record
+    if found.outside:
+        # outside the core repositories (`pull_records_all_repositories`) the review is a record only: no decision of
+        # the hub (`store.decide_review` coordinates nothing there), no comparison with a comment, and no frame -
+        # `pulls` carries the core pull requests only, and the page of such a pull request reads its records anew
+        return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing
     decided = store.decide_review(connection, stored, switches=switches, now=now)
-    found = stored.record
     if decided.changed:
         effects.org_frame(found.org, frames.FRAME, {"org_id": str(found.org)})
-    if found.outside:
-        return  # no comparison: outside the core repositories the review is a record only, never also a comment
     counts = found.counts or {}
     facts: store.ReviewFacts = (
         counts.get("merge_blocker", 0),

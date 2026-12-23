@@ -76,8 +76,8 @@ Pull requests outside the core repositories (switch `pull_records_all_repositori
   `insert_record` holds that row (`LOCK_OUTSIDE`) instead of the row of `hub.core_pull` and writes its counts
   (`OUTSIDE_COUNTS`), its to-dos name the row (`task_todo_item.pull_id`); `records_of_pull` and `todos_of_pull` read
   the ranges of the row with `outside`; `outside_of` reads the row by key, `outside_names` names rows of a page of
-  to-dos, `review_recorded_outside` probes the review record of a run. `decide_review` writes nothing for such a
-  record, and no comparison with a review comment runs for it.
+  to-dos, `review_recorded_outside` probes the review record of a run. The registration calls no `decide_review` for
+  such a record (which would write nothing for it either), and no comparison with a review comment runs for it.
 
 Records in addition (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
