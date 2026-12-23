@@ -180,7 +180,8 @@ def test_the_dispatched_release_source_check_posts_its_result_as_the_required_st
     assert job["permissions"] == ds.RELEASE_SOURCE_PERMISSIONS
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
     # YAML 1.1 reads the key `on` as True
-    assert "workflow_dispatch" in data.get(True, data.get("on"))
+    on: dict[str, Any] = data[True] if True in data else data["on"]
+    assert "workflow_dispatch" in on
     staging = json.loads((ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "staging.json").read_text("utf-8"))
     required = staging["rules"][0]["parameters"]["required_status_checks"]
     assert {"context": ds.RELEASE_SOURCE_CONTEXT, "integration_id": 15368} in required
