@@ -1,33 +1,31 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 1, 2 and 6, ML-05): `PUT /v1/tasks/{task}/placement` that
 places a waiting main session (`agent_hub.scheduler.reschedule`, which counts the occupancy in `load.refreshed`), at a
 volume like production's with the switch `central_images` off and on, every single call within 100 ms
-(`tests/platform/hub/scheduler/occupancy_calls.py`)."""
+(`tests/platform/hub/scheduler/occupancy_calls.py`; the estate is the fixture `scheduler_estate`)."""
 
 from __future__ import annotations
 
-from typing import Any
-
-import psycopg
 import pytest
 
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
-from tests.platform.hub.orgs.support import World
-from tests.platform.hub.scheduler.occupancy_calls import held, measured, scene, sessions
+from tests.platform.hub.scheduler.occupancy_calls import Estate, held, measured, sessions
 from tests.platform.hub.scheduler.test_runner_version_timing import TRIES, _ok
+
+_PLACED = "UPDATE hub.session SET device_id = %s WHERE id = ANY(%s::uuid[]) AND device_id IS NULL"
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_task_placement_that_places_a_waiting_session_answers_within_100_ms(
-    world: World,
-    owner: psycopg.Connection[Any],
+    scheduler_estate: Estate,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
     central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
 ) -> None:
-    desk = scene(world, owner, migrated_db)
-    started = [desk.started() for _ in range(TRIES)]
+    desk, started = scheduler_estate.desk, scheduler_estate.started
+    # every measured session on a device first, so each call places exactly the one session its step made wait
+    desk.execute(_PLACED, desk.scene.device.id, sessions(started))
     central_images.seed(migrated_db)
 
     def waiting(index: int) -> None:  # its main session waits for a device again

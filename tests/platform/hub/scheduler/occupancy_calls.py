@@ -15,37 +15,56 @@ on, one live image build per device and 200,000 ended ones, and one `occupancy.I
   `test_occupancy_device_login_on_timing.py` there (the switch off and on in files of their own, since each run builds
   the whole estate): `PUT /v1/me/credentials/{kind}` (V48) and `PUT /v1/device/credentials/{owner}/{kind}` (M54), the
   owner's task failed for want of model access, so the stored login starts its next attempt
-  (`agent_hub.sessions.model_retry`, `load.decide`), over the estate of those entries' own measurements
-  (`login_timing.placed`).
+  (`agent_hub.sessions.model_retry`, `load.decide`), over the estate of those entries' own measurements (their
+  fixtures `volume` and `first`; the owner's upload names an account, as V48's own test sends it).
 - `tests/platform/hub/contexts/test_occupancy_pr_watch_timing.py`: `POST /v1/device/pr-watch` (V17), a conflict of a
   pull request whose task's main session failed, so the watch starts a new main session (`agent_hub.contexts.watch`,
   `load.decide`), over the volume of V17's own measurements (`tests/platform/hub/automerge/reasons_timing.py`).
 
 Every scene has the scheduler's candidate population of `tests/platform/hub/scheduler/test_runner_version_timing.py`
-(`_estate`: 300 online devices of the scene's workgroup, 100,000 tasks, 500,000 ended and 20,000 resting main
-sessions). Each call is measured at the hub (`HubTime`, ADR-1191 section 2), `TRIES` calls each, every one after an
-unmeasured preparation that puts it on the path that counts the occupancy, and every single call is held to 100 ms
-with the switch off and on (ADR-1191 section 1); the figures of both runs are printed, the run with the switch off the
-figure before, the run with it on the figure after. V25, V48 and V17 are inventory entries of these routes, no
-exemption: a call over the bound fails the scene with the switch off as well, a finding about the existing call that
-the scene shows."""
+(`candidates`, the population of its `_estate`: 300 online devices of the scene's workgroup, 100,000 tasks, 500,000
+ended and 20,000 resting main sessions), laid over whatever the scene's domain estate holds: its template session is
+reported by the device the scheduler really gave it. Every estate is a fixture (`scheduler_estate` here, `owner_estate`
+and `device_estate` of the credentials suite, `watch_estate` of the pr-watch scene), set up before the test's call, so
+no load of it runs while the statement guard counts the call; inside the call run only the measured requests, their
+small unmeasured steps and the image builds of `occupancy_switch.Switched.seed` (on a connection outside the hub's pool,
+`tests/platform/hub/seeding.py`). Each call is measured at the hub (`HubTime`, ADR-1191 section 2), `TRIES` calls
+each, every one after an unmeasured preparation that puts it on the path that counts the occupancy, and every single
+call is held to 100 ms with the switch off and on (ADR-1191 section 1); the figures of both runs are printed, the run
+with the switch off the figure before, the run with it on the figure after. V25, V48 and V17 are inventory entries of
+these routes, no exemption: a call over the bound fails the scene with the switch off as well, a finding about the
+existing call that the scene shows."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import psycopg
 import pytest
 
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.credentials.login_timing import PLACED_SEEDED, placed
-from tests.platform.hub.credentials.support import Desk as Credentials
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, HubTime, _estate
+from tests.platform.hub.scheduler.test_runner_version_timing import (
+    _DEVICES,
+    _PRESENCE,
+    _SESSION_VALUES,
+    _SESSIONS,
+    _TASK_VALUES,
+    _TASKS,
+    DEVICES,
+    RESTING,
+    SEEDED,
+    SESSIONS,
+    TASKS,
+    TRIES,
+    HubTime,
+    _copied,
+)
 from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
@@ -56,24 +75,54 @@ _FAILED_SESSION = "UPDATE hub.session SET state = 'failed', state_reason = %s WH
 _FAILED_TASK = "UPDATE hub.task SET state = 'failed', state_reason = %s WHERE id = %s"
 
 
-def scene(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Desk:
-    """The scheduler's candidate population of the module docstring alone, quieted."""
+def candidates(desk: Desk, owner: psycopg.Connection[Any]) -> list[tuple[str, str]]:
+    """The scheduler's candidate population of `test_runner_version_timing._estate` (module docstring) over whatever the
+    scene already holds: both devices of the scene online, a template task whose main session the scheduler placed and
+    whose transitions the device it was really given reports (a scene whose first device already runs sessions gets it
+    placed on the other one), the `TRIES` tasks the scene measures (started while only the scene's two devices are
+    there, so their creation is no call of the volume), then the bulk copies of `_estate` through the test's own
+    connection `owner`, never the hub's timed pool; the measured tasks and their main sessions."""
+    scene = desk.scene
+    desk.online(scene.device)
+    desk.online(scene.other_device)
+    task, session = desk.started()
+    [(given,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session)
+    assert given in (scene.device.id, scene.other_device.id), f"the template session was placed on {given}"
+    device = next(actor for actor in (scene.device, scene.other_device) if actor.id == given)
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
+    measured_tasks = [desk.started() for _ in range(TRIES)]
+    values: dict[str, Any] = {"device": scene.device.id, "task": task, "session": session, "now": desk.hub.clock()}
+    with owner.transaction():
+        owner.execute(_DEVICES, {**values, "count": DEVICES})
+        owner.execute(_PRESENCE, values)
+        tasks = _copied(owner, _TASKS, "task", _TASK_VALUES)
+        sessions = _copied(owner, _SESSIONS, "session", _SESSION_VALUES)
+        owner.execute(tasks, {**values, "count": TASKS})
+        owner.execute(sessions, {**values, "count": SESSIONS, "state": "stopped"})
+        owner.execute(sessions, {**values, "count": RESTING, "state": "idle"})
+        owner.execute("ANALYZE hub.device, hub.session, hub.task, hub.wg_device, hub.org_member")
+    online = desk.rows("SELECT count(*) FROM hub.wg_device WHERE wg_id = %s AND unassigned_seq IS NULL", desk.wg)
+    assert int(online[0][0]) >= DEVICES, online
+    return measured_tasks
+
+
+@dataclass(frozen=True)
+class Estate:
+    """A scene's estate, set up by its fixture before the test's call: the tasks desk and the measured tasks with their
+    main sessions."""
+
+    desk: Desk
+    started: list[tuple[str, str]]
+
+
+@pytest.fixture
+def scheduler_estate(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Estate:
+    """The scheduler's candidate population alone (`candidates` on a new scene), quieted, set up before the test's
+    call: the scenes of the task routes."""
     desk = Desk(org_device_scene(world))
-    _estate(desk, owner)
+    started = candidates(desk, owner)
     quiet(migrated_db, *SEEDED)
-    return desk
-
-
-def login_estate(desk: Credentials, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Desk:
-    """The estate of V48's and M54's own measurements (`login_timing.placed`: the session volume of the limit
-    statements and the requests, records, notices and access limits of other users, with the writer's records of both
-    programs and two live placed sessions) and the scheduler's candidate population, quieted; the tasks desk of the
-    same scene."""
-    placed(desk, owner)
-    tasks = Desk(desk.scene)
-    _estate(tasks, owner)
-    quiet(migrated_db, *dict.fromkeys((*PLACED_SEEDED, *SEEDED)))
-    return tasks
+    return Estate(desk, started)
 
 
 def measured(

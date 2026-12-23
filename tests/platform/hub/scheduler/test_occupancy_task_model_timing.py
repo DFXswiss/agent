@@ -1,20 +1,17 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 1, 2 and 6, ML-05): `PUT /v1/tasks/{task}/model` that takes a
 start back from a device without `task.model` and places its successor (`agent_hub.models.choice.replace_outdated`,
 which counts the occupancy in `load.decide`), at a volume like production's with the switch `central_images` off and
-on, every single call within 100 ms (`tests/platform/hub/scheduler/occupancy_calls.py`). The route's inventory entry
-V25 is no exemption: a call over the bound fails with the switch off as well, a finding about the existing call."""
+on, every single call within 100 ms (`tests/platform/hub/scheduler/occupancy_calls.py`; the estate is the fixture
+`scheduler_estate`). The route's inventory entry V25 is no exemption: a call over the bound fails with the switch off
+as well, a finding about the existing call."""
 
 from __future__ import annotations
 
-from typing import Any
-
-import psycopg
 import pytest
 
 from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
-from tests.platform.hub.orgs.support import World
-from tests.platform.hub.scheduler.occupancy_calls import held, measured, scene, sessions
+from tests.platform.hub.scheduler.occupancy_calls import Estate, held, measured, sessions
 from tests.platform.hub.scheduler.test_runner_version_timing import TRIES, _ok
 
 MODEL = "claude-opus-4-8"
@@ -24,14 +21,12 @@ MODEL = "claude-opus-4-8"
 @pytest.mark.timeout(900)
 @switched_off  # the choice of a model as `tests/platform/hub/tasks/test_model.py` makes it
 def test_a_model_choice_that_places_a_successor_answers_within_100_ms(
-    world: World,
-    owner: psycopg.Connection[Any],
+    scheduler_estate: Estate,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
     central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
 ) -> None:
-    desk = scene(world, owner, migrated_db)
-    started = [desk.started() for _ in range(TRIES)]
+    desk, started = scheduler_estate.desk, scheduler_estate.started
     # every device runs a chosen model but the scene's device, where each measured task's start waits unseen
     desk.execute("UPDATE hub.device SET features = array_append(array_remove(features, 'task.model'), 'task.model')")
     desk.execute(

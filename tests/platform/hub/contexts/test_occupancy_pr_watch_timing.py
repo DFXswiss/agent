@@ -3,9 +3,10 @@ conflict of a pull request whose task's main session failed, so the watch starts
 (`agent_hub.contexts.watch`, which counts the occupancy in `load.decide`), over the volume of the route's own
 measurements (V17, `tests/platform/hub/automerge/reasons_timing.py`: the core pull requests' seed of 50 repositories
 with 1,000 pull requests each, about 303,000 task links with their involvement rows, the 6,000 links of the workgroup
-with their states) and the scheduler's candidate population, with the switch `central_images` off and on, every single
-call within 100 ms (`tests/platform/hub/scheduler/occupancy_calls.py`). V17 is no exemption: a call over the bound
-fails with the switch off as well, a finding about the existing call."""
+with their states) and the scheduler's candidate population (`occupancy_calls.candidates`), with the switch
+`central_images` off and on, every single call within 100 ms (`tests/platform/hub/scheduler/occupancy_calls.py`). The
+estate is the fixture `watch_estate`, set up before the test's call. V17 is no exemption: a call over the bound fails
+with the switch off as well, a finding about the existing call."""
 
 from __future__ import annotations
 
@@ -24,11 +25,34 @@ from tests.platform.hub.contexts.test_pr_links import post, sealed
 from tests.platform.hub.contexts.test_pr_watch import TARGET
 from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.occupancy_calls import failed_session, held, measured
-from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, _estate, _ok
+from tests.platform.hub.scheduler.occupancy_calls import candidates, failed_session, held, measured
+from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, _ok
 
 KEY = "B" * 42 + "Q"
 NOTICE = "D" * 400
+
+
+@pytest.fixture
+def watch_estate(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, str]]:
+    """V17's volume (`reasons_timing.prepare`), the scheduler's candidate population and `TRIES` tasks, each with a
+    working main session on the scene's device (written as the tasks area stores it, `Scene.start_session`) and a device
+    link of its pull request, quieted; each link's tag and session."""
+    prepare(checkpoints, owner, monkeypatch)
+    candidates(checkpoints.outbox.desk, owner)
+    watched: list[tuple[str, str]] = []
+    for index in range(TRIES):
+        tag = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 1000 + index)
+        task, session = checkpoints.outbox.session()
+        linked = post(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))
+        assert linked[0] == 200, linked
+        watched.append((tag, session))
+    quiet(migrated_db, *dict.fromkeys((*WATCH_SEEDED, *SEEDED, "hub.core_repo")))
+    return watched
 
 
 @pytest.mark.timing
@@ -37,22 +61,12 @@ NOTICE = "D" * 400
 def test_a_conflict_that_starts_a_session_of_a_failed_task_answers_within_100_ms(
     checkpoints: Checkpoints,
     *,
-    owner: psycopg.Connection[Any],
+    watch_estate: list[tuple[str, str]],
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
     central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
 ) -> None:
-    prepare(checkpoints, owner, monkeypatch)  # V17's volume and its measured link
-    desk = checkpoints.outbox.desk
-    _estate(desk, owner)
-    watched: list[tuple[str, str]] = []
-    for index in range(TRIES):  # a task with a working session on the device and a device link of its pull request
-        tag = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 1000 + index)
-        task, session = checkpoints.outbox.session()
-        linked = post(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))
-        assert linked[0] == 200, linked
-        watched.append((tag, session))
-    quiet(migrated_db, *dict.fromkeys((*WATCH_SEEDED, *SEEDED, "hub.core_repo")))
+    desk, watched = checkpoints.outbox.desk, watch_estate
     central_images.seed(migrated_db)
 
     def ended(index: int) -> None:  # the task's main session failed for a cause the platform restarts
