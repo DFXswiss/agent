@@ -131,11 +131,45 @@ def cause(text: str) -> str | None:
         ("Addressed the open points, but the timing test is still open.", "open"),
         ("Ich werde die Doku noch anpassen.", "announced"),
         ("As soon as the checks are green, I will merge develop.", "announced"),
+        # #2310 (Review 2 of #2194, finding 6): unfinished work in the forms the finished-work exception now reads
+        ("The TODO is not done yet.", "open"),
+        ("The remaining tasks have not been completed.", "open"),
+        ("Das TODO ist noch nicht erledigt.", "open"),
+        ("Offene Punkte habe ich noch nicht behoben.", "open"),
+        # #2310 Review 1: a verb after a negation, or with "but" between it and the TODO, names no finished work
+        ("I have not finished the TODO in the parser yet.", "open"),
+        ("We haven't implemented the TODO yet.", "open"),
+        ("Finished everything but the TODO.", "open"),
+        ("I have not addressed the remaining points.", "open"),
+        ("Ich habe das TODO nicht entfernt.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
     assert cause(text) == kind
     assert cause(text.upper()) == kind  # the text is read casefolded
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Only some of the remaining points are fixed.",
+        "Fixed most of the remaining items.",
+        "Not all remaining points are fixed.",
+        "Completed some of the remaining items.",
+        "Ich habe alles außer dem TODO entfernt.",
+        "Not all TODOs are done yet.",
+        "None of the TODOs have been addressed.",
+        "Completed some of the TODOs.",
+        "Finished all TODOs but one.",
+        "Ich habe nicht alle TODOs behoben.",
+        "Noch nicht alle TODOs entfernt.",
+    ],
+)
+def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(text: str) -> None:
+    """The stated limit (#2310, Review 1 at 964927f; `rule._NEGATED`, `rule._OPEN`): only a negation directly before the
+    verb of a verb-first form and "but" / "except" / "besides" in its gap keep a finished statement in; a quantifier, an
+    exception after the open work, the German forms and the plural "TODOs" are read as finished, as on develop."""
+    assert cause(text) is None
 
 
 @pytest.mark.parametrize(
@@ -219,6 +253,35 @@ def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
         "Alle offenen Punkte behoben.",
         "TODO entfernt.",
         "Die offenen Punkte sind erledigt.",
+        # #2310 (Review 2 of #2194, finding 6): open work named as finished with the subject first, the verb first and
+        # in the perfect, in English and German
+        "The TODO is done.",
+        "The remaining tasks have been completed.",
+        "The remaining work has been done.",
+        "The TODOs have all been removed.",
+        "Completed the TODO in the parser.",
+        "Das TODO ist erledigt.",
+        "Das TODO ist jetzt entfernt.",
+        "Offene Punkte sind behoben.",
+        "Offene Punkte habe ich alle behoben.",
+        "Ich habe das TODO entfernt.",
+        # #2310 Review 1 at bdb60ea, 5febe21 and 964927f: the gap is develop's, only "but", "except" or "besides" in it
+        # bars the form; an adjective, a clause after the form and the plural "TODOs" leave a finished statement
+        "Removed the other TODO as well.",
+        "Fixed the other two TODOs.",
+        "Removed the parser TODO.",
+        "Fixed all of the TODOs.",
+        "Addressed all of the remaining points.",
+        "There are no TODOs in the diff.",
+        "No TODOs remain.",
+        "Es gibt keine TODOs mehr.",
+        "Fixed the only remaining TODO.",
+        "The only remaining step is done.",
+        "Fixed the most important TODO.",
+        "Fixed the few remaining items.",
+        "Removed the TODO but kept the test.",
+        "The remaining steps are done but the merge is the owner's.",
+        "Removed the TODO besides fixing the typo.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
@@ -379,6 +442,39 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Can you tell me the difference between merge and rebase?", False),
         ("Could you explain the pros and cons?", False),
         ("Can you list the open and closed pull requests?", False),
+        # #2310 (Review 2 of #2194, finding 4): in German a part joined before the answer verb asks for work as well
+        ("Kannst du den Fehler beheben und mir die Ursache erklären?", False),
+        ("Behebst du den Fehler und erklärst mir die Ursache?", False),
+        ("Kannst du mir erklären und zeigen, wie man den Fehler behebt?", False),  # two joined answer verbs: work
+        ("Kannst du mir die Ursache erklären?", True),
+        ("Erklärst du mir die Ursache?", True),
+        # finding 5: an imperative that asks for an answer is answer-only, a plan in a request form is no work ...
+        ("Please explain the failure.", True),
+        ("Tell me why the build failed.", True),
+        ("Erkläre mir den Fehler.", True),
+        ("Sag mir, warum der Build fehlschlägt.", True),
+        ("Can you make a plan?", True),
+        ("Could you write me a plan first?", True),
+        ("Kannst du einen Plan machen?", True),
+        ("Erstellst du mir einen Plan?", True),
+        # ... and with a real work clause beside it, each stays work
+        ("Please explain the failure and fix it.", False),
+        ("Tell me why the build failed, then fix it.", False),
+        ("Erkläre mir den Fehler und behebe ihn.", False),
+        ("Can you make a plan and implement it?", False),
+        ("Can you make a plan and then implement it?", False),
+        ("Kannst du einen Plan machen und ihn umsetzen?", False),
+        ("Machst du einen Plan und setzt ihn um?", False),
+        # #2310 Review 1: "answer", "clarify" and "tell me" without a question word name work, and a German plan
+        # request reads its verb in the infinitive too
+        ("Answer the review comments on the pull request.", False),
+        ("Clarify the error message in the login form.", False),
+        ("Tell me when the migration is done.", False),
+        ("Tell us how the parser reads a list.", True),
+        ("Sag uns, ob der Build grün ist.", True),
+        ("Kannst du einen Plan entwerfen?", True),
+        ("Könnt ihr einen Plan ausarbeiten?", True),
+        ("Kannst du einen Plan skizzieren?", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:

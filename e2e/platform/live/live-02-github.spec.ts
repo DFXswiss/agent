@@ -151,7 +151,6 @@ function expectedSequence(repo: string, branch: string, number: number) {
     ['POST', `^/repos/${r}/git/refs$`, 201],
     ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/git/ref/heads/${b(branch)}$`, 200],
-    ['GET', `^/repos/${r}/git/commits/${sha}$`, 200],
     ['GET', `^/repos/${r}/git/trees/${sha}$`, 200],
     ['POST', `^/repos/${r}/git/blobs$`, 201],
     ['POST', `^/repos/${r}/git/trees$`, 201],

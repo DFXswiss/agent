@@ -1476,3 +1476,94 @@ def test_a_later_move_to_another_organization_at_the_same_clock_value_refuses_th
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/subscriptions"]}},
     )
+
+
+# --- the second review of #2302: one owner per request, the bound of further reservations ---------------------------
+
+
+def _stored_request(studio: Studio, sender: Any, *, org: bool) -> UUID:
+    """An active `program.login` of `sender` to the scene's device as the hub stores it, naming the organization or
+    not (its admission at creation is tested above, `_login`)."""
+    request_id, now = UUID(uuid7()), studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at, org_id)"
+        " VALUES (%s, %s, %s, 'program.login', 'pending', 'sealed', %s, %s + interval '15 minutes', %s)",
+        request_id,
+        sender.id,
+        studio.scene.device.id,
+        now,
+        now,
+        studio.org if org else None,
+    )
+    return request_id
+
+
+def test_a_login_request_authorizes_the_write_of_exactly_one_owner(desk: Any) -> None:
+    """Second review of #2302, finding 4 (`requests.store.authorizes_write`): a `program.login` that names the
+    organization authorizes the organization's record only, while its sender is an active admin - never the sender's
+    own record, whatever keys the device holds (the writer's rule is checked apart, `writes_for`, `is_eligible`); one
+    that names no organization authorizes the sender's own record only. A demotion of the sender after the request
+    ends the organization's write, and the request never falls back to the sender's own."""
+    from agent_hub.requests import store  # noqa: PLC0415
+
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    named, own = _stored_request(studio, second, org=True), _stored_request(studio, second, org=False)
+    device, now = UUID(studio.scene.device.id), studio.hub.clock()
+
+    def authorizes(owner: str, request_id: UUID) -> bool:
+        with studio.hub.pool.connection() as connection:
+            return store.authorizes_write(connection, device, UUID(owner), request_id=request_id, kind=KIND, now=now)
+
+    assert authorizes(studio.org, named)
+    assert not authorizes(second.id, named)
+    assert authorizes(second.id, own)
+    assert not authorizes(studio.org, own)
+    _demote(studio, second)
+    assert not authorizes(studio.org, named)
+    assert not authorizes(second.id, named)
+    assert authorizes(second.id, own)
+
+
+def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstanding_ones(desk: Any) -> None:
+    """Second review of #2302, finding 7: a deleted record ends its pending item (`failed`, reason `deleted`, counted
+    in its job - the trigger `credential_ends_transfer_items`), so a start and an abandoned job of a record deleted
+    afterwards leave nothing pending. The bound of further subscriptions (`orgowned._PENDING_FURTHER`) counts the
+    pending items of further subscriptions alone, by their own partial index: the pending items of program logins and
+    of records that never were further subscriptions towards the same organization - however many - are not read."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    gone, kept = _further(studio, admin), _further(studio, admin)
+    left = _job(studio, admin, "to_org", gone, "domain=example.com")
+    outstanding = _job(studio, admin, "to_org", kept, "domain=example.com")
+    _job(studio, admin, "to_org", _own(studio, admin))  # a program login's reservation towards the same organization
+    deleted = admin.browser.delete(f"/v1/subscriptions/{gone}")
+    assert deleted.status_code in (200, 204), deleted.text
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
+    assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "deleted")]
+    assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
+    # a long history of pending items that count nothing: items of records that are no further subscriptions
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) SELECT %s, gen_random_uuid(), %s, %s, 'pending', %s FROM generate_series(1, 2000)",
+            (UUID(outstanding), UUID(admin.id), UUID(studio.org), now),
+        )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
+        assert pending == 1  # the outstanding further item alone
+        connection.execute("SET LOCAL enable_seqscan = off")
+        plan = " ".join(
+            str(row[0]) for row in connection.execute("EXPLAIN " + orgowned._PENDING_FURTHER, (UUID(studio.org),))
+        )
+    assert "subscription_transfer_item_further_pending" in plan
+    assert studio.rows(
+        "SELECT state FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
+        outstanding,
+        kept,
+    ) == [("pending",)]

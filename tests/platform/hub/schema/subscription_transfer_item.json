@@ -7,6 +7,7 @@
     ["state", "text"],
     ["reason", "text"],
     ["updated_at", "timestamp with time zone"],
+    ["further", "boolean"],
     ["done_seq", "integer"]
   ],
   "primary_key": ["transfer_id", "credential_id"],
@@ -15,15 +16,18 @@
   ],
   "indexes": [
     "(credential_id)",
-    "(to_owner) WHERE (state = 'pending'::text)"
+    "(to_owner) WHERE (state = 'pending'::text)",
+    "(to_owner) WHERE ((state = 'pending'::text) AND further)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
-    ["subscription_transfer_item_done_seq", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_done_seq"]
+    ["subscription_transfer_item_done_seq", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_done_seq"],
+    ["subscription_transfer_item_further", "A", ["row", "before", "insert"], "subscription_transfer_item_further"]
   ],
   "notes": {
     "columns": [
-      "ADR-1882 amendment, migration 20261223184358_transfer_login_replay_order: the completion order of a record's",
+      "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the mark of an item of a",
+      "further subscription; migration 20261223184358_transfer_login_replay_order: the completion order of a record's",
       "done moves"
     ],
     "primary_key": [
@@ -33,9 +37,15 @@
       "ADR-1882 amendment, migration 20261223184358_transfer_login_replay_order: a record's done moves numbered once",
       "each, its last one read as one entry"
     ],
+    "indexes": [
+      "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the pending items of further",
+      "subscriptions towards an owner, the bound of a start"
+    ],
     "triggers": [
       "the completion order of an item that becomes done, for every writer (ADR-1882 amendment, migration",
-      "20261223184358_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state)"
+      "20261223184358_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state); the mark of",
+      "a further subscription on insert, for every writer (ADR-1882 amendment, migration",
+      "20261223172212_subscription_transfer_item_further; 1 = row, 2 = before, 4 = insert)"
     ],
     "writer": [
       "never deleted (E-66, ADR-1892)"

@@ -165,9 +165,11 @@ class Git:
         )
 
     def _listing(self, sha: str) -> httpx.Response:
-        files = self.trees[sha]
+        # a commit is resolved to its root tree, which the answer names (as GitHub's trees API does, ADR-2032)
+        tree = self.commits[sha]["tree"] if sha in self.commits else sha
+        files = self.trees[tree]
         items = [{"path": path, "mode": mode, "type": "blob", "sha": blob} for path, (mode, blob) in files.items()]
-        return httpx.Response(200, json={"tree": items, "truncated": False})
+        return httpx.Response(200, json={"sha": tree, "tree": items, "truncated": False})
 
     def _new_tree(self, body: dict[str, Any]) -> httpx.Response:
         if self.inline_refused and any("content" in entry for entry in body["tree"]):
@@ -557,6 +559,17 @@ def test_a_merged_text_goes_inline_into_the_tree_without_a_blob_of_its_own() -> 
     assert not [seen for seen in writes if seen.endswith("/git/blobs")]
     trees, commits = writes.count(f"POST /repos/{FORK}/git/trees"), writes.count(f"POST /repos/{FORK}/git/commits")
     assert trees == commits == result["commits"]
+
+
+def test_the_trees_of_the_tip_and_the_line_are_read_by_their_commits_alone() -> None:
+    """ADR-2032: the tip's tree and the trees of the replayed commits come from one listing of each commit
+    (`merge_base.commit_tree`, `GET /git/trees/{commit}?recursive=1`); no `GET /git/commits/{sha}` comes before them."""
+    git, c = top_line()
+    run(git)
+    tip = git.refs[(UPSTREAM, "develop")]
+    assert not [seen for seen in git.seen if seen.startswith(f"GET /repos/{FORK}/git/commits/")]
+    assert f"GET /repos/{FORK}/git/trees/{tip}" in git.seen
+    assert f"GET /repos/{FORK}/git/trees/{c['c2']}" in git.seen
 
 
 def test_a_text_github_refuses_inline_goes_as_a_blob() -> None:

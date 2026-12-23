@@ -81,6 +81,16 @@ registration runs in one transaction:
      (`ready_target: {refused}`) unless the pull request is a link of the session's own task and the hub's own facts of
      exactly its head allow Ready; an accepted one records the hub's `ready` intent, which the hub's writer carries out
      (`agent_hub.prflow.ready`), and answers `ready_target: {accepted: true}`. Decided once with H4c, after H4b;
+   - H3f a review record (docs/platform/pull-request-records.md, `agent_hub.operations.review_records`), only while the
+     switch `pull_records` is on: a `review.verdict` whose registration names `review_record` is `rejected` with
+     `params_invalid` and its reason (`review_record: {refused}`) when the facts break the closed lists and limits, the
+     head is not the one the hub keeps, the session's task has no link of the pull request, or a review record of the
+     same run exists for the head; for a repository that is no listed, coordinated core repository of the organization
+     (`not_core`) or a pull request the hub keeps no row of (`not_kept`) the verdict is accepted as without the field
+     and answers that reason, storing nothing; an accepted one with a record stores it and its findings (step 5) and
+     answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
+     which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
+     with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -209,7 +219,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, TASK_TODOS, Switches
+from agent_hub.features import OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -229,6 +239,7 @@ from agent_hub.operations import (
     readying,
     releases,
     remote,
+    review_records,
     reviews,
 )
 from agent_hub.operations.children import Parent
@@ -329,6 +340,9 @@ class RegistrationRequest(Strict):
     ready_target: readying.ReadyFacts | None = None
     """For a `github.update_pull_request` that passed the local checks, only from a runner of WP-29b: whether it takes
     a draft out of draft and, if so, the pull request and head in plaintext (`agent_hub.operations.readying`, H3e)."""
+    review_record: review_records.RecordFacts | None = None
+    """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 12: the
+    clear facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -366,6 +380,8 @@ class RegistrationRequest(Strict):
             self.local_check != "passed" or self.type != readying.TYPE or not self.ready_target.complete()
         ):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
+        if self.review_record is not None and (self.local_check != "passed" or self.type != review_records.TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/review_record"]})
         if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
             raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
@@ -593,8 +609,8 @@ def _replay(
     )
     audited = _one(
         connection,
-        "SELECT detail->>'local_check' FROM hub.audit WHERE task_id = %s AND target_kind = 'operation'"
-        " AND target_id = %s ORDER BY seq LIMIT 1",
+        "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused'"
+        " FROM hub.audit WHERE task_id = %s AND target_kind = 'operation' AND target_id = %s ORDER BY seq LIMIT 1",
         (request.task_id, request.operation_id),
     )
     dedupe_given = (None, None) if request.dedupe is None else (request.dedupe.epoch, request.dedupe.tag)
@@ -629,6 +645,7 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
+    _check_kept_todo(request, audited[2], switches)
     # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
     child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
@@ -696,7 +713,8 @@ def _replay(
         wg_id=session.wg_id,
         task_id=session.task_id,
     )
-    body.update(readying.refused_field(readied))
+    # H3f: exactly what the registration decided, kept with its audit row (`review_records.outcome`)
+    body.update(readying.refused_field(readied) | review_records.field(audited[1]))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -707,11 +725,16 @@ def _replay(
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
         )
-    if decision[0] == "accepted" and request.task_todo is not None:
-        # a to-do is never written twice: the repetition answers it as it stands (`agent_hub.records.operations`)
-        replayed_todo = _replayed_todo(connection, request, session.task_id, switches)
-        if replayed_todo is not None:
-            body["todo"] = replayed_todo
+    body.update(
+        _replayed_todo_field(
+            connection,
+            request,
+            str(decision[0]),
+            task_id=session.task_id,
+            switches=switches,
+            kept_refused=audited[3],
+        )
+    )
     # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
     decisions.operation_fields(
         decisions.OperationDecisionRequest(
@@ -923,16 +946,91 @@ def _milestone_work(
     )
 
 
+def _check_kept_todo(request: RegistrationRequest, kept_todo: str | None, switches: Switches) -> None:
+    """`_replay`: an accepted to-do registration kept the digest of its clear field (`todo_ops.fingerprint`) in its
+    audit row; another field, or none, is other content (`409 id_conflict`); a row without it (written before) is
+    checked by the to-do's facts (`todo_ops.replayed`). A field of a form its type cannot have stays the protocol error
+    it is (`replay_refusal`), checked first. Reads nothing."""
+    if kept_todo is None:
+        return
+    if request.task_todo is not None and switches.enabled(TASK_TODOS):
+        malformed = todo_ops.replay_refusal(request.type, request.task_todo)
+        if malformed is not None:
+            raise malformed
+    if kept_todo != todo_ops.fingerprint(request.type, request.task_todo):
+        raise HubError("id_conflict")
+
+
+def _replayed_todo_field(
+    connection: Connection,
+    request: RegistrationRequest,
+    state: str,
+    *,
+    task_id: UUID,
+    switches: Switches,
+    kept_refused: str | None,
+) -> dict[str, Any]:
+    """`_replay`: `{todo}` of a repeated accepted registration with `task_todo`, else nothing. A to-do is never written
+    twice: the repetition answers it as it stands (`agent_hub.records.operations`), by what this operation's own work
+    did as its audit row kept it (`kept_refused`, the text of `task_todo_refused`; None on a row written before)."""
+    if state != "accepted" or request.task_todo is None:
+        return {}
+    first_refused = None if kept_refused is None else kept_refused == "true"
+    replayed_todo = _replayed_todo(connection, request, task_id, switches, first_refused=first_refused)
+    return {} if replayed_todo is None else {"todo": replayed_todo}
+
+
 def _replayed_todo(
-    connection: Connection, request: RegistrationRequest, task_id: UUID, switches: Switches
+    connection: Connection,
+    request: RegistrationRequest,
+    task_id: UUID,
+    switches: Switches,
+    *,
+    first_refused: bool | None,
 ) -> dict[str, Any] | None:
-    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`)."""
+    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`). Like the
+    type gate (H3), it reads nothing while the switch `task_todos` is off: the types are unknown then, and so is the
+    field of `task.complete`. A field that does not fit the type is refused before any read (`replay_refusal`);
+    `first_refused`: whether this operation's work was refused, as its audit row kept it (`todo_ops.refused`), None on
+    a row written before."""
     field = cast(todo_ops.TaskTodo, request.task_todo)
     kind = request.type
-    if kind not in todo_ops.WORK and not (kind == todo_ops.COMPLETE and switches.enabled(TASK_TODOS)):
+    if not switches.enabled(TASK_TODOS) or (kind not in todo_ops.WORK and kind != todo_ops.COMPLETE):
         return None
+    refused = todo_ops.replay_refusal(kind, field)
+    if refused is not None:
+        raise refused
     task = cast(TaskRow, lock_task(connection, task_id))
-    return todo_ops.replayed(connection, kind, task, field, operation=UUID(request.operation_id))
+    return todo_ops.replayed(
+        connection,
+        kind,
+        task,
+        field,
+        operation=UUID(request.operation_id),
+        session=UUID(request.session_id),
+        first_refused=first_refused,
+    )
+
+
+def _todo_work(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    parent: Parent,
+    person: UUID | None,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """The work of an accepted `task.todo_list`, `task.todo_add` or `task.todo_done` (`todo_ops.perform`), done before
+    the operation's audit row `operation.accepted`, which keeps whether it was refused (`todo_ops.refused`) for a
+    repetition; None for every other type."""
+    field = request.task_todo
+    if field is None or request.type not in todo_ops.WORK:
+        return None
+    session = todo_ops.Session(
+        task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
+    )
+    return todo_ops.perform(connection, request.type, session, field, operation=UUID(request.operation_id), now=now)
 
 
 def _answer_todo(
@@ -940,26 +1038,17 @@ def _answer_todo(
     outcome: Outcome,
     request: RegistrationRequest,
     task: TaskRow,
+    worked: dict[str, Any] | None,
     *,
-    parent: Parent,
-    person: UUID | None,
-    now: datetime,
     switches: Switches,
 ) -> None:
-    """An accepted `task.todo_list`, `task.todo_add` or `task.todo_done` answers its work (`todo`); an accepted
-    `task.complete` with `task_todo` answers the refusal while the task has open to-dos and the switch `task_todos` is
-    on - the type is unknown while it is off, and so is the second condition (`agent_hub.records.operations`)."""
-    field = request.task_todo
-    if field is None:
-        return
-    if request.type in todo_ops.WORK:
-        session = todo_ops.Session(
-            task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
-        )
-        outcome.body["todo"] = todo_ops.perform(
-            connection, request.type, session, field, operation=UUID(request.operation_id), now=now
-        )
-    elif request.type == todo_ops.COMPLETE and switches.enabled(TASK_TODOS):
+    """An accepted `task.todo_list`, `task.todo_add` or `task.todo_done` answers its work (`todo`, `worked` by
+    `_todo_work`); an accepted `task.complete` with `task_todo` answers the refusal while the task has open to-dos and
+    the switch `task_todos` is on - the type is unknown while it is off, and so is the second condition
+    (`agent_hub.records.operations`)."""
+    if worked is not None:
+        outcome.body["todo"] = worked
+    elif request.task_todo is not None and request.type == todo_ops.COMPLETE and switches.enabled(TASK_TODOS):
         held = todo_ops.held(connection, task)
         if held is not None:
             outcome.body["todo"] = held
@@ -1117,13 +1206,47 @@ def _fall_back(
 
 
 def _device_facts(
-    connection: Connection, request: RegistrationRequest, task: TaskRow, parent: Parent, *, now: datetime
-) -> tuple[frozenset[str], RegistrationRequest, readying.Decision | None]:
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    parent: Parent,
+    *,
+    now: datetime,
+    switches: Switches = OFF,
+) -> tuple[frozenset[str], RegistrationRequest, readying.Decision | None, review_records.Decision | None]:
     """The features the parent's device announced (one statement with its runner version), the request as the hub
-    decides it (`_review_fallback`, ADR-1882 amendment of 2026-12-23) and the decision of H3e (`_ready_decision`)."""
+    decides it (`_review_fallback`, ADR-1882 amendment of 2026-12-23), the decision of H3e (`_ready_decision`) and the
+    one of H3f (`review_records.decide`, a review record, only with `pull_records`), each decided once and reused for
+    the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
-    return announced, decided, _ready_decision(connection, decided, task, announced, running)
+    readied = _ready_decision(connection, decided, task, announced, running)
+    recorded = review_records.decide(
+        connection,
+        decided.type,
+        decided.review_record,
+        switches=switches,
+        org=task.org_id,
+        wg=task.wg_id,
+        task=task.id,
+        session=parent.id,
+        now=now,
+    )
+    return announced, decided, readied, recorded
+
+
+def _refused_fields(
+    decision: tuple[str, str | None],
+    dispatched: dispatch.Decision | None,
+    readied: readying.Decision | None,
+    recorded: str | None,
+) -> dict[str, Any]:
+    """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what H3f
+    decided (`recorded`, `review_records.outcome`: its field, also with an accepted verdict)."""
+    found = review_records.field(recorded)
+    if decision == ("rejected", dispatch.CODE):
+        found.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
+    return found
 
 
 def _keep_fallback(
@@ -1188,9 +1311,12 @@ def _decide(
     features: Switches,
     dispatched: dispatch.Decision | None = None,
     readied: readying.Decision | None = None,
-) -> tuple[str, str | None, dedupe.Held | None]:
+    recorded: review_records.Decision | None = None,
+) -> tuple[str, str | None, dedupe.Held | None, bool]:
     """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `readied` the
-    one of H3e (Ready, `agent_hub.operations.readying`)."""
+    one of H3e (Ready, `agent_hub.operations.readying`), `recorded` the one of H3f (a review record,
+    `agent_hub.operations.review_records`). The last element says whether H3f itself refused (an earlier check that
+    refuses with the same code names no reason of H3f)."""
     refused = _refusal(
         connection,
         request,
@@ -1210,20 +1336,32 @@ def _decide(
     if refused is None:
         refused = readying.refusal(readied)
     if refused is not None:
-        return refused[0], refused[1], None
+        return refused[0], refused[1], None, False
     held = None
     if request.dedupe is not None:
         slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
         held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
     if held is not None:
-        return "duplicate", None, held
+        return "duplicate", None, held, False
+    # H3f after the slot: a repetition of the same verdict under a new operation ID is its holder's duplicate, never
+    # `review_recorded`; a refusal here holds the slot no longer (`agent_hub.operations.dedupe`)
+    refused = review_records.refusal(recorded)
+    if refused is not None:
+        # H3f itself refused: only then does the answer name its reason (`review_records.outcome`)
+        return refused[0], refused[1], None, True
     # H3b: one live review of a kind per pull request, head and result, also against a registration close before
     # (ADR-1145)
     if not reviews.claim(
-        connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
+        connection,
+        request.type,
+        request.review_once,
+        wg_id=task.wg_id,
+        operation=UUID(request.operation_id),
+        now=now,
+        records=features.enabled(RECORDS_DECIDE),
     ):
-        return "rejected", reviews.CODE, None
-    return "accepted", None, None
+        return "rejected", reviews.CODE, None, False
+    return "accepted", None, None, False
 
 
 def _child_placement(
@@ -1365,6 +1503,10 @@ class _Accepted:
     """The decision of H4c, computed once by `register` (ADR-1191)."""
     readied: readying.Decision | None = None
     """The decision of H3e (Ready), computed once by `register` (ADR-1191)."""
+    recorded: review_records.Decision | None = None
+    """The decision of H3f (a review record), computed once by `register` (ADR-1191)."""
+    todo: dict[str, Any] | None = None
+    """The answer of the to-do work `register` did before the operation's audit row (`_todo_work`)."""
 
 
 def _answer_work(
@@ -1403,16 +1545,7 @@ def _answer_work(
         now=now,
     )
     if decided.accepted:
-        _answer_todo(
-            connection,
-            outcome,
-            request,
-            task,
-            parent=decided.parent,
-            person=decided.person,
-            now=now,
-            switches=switches,
-        )
+        _answer_todo(connection, outcome, request, task, decided.todo, switches=switches)
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
@@ -1420,6 +1553,9 @@ def _answer_work(
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
+        # H3f: the review record, its findings and its comparison with the review comment of the head (the answer's
+        # field is `review_records.field` of the decision's outcome)
+        review_records.record(connection, decided.recorded)
         # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
         outcome.body.update(
             pullpage.answer(
@@ -1510,6 +1646,57 @@ def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
         outcome.effects.hint(executor, "reconcile", {})
 
 
+def _audit_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    parent: Parent,
+    decided: tuple[str, str | None, UUID | None],
+    *,
+    now: datetime,
+    review_record: str | None = None,
+) -> tuple[UUID | None, dict[str, Any] | None]:
+    """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
+    started for (an active member of the org, else nobody, ADR-636); the work of an accepted to-do registration
+    (`_todo_work`), before its audit row, which keeps whether it was refused; the audit row `operation.<state>` of the
+    decision `decided` (state, error code, duplicate), with the digest of an accepted to-do registration's clear field,
+    which a repetition must carry unchanged, and what check H3f decided (`review_record`,
+    `review_records.outcome`), so a repetition answers the same. The person and the to-do work's answer (None without
+    one)."""
+    state, error_code, duplicate_of = decided
+    ref = OperationRef(
+        id=UUID(request.operation_id),
+        org_id=task.org_id,
+        wg_id=task.wg_id,
+        task_id=task.id,
+        session_id=parent.id,
+        device_id=parent.device_id,
+        type=request.type,
+        github_identity=None if request.github_identity is None else UUID(request.github_identity),
+        triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
+    )
+    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
+    worked = None
+    if state == "accepted":
+        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now)
+    audit_step(
+        connection,
+        ref,
+        state,
+        now,
+        actor_kind=agent_kind(parent.depth),
+        actor_id=parent.id,
+        error_code=error_code,
+        duplicate_of=duplicate_of,
+        local_check=request.local_check,
+        on_behalf_of=person,
+        review_record=review_record,
+        task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
+        task_todo_refused=todo_ops.refused(worked),
+    )
+    return person, worked
+
+
 def register(
     connection: Connection,
     device: UUID,
@@ -1584,8 +1771,10 @@ def register(
     # one statement for every feature flag and the runner version (H3e and the answer)
     # ADR-1882 amendment of 2026-12-23: a reviewer whose preferred model cannot be used for the task runs the base's
     # `review2_model`; every check below judges the request on that model
-    announced_now, request, readied = _device_facts(connection, request, task, parent, now=now)
-    state, error_code, held = _decide(
+    announced_now, request, readied, recorded = _device_facts(
+        connection, request, task, parent, now=now, switches=switches
+    )
+    state, error_code, held, by_record = _decide(
         connection,
         request,
         task,
@@ -1596,6 +1785,7 @@ def register(
         features=switches,
         dispatched=dispatched,
         readied=readied,
+        recorded=recorded,
     )
     duplicate_of = None if held is None else held.operation_id
     state, error_code, booking = _mac_decision(
@@ -1618,30 +1808,11 @@ def register(
         now=now,
         online_seconds=online_seconds,
     )
-    ref = OperationRef(
-        id=operation,
-        org_id=task.org_id,
-        wg_id=task.wg_id,
-        task_id=task.id,
-        session_id=parent.id,
-        device_id=device,
-        type=request.type,
-        github_identity=None if request.github_identity is None else UUID(request.github_identity),
-        triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
-    )
-    # the person the audit names and a child is started for: an active member of the org, else nobody (ADR-636)
-    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
-    audit_step(
-        connection,
-        ref,
-        state,
-        now,
-        actor_kind=agent_kind(session.depth),
-        actor_id=parent.id,
-        error_code=error_code,
-        duplicate_of=duplicate_of,
-        local_check=request.local_check,
-        on_behalf_of=person,
+    # H3f: what it decided for the decision written, kept with the audit row so a repetition answers the same
+    record_outcome = review_records.outcome(recorded, state=state, refused=by_record)
+    # the person the audit names, the work of an accepted to-do registration, then the decision's audit row
+    person, worked = _audit_decision(
+        connection, request, task, parent, (state, error_code, duplicate_of), now=now, review_record=record_outcome
     )
     outcome = Outcome({})
     child = (
@@ -1704,8 +1875,7 @@ def register(
         outcome.body,
     )
     _announce_executor(outcome, executor)
-    if (state, error_code) == ("rejected", dispatch.CODE):
-        outcome.body.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
+    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
     _answer_work(
         connection,
         outcome,
@@ -1719,6 +1889,8 @@ def register(
             operation=operation,
             dispatched=dispatched,
             readied=readied,
+            recorded=recorded,
+            todo=worked,
         ),
         now=now,
         switches=switches,
