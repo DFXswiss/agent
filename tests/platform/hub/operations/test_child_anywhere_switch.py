@@ -5,7 +5,7 @@ On, the child goes to the first usable device with room in the one order of ever
 candidate like any other, and with none it waits or is denied (`placement.Waits`). Off, the decision before ML-17
 (`placement._beside_parent`): the parent's device keeps the child while it has room and is as little occupied as the
 best other, else another device with room, else the parent's device - never `Waits`. The scenes are those of
-`test_child_independent_placement.py`, without a database.
+`test_child_independent_placement.py`, without a database (the fixture `placed` of this directory's `conftest.py`).
 """
 
 from __future__ import annotations
@@ -18,13 +18,13 @@ import pytest
 from agent_hub.features import CHILD_ANYWHERE, Switches
 from agent_hub.operations import placement
 from agent_hub.scheduler import load
-from tests.platform.hub.operations.test_child_independent_placement import FULL, placed  # noqa: F401 - the fixture
+from tests.platform.hub.operations.support import FULL
 from tests.platform.hub.scheduler.test_strain import STUDIO, ULTRA, device, studio
 
 
 @pytest.fixture(params=[True, False], ids=["on", "off"])
-def anywhere(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, placed: Any) -> bool:  # noqa: F811
-    """The switch, on and off in turn; set after `placed`, which sets it on for its own module."""
+def anywhere(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, placed: Any) -> bool:
+    """The switch, on and off in turn; set after `placed`, which sets it on."""
     del placed
     monkeypatch.setitem(load._bound, "child_anywhere", request.param)
     return bool(request.param)
@@ -40,7 +40,7 @@ def test_the_switch_is_read_from_the_bound_switches(monkeypatch: pytest.MonkeyPa
     assert not load.child_anywhere()
 
 
-def test_a_child_goes_to_another_device_when_its_parents_has_no_room(placed: Any, anywhere: bool) -> None:  # noqa: F811
+def test_a_child_goes_to_another_device_when_its_parents_has_no_room(placed: Any, anywhere: bool) -> None:
     """The parent's device is full and another device has room: the child is placed there, with the switch on and off
     alike."""
     parent = device(STUDIO, studio(**FULL), 10)
@@ -49,7 +49,7 @@ def test_a_child_goes_to_another_device_when_its_parents_has_no_room(placed: Any
     assert placed(STUDIO, parent, other) == UUID(ULTRA)
 
 
-def test_the_parents_device_is_one_candidate_like_any_other(placed: Any, anywhere: bool) -> None:  # noqa: F811
+def test_the_parents_device_is_one_candidate_like_any_other(placed: Any, anywhere: bool) -> None:
     """Two free devices of equal strain and occupancy, the parent on the one with the higher load score. On, the order
     decides and the lower score takes the child wherever the parent runs; off, the parent's device keeps it on the tie
     (the deviation ML-17 ends). The better device is chosen in both states when the parent runs on it."""
@@ -58,10 +58,7 @@ def test_the_parents_device_is_one_candidate_like_any_other(placed: Any, anywher
     assert placed(STUDIO, calm, busy) == (UUID(ULTRA) if anywhere else UUID(STUDIO))
 
 
-def test_with_no_room_anywhere_the_child_waits_only_while_the_switch_is_on(
-    placed: Any,  # noqa: F811
-    anywhere: bool,
-) -> None:
+def test_with_no_room_anywhere_the_child_waits_only_while_the_switch_is_on(placed: Any, anywhere: bool) -> None:
     """No device has room. On, no device is named: the child waits (`Waits`, routable while another device takes a
     remote child). Off, the parent's device is the fallback, as before ML-17, also a full one."""
     full_parent = device(STUDIO, studio(**FULL), 10)
@@ -70,7 +67,7 @@ def test_with_no_room_anywhere_the_child_waits_only_while_the_switch_is_on(
     assert placed(STUDIO, full_parent, full_other) == expected
 
 
-def test_a_parent_whose_runner_takes_no_remote_child(placed: Any, anywhere: bool) -> None:  # noqa: F811
+def test_a_parent_whose_runner_takes_no_remote_child(placed: Any, anywhere: bool) -> None:
     """ADR-1284 decision 6: a parent whose runner has not announced `capacity.move` keeps its child on its own device
     while that device has room, in both states. With its device full, on denies the request (`Waits` not routable,
     `workvm_unavailable` at the registration) and off places it there as before."""
@@ -81,7 +78,7 @@ def test_a_parent_whose_runner_takes_no_remote_child(placed: Any, anywhere: bool
     assert placed(STUDIO, better, full, outdated=(STUDIO,)) == expected
 
 
-def test_a_child_of_its_own_program_never_goes_to_its_parents_device(placed: Any, anywhere: bool) -> None:  # noqa: F811
+def test_a_child_of_its_own_program_never_goes_to_its_parents_device(placed: Any, anywhere: bool) -> None:
     """#1988's rule (ADR-1882, amendment of 2026-12-21) holds in both states: a review child of its own program goes
     only to another device that runs the program, never to its parent's, also when that is the best; with no other
     device that runs it no device is named (None), and the registration takes the reviewer's fallback

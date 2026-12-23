@@ -23,6 +23,8 @@ from tests.platform.hub.outbox.support import Outbox, item
 
 CHILD_ROOM = 6
 """The children a requesting device of these suites has room for unless the test says otherwise (`Ops.child_room`)."""
+FULL = {"memory_free_mib": 1024, "memory_measured_free_mib": 1024}
+"""A device's capacity without room for a child: its capacity warning on (the scenes of the fixture `placed`)."""
 NOT_CONTRACT = {"contract": False}
 NO_IDENTITY = {"github_identity": None, "triggered_by": None}
 """The identity fields of an `operation.*` audit detail of a registration without them (ADR-078 section 6)."""

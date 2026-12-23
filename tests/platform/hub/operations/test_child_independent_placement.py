@@ -2,7 +2,8 @@
 location (`agent_hub.operations.placement.device_for`, `order`, `usable`).
 
 The tests run the real order (`agent_hub.capacity.room.eligible` with `agent_hub.scheduler.core.judge` and
-`room_key`) over scenes without a database, as `test_child_strain.py` does: room is the capacity warning off, `older`
+`room_key`) over scenes without a database (the fixture `placed` of this directory's `conftest.py`), as
+`test_child_strain.py` does: room is the capacity warning off, `older`
 names the devices whose runner has not announced `capacity.move`, `below` those below the minimum runner version.
 Every scene is placed once with the parent on each of its devices: the parent's location may change the answer only
 where protocol compatibility or "no eligible device at all" decide, never where the order decides.
@@ -14,84 +15,10 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
-import pytest
-
-from agent_hub.device.features import CAPACITY_MOVE
 from agent_hub.operations import placement
-from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate, NoPlacement, Placement, choose
+from tests.platform.hub.operations.support import FULL
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m6_mini, studio
-
-RUNTIME = "agent.codex-app-server"
-"""The runtime feature of a second program a review subagent runs (ADR-1882)."""
-
-
-@pytest.fixture
-def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """`placement.device_for` over the given candidates (no database, module docstring), with the hub switch
-    `child_anywhere` on: these tests are the rule E-92 that switch turns on; the switch off is tested by
-    `test_child_anywhere_switch.py` and `test_child_strain.py`."""
-    monkeypatch.setitem(load._bound, "child_anywhere", True)
-    found: list[Candidate] = []
-    older: set[str] = set()
-    old: set[str] = set()
-    running: set[str] = set()  # the devices that announced the child's own program (`runtime`, ADR-1882)
-
-    def announced(_connection: Any, device_id: Any, feature: str) -> bool:
-        if feature == RUNTIME:
-            return str(device_id) in running
-        assert feature == CAPACITY_MOVE
-        return str(device_id) not in older
-
-    def with_runtime(_connection: Any, candidates: list[Candidate], runtime: str | None) -> list[Candidate]:
-        return candidates if runtime is None else [item for item in candidates if item.device_id in running]
-
-    def outdated(_connection: Any, devices: Any, feature: str) -> list[str]:
-        assert feature == CAPACITY_MOVE
-        return sorted(str(item) for item in devices if str(item) in older)
-
-    monkeypatch.setattr(placement, "announced", announced)
-    monkeypatch.setattr(placement, "outdated_devices", outdated)
-    monkeypatch.setattr(placement, "outdated_parent", lambda *_args: False)
-    monkeypatch.setattr(placement, "_bound", lambda *_args: False)
-    monkeypatch.setattr(placement, "below_minimum", lambda _connection, device_id: str(device_id) in old)
-    monkeypatch.setattr(load, "inputs", lambda *_args, **_kwargs: load.Inputs(list(found)))
-    monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
-    monkeypatch.setattr(load, "task_model", lambda *_args: False)
-    monkeypatch.setattr(load, "with_runtime", with_runtime)
-    # room is the capacity warning off, in the candidates' order: both branches ask `with_room` once per placement
-    monkeypatch.setattr(
-        placement, "with_room", lambda _connection, items, _now: [item for item in items if not item.capacity.low]
-    )
-    # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait
-    monkeypatch.setattr(
-        placement,
-        "other_mover",
-        lambda _connection, _wg, parent: any(
-            item.device_id != str(parent) and item.device_id not in older for item in found
-        ),
-    )
-
-    def run(
-        parent: str,
-        *candidates: Candidate,
-        outdated: tuple[str, ...] = (),
-        below: tuple[str, ...] = (),
-        runs: tuple[str, ...] | None = None,
-    ) -> UUID | placement.Waits | None:
-        """`runs`: the child runs its own program (ADR-1882), which only these devices announced; None: the task's."""
-        found[:] = candidates
-        older.clear()
-        older.update(outdated)
-        old.clear()
-        old.update(below)
-        running.clear()
-        running.update(runs or ())
-        task: Any = type("Task", (), {"wg_id": "wg", "owner_id": "owner", "id": "task"})()
-        runtime = None if runs is None else RUNTIME
-        return placement.device_for(None, task, UUID(parent), NOW, 30, runtime=runtime)  # type: ignore[arg-type]
-
-    return run
 
 
 def _each_parent(placed: Any, *candidates: Candidate) -> set[UUID | None]:
@@ -246,10 +173,6 @@ def test_one_device_and_two_devices_give_the_same_device(placed: Any) -> None:
     for scene in scenes:
         answers = _each_parent(placed, *scene)
         assert len(answers) == 1, answers
-
-
-FULL = {"memory_free_mib": 1024, "memory_measured_free_mib": 1024}
-"""A device's capacity without room for a child (its capacity warning on)."""
 
 
 def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) -> None:
