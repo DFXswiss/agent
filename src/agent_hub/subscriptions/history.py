@@ -63,7 +63,7 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -297,6 +297,72 @@ marked all-visible. `OPERATOR_SAMPLES` filters on `at` and orders by `entry`, so
 the table."""
 LABEL_BEFORE = OPERATOR_BEFORE.replace(" ORDER BY f.label,", " WHERE f.label = ANY(%(labels)s) ORDER BY f.label,")
 """`OPERATOR_BEFORE` of the token files `labels` only (`operator_label_rows`)."""
+
+
+def _replaced(text: str, old: str, new: str) -> str:
+    """`text` with its one occurrence of `old` replaced (a statement derived from another one, checked at import)."""
+    if text.count(old) != 1:
+        raise ValueError(old)
+    return text.replace(old, new)
+
+
+_OF_DEVICES = " AND c.device_id = ANY(%(devices)s::uuid[])"
+LABEL_SAMPLES_PART = _replaced(
+    _replaced(
+        _replaced(
+            LABEL_SAMPLES,
+            "WHERE c.label = ANY(%(labels)s)),",
+            f"WHERE c.label = ANY(%(labels)s){_OF_DEVICES}),",
+        ),
+        "k AS (SELECT r.label, r.step, r.bucket, r.at, r.entry FROM r UNION ALL"
+        " SELECT a.label, a.step, a.bucket, a.at, a.entry FROM a",
+        "k AS (SELECT r.label, r.step, r.bucket, r.at, r.entry, true AS is_read FROM r UNION ALL"
+        " SELECT a.label, a.step, a.bucket, a.at, a.entry, false AS is_read FROM a",
+    ),
+    " SELECT n.label, n.at, n.entry FROM (SELECT DISTINCT ON (k.label, k.step) k.label, k.step, k.at, k.entry FROM k"
+    " ORDER BY k.label, k.step, k.bucket DESC, k.at DESC) n ORDER BY n.label, n.at",
+    " SELECT DISTINCT ON (k.label, k.step) k.label, k.step, k.bucket, k.at, k.entry, k.is_read FROM k"
+    " ORDER BY k.label, k.step, k.bucket DESC, k.at DESC",
+)
+"""`LABEL_SAMPLES` of a part of the devices that list the files (`devices`), with the keys its choice across devices
+needs: per file and step the part's choice, its bucket and whether it was read (`operator_label_rows` merges the
+parts as `LABEL_SAMPLES` chooses across all devices)."""
+LABEL_BEFORE_PART = _replaced(
+    _replaced(
+        LABEL_BEFORE,
+        " WHERE f.label = ANY(%(labels)s) ORDER BY",
+        " WHERE f.label = ANY(%(labels)s) AND f.device_id = ANY(%(devices)s::uuid[]) ORDER BY",
+    ),
+    "SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM",
+    f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry, {UNREAD.format(table='b')} AS unread FROM",
+)
+"""`LABEL_BEFORE` of a part of the devices, with whether its choice was read (`operator_label_rows`)."""
+
+
+def _merged_before(rows: Iterable[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """The parts' rows of `LABEL_BEFORE_PART` merged as `LABEL_BEFORE` chooses: per file a read sample before an
+    unread one, then the later `at`; by file."""
+    best: dict[str, tuple[tuple[bool, Any], tuple[Any, ...]]] = {}
+    for label, at, entry, unread in rows:
+        key = (not unread, at)
+        if label not in best or key > best[label][0]:
+            best[label] = (key, (label, at, entry))
+    return [best[label][1] for label in sorted(best)]
+
+
+def _merged_samples(rows: Iterable[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """The parts' rows of `LABEL_SAMPLES_PART` merged as `LABEL_SAMPLES` chooses across devices: per file and step a
+    read sample when any part has one, else any, the newest bucket and then the later `at`; by file and `at`. A part's
+    choice is the newest of its read samples when it has one, so the newest of the parts' read choices is the newest
+    read sample of every device, and without one the newest of their choices the newest sample."""
+    best: dict[tuple[str, int], tuple[tuple[bool, Any, Any], tuple[Any, ...]]] = {}
+    for label, step, bucket, at, entry, is_read in rows:
+        key = (bool(is_read), bucket, at)
+        if (label, step) not in best or key > best[(label, step)][0]:
+            best[(label, step)] = (key, (label, at, entry))
+    return sorted((row for _key, row in best.values()), key=lambda row: (row[0], row[1]))
+
+
 FILE_DEVICES = (
     f"SELECT c.label, array_agg(DISTINCT c.device_id::text ORDER BY c.device_id::text) FROM ({CURRENT_FILES}) c"
     " GROUP BY c.label"
@@ -480,13 +546,30 @@ def file_devices(connection: Connection, org: UUID) -> dict[str, tuple[str, ...]
     }
 
 
-def operator_label_rows(connection: Connection, org: UUID, labels: list[str], query: Query) -> list[tuple[Any, ...]]:
+def operator_label_rows(
+    connection: Connection,
+    org: UUID,
+    labels: list[str],
+    query: Query,
+    parts: Sequence[Sequence[str]] | None = None,
+) -> list[tuple[Any, ...]]:
     """The rows of `operator_rows` of the token files `labels` only: the read of one piece of the job that prepares the
-    course (`agent_hub.subscriptions.prepared`), a few files of an organization at a time, never of a request."""
+    course (`agent_hub.subscriptions.prepared`), a few files of an organization at a time, never of a request. With
+    `parts` (the devices that list the files, in parts) one statement per part (`LABEL_BEFORE_PART`,
+    `LABEL_SAMPLES_PART`), merged as the one statement chooses across devices: so a statement reads the rows of a part's
+    devices only, also for a file more devices list than one statement may read (`prepared.file_sizes`)."""
     # the samples are placed by their buckets (`LABEL_SAMPLES`): a piece on the grid of the buckets
     assert all(moment.timestamp() % SAMPLE_SECONDS == 0 for moment in (query.since, query.until)), query
     params = _params(query, org=org, labels=labels, steps=steps_of(query))
-    return [row for statement in (LABEL_BEFORE, LABEL_SAMPLES) for row in connection.execute(statement, params)]
+    if parts is None:
+        return [row for statement in (LABEL_BEFORE, LABEL_SAMPLES) for row in connection.execute(statement, params)]
+    before: list[tuple[Any, ...]] = []
+    samples: list[tuple[Any, ...]] = []
+    for part in parts:
+        values = {**params, "devices": [UUID(str(device)) for device in part]}
+        before.extend(connection.execute(LABEL_BEFORE_PART, values).fetchall())
+        samples.extend(connection.execute(LABEL_SAMPLES_PART, values).fetchall())
+    return [*_merged_before(before), *_merged_samples(samples)]
 
 
 def record_rows(

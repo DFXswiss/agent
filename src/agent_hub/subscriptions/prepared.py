@@ -27,7 +27,8 @@ one computes the series again over its whole window, as a first fill, and a requ
 
 **Bounded reads.** A statement of a record's piece reads at most `STEP_ROWS` (200) records times steps, one probe of
 one row each; a statement of a token file's piece at most `FILE_TRIPLES` (100) triples of file, device and step, two
-probes of one row each (at most `STEP_ROWS` rows); a page of the discovery `DISCOVERY_PAGE` rows and a page of the
+probes of one row each (at most `STEP_ROWS` rows; a file that more devices list is read in parts of its devices,
+`device_parts`); a page of the discovery `DISCOVERY_PAGE` rows and a page of the
 samples stored since `DIRTY_PAGE`: whether autovacuum has
 marked the pages all-visible decides nothing (a table never vacuumed, the tail after the last vacuum, a table loaded
 by a restore, which has the job compute every series again; V11).
@@ -50,7 +51,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -99,8 +100,8 @@ def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
     """How many token files one statement reads over a span of `seconds` when each is listed by up to `devices`
     devices, and the longest piece in seconds: within `RECORD_SECONDS` (files times devices times seconds) and
     `FILE_TRIPLES` (files times devices times steps), at least one file and one step, at most `FILE_BATCH` files and
-    `PIECE_SECONDS`. A file that more than `FILE_TRIPLES` devices list is still read one step at a time, two probes
-    per device: that floor is not bounded here (V11)."""
+    `PIECE_SECONDS`. A file that more than `FILE_TRIPLES` devices list is read one step at a time, its devices in parts
+    of at most `FILE_TRIPLES` per statement (`device_parts`)."""
     devices = max(devices, 1)
     span = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(FILE_BATCH, int(RECORD_SECONDS // (span * devices))))
@@ -110,6 +111,19 @@ def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
     longest = max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size), FILE_TRIPLES * step // devices))
     steps = -(-int(min(span, longest)) // step)
     return max(1, min(size, FILE_TRIPLES // (devices * steps))), longest
+
+
+def device_parts(listing: Mapping[str, Sequence[str]], labels: Sequence[str], steps: int) -> list[list[str]] | None:
+    """The devices that list the token files `labels` in parts, so a statement of a piece of `steps` steps reads at
+    most `FILE_TRIPLES` triples of file, device and step (`history.operator_label_rows`), or None when one statement
+    reads them all within it (`listing`: per label its devices, `history.file_devices`). Only a file that more than
+    `FILE_TRIPLES` devices list needs parts: `file_sizes` then gives one file and one step per piece."""
+    triples = sum(len(listing.get(label, ())) for label in labels) * steps
+    if triples <= FILE_TRIPLES:
+        return None
+    devices = sorted({device for label in labels for device in listing.get(label, ())})
+    size = max(1, FILE_TRIPLES // (len(labels) * steps))
+    return [devices[first : first + size] for first in range(0, len(devices), size)]
 
 
 WRITE_BATCH = 20
@@ -340,8 +354,10 @@ def _file_steps(
         for org in files.orgs:
             key = (str(org), tuple(labels), piece.since, piece.until)
             if key not in scope.reads:
+                listing = scope.devices.get(str(org), {})
+                parts = device_parts(listing, labels, history.steps_of(piece))
                 with transaction(context.pool) as connection:
-                    scope.reads[key] = history.operator_label_rows(connection, org, labels, piece)
+                    scope.reads[key] = history.operator_label_rows(connection, org, labels, piece, parts)
             per_org.append(scope.reads[key])
         course = summary.course_of(summary.Inputs(rows, [], per_org), piece)
         for label, columns in zip(

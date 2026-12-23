@@ -399,6 +399,125 @@ def test_a_piece_reads_two_rows_of_a_token_file_per_device_and_step(keys: Keys) 
             _one_row_per_probe(pairs, {"operator_sample_read", "operator_sample_pkey"}, files[0] * steps)
 
 
+_COPY = (
+    "INSERT INTO hub.{table} SELECT (jsonb_populate_record(NULL::hub.{table}, to_jsonb(t) || %s)).* FROM hub.{table} t"
+    " WHERE t.{key} = %s"
+)
+
+
+def _many_devices(keys: Keys, owner: psycopg.Connection[Any], count: int) -> list[str]:
+    """`count` further platform devices of the organization, copies of the issuer, each listing the issuer's token
+    files and with samples of seat-b of its own over the last 41 buckets: later by its number of seconds, at its own
+    figure (10 % per number), without every second bucket for an even number and unread in every third bucket by its
+    number, so the newest read sample of a step comes from different devices."""
+    template = keys.issuer.id
+    assert keys.rows("SELECT kind FROM hub.device WHERE id = %s", template) == [("platform",)]
+    devices = []
+    for number in range(1, count + 1):
+        device = new_id()
+        for table, key, field in (
+            ("principal", "id", "id"),
+            ("device", "id", "id"),
+            ("org_member", "principal_id", "principal_id"),
+            ("operator_quota", "device_id", "device_id"),
+        ):
+            owner.execute(_COPY.format(table=table, key=key), (Jsonb({field: device}), template))
+        owner.execute(
+            "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry)"
+            " SELECT %(device)s, 'seat-b', %(newest)s - i * interval '5 minutes',"
+            " %(newest)s - i * interval '5 minutes' + %(number)s * interval '1 second',"
+            " CASE WHEN (%(number)s + i) %% 3 = 0 THEN (e.entry - 'fetched_at') ELSE e.entry || jsonb_build_object("
+            "'fetched_at', to_char((%(newest)s - i * interval '5 minutes') AT TIME ZONE 'UTC', %(iso)s)) END"
+            " || jsonb_build_object('used_percent', 10 * %(number)s)"
+            " FROM generate_series(0, 40) i, (SELECT o.entry FROM hub.operator_sample o"
+            " WHERE o.device_id = %(template)s AND o.label = 'seat-b' ORDER BY o.bucket DESC LIMIT 1) e"
+            " WHERE %(number)s %% 2 = 1 OR i %% 2 = 0",
+            {
+                "device": device,
+                "number": number,
+                "template": template,
+                "newest": bucket_start(keys.hub.clock()),
+                "iso": 'YYYY-MM-DD"T"HH24:MI:SS.000"Z"',
+            },
+        )
+        devices.append(device)
+    return devices
+
+
+def test_a_file_of_many_devices_is_read_in_parts_as_in_one_statement(
+    keys: Keys, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2028 at ceb130ce: a token file that more than `FILE_TRIPLES` devices list is read in parts of its
+    devices (`prepared.device_parts`, `history.LABEL_BEFORE_PART`, `LABEL_SAMPLES_PART`), merged as the one statement
+    chooses across devices (a read sample first, then the newest bucket and the later `at`): seat-b listed by 8
+    devices, `FILE_TRIPLES` 3, gives the rows of the one statement, for parts of 3 / 3 / 2 devices and of one."""
+    writer = keys.bill.meter.scene.writer
+    fixed_scene(keys)
+    _operator(keys, writer.id)
+    _many_devices(keys, owner, 7)
+    monkeypatch.setattr(prepared, "FILE_TRIPLES", 3)
+    now = keys.hub.clock()
+    with keys.hub.pool.connection() as connection:
+        listing = history.file_devices(connection, UUID(keys.org))
+        devices = sorted(listing["seat-b"])
+        assert len(devices) == 8
+        for step in (300, 1800):
+            window = courses.window(step, now)
+            for piece in [window, *prepared.pieces(window.since, window.until, step, step)][:6]:
+                one = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece)
+                parts = prepared.device_parts(listing, ["seat-b"], history.steps_of(piece))
+                assert parts is not None
+                assert all(len(part) * history.steps_of(piece) <= 3 or len(part) == 1 for part in parts)
+                by_three = [devices[0:3], devices[3:6], devices[6:]]
+                for chosen in (parts, by_three):
+                    found = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece, chosen)
+                    assert found == one, (step, piece, chosen)
+            if step == 300:  # the choice is made across devices: steps of different devices' figures
+                whole = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], window)
+                assert len({row[2].get("used_percent") for row in whole}) > 3
+    assert prepared.device_parts(listing, ["seat-b"], 1) == [devices[0:3], devices[3:6], devices[6:]]
+    assert prepared.device_parts({"x": devices[:3]}, ["x"], 1) is None
+
+
+def test_no_statement_of_a_file_of_many_devices_reads_more_than_its_triples(
+    keys: Keys, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the floor of `file_sizes` (one file, one step) a file of 8 devices with `FILE_TRIPLES` 3 is read in parts of
+    at most 3 devices: every statement probes at most two rows per device of its part (at most 2 x `FILE_TRIPLES`
+    rows), and the pass gives the course computed from every sample."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    _many_devices(keys, owner, 7)
+    monkeypatch.setattr(prepared, "FILE_TRIPLES", 3)
+    monkeypatch.setattr(prepared, "BUDGET_SECONDS", 10.0**6)
+    calls: list[tuple[int, int, list[int] | None]] = []
+    read = history.operator_label_rows
+
+    def counted(connection: Any, org: UUID, labels: list[str], piece: Any, parts: Any = None) -> Any:
+        sizes = None if parts is None else [len(part) for part in parts]
+        calls.append((len(labels), history.steps_of(piece), sizes))
+        return read(connection, org, labels, piece, parts)
+
+    monkeypatch.setattr(history, "operator_label_rows", counted)
+    run_pass(keys.hub)
+    assert any(sizes is not None for _labels, _steps, sizes in calls)
+    for labels, steps, sizes in calls:
+        if sizes is not None:
+            assert all(labels * size * steps <= 3 for size in sizes), (labels, steps, sizes)
+    monkeypatch.setattr(history, "operator_label_rows", read)
+    window = courses.window(300, keys.hub.clock())
+    piece = history.Query(window.until - timedelta(seconds=300), window.until, 300)
+    with keys.hub.pool.connection() as connection:
+        devices = sorted(history.file_devices(connection, UUID(keys.org))["seat-b"])
+        params = history._params(piece, org=UUID(keys.org), labels=["seat-b"], steps=1)
+        for part in (devices[0:3], devices[3:6], devices[6:]):
+            pairs = _probes(connection, history.LABEL_SAMPLES_PART, {**params, "devices": [UUID(d) for d in part]})
+            _one_row_per_probe(pairs, {"operator_sample_read", "operator_sample_pkey"}, len(part))
+            assert sum(node["Actual Loops"] for _parent, node in pairs) <= 2 * 3
+    _same_course(keys, writer.id, query)
+
+
 def test_a_change_of_the_rule_computes_every_series_again(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2028 at c8cbc3e3: a prepared part is a figure of the rule of its pass. A change of the rule raises
     `courses.RULE`, which every scope names: the request then reads no part of the old rule (its rows have no figure,
