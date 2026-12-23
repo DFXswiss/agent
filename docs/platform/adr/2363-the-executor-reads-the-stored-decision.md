@@ -24,7 +24,7 @@ It amends [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.m
 1. Freeze: while `records_decide` is on, the decision's two statements of that switch (`_ROW_RECORDED`, `_ROW_RECORDED_BLOCKERS`) read `z.frozen` and the freeze's revision (`COALESCE(z.revision, 0)`), followed only by the repository revision of point 5, through `LEFT JOIN hub.merge_freeze z ON z.org_id = r.org_id`, a read by its key.
    A frozen organization is the gate `frozen` (`decide.FROZEN`, the executor's own word `executor.REQUEUED`), the first blocker before the hub-wide gates, and turns `merge` and `person` into `blocked` as they do.
    NULL (no row) and false are no freeze, as `agent_hub.merging.freeze.frozen` defines it.
-   The statements of `records_decide` off (`_ROW`, `_ROW_BLOCKERS`) are unchanged byte for byte.
+   With `records_decide` off the decision reads neither the freeze nor the repository revision; only the statement with both `records_decide` and `finding_classes` off (`_ROW`) is unchanged byte for byte, while `_ROW_BLOCKERS` of `finding_classes` alone counts the merge blockers at the head (ADR-2294 point 5).
 2. One computation: `decide.decided` reads the row, assesses and writes the row of `hub.core_pull_decision` as before, and returns the decision, or None for a pull request that is not open.
    `decide_switched` is built on it and answers the verdict as before.
    The decision in memory also names the merge method the facts allow and the assessment's stage, which are not stored; the table gains only the columns `freeze_revision` and `repo_revision` of point 5.

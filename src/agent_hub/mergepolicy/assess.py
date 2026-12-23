@@ -147,6 +147,8 @@ SOURCES: Mapping[str, tuple[str, str, str]] = {
     ),
 }
 """Per rule: where its fact comes from, the record that states it and the sentence of a failing rule."""
+UNCOUNTED = "The hub has no merge-blocker count for this head."
+"""The sentence of `merge_blockers` while its count is unknown (#2383); the unknown rule holds the merge."""
 
 _FEATURE_CHECKS = tuple((code, test) for code, test in CHECKS if code != "not_eligible")
 _BY_CODE: Mapping[str, Callable[[Facts, Conditions, datetime], bool]] = dict(_FEATURE_CHECKS)
@@ -232,7 +234,7 @@ def _with_blockers(rules: tuple[Rule, ...], open_blockers: int | None) -> tuple[
     when no review record of the head names an open merge blocker, fails when one does and is `unknown` when the hub
     did not read the count. The count of open to-dos is no condition."""
     outcome = "unknown" if open_blockers is None else ("fail" if open_blockers > 0 else "pass")
-    rule = _rule("merge_blockers", outcome)
+    rule = _rule("merge_blockers", outcome, explanation=UNCOUNTED if outcome == "unknown" else None)
     at = next((index + 1 for index, found in enumerate(rules) if found.code == "review2"), len(rules))
     return (*rules[:at], rule, *rules[at:])
 

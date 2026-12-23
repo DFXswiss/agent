@@ -141,6 +141,8 @@ def test_the_count_of_open_blockers_is_read_only_with_the_switch() -> None:
     unknown = assess(unrecorded)
     assert unknown.verdict not in ("merge", "person")  # unknown never counts as met
     assert ("merge_blockers", "unknown") in {(rule.code, rule.outcome) for rule in unknown.rules}
+    [counted] = [rule for rule in unknown.rules if rule.code == "merge_blockers"]
+    assert counted.explanation == "The hub has no merge-blocker count for this head."
 
 
 @pytest.mark.parametrize(
@@ -334,7 +336,7 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
         "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
         " AND b.head_sha = p.head_sha AND b.kind = 'review')"
     )
-    assert engine.HEAD_BLOCKERS == counted
+    assert counted == engine.HEAD_BLOCKERS
     assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM " + rest
     assert engine.row_statement(classes=True, records=True) == (
         columns + ", " + counted + ", " + review_columns.COLUMNS + " FROM " + rest
