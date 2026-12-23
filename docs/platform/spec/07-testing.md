@@ -947,6 +947,8 @@ The guard keeps at most one waiting run per pr group: one group per pull request
 This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.
 A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its xdist workers would otherwise import and rewrite the whole suite before its first test.
+The report of a shard is kept also of a shard that ran out of time, without the mark `complete` its finished run writes, and its seconds of a file still running then are a lower bound.
+When the table is renewed (`python3 scripts/pytest_shard.py <table> <report>...`), such a report only raises the entry of a whole file, and a file split in pieces is renewed only from the complete reports of all its pieces of one plan.
 
 The one narrow exception to the next paragraph is [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md): a task in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1, while the switch `coordinator_light_on_push` is on.
 

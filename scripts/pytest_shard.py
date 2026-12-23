@@ -53,8 +53,11 @@ the run took (setup, call and teardown of its tests, summed over the workers) as
 job that runs out of time still leaves what it measured: the measurement the table is renewed from. A shard that holds
 a piece of a split file adds `"split": {<file>: [<shard of each piece>]}` for those files and `"plan"`, the identity of
 its plan (`plan_id`), and a run that finished its tests adds `"complete": true` at its end, so the renewal (`main`)
-adds up only the finished pieces of one file of one plan. The report is a run artifact (`.gitignore`), never part of the
-change under test.
+adds up only the finished pieces of one file of one plan. A report without `complete` (a run cut off by the job's time
+limit) holds the seconds of the tests that finished, also of a file still running on another worker: for a whole file
+they are a lower bound and only raise its entry of the table (a file the table lacks takes them), so a cut-off run
+never lowers an entry and still records a file that got slower. The report is a run artifact (`.gitignore`), never
+part of the change under test.
 """
 
 from __future__ import annotations
@@ -406,11 +409,21 @@ def _report_meta(path: Path) -> _Meta:
     return _Meta(shard, {name: list(shards) for name, shards in split.items()}, plan, complete)
 
 
-def _renewed(reports: list[Path]) -> tuple[dict[str, float], list[str]]:
-    """The seconds per test file of `reports` (`main`), and the split files left out because a piece's report is
-    missing. A whole file one report names takes its seconds. Several reports may name a file only as the pieces of one
-    split file of one plan: every report names a shard of the same count, each shard once, each of them names the file
-    with the same pieces (`split`) and holds one of them; they add up. Every other file several reports name is
+PIECES_MISSING = "not every shard of its pieces reported it complete"
+"""Why `_renewed` leaves a split file out: a piece's report is missing or its run did not finish."""
+UNFINISHED_LOWER = "a run that did not finish measured it below its entry"
+"""Why `_renewed` leaves a whole file out: its report lacks `complete` and its seconds are below the table's entry."""
+
+
+def _renewed(reports: list[Path], table: Mapping[str, float]) -> tuple[dict[str, float], dict[str, str]]:
+    """The seconds per test file of `reports` (`main`) against the current `table`, and the files left out with the
+    reason (`PIECES_MISSING`, `UNFINISHED_LOWER`). A whole file one report names takes its seconds; from a report
+    without `complete` (a shard or part cut off by the job's time limit, whose report keeps the seconds of the tests
+    that finished, also of files still running on another worker) they are a lower bound: they only raise the file's
+    entry, so a cut-off run still records a file that got slower, and a file the table lacks takes them. Several
+    reports may name a file only as the pieces of one split file of one plan (`_pieces_left`): every report names a
+    shard of the same count, each shard once, each of them names the file with the same pieces (`split`) and holds one
+    of them; they add up. Every other file several reports name is
     refused, in any order: a whole file of two shards or of two plans (counts that differ), and a file a report without
     a shard (the jobs `timing` and `realhub`) names beside any other report. The pieces of a split file belong to one
     plan only when every report names the same `plan_id` (two plans may deal the file alike and differ elsewhere): other
@@ -435,34 +448,48 @@ def _renewed(reports: list[Path]) -> tuple[dict[str, float], list[str]]:
         for name, seconds in measured.items():
             named.setdefault(name, []).append((report, meta, seconds))
     files: dict[str, float] = {}
-    incomplete: list[str] = []
+    left: dict[str, str] = {}
     for name, entries in sorted(named.items()):
-        paths = [str(path) for path, _meta, _seconds in entries]
         metas = [meta for _path, meta, _seconds in entries]
-        if len(entries) > 1 and any(meta.shard is None for meta in metas):
-            raise ShardError(f"{name}: a report without a shard and another report name it: {paths}")
-        pieces = metas[0].split.get(name)
-        if len(entries) > 1 and (pieces is None or any(meta.split.get(name) != pieces for meta in metas)):
-            raise ShardError(f"{name}: several reports name it, not as the pieces of one split file: {paths}")
-        if pieces is not None:
-            if any(meta.plan != metas[0].plan for meta in metas):
-                raise ShardError(f"{name}: its pieces belong to different plans: {paths}")
-            # a report with pieces names its shard (`_report_meta`)
-            reported = {cast(tuple[int, int], meta.shard)[0] for meta in metas}
-            if not reported <= set(pieces):
-                raise ShardError(f"{name}: a report of a shard that holds no piece of it names it: {paths}")
-            if reported != set(pieces) or not all(meta.complete for meta in metas):
-                incomplete.append(name)
-                continue
-        files[name] = round(sum(seconds for _path, _meta, seconds in entries), 1)
-    return files, incomplete
+        total = round(sum(seconds for _path, _meta, seconds in entries), 1)
+        reason = _pieces_left(name, [str(path) for path, _meta, _seconds in entries], metas)
+        # a whole file: one report (`_pieces_left` refuses several)
+        if reason is None and metas[0].split.get(name) is None and not metas[0].complete:
+            reason = UNFINISHED_LOWER if name in table and total < table[name] else None
+        if reason is None:
+            files[name] = total
+        else:
+            left[name] = reason
+    return files, left
+
+
+def _pieces_left(name: str, paths: list[str], metas: list[_Meta]) -> str | None:
+    """`_renewed` for the reports `metas` (at `paths`) of one file: a refusal of a file several reports name other than
+    as the pieces of one split file of one plan, `PIECES_MISSING` for a split file whose pieces did not all report
+    complete, else None (a whole file of one report, or a split file whose pieces all finished)."""
+    if len(metas) > 1 and any(meta.shard is None for meta in metas):
+        raise ShardError(f"{name}: a report without a shard and another report name it: {paths}")
+    pieces = metas[0].split.get(name)
+    if len(metas) > 1 and (pieces is None or any(meta.split.get(name) != pieces for meta in metas)):
+        raise ShardError(f"{name}: several reports name it, not as the pieces of one split file: {paths}")
+    if pieces is None:
+        return None
+    if any(meta.plan != metas[0].plan for meta in metas):
+        raise ShardError(f"{name}: its pieces belong to different plans: {paths}")
+    # a report with pieces names its shard (`_report_meta`)
+    reported = {cast(tuple[int, int], meta.shard)[0] for meta in metas}
+    if not reported <= set(pieces):
+        raise ShardError(f"{name}: a report of a shard that holds no piece of it names it: {paths}")
+    if reported != set(pieces) or not all(meta.complete for meta in metas):
+        return PIECES_MISSING
+    return None
 
 
 def main(argv: list[str]) -> int:
     """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run; the
     pieces of one split file of one plan add up, and every other file several reports name is refused (`_renewed`); a
-    test file no report names keeps its file, and so does a split file the report of a piece's shard is missing for,
-    which the output names."""
+    test file no report names keeps its file, and so do a split file the finished report of a piece's shard is missing
+    for and a whole file an unfinished run measured below its entry, which the output names."""
     if len(argv) < 2:
         print("usage: pytest_shard.py <table directory> <report>...", file=sys.stderr)
         return 2
@@ -471,16 +498,13 @@ def main(argv: list[str]) -> int:
         print(f"{table}: no table directory", file=sys.stderr)
         return 2
     try:
-        files, incomplete = _renewed(reports)
+        files, left = _renewed(reports, load_seconds(table))
         write_seconds(table, files)
     except ShardError as error:
         print(error, file=sys.stderr)
         return 1
-    for name in incomplete:
-        print(
-            f"{name}: not every shard of its pieces reported it complete; its seconds stay as they were",
-            file=sys.stderr,
-        )
+    for name, reason in left.items():
+        print(f"{name}: {reason}; its seconds stay as they were", file=sys.stderr)
     print(f"{len(files)} test files written to {table}")
     return 0
 

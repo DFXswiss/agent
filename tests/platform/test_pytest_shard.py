@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -253,7 +254,7 @@ def piece(
     return {"shard": at, "files": files, "split": split, "plan": plan, "complete": complete}
 
 
-def _renew(tmp_path: Path, *reports: dict[str, object]) -> int:
+def _renew(tmp_path: Path, *reports: Mapping[str, object]) -> int:
     table = tmp_path / "seconds"
     table.mkdir(exist_ok=True)
     paths = []
@@ -366,6 +367,29 @@ def test_a_split_file_with_a_missing_piece_keeps_its_seconds(
     complete = [piece(f"{index}/4", {"test_big.py": 0.2}, {"test_big.py": [1, 2, 3]}) for index in (1, 2, 3)]
     assert _renew(tmp_path, *complete) == 0
     assert shard.load_seconds(table) == {"test_big.py": 0.6, "test_a.py": 3.0}
+
+
+@pytest.mark.parametrize("shard_value", ["1/1", ""])
+def test_an_unfinished_run_only_raises_the_entry_of_a_whole_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], shard_value: str
+) -> None:
+    """A report without `complete` (a run cut off by the job's time limit; under `-n 2` also of a file still running on
+    the other worker) holds a lower bound of a whole file's seconds: it raises the entry, never lowers it (Review 1 of
+    #2201: a file of 8 x 2 s with the entry 16 cut off after 4.5 s reported 4.0), and a file the table lacks takes it;
+    a complete report sets the entry as it measured it."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"zzprobe/test_whole.py": 16.0, "test_slower.py": 5.0})
+    cut = {"shard": shard_value, "files": {"zzprobe/test_whole.py": 4.0, "test_slower.py": 7.5, "test_new.py": 1.0}}
+    assert _renew(tmp_path, cut) == 0
+    out, err = capsys.readouterr()
+    assert err == (
+        "zzprobe/test_whole.py: a run that did not finish measured it below its entry; its seconds stay as they were\n"
+    )
+    assert "2 test files written" in out
+    assert shard.load_seconds(table) == {"zzprobe/test_whole.py": 16.0, "test_slower.py": 7.5, "test_new.py": 1.0}
+    # a run that finished: its seconds are the file's, also below the entry
+    assert _renew(tmp_path, {**cut, "complete": True}) == 0
+    assert shard.load_seconds(table) == {"zzprobe/test_whole.py": 4.0, "test_slower.py": 7.5, "test_new.py": 1.0}
 
 
 def finished(exitstatus: int = 0, shouldfail: object = False, shouldstop: object = False) -> dict[str, Any]:
