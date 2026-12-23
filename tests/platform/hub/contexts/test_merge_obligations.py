@@ -18,6 +18,8 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.agents import acceptance, review2_fallback
+from agent_hub.automerge.rules import policy
 from agent_hub.crypto import context
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import handoff, store
@@ -32,6 +34,16 @@ from tests.platform.hub.orgs.support import new_id
 
 OTHER_ID = "01930033-0000-7000-8000-000000000099"
 """An obligation the link does not have."""
+LIVE_TASKS, LIVE_PULLS = review2_fallback.task_models, review2_fallback.unstartable_pulls
+"""The live reads of ADR-1882's second amendment of 2026-12-23."""
+
+
+@pytest.fixture(autouse=True)
+def _startable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every task here can start the preferred Review 2 model, as if its owner held a record of the family; the case of
+    a task that cannot is `test_the_answer_names_the_base_model_for_a_task_that_cannot_start_the_preferred_one`."""
+    monkeypatch.setattr(review2_fallback, "task_models", lambda _connection, _tasks: {})
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _connection, _pulls: {})
 
 
 def merged(session: str, review1: str = "ok", review2: str = "clean", *, tag: str = TAG, **more: Any) -> dict[str, Any]:
@@ -106,6 +118,61 @@ def test_a_merge_without_review_2_opens_an_obligation_and_instructs_the_task(che
     # met stays met: later facts change nothing
     assert obligation(report(checkpoints, merged(session, review2="missing"))[1])["state"] == "met"
     assert [row[1] for row in steps(checkpoints)] == ["facts", "instructed", "facts", "met"]
+
+
+def test_the_answer_names_the_fallback_model_of_a_task_that_fell_back(checkpoints: Checkpoints) -> None:
+    """ADR-1882 amendment of 2026-12-23: where the hub asks the device to read the facts of a merged link
+    (`read_reviews`) of a task whose Review 2 fell back to the base's model, the answer names that model
+    (`review2_fallback`), so the device's facts count a Review 2 of it; a task without a fallback gets no such
+    field."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    status, body = report(checkpoints, merged(session, review2="missing"))
+    assert status == 200
+    assert body["items"][0]["read_reviews"] is True
+    assert "review2_fallback" not in body["items"][0]
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " VALUES (%s, %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'credential', now())",
+        new_id(),
+        task,
+    )
+    status, body = report(checkpoints, merged(session, review2="missing"))
+    assert status == 200
+    assert body["items"][0]["read_reviews"] is True
+    assert body["items"][0]["review2_fallback"] == "claude-fable-5-2"
+
+
+def test_the_answer_names_the_base_model_for_a_task_that_cannot_start_the_preferred_one(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 second amendment of 2026-12-23: while the preferred model is in effect, a task whose organization and
+    owner hold no record of its family gets the base's model named without a recorded fallback; once its owner holds
+    one, nothing is named."""
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
+    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)
+    monkeypatch.setattr(review2_fallback, "task_models", LIVE_TASKS)
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", LIVE_PULLS)
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    status, body = report(checkpoints, merged(session, review2="missing"))
+    assert status == 200
+    assert body["items"][0]["read_reviews"] is True
+    assert body["items"][0]["review2_fallback"] == "claude-fable-5-2"
+    [(owner,)] = checkpoints.outbox.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'openai_api_key', 1, 1, 'h', %s, %s, now(), now(), true)",
+        new_id(),
+        owner,
+        b"ct",
+        bytes(64),
+    )
+    status, body = report(checkpoints, merged(session, review2="missing"))
+    assert status == 200
+    assert "review2_fallback" not in body["items"][0]
 
 
 def test_one_report_of_several_tasks_opens_each_tasks_obligation(checkpoints: Checkpoints) -> None:
@@ -632,6 +699,40 @@ def test_the_hub_opens_an_obligation_of_a_core_pull_request_merged_without_revie
     assert body["items"][0]["task"] == {"task_id": task, "state": "completed"}
     assert obligation(body)["state"] == "met"
     assert sweep(checkpoints) == 0
+
+
+def test_the_fallback_of_another_task_of_the_core_pull_request_reaches_the_reporting_link(
+    checkpoints: Checkpoints,
+) -> None:
+    """ADR-1882 amendment of 2026-12-23, two tasks: the core pull request is linked to the reporting task and to a
+    second task, and only the second one fell back. The answer to the reporting link names the fallback model all the
+    same (`completion._fallbacks`, `review2_fallback.models_of_pulls`), as the merge facts count it for the pull
+    request, so the reporting task gets no obligation for a Review 2 of the base's model."""
+    task, session = checkpoints.outbox.session()
+    other, _other_session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    core_pull(checkpoints, repo, 7, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    core_task(checkpoints, repo, 7, other)
+    pull = {"repo": REPO, "number": 7}
+    status, body = report(checkpoints, merged(session, "ok", "missing", pull=pull))
+    assert status == 200
+    assert body["items"][0]["read_reviews"] is True
+    assert "review2_fallback" not in body["items"][0]
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " VALUES (%s, %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota', now())",
+        new_id(),
+        other,
+    )
+    status, body = report(checkpoints, merged(session, "ok", "missing", pull=pull))
+    assert status == 200
+    assert body["items"][0]["review2_fallback"] == "claude-fable-5-2"
+    # the device's facts, read with that model, count the Review 2: the obligation is met
+    status, body = report(checkpoints, merged(session, "ok", "clean", pull=pull))
+    assert obligation(body)["state"] == "met"
 
 
 def test_an_outside_merge_without_review_2_opens_an_obligation_whatever_one_review_authors_says(

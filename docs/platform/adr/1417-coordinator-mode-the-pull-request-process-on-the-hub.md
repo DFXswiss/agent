@@ -142,6 +142,8 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
     Changed by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): the session requests `draft: false` in every repository, also where `lifecycle.auto_ready` is set (`coordinator.texts.READY`).
 - Job: `ask`
   - The session: asks the person with `human.question` in the hub's words.
+    Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): the question names the reason `order_conflict` (the working mode the person chose cannot finish the pull request); the other job texts tell the session to decide an open point itself and to ask only for one
+    of the four reasons of the harness rules, and a manual retry of a red check is asked with the reason `reserved_approval` (`coordinator.texts`).
 
 The session does not decide the next step; it ends its turn after each job.
 

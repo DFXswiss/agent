@@ -29,6 +29,7 @@ from tests.platform.hub.contexts.test_core_pull_task import (  # the fixtures by
 )
 from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
 CALLS, WARM = 200, 20
@@ -95,19 +96,22 @@ def test_the_hub_s_state_of_a_core_pull_request_and_each_statement_stay_below_10
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     client = ops.fleet.client(ops.device)
+    asking = new_id()
 
-    def call() -> float:
+    def call(facts: bool) -> float:
+        """One call: the brief read, or (ADR-2032 pull request B) the facts of the write of `asking`."""
         before = len(timer.seen)
-        response = client.get(path(session))
+        response = client.get(path(session) + (f"&operation={asking}" if facts else ""))
         assert response.status_code == 200, response.text
         assert response.json()["kept"] is True
+        assert ("facts" in response.json()) is facts
         assert len(timer.seen) == before + 1
         return timer.seen[-1]
 
-    for _ in range(WARM):
-        call()
+    for index in range(WARM):
+        call(index % 2 == 1)
     gc.collect()
-    durations = [call() for _ in range(CALLS)]
+    durations = [call(index % 2 == 1) for index in range(CALLS)]
     print("ms max/p99/median", [round(value, 1) for value in figures(durations)])
     statements = [item for item in figures_now.snapshot().statements if "core-pulls" in item.owner]
     assert statements, [item.owner for item in figures_now.snapshot().statements]

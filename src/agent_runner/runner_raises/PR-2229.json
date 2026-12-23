@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores model_guest_changes of the device state's decisions and passes a model by ID also to a guest whose golden's program does not know it"}

@@ -55,6 +55,8 @@ Why they passed:
    The shipped policy names `claude-fable-5-2` for `develop`.
    Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md): a base may also name a preferred model with its agent program, which Review 2 must name instead once the hub decides from the release's acceptance that the program is accepted; the shipped policy prefers `gpt-6.3-astra` for `develop`.
    Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: the preferred model applies only while every device the hub gives gate work also takes the decision.
+   Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-23: whenever the preferred model cannot be used for a pull request's task, Review 2 runs with the base's `review2_model`, and that Review 2 counts for the pull request beside the preferred one.
+   Amended again by ADR-1882, second amendment of 2026-12-23: for a pull request one of whose tasks cannot start the preferred model at all, the hub names the base's `review2_model` before any reviewer is asked for, and every gate counts it.
 4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
    The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reports every merged one with its review facts at the merged head, two words (`review1`, `review2`), never a comment.
    The hub decides which facts the device reads: its answer asks for them (`read_reviews`) while none were read for the link, and again while the link's obligation waits for its reviews or its instruction, at most `FACTS_PER_ANSWER` links per answer.

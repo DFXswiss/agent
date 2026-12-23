@@ -34,6 +34,7 @@ import {
   unchecked,
   variant,
 } from '../core/subscriptions/answer';
+import { sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
 
 const NOW = T0 + 10 * 60_000;
@@ -85,9 +86,12 @@ async function serve(t: CredWorld, n: number, name: string, extra: Record<string
 async function manyWorld(): Promise<CredWorld> {
   const t = await world();
   const numbers = Array.from({ length: 12 }, (_, index) => index + 1);
+  // the operator sealed the address of its pool's subscription for the members of the organization, which the hub
+  // returns with the row (ADR-1892 section 6c)
+  const address = await sealedAddress(t.store, t.org, SHARED, 'pool-seat@example.com');
   t.client.on(LIST, () => ({
     subscriptions: numbers.map((n) => item(n)),
-    shared: [{ id: SHARED, via: POOL, reading: null }],
+    shared: [{ id: SHARED, via: POOL, reading: null, address }],
   }));
   for (const n of numbers) await serve(t, n, `Seat ${String(n).padStart(2, '0')}`);
   const subs = (fable: boolean) => [
@@ -131,6 +135,8 @@ async function manyWorld(): Promise<CredWorld> {
   await assertServedOrder(t.client);
   return t;
 }
+
+const TEAM_GPT = 'team-gpt@example.com';
 
 /** Waits until the records of the list are opened: the page stands before (owner rule 2026-12-12: within 100 ms), the
  *  names follow (`subscriptions.opening`). */
@@ -263,9 +269,10 @@ describe('My subscriptions: the landing page', () => {
     expect(tools).toContainElement(screen.getByTestId('subscriptions.search'));
     expect(screen.getAllByTestId('subscriptions.add')).toHaveLength(1);
     expect(address(router)).toBe('/subscriptions');
-    // the search in the card's head narrows the rows the page holds, in the address
+    // the search in the card's head narrows the rows the page holds, in the card's state only (never the address)
     fireEvent.change(screen.getByTestId('subscriptions.search'), { target: { value: 'Seat 01' } });
-    expect(address(router)).toBe('/subscriptions?subq=Seat+01');
+    expect(address(router)).toBe('/subscriptions');
+    expect(router.state.location.hash).toBe('');
     await opened();
     expect(keys()).toEqual([id(1)]);
   });
@@ -291,7 +298,7 @@ describe('My subscriptions: the landing page', () => {
     expect(used.getByTestId('subscriptions.row.state')).toHaveTextContent(/^not usable$/);
     expect(used.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'bad');
     // the share left as the design's meter, its figure named
-    expect(used.getByTestId('subscriptions.row.bar')).toHaveAccessibleName('Net free of Seat 01: 0 %');
+    expect(used.getByTestId('subscriptions.row.bar')).toHaveAccessibleName('Net free of claude@example.com: 0 %');
     expect(used.getByTestId('subscriptions.row.free')).toHaveTextContent(/net 0% free$/);
     expect(used.getByTestId('subscriptions.row.when')).toHaveTextContent('usable again in 1 hr 30 min');
     expect(used.queryByTestId('subscriptions.row.login')).toBeNull();
@@ -300,10 +307,11 @@ describe('My subscriptions: the landing page', () => {
     expect(free.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'good');
     expect(free.getByTestId('subscriptions.row.free')).toHaveTextContent('net 45% free');
     expect(free.getByTestId('subscriptions.row.when')).toHaveTextContent('Reset in 9 hr');
-    // another owner's subscription: a sentence, its ID copied in the row's menu only
+    // another owner's subscription (the operator's pool): by the address the operator sealed for the members, its ID
+    // copied in the row's menu only
     const shared = within(row(SHARED));
-    expect(row(SHARED)).toHaveTextContent('Shared subscription');
-    expect(shared.queryByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeNull();
+    expect(shared.getByTestId('subscriptions.row.name')).toHaveTextContent(/^pool-seat@example\.com$/);
+    expect(shared.queryByRole('button', { name: 'Copy the ID of pool-seat@example.com' })).toBeNull();
     openMenu(SHARED);
     expect(shared.getByTestId('subscriptions.row.copy-id')).toHaveTextContent('Copy ID');
     expect(shared.getByTestId('subscriptions.row.free')).toHaveTextContent('net 23.5% free');
@@ -458,7 +466,9 @@ describe('My subscriptions: the landing page', () => {
     expect(state(7)).toHaveTextContent(/^not measured yet$/);
     expect(state(8)).toHaveTextContent(/^not verifiable$/);
     expect(state(8)).toHaveAttribute('data-tone', 'bad');
-    expect(row(id(8))).toHaveTextContent('Subscription (not verifiable)');
+    expect(row(id(8))).toHaveTextContent(
+      `Address cannot be read: the subscription does not verify (subscription ${id(8)})`,
+    );
     // no usable one of six; no head figure without the hub's headline
     expect(figureOf('usable')).toHaveTextContent('0 of 6 subscriptions usable');
     expect(figureOf('free')).toHaveTextContent(/^Net free \(DFX Workspace\): –$/);
@@ -674,7 +684,8 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     const shown = programRow()!;
     const details = shown.querySelector<HTMLButtonElement>('[aria-expanded]')!;
     if (details.getAttribute('aria-expanded') !== 'true') fireEvent.click(details);
-    expect(shown).toHaveTextContent('Subscription (not verifiable)');
+    const unreadable = `Address cannot be read: the subscription does not verify (subscription ${PROGRAM}) – log it in again.`;
+    expect(shown).toHaveTextContent(unreadable);
     expect(within(shown).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable$/);
     expect(within(shown).getByTestId('subscriptions.unverifiable')).not.toHaveAttribute('data-code');
     expect(within(shown).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
@@ -686,7 +697,52 @@ describe("My subscriptions: the second agent program's own subscription", () => 
       expect(text).not.toContain('()');
       expect(text).not.toMatch(/error code/i);
     }
-    expect(document.body).toHaveTextContent('Subscription (not verifiable) – not verifiable: never usable');
+    expect(document.body).toHaveTextContent(`${unreadable} – not verifiable: never usable`);
+  });
+
+  // ADR-1882 as amended on 2026-12-23: once the login is the organization's (moved there, or logged in for it), the hub
+  // names it as a subscription of the organization (`shared.usable_by`, `summary.shared_rows`: source `shared`, provider `openai`),
+  // so the page shows it as it shows the organization's first-program subscriptions - never as the person's own
+  /** The first program's own subscription and the organization's login of the second program, which the hub lists
+   *  under `shared` of `GET /v1/me/subscriptions` and names with source `shared` in the summary. */
+  async function orgWorld() {
+    const t = await world();
+    // an admin of the organization sealed the login's address for the members, which the hub returns with the row
+    // (ADR-1892 section 6c)
+    const address = await sealedAddress(t.store, t.org, PROGRAM, TEAM_GPT);
+    t.client.on(LIST, () => ({
+      subscriptions: [item(1, { reading: read() })],
+      shared: [{ id: PROGRAM, owner_id: t.org, via: { pool: false, orgs: [t.org] }, reading: null, address }],
+    }));
+    await serve(t, 1, 'Seat');
+    const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
+    const org = program({ source: 'shared' });
+    delete (org as Record<string, unknown>).program;
+    t.client.on(SUMMARY, () => asked(NOW, [], variant(NOW, [first, org])));
+    await assertServedPair(t.client);
+    return t;
+  }
+
+  it("shows the organization's login as a subscription of the organization, not as the person's own", async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions?list=1');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
+    const shared = row(PROGRAM);
+    expect(within(shared).getByTestId('subscriptions.row.name')).toHaveTextContent(TEAM_GPT);
+    expect(shared).not.toHaveTextContent('Your ChatGPT subscription');
+    expect(within(shared).getByTestId('subscriptions.row.free')).toHaveTextContent('net 48% free');
+    expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
+  });
+
+  it("names the organization's login in German as a shared one, never as the person's own", async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions?list=1', 'de');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(within(row(PROGRAM)).getByTestId('subscriptions.row.name')).toHaveTextContent(TEAM_GPT);
+    expect(row(PROGRAM)).not.toHaveTextContent('Dein ChatGPT-Abo');
   });
 
   it('shows no such row while the hub names none (the switch off)', async () => {
@@ -696,5 +752,52 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     await opened();
     expect(keys()).toEqual([id(1)]);
     expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
+  });
+});
+
+describe('no e-mail address of a subscription leaves the browser (review of pull request 2260)', () => {
+  /** Whether any request the page sent names `text`, in its address or its body. */
+  const sent = (t: CredWorld, text: string) =>
+    t.client.calls.filter(
+      (call) =>
+        decodeURIComponent(call.target).includes(text) || (JSON.stringify(call.body ?? null) ?? '').includes(text),
+    );
+  /** Lets the work a load started in the background end (the writes ran right after the records were opened). */
+  const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 50)));
+
+  it('keeps an address typed into a search out of the whole URL, the history, the storage and every request', async () => {
+    const t = await manyWorld();
+    const { router } = mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.search');
+    await opened();
+    const typed = 'searched-seat@example.com';
+    /** Nothing of the typed address in the address, the history entry or the storage, and no new history entry. */
+    const untouched = (key: string, pathname: string) => {
+      const { location } = router.state;
+      expect(location.pathname).toBe(pathname);
+      expect(location.search).toBe('');
+      expect(location.hash).toBe('');
+      expect(location.key).toBe(key);
+      expect(JSON.stringify(location.state ?? null)).not.toContain('searched-seat');
+      expect(JSON.stringify(window.history.state ?? null)).not.toContain('searched-seat');
+      for (const storage of [window.localStorage, window.sessionStorage]) {
+        const held = Object.keys(storage).map((item) => `${item}=${storage.getItem(item)}`);
+        expect(held.join('\n')).not.toContain('searched-seat');
+      }
+    };
+    // the card's search on the landing page: in the card's state only
+    const landing = router.state.location.key;
+    fireEvent.change(screen.getByTestId('subscriptions.search'), { target: { value: typed } });
+    expect(screen.getByTestId('subscriptions.search')).toHaveValue(typed);
+    expect(keys()).toEqual([]);
+    untouched(landing, '/subscriptions');
+    // the full list's search: in the page's state only
+    await act(() => router.navigate('/subscriptions/all'));
+    const full = router.state.location.key;
+    fireEvent.change(await screen.findByTestId('calm.filter.search'), { target: { value: typed } });
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue(typed);
+    untouched(full, '/subscriptions/all');
+    await settle();
+    expect(sent(t, typed)).toEqual([]);
   });
 });

@@ -261,6 +261,93 @@
             "accepted"
           ],
           "additionalProperties": false
+        },
+        "review_record": {
+          "description": "review.verdict (docs/platform/pull-request-records.md), only to a registration that named review_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the review record and its findings in the transaction that accepted the registration; refused - the verdict is accepted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept); after not_core the review stays a comment, after not_kept the session rules say what follows",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "enum": [
+                    "not_core",
+                    "not_kept"
+                  ]
+                }
+              },
+              "required": [
+                "refused"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "pull_page": {
+          "type": "object",
+          "description": "github.create_pull_request and github.update_pull_request (PR-2279), only to a registration that named pull_page, while the hub's switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization: the address of the pull request page without its number (the hub's public address, /github/, the repository as the hub keeps it, /pull/). The device appends the pull request's number and puts that line first in the text it writes; absent: the device writes the text as before",
+          "properties": {
+            "prefix": {
+              "type": "string",
+              "pattern": "^https?://[a-z0-9.-]{1,253}(:[0-9]{1,5})?/github/[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}/pull/$",
+              "maxLength": 600
+            }
+          },
+          "required": [
+            "prefix"
+          ],
+          "additionalProperties": false
+        },
+        "todo": {
+          "description": "task.todo_list, task.todo_add and task.todo_done (pull-request-records.md, switch task_todos): the hub's answer, computed when it accepted the registration; the executor returns it as the result, or fails with its error. task.complete with task_todo: the refusal while the task has open to-dos (params_invalid, reason open_todos, with their count), absent otherwise",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_task_todo_list"
+            },
+            {
+              "$ref": "../ops/objects.json#/$defs/result_task_todo"
+            },
+            {
+              "type": "object",
+              "description": "the work was refused: no such to-do of the task or no listed and coordinated core repository of the organization (not_found), a pull request that is not the task's as the hub knows it (not_found, reason pull), a head that is not the pull request's head the hub keeps (params_invalid, reason head), on a repetition a work first refused for facts that hold now (params_invalid, reason first_refused), the to-do is not open (params_invalid, reason todo_state), 200 open to-dos (limit_exceeded, reason open_todos_limit), or the parameters do not fit (params_invalid); for task.complete params_invalid with reason open_todos and open_todos",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "not_found",
+                    "limit_exceeded",
+                    "params_invalid"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z_]{0,31}$"
+                },
+                "open_todos": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [
@@ -413,6 +500,33 @@
             "refused"
           ],
           "additionalProperties": false
+        },
+        "review_record": {
+          "type": "object",
+          "description": "review.verdict rejected params_invalid by check H3f (docs/platform/pull-request-records.md), also on a repetition (the reason the registration was refused with): the reason, so the session reads review_record=<reason> - review_facts, findings_limit, harm_missing or finding (the facts break the closed lists or limits), stale_head (not the head the hub keeps), not_reviewer (the session's task has no link of the pull request), review_recorded (a review record of the same run exists for the head), or open_todos_limit (the task's list of to-dos is full); nothing was stored",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "review_facts",
+                "findings_limit",
+                "harm_missing",
+                "finding",
+                "stale_head",
+                "not_reviewer",
+                "review_recorded",
+                "open_todos_limit"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
+        },
+        "review_ended": {
+          "const": true,
+          "description": "github.comment or web.request rejected params_invalid by check H3b because the switch records_decide is on and the review record decides the pull request's review (docs/platform/pull-request-records.md, \"When the comments end\"), also on a repetition; only to a device whose runner announced review.ended, so the session reads the sentence that names review.verdict; absent for every other refusal with that code, which keeps its neutral reason (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md)"
         },
         "runner_outdated": {
           "type": "object",

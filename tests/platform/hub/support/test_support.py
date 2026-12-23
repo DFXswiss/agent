@@ -325,3 +325,33 @@ def test_a_reader_member_that_is_support_writes_under_the_release(desk: Desk, ro
     own = desk.prompt(scene.writer, task, scene.prompt(scene.writer, task))
     assert own.status_code == 200, own.text
     assert desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'support.write'") == [(1,)]
+
+
+def test_the_todos_of_a_task_are_for_members_only(desk: Desk, roots: Roots, world: Any) -> None:
+    """pull-request-records.md ("The Agent API"; `agent_hub.records.routes._member_task`): a support person whom a
+    write release lets read the task and prompt it neither lists, adds, marks done nor drops its to-dos, nor lists the
+    to-dos of a pull request: each is `404 not_found`, as for a task it cannot read, and leaves no first access of the
+    release behind. The members of the workgroup read and write them as before."""
+    person = world.user()
+    roots.support(person)
+    scene = desk.scene
+    assert release(desk, scene.admin, "write", [person]).status_code == 200
+    task, _session = scene.start_session()
+    todos = f"/v1/tasks/{task}/todos"
+    added = scene.writer.browser.post(todos, json={"todo_id": new_id()})
+    assert added.status_code == 200, added.text
+    todo = added.json()["todo"]["id"]
+    assert scene.reader.browser.get(todos).status_code == 200
+    done = {"repo": "example-org/example-repo", "number": 1, "head_sha": "a" * 40}
+    refused = [
+        person.browser.get(todos),
+        person.browser.post(todos, json={"todo_id": new_id()}),
+        person.browser.post(f"{todos}/{todo}/done", json=done),
+        person.browser.post(f"{todos}/{todo}/drop", json={}),
+        person.browser.get(f"/v1/orgs/{desk.org}/pulls/example-org/example-repo/1/todos"),
+    ]
+    assert [(response.status_code, response.json()["error"]) for response in refused] == [(404, "not_found")] * 5
+    assert desk.rows("SELECT count(*) FROM hub.support_access WHERE user_id = %s", person.id) == [(0,)]
+    assert desk.rows("SELECT open_todos FROM hub.task WHERE id = %s", task) == [(1,)]
+    # the release itself still lets the person read the task's workgroup
+    assert person.browser.get(f"/v1/workgroups/{desk.wg}/tasks").status_code == 200

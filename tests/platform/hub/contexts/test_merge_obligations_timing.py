@@ -43,6 +43,8 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.agents import acceptance
+from agent_hub.automerge.rules import policy
 from agent_hub.contexts import jobs
 from agent_hub.http import timing
 from agent_hub.tasks import completion
@@ -388,6 +390,162 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
     repeated = each_time(lambda: post(pages[-1]), AGAIN)
     print(f"reports with review facts, ms: first {first}, repeated {repeated}")  # the figures of a pull request's text
     assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
+
+
+FELL_BACK = 20_000
+"""Fallbacks of other tasks (ADR-1882 amendment of 2026-12-23), beside two of every further task of the workgroup."""
+
+
+CREDENTIALS = 60_000
+"""Records of other owners in `hub.credential` (scene `live`)."""
+
+
+def _without_access(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, tasks: list[Any], *, live: bool
+) -> None:
+    """The tasks' Review 2 of the base's model: a recorded fallback of each, or (`live`) the preferred model in effect
+    with `CREDENTIALS` records of other owners and none of the tasks' own."""
+    if not live:
+        owner.execute(
+            "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+            " SELECT gen_random_uuid(), t, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'credential',"
+            " now() FROM unnest(%s::uuid[]) t",
+            (tasks,),
+        )
+        return
+    owner.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) SELECT gen_random_uuid(), gen_random_uuid(),"
+        " (ARRAY['github', 'openai_subscription', 'openai_api_key', 'claude'])[1 + i %% 4], 1, 1, '{}', '\\x00',"
+        " decode(repeat('00', 64), 'hex'), now(), now(), true FROM generate_series(1, %s) i",
+        (CREDENTIALS,),
+    )
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
+    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("live", [False, True], ids=["recorded", "live"])
+def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    live: bool,
+) -> None:
+    """ADR-1882 amendment of 2026-12-23: the report of the first test whose answers ask for the facts
+    (`read_reviews`) and name the fallback model (`review2_fallback`): every task of the report fell back, half of the
+    items name a core pull request linked to another task that fell back (`completion._fallbacks`:
+    `review2_fallback.models_of_pulls` and `of_tasks`), beside `FELL_BACK` fallbacks of other tasks and two of every
+    further task of the workgroup (`TASKS`), at least 24,000 rows checked.
+
+    Scene `live` (ADR-1882 second amendment of 2026-12-23): the preferred model is in effect and none of the report's
+    tasks has a recorded fallback; none of them, and not the other task, holds a record of the family, beside
+    `CREDENTIALS` records of other owners, so the base's model of every item comes from the live read
+    (`review2_fallback.NO_ACCESS_OF_TASKS` and `NO_ACCESS_OF_PULLS`), which the test asserts ran."""
+    scene = checkpoints.scene
+    per_task = completion.MAX_ITEMS // REPORT_TASKS
+    count = BATCHES + 1
+    own = [checkpoints.outbox.session() for _ in range(count * REPORT_TASKS)]
+    seed(checkpoints, owner, [task for task, _session in own])
+    numbers = range(count * completion.MAX_ITEMS)
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT %s, 1, t, k, s, now()"
+        " FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) AS u(t, k, s)",
+        (
+            scene.wg,
+            [tag(number) for number in numbers],
+            [own[number // per_task][0] for number in numbers],
+            [own[number // per_task][1] for number in numbers],
+        ),
+    )
+    [(other,)] = owner.execute(
+        "SELECT id FROM hub.task WHERE wg_id = %s AND id <> ALL(%s::uuid[]) ORDER BY id LIMIT 1",
+        (scene.wg, [task for task, _session in own]),
+    ).fetchall()
+    [(repo,)] = owner.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/repo-1'", (scene.org,)
+    ).fetchall()
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, n, %s, 'title', now() FROM generate_series(1, %s) n",
+        (scene.org, repo, other, count * completion.MAX_ITEMS),
+    )
+    # `FELL_BACK` fallbacks of other tasks (a task ID of no task of this workgroup: the table has no foreign key), and
+    # two of every further task of the workgroup
+    owner.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " SELECT gen_random_uuid(), gen_random_uuid(), 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2',"
+        " 'quota', now() - n * interval '1 second' FROM generate_series(1, %s) n",
+        (FELL_BACK,),
+    )
+    owner.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " SELECT gen_random_uuid(), t.id, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota',"
+        " now() - k * interval '1 minute' FROM hub.task t CROSS JOIN generate_series(1, 2) k"
+        " WHERE t.wg_id = %s AND t.id <> ALL(%s::uuid[])",
+        (scene.wg, [task for task, _session in own]),
+    )
+    [(background,)] = owner.execute("SELECT count(*) FROM hub.review2_fallback").fetchall()
+    assert background >= FELL_BACK + 2 * TASKS, background
+    _without_access(owner, monkeypatch, [str(task) for task, _session in own] + [str(other)], live=live)
+    owner.execute("ANALYZE hub.review2_fallback, hub.core_pull_task, hub.credential")
+    quiet(migrated_db, *SEEDED, "hub.review2_fallback", "hub.core_pull_task", "hub.credential")
+    client = checkpoints.client()
+    pages = [
+        {
+            "items": [
+                {
+                    "session_id": own[number // per_task][1],
+                    "epoch": 1,
+                    "tag": tag(number),
+                    "outcome": "merged",
+                    "at": MERGED_AT,
+                    "reviews": {"review1": "ok", "review2": "missing"},
+                    **({"pull": {"repo": "dfxswiss/repo-1", "number": 1 + number}} if number % 2 == 0 else {}),
+                }
+                for number in range(first, first + completion.MAX_ITEMS)
+            ]
+        }
+        for first in range(0, count * completion.MAX_ITEMS, completion.MAX_ITEMS)
+    ]
+
+    def post(body: dict[str, Any]) -> float:
+        response, took = timed(lambda: client.post("/v1/device/pr-outcomes", json=body, extensions=NOT_CONTRACT))
+        assert response.status_code == 200, response.text
+        return took
+
+    answer = client.post("/v1/device/pr-outcomes", json=pages[-1], extensions=NOT_CONTRACT).json()
+    named = [item for item in answer["items"] if item.get("read_reviews")]
+    assert named
+    assert {item.get("review2_fallback") for item in named} == {"claude-fable-5-2"}
+    # ADR-1191 section 2: the time of each request at the hub - a timer around the hub app's whole stack, which the
+    # warm-up built - and every statement as the hub records it (`agent_hub.http.timing`)
+    hub = checkpoints.outbox.hub
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    fresh = iter(pages[:-1])
+    first = each_time(lambda: post(next(fresh)), BATCHES)
+    repeated = each_time(lambda: post(pages[-1]), AGAIN)
+    at_hub = [seconds * 1000 for seconds in timer.seen]
+    assert len(at_hub) == BATCHES + AGAIN  # one request of the hub per report
+    statements = [kept for kept in figures.snapshot().statements if kept.owner == "POST /v1/device/pr-outcomes"]
+    longest = max(statements, key=lambda kept: kept.largest)
+    if live:
+        texts = [kept.shape.text for kept in statements]
+        for start in ("SELECT t.id::text FROM hub.task t", "SELECT DISTINCT ct.repo_id, ct.number"):
+            assert any(text.startswith(start) for text in texts), (start, texts)
+    print(
+        f"reports of tasks that fell back ({'live' if live else 'recorded'}), ms: client first {first},"
+        f" repeated {repeated}; hub {at_hub};"
+        f" longest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})"
+    )
+    assert max(first) <= BOUND_MS, f"a first report took {max(first):.1f} ms (every report: {first})"
+    assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
+    assert max(at_hub) <= BOUND_MS, f"a report took {max(at_hub):.1f} ms at the hub (every report: {at_hub})"
+    assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
 
 
 @pytest.mark.timing

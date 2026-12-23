@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +22,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.orgs.logs import platform_state
 from agent_hub.requests import purposes
@@ -659,6 +661,59 @@ def _waiting(studio: Studio, admin: Actor) -> tuple[list[str], int, int]:
     return listed["owner_requests"]["subscriptions"], tile, health
 
 
+def test_the_health_check_counts_the_organizations_own_waiting_subscription(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The health check of the organization's subscriptions (`agent_hub.health.subscriptions`, owner decision of
+    2026-12-23) counts the organization's own record that waits for a check for humans - the case its admins see in
+    `owner_requests` - also when no use releases it to the organization's sessions. Of the organization's own records
+    one that does not verify (its stored signature forged) and one whose need names no blocker do not count; the answer
+    names no record, organization or device; and the job's next run after the need is cleared is `ok` again."""
+    studio = _studio(desk)
+    _first_key(studio)
+    record_id, forged, handled = _created(studio), _created(studio), _created(studio)
+    studio.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", bytes(64), forged)
+    since = studio.hub.clock()
+    for record, cause, blocker in (
+        (record_id, "token_expired", "human_check"),
+        (forged, "token_expired", "human_check"),
+        (handled, "token_expiring", None),
+    ):
+        studio.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            record,
+            studio.org,
+            cause,
+            blocker,
+            since,
+            since,
+            studio.scene.device.id,
+        )
+    listed = studio.scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
+    assert listed["owner_requests"]["subscriptions"] == [record_id]
+    with studio.hub.pool.connection() as connection:
+        platform = platform_state(connection, root_public())
+        found = health_subscriptions.scope_waiting(connection, UUID(studio.org), studio.hub.clock(), platform)
+    assert [(item.cause, item.blocker) for item in found] == [("token_expired", "human_check")]
+    assert found[0].since is not None
+    assert format_time(found[0].since) == format_time(since)
+
+    states = health_subscriptions.StateStore()
+    monkeypatch.setattr(health_subscriptions, "STATES", states)
+    config = SimpleNamespace(health_subscription_org=studio.org, platform_root_key=root_public())
+    context = SimpleNamespace(config=config, pool=studio.hub.pool, clock=studio.hub.clock)
+    assert health_jobs.refresh_subscription_state(context) is True
+    body = states.served(studio.org, studio.hub.clock()).state.body()
+    assert (body["status"], body["waiting"], body["oldest_since"]) == ("waiting", 1, format_time(since))
+    text = json.dumps(body)
+    for leak in (record_id, forged, handled, studio.org, studio.scene.device.id, studio.scene.admin.id):
+        assert leak not in text
+    studio.execute("DELETE FROM hub.subscription_need WHERE credential_id = %s", record_id)
+    assert health_jobs.refresh_subscription_state(context) is True
+    assert states.served(studio.org, studio.hub.clock()).state.body()["status"] == "ok"
+
+
 def _admitted_scene(studio: Studio) -> tuple[Actor, str, str]:
     """An admin the organization admitted without its consent and without own access to its workgroups, the
     organization's subscription with its own mailbox and one without, both released to its sessions, its online login
@@ -671,7 +726,7 @@ def _admitted_scene(studio: Studio) -> tuple[Actor, str, str]:
     bare = {key: value for key, value in _body().items() if key != "mailbox"}
     response = _put(scene.admin, _org_record(studio, without, 1, scene.admin, bare), 0, org=studio.org)
     assert response.status_code == 200, response.text
-    studio.execute(  # released to the organization's sessions, so the health check of the organization counts it
+    studio.execute(  # released to the organization's sessions (the health check counts the organization's own anyway)
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
         " SELECT id, owner_id, false, %s::jsonb, now() FROM hub.credential WHERE id = ANY(%s::uuid[])",
         json.dumps([studio.org]),
@@ -1027,8 +1082,9 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
     studio = _studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
-    record_id = uuid7()
+    record_id, other_id = uuid7(), uuid7()
     assert _put(admin, desk.record(admin, KIND, record_id=record_id, body=_body()), 0).status_code == 200
+    assert _put(admin, desk.record(admin, KIND, record_id=other_id, body=_body()), 0).status_code == 200
     job = uuid7()
     start = {"id": job, "direction": "to_org", "filter": "", "subscriptions": [record_id]}
     assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
@@ -1043,7 +1099,8 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
     refused = admin.browser.put(url, json={"record": _org_record(studio, record_id, 2, admin), "expected_version": 1})
     assert refused.json()["error"] == "size_exceeded"
-    second = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [record_id]}
+    # a job of another record beyond the bound (the pending record itself is reserved by its job: `duplicate`)
+    second = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [other_id]}
     over = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=second)
     assert over.json()["error"] == "size_exceeded"
     assert studio.rows("SELECT owner_kind FROM hub.credential WHERE id = %s", record_id) == [("user",)]

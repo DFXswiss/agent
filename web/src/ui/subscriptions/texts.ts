@@ -1,20 +1,24 @@
 // The texts of "My subscriptions" (rule E-30, KOR-68, ADR-642) shared by the page, its (i) and the
-// usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left
-// (every percentage in the format of the locale), and "usable" or "not usable" and when.
+// usage overview: the time to a reset, the age of a read, the name of a window, the one name of a subscription (its
+// e-mail address, `title`), a share left (every percentage in the format of the locale), and "usable" or "not usable"
+// and when.
 import { untilLabel } from '../../core/calm/time';
 import {
   ageParts,
   FULLEST,
+  opening,
   providerName,
   shownEmail,
   type SubscriptionRow,
+  unloaded,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
 import { formatPercent } from '../../core/monitoring/units';
 import type { Figure } from '../../core/subscriptions/summary';
-import { createContext, useContext } from 'react';
+import { useMemo } from 'react';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
+import type { MissingReason, RowAddress } from '../../core/subscriptions/addresses';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscriptions';
 import '../../core/i18n/lazy/names';
@@ -25,14 +29,76 @@ export const OLD_MS = 60 * 60 * 1000;
 /** How often the shown ages and times to a reset move on. */
 export const TICK_MS = 30_000;
 
-/** The owners of the shared subscriptions of the page by record ID, as their organization's member list names them
- *  (ADR-754; `useOwnerNames` of `ProviderList.tsx` provides them); empty outside the list. */
-export const OwnerNames = createContext<ReadonlyMap<string, string>>(new Map());
+export type { MissingReason };
+
+/**
+ * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: every subscription shows its e-mail address, a
+ * placeholder name is not allowed; ADR-1892 section 6c as amended on 2026-12-23), for every
+ * place that names a subscription - the subscriptions page, the usage screens, the access of a session, what a
+ * subscription needs, its limits, the served subscriptions: its e-mail address, for every row alike - an own record by
+ * the address it names, the own login of the second program by the address its opened record names, a subscription of
+ * another owner (an organization's, a person's share, the operator's pool) by the address its record carries sealed
+ * for the reader's organization, which the load of the row opened (`core/subscriptions/addresses.ts`). Never a
+ * person's name and never a placeholder: where no address can be shown the title says exactly why, with the
+ * subscription's ID and the step that repairs it (`missingText`; the visible ID is the justified deviation from C4/C9
+ * of ADR-1892 section 6c). A record that does not verify is never named by what it claims (ADR-082 section 9.14): it
+ * says that its address cannot be read. The own name, the use or the program of a row is its second line (`detail`).
+ */
+export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
+  /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it. */
+  const missingText = (reason: MissingReason, id: string, extra: { code?: string; label?: string } = {}): string =>
+    reason === 'loading'
+      ? t('subscriptions.address.loading')
+      : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '', label: extra.label ?? '' });
+  /** The title of a subscription by its ID and the address its row carried (the served subscriptions, the access of a
+   *  session, a use the list no longer names): the address, else why there is none. */
+  const titleById = (id: string, address: RowAddress, label = ''): string =>
+    address.status === 'found' ? address.email : missingText(address.reason, id, { label });
+  /** The title of a row (function comment). */
+  const title = (row: SubscriptionRow): string => {
+    if (row.source === 'shared')
+      return titleById(row.key, row.shared?.address ?? { status: 'missing', reason: 'unloaded' });
+    if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
+    if (row.source === 'program') {
+      // the own login of the second program: the address its opened record names (`programRow`)
+      if (unverifiable(row)) return missingText('unverifiable', row.key);
+      return titleById(row.key, row.program ?? { status: 'missing', reason: 'loading' }, providerName(row.provider));
+    }
+    if (opening(row)) return missingText('loading', row.key);
+    if (unloaded(row)) return missingText('unloaded', row.key, { code: row.code ?? '' });
+    return recordTitle(
+      row.key,
+      unverifiable(row) ? null : shownEmail(row),
+      unverifiable(row) ? (row.code ?? '') : null,
+    );
+  };
+  /** The title of a record its reader opened - an own one, or an organization's opened by its admin (the twin of
+   *  `orgsubs.py`): the address it names; one that did not open (`code`) or names none says why with its ID. */
+  function recordTitle(id: string, email: string | null, code: string | null): string {
+    if (code !== null) return missingText('unverifiable', id, { code });
+    return email ?? missingText('none', id);
+  }
+  /** The second line of a row: an own record's own name (or "own sessions" for the one of the own sessions), the
+   *  program of the second program's login; null for every other row. */
+  const detail = (row: SubscriptionRow): string | null => {
+    if (row.source === 'program') return t('subscriptions.program.name', { program: providerName(row.provider) });
+    if (row.source !== 'record') return null;
+    const name = opening(row) || unverifiable(row) || unloaded(row) ? null : row.name;
+    return name ?? (row.primary ? t('subscriptions.own') : null);
+  };
+  /** The title with the second line in brackets, as running text names a subscription (the access of a session, the
+   *  limits of a subscription, what a subscription needs, the login of a subscription). */
+  const fullName = (row: SubscriptionRow): string => {
+    const name = title(row);
+    const more = detail(row);
+    return more === null || more === name ? name : t('subscriptions.title.detail', { title: name, detail: more });
+  };
+  return { missingText, titleById, title, recordTitle, detail, fullName };
+}
 
 /** Texts of the area with the time to a reset, the age of a read and the name of a window. */
 export function useTexts() {
   const { t, locale } = useI18n();
-  const owners = useContext(OwnerNames);
   /** A share given in percent (0 … 100) in the format of the locale, with at most one decimal: "23.5%", "23,5 %"
    *  (ADR-796: numbers and percentages by locale). */
   const percent = (share: number): string => formatPercent(share / 100, locale);
@@ -53,45 +119,8 @@ export function useTexts() {
       : window.startsWith('weekly:')
         ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
         : t(`subscriptions.window.${window}`);
-  // one that does not verify is never named by what it claims (ADR-082 section 9.14); a row of another owner's
-  // subscription is a sentence with its whole ID (`names.id.value`, ADR-073), so the (i) of a total and the labels of
-  // its bars tell several of them apart: "Subscription of <owner>" for one shared with an organization whose owner the
-  // page names (`OwnerNames`, ADR-754), else "Shared subscription"; its line and the (i) texts show the sentence alone, the ID
-  // behind the copy control (`rowTitle`, `NameWithId`: ADR-796 C9); `sharedName` names every further subscription of another owner outside this list so (the usage
-  // overview, the served subscriptions: by its `primary` flag alone, ADR-703 section 6)
-  const sharedName = (id: string): string => `${t('subscriptions.shared.name')} (${t('names.id.value', { id })})`;
-  /** The sentence of a row of another owner's subscription, without its ID (module comment above). */
-  const sharedText = (row: SubscriptionRow): string => {
-    const owner = owners.get(row.key);
-    return owner === undefined ? t('subscriptions.shared.name') : t('subusage.foreign', { name: owner });
-  };
-  // the second agent program's own login is sealed under the owner's `CK` like the first program's and managed on
-  // "Model access": this page opens nothing of it and names it by its provider ("Your ChatGPT subscription"); one the
-  // hub does not verify is "not verifiable" like every such record
-  const rowName = (row: SubscriptionRow): string =>
-    unverifiable(row)
-      ? t('subscriptions.unverifiable.name')
-      : row.source === 'shared'
-        ? `${sharedText(row)} (${t('names.id.value', { id: row.key })})`
-        : row.source === 'program'
-          ? t('subscriptions.program.name', { program: providerName(row.provider) })
-          : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
-  /** The name of a row as a page shows it (ADR-796, C9: no ID in the visible text): `rowName`, a row of another
-   *  owner's subscription by its sentence alone – its ID is handed out by the copy control beside it (`NameWithId`).
-   *  `rowName` stays the accessible name of its bars, which tells several shared ones apart for a screen reader. */
-  const rowTitle = (row: SubscriptionRow): string =>
-    row.source === 'shared' && !unverifiable(row) ? sharedText(row) : rowName(row);
-  /** The address of the account a row belongs to as the pages show it (`shownEmail`): the address its own record
-   *  names, else null - nothing is shown, never a placeholder and never the address of another record. */
-  const emailText = (row: SubscriptionRow): string | null => shownEmail(row);
-  /** `rowName` with the address of its account in brackets (`emailText`), as running text names a subscription (the
-   *  access of a session, the limits of a subscription, what a subscription needs); the name alone when there is no
-   *  address to show or the name is the address. */
-  const fullName = (row: SubscriptionRow): string => {
-    const name = rowName(row);
-    const email = emailText(row);
-    return email === null || email === name ? name : t('subscriptions.name.email', { name, email });
-  };
+  // the one name of a subscription (`subscriptionNames`), the same functions while the locale stays
+  const { missingText, titleById, title, recordTitle, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
   /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable
    *  (header_invalid)"); one without a code - the hub's verdict alone, the second agent program's own login - without
    *  the bracket ("not verifiable"). */
@@ -117,12 +146,12 @@ export function useTexts() {
     release,
     age,
     windowName,
-    rowName,
-    rowTitle,
-    emailText,
+    title,
+    titleById,
+    recordTitle,
+    missingText,
+    detail,
     fullName,
-    sharedName,
-    sharedText,
     statusText,
     freeText,
     netText,

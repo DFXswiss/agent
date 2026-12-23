@@ -19,6 +19,7 @@ import {
   operatorOrgs,
   type SubscriptionList,
   type SubscriptionRow,
+  syncOwnAddresses,
 } from '../../core/subscriptions/subscriptions';
 import { historyRange, loadSummary, type Summary, type VariantName } from '../../core/subscriptions/summary';
 import { useStore } from '../hooks/useStore';
@@ -70,6 +71,9 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     openSubscriptions(app.tasks, list).then(
       (found) => {
         if (!live) return;
+        // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
+        // section 6c): written in the background, only while this load is still the newest of the page
+        void syncOwnAddresses(app.tasks, list, found, () => live).catch(() => undefined);
         setRows(found);
         setError(null);
       },

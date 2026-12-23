@@ -75,8 +75,14 @@ export async function orgWorld(options: { member?: boolean; on?: boolean; noPlat
     ],
     rotation_due: true,
     owner_requests: { count: 4, subscriptions: [A, B, C, GONE] },
+    // `records=sealed`: every record of the organization sealed as the hub stores it now (`GONE` has none), read at
+    // every answer (a spread of `answer` reads them as well); the members' addresses are none stored yet
+    get records() {
+      return [...hub.rows.entries()].map(([id, stored]) => ({ id, record: stored.record }));
+    },
+    addresses: [] as unknown[],
   };
-  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => answer);
+  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ ...answer }));
   return { t, hub, key, answer };
 }
 

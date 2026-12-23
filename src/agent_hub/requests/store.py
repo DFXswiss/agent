@@ -368,8 +368,8 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
 
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
     """The device still serves the request: for an admin's request about an organization's subscription (ADR-1892) a
-    device that holds the organization's credential key (for `ORG_CENTRAL_KINDS` a valid central executor, `org_device`)
-    while the sender is still an active admin of it - the rule
+    device that holds the organization's credential key (`org_device`) while the sender is still an active admin of
+    it - the rule
     `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible for the
     user's `CK`. The device end of a VNC tunnel asks the same (`agent_hub.vnc.routes.addressed`)."""
     org = request_org(connection, row.id) if row.kind in ORG_KINDS else None
@@ -380,18 +380,13 @@ def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: b
     return is_eligible(connection, device_id, row.user_id)
 
 
-ORG_CENTRAL_KINDS = frozenset({PROGRAM_LOGIN})
-"""The kinds of an admin's request about an organization's subscription that only a valid central executor takes
-(KONZEPT E-95, ADR-1892 section 6 as amended on 2026-12-21, ADR-1882 as amended on 2026-12-21): the login of the
-organization's subscription of the second agent program, which only a central executor's relay opens."""
-
-
 def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, root_key: bytes) -> bool:
     """The device serves an admin's request of `kind` about the organization's subscription (ADR-1892): it holds the
-    organization's credential key (`holds`), and for a kind of `ORG_CENTRAL_KINDS` it is a valid central executor."""
-    if not holds(connection, device_id, org, root_key):
-        return False
-    return kind not in ORG_CENTRAL_KINDS or central.is_executor(connection, device_id, root_key)
+    organization's credential key (`holds`) - one rule for every kind of `ORG_KINDS`, the login of the organization's
+    subscription of the second agent program (`PROGRAM_LOGIN`) as that of its first-program subscriptions
+    (`claude.login`, ADR-1882 amendment of 2026-12-23)."""
+    del kind  # every kind of `ORG_KINDS` goes to the holders of the organization's key alike
+    return holds(connection, device_id, org, root_key)
 
 
 def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
@@ -439,10 +434,10 @@ ORG_REQUEST_KINDS = frozenset({"github.connect"})
 ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check", PROGRAM_LOGIN})
 """The kinds an admin's request names an organization for while the switch `org_subscriptions` is on (ADR-1892): the
 login and the mailbox check of the organization's subscription, and the login of the organization's subscription of
-the second agent program (ADR-1882 as amended on 2026-12-21: its `openai_subscription` record, held by the organization
-like its Claude subscriptions, which only a central executor serves, `_program_login_device`, and stores under the
-organization's credential key, KONZEPT E-95). While answering one the device may write the organization's subscription
-(`_admin_of_named_org`)."""
+the second agent program (ADR-1882 as amended on 2026-12-21 and 2026-12-23: its `openai_subscription` record, held by
+the organization like its Claude subscriptions and stored under the organization's credential key; every device that
+holds that key serves it, the rule of its first-program subscriptions, `org_device`). While answering one the device
+writes only the organization's subscription, never the sender's own record (`_owner_of`)."""
 ORG_SCREEN_KINDS = frozenset({"vnc.open"})
 """The kinds an admin's request names an organization for besides `ORG_SUBSCRIPTION_KINDS`, under the same switch and
 the same device rule: the screen of the check for humans of the organization's login (ADR-106 for ADR-1892). The device
@@ -452,14 +447,30 @@ ORG_KINDS = ORG_SUBSCRIPTION_KINDS | ORG_SCREEN_KINDS
 listed, delivered and kept by the device rule of the organization's key (`serves`)."""
 
 
-def _admin_of_named_org(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
-    """The request names the organization `owner_id` and its sender is still an active admin of it (ADR-1892): the
-    device writes the organization's subscription while answering it."""
-    return (
-        row.kind in ORG_SUBSCRIPTION_KINDS
-        and request_org(connection, row.id) == owner_id
-        and rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=owner_id)
-    )
+def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
+    """`owner_id` is the one owner the request authorizes a write of (`authorizes_write`): for a request of
+    `ORG_SUBSCRIPTION_KINDS` that names an organization that organization, while the sender is still an active admin of
+    it (ADR-1892) - the device writes the organization's subscription while answering it, and nothing of the sender;
+    for every other request its sender."""
+    org = request_org(connection, row.id) if row.kind in ORG_SUBSCRIPTION_KINDS else None
+    if org is None:
+        return row.user_id == owner_id
+    return org == owner_id and rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org)
+
+
+def bind_record(connection: Connection, request_id: UUID, record_id: str) -> bool:
+    """Bind a `program.login` request to the record its first stored write named, in the write's transaction (the
+    migration `20261223200001_transfer_login_replay_order`): False when the request is bound to another record
+    already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
+    another owner meanwhile - can then never create a second record of the same login under the former owner: the
+    repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
+    of another kind binds nothing (True)."""
+    row = connection.execute(
+        "UPDATE hub.device_request SET credential_id = COALESCE(credential_id, %s::uuid) WHERE id = %s AND kind = %s"
+        " RETURNING credential_id",
+        (record_id, request_id, PROGRAM_LOGIN),
+    ).fetchone()
+    return row is None or str(row[0]) == str(UUID(record_id))
 
 
 def request_org(connection: Connection, request_id: UUID) -> UUID | None:
@@ -570,8 +581,8 @@ def _require_device(
     kind: str = "",
 ) -> None:
     """The device may take the request: one the user may reach (`403 device_not_assigned` otherwise) - for a request
-    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key,
-    a valid central executor for a kind of `ORG_CENTRAL_KINDS` (`org_device`) -, and, for a new request (not a step
+    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key
+    (`org_device`) -, and, for a new request (not a step
     that `follows` a chain running there already, which is running work), one whose runner meets the minimum
     runner version (KONZEPT E-89, `409 peer_outdated` with the device)."""
     if org_holder is not None:
@@ -601,8 +612,7 @@ def create_request(
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
     certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`);
     `org_subscriptions` the switch of ADR-1892: an admin's request of `ORG_KINDS` about an organization's subscription
-    names the organization (`org_id`) and goes to a device that holds its credential key, for `ORG_CENTRAL_KINDS` a
-    valid central executor (`org_device`)."""
+    names the organization (`org_id`) and goes to a device that holds its credential key (`org_device`)."""
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )
@@ -874,11 +884,15 @@ def authorizes_write(
     addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
     device is still the device of the newest main session of the owner's hosted orchestrator
     (`hosted.newest_main_device`, as `_telegram_slot` checks it at the request) - the device only, not the session, so a
-    device the orchestrator moved away from writes nothing more."""
+    device the orchestrator moved away from writes nothing more.
+
+    A request authorizes exactly one owner (`_owner_of`): a request of `ORG_SUBSCRIPTION_KINDS` that names an
+    organization writes only that organization's record, while its sender is still an active admin of it - never the
+    sender's own record, also for a device that holds both keys; any other request writes only its sender's own."""
     row = load(connection, request_id)
     return (
         row is not None
-        and (row.user_id == owner_id or _admin_of_named_org(connection, row, owner_id))
+        and _owner_of(connection, row, owner_id)
         and row.device_id == device_id
         and row.active(now)
         and kind in CREDENTIAL_KINDS.get(row.kind, frozenset())

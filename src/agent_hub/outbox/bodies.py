@@ -101,6 +101,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "vault.web_request",
     "session.context_fact",
     "session.target_moved",
+    "session.stopped_early",
     "vault.ssh",
     "vault.telegram",
     "mail.write",
@@ -151,6 +152,7 @@ OPERATION_ERROR_CODES = (
     "merge_release_base",
     "runner_outdated",
     "params_lost",
+    "question_needs_reason",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -243,6 +245,7 @@ OperationErrorCode = Literal[
     "merge_release_base",
     "runner_outdated",
     "params_lost",
+    "question_needs_reason",
 ]
 
 
@@ -726,8 +729,9 @@ class AccessRefusedBody(Strict):
     `record_invalid` (the record does not verify), `token_expired`, `unreadable` (the record does not open on the
     device, or the token file is not the runner's own or not readable), `missing` (no such record, file or key),
     `order_invalid` (the order names nothing the runner can provision), `model_not_served` (the ordered access does
-    not serve the session's model) or `logs_read` (an order of DFX access for a task that has read production logs,
-    or whose claim the hub refused, ADR-775 section 3)."""
+    not serve the session's model) or `logs_read` (an order outside the permitted provider families - DFX access, or
+    from a runner older than 2026-12-23 an own access of the second program's family - for a task that has read
+    production logs, or whose claim the hub refused, ADR-775 section 3)."""
 
     session_id: Uuid7
     seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
@@ -1379,6 +1383,24 @@ class TargetMoved(Strict):
     at: Time
 
 
+class StoppedEarly(Strict):
+    """`session.stopped_early` (#2194): the final text of a main session's turn matched the hub's early-stop rule in
+    its guest - a question in plain text, an announced next step or open work (`cause`); `rule` the version the guest
+    applied, `at` the time of its idle record, `turn` the runner's number of that turn (#2310) - never the text."""
+
+    rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    cause: Literal["question", "announced", "open"]
+    at: Time
+    turn: Annotated[int, Field(ge=1, le=2_147_483_647)] | None = None
+    """The runner's number of the reported turn (`runner.session_turn`, contracts/changes/EARLY-STOP-TURN.md); absent
+    from a runner before #2310, never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> StoppedEarly:
+        _absent_not_null(self, ("turn",))
+        return self
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1447,6 +1469,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.pr_missing": PrMissing,
     "session.context_fact": ContextFact,
     "session.target_moved": TargetMoved,
+    "session.stopped_early": StoppedEarly,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1500,6 +1523,7 @@ class AuditBody(Strict):
         "vault.web_request",
         "session.context_fact",
         "session.target_moved",
+        "session.stopped_early",
         "vault.ssh",
         "vault.telegram",
         "mail.write",

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.todo_add.json",
+  "title": "audit detail task.todo_add",
+  "description": "detail of audit rows with action task.todo_add: a to-do was added to the task (task_id of the row; pull-request-records.md, The to-do list of a task) by a person or a session: todo_id, its position and its state after the change; the text stays sealed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "todo_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "position": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "done",
+        "dropped"
+      ]
+    }
+  },
+  "required": [
+    "todo_id",
+    "position",
+    "state"
+  ],
+  "additionalProperties": false
+}

@@ -24,10 +24,12 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any
 
-from agent_hub.agents import acceptance
+from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 
 FIELD = "review2_models"
+FALLBACKS = review2_fallback.FIELD
+"""`review2_fallbacks` of the device state (ADR-1882 amendment of 2026-12-23, `fallbacks`)."""
 _DECIDED: dict[tuple[int, Callable[[str], bool], bool], Mapping[str, str]] = {}
 """The decision per shipped policy, acceptance and whether every device the hub gives gate work takes it
 (`policy.gates_take_decision`, module docstring)."""
@@ -45,3 +47,19 @@ def models() -> dict[str, str]:
         _DECIDED.clear()  # one release has one decision: a test's other inputs replace it, nothing piles up
         _DECIDED[key] = found
     return dict(found)
+
+
+TASK_MODELS = review2_fallback.TASK_MODELS
+"""`review2_task_models` of the device state (ADR-1882, second amendment of 2026-12-23)."""
+
+
+def fallbacks_and_task_models(connection: Any, tasks: list[Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`review2_fallbacks` and `review2_task_models` of the device state in one statement
+    (`review2_fallback.of_tasks_and_models`, ADR-1191). `review2_fallbacks` (ADR-1882 amendment of 2026-12-23): per
+    task of `tasks` whose Review 2 fell back to the base's model, the newest reason, the model it ran on and the
+    preferred model - visible for the device and through it for the platform's views, no gate of the device reads it.
+    `review2_task_models` (second amendment): per task none of whose accesses can start a preferred Review 2 model in
+    effect, that model with the base's `review2_model` the hub decided for the task's pull requests instead; the device
+    names it in `github.get_pull_request` for a session of the task (`agent_runner.github.review2_decision.for_task`)
+    and every gate of the hub counts it (`review2_fallback.models_of_pulls`)."""
+    return review2_fallback.of_tasks_and_models(connection, tasks)

@@ -25,8 +25,10 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), a `chmod` not committed yet is a change as well: against the head a
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
-   (`merge_prep.digest`). The message tells the session to replace changes only after the person agreed. The data
-   notes whether the guest keeps file modes (`modes`, as for `github.checkout`).
+   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after the person
+   agreed (`human.approval` with the reason `reserved_approval`, ADR-084, KOR-48: deleting uncommitted work is a
+   person's decision, ADR-2194). The data notes whether the guest keeps file modes (`modes`, as for
+   `github.checkout`).
 
 A failure of one of the four requests of steps 1 and 2 (the repository, the pull request, the base tip, the compare),
 including the checks of the shape of its answer, names that request and GitHub's answer instead of the general
@@ -42,7 +44,7 @@ line names the request.
 
 Executor (HOT-43; no slot, nothing waits for a place: everything before the import within `LIMIT_S` seconds, else
 `timeout` with the workspace unchanged - a started import is never cut off; one log line per phase, `Progress`): the
-trees of the merge base, the head and the base tip (`GET /git/commits/{sha}`, `GET /git/trees/{tree}?recursive=1`; a
+trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recursive=1` of each commit, `commit_tree`; a
 truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
@@ -147,8 +149,8 @@ MISSING_BASE = "The base branch of the pull request does not exist."
 TOO_MANY_BLOBS = "The merge needs more single file reads than allowed."
 TREE_TOO_LARGE = "A tree of the merge is too large to list."
 WHAT_TO_DO = (
-    " Commit and push them first. Replace them only when the person who gave the instruction agreed (ask with"
-    " human.question), then call github.merge_base with discard: true."
+    " Commit and push them first, then call github.merge_base again. Call it with discard: true only after the person"
+    " agreed to drop them: ask with human.approval and the reason reserved_approval (ADR-084, ADR-2194)."
 )
 UNPUSHED = "The workspace holds a commit that is not pushed yet: push it first."
 Files = dict[str, tuple[str, str]]
@@ -289,6 +291,35 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
     return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
 
 
+async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
+    """The root tree of `commit` and GitHub's recursive listing of it, in one request: `GET
+    /repos/{r}/git/trees/{commit}?recursive=1` (GitHub's trees API resolves a commit to its root tree and names that
+    tree in the answer's `sha`, so no `GET /git/commits/{commit}` comes before it; ADR-2032). The answer is kept by the
+    response cache like every answer of an object named by its SHA. A tree ID of another format than `fmt`, or one
+    that is the commit's own ID (a tree and a commit never share an ID, so such an answer names no tree), is an invalid
+    answer (`upstream_error`): nothing is written on it. Another tree of the same format passes here, so no caller
+    takes the `sha` as a commit's tree unchecked: `commit._parent_files` requires the tree the listed entries make
+    (`gitobj.listing_root`), and every posted tree is compared with the local one (`commit.upload_tree`)."""
+    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params={"recursive": "1"})
+    listing = ops.obj(answer.data)
+    tree = ops.text(listing.get("sha"), ops.SHA_RE)
+    if gitobj.object_format(tree) != fmt or tree == commit.lower():
+        raise ops.invalid()
+    return tree, listing
+
+
+def listed_entries(listing: Mapping[str, Any]) -> list[Any] | None:
+    """The entries of a recursive listing (member `tree`), None when GitHub cut it (`truncated` true). GitHub names
+    `truncated` in every listing: one whose `truncated` is no boolean or whose `tree` is no list is an invalid answer
+    (`upstream_error`), never taken as a complete listing."""
+    truncated, items = listing.get("truncated"), listing.get("tree")
+    if truncated is True:
+        return None
+    if truncated is not False or not isinstance(items, list):
+        raise ops.invalid()
+    return items
+
+
 async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | None = None) -> Files:
     """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing). `fmt` is the
     repository's object format, taken from the operation's anchor (the pull request's or branch's head); a commit, tree
@@ -297,17 +328,12 @@ async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | No
         fmt = gitobj.object_format(commit)
     elif gitobj.object_format(commit) != fmt:
         raise ops.invalid()
-    answer = await github.request("GET", f"/repos/{repo}/git/commits/{commit}")
-    tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-    if gitobj.object_format(tree) != fmt:
-        raise ops.invalid()
-    answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
-    listing = ops.obj(answer.data)
-    if listing.get("truncated") is True:
+    _tree, listing = await commit_tree(github, repo, commit, fmt)
+    items = listed_entries(listing)
+    if items is None:
         raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
-    items = listing.get("tree")
     try:
-        return gitobj.flatten(items if isinstance(items, list) else [None], fmt)
+        return gitobj.flatten(items, fmt)
     except ValueError:
         raise ops.invalid() from None
 
@@ -495,10 +521,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 await bulkio.run(snapshot.remove, request.context, request.operation.id)
                 raise
     modes = await checkout.keeps_modes(request)
-    # `public`: the repository's tests run on GitHub Actions, never in a work VM (ADR-552)
-    public = info.get("private") is False
     data = {**pull, "base_sha": tip, "merge_base_sha": merge_base, "up_to_date": up_to_date, "modes": modes}
-    data["public"] = public
     return PrecheckResult(data=data)
 
 
