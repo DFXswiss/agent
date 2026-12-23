@@ -1733,6 +1733,11 @@ audit row.
   - Notes: since migration `20261223134000_pull_records`: the clear half of one record of the platform about a core pull request at one head; its sealed half (summary, findings with file and line, prompt, evidence) is an event of the workgroup whose reference is the row's ID, as a milestone's checklist item, and a record the hub gives (`closing`, `notice`) has none.
     Written only by `agent_hub.records.store.insert_record`, with its findings and to-dos in one transaction; nothing calls it while the switches `pull_records`, `task_todos`, `finding_classes` and `records_decide` are off.
     Append-only (`hub.refuse_change()`, E-66): a newer record of a kind at a head stands beside the older one; the uniqueness of the review record of a run and head replaces the claim of the one review comment of a head (ADR-1145).
+  - Columns of a local CI record (migration `20261223200500_pull_record_local_ci`, [pull request records](../pull-request-records.md), "The local CI record"), each NULL without default, set exactly on a `local_ci` record (`pull_record_local_ci_facts`):
+    `base_sha` text (a SHA), `ran_at` timestamptz, `runner_version` integer NULL also there (>= 0, the hub's `device.runner_version` of the registering device), `ci_private` boolean, `ci_omitted` text NULL also there (`markdown`, `readme`, `guard_docs`);
+    `ci_jobs` text[] (job IDs, at most 32), `ci_outcomes` text[] (`pass`, `fail`, `error`, `timeout`, `not_applicable`), `ci_exits` integer[], `ci_durations_ms` integer[] (>= 0) and `ci_timeouts_ms` integer[] (> 0), one element per job in the report's order, the five of equal length, without NULL elements.
+    Unique (`repo_id`, `number`, `head_sha`, `session_id`, `ran_at`) WHERE `kind` = `local_ci` (`pull_record_local_ci`): a session records each run at a head once.
+    No command, job name, output or file is kept.
     Exported with its organization.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`

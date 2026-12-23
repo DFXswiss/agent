@@ -396,7 +396,8 @@ those of before and every device reads as before."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
 extended `review.verdict` stores a review record beside the comment and the page shows the reviews. On, check H3f of
-the registration takes `review_record` (`agent_hub.operations.review_records`), the reader compares each new review
+the registration takes `review_record` (`agent_hub.operations.review_records`), check H3g takes `local_ci_record` of a
+local CI report's comment (`agent_hub.operations.local_ci_records`), the reader compares each new review
 comment with the record of its head, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and
 `head_records`, and the routes of `agent_hub.records.routes` exist; off, the field is ignored, the routes answer as
 unknown ones and nothing reads or writes the records."""

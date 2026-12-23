@@ -95,8 +95,9 @@ def audit_step(
     """The audit row `operation.<state>` (module docstring); `review_record` is what check H3f decided for a
     registration of `review.verdict` (`agent_hub.operations.review_records.outcome`), `local_ci_record` what check H3g
     decided for a `github.comment` of a local CI report, each in the detail only when it decided something;
-    `task_todo`, the digest of an accepted to-do registration's clear field (`agent_hub.records.operations.fingerprint`),
-    and `task_todo_refused`, whether the work of that registration was refused (`agent_hub.records.operations.refused`), each only where it is given."""
+    `task_todo`, the digest of an accepted to-do registration's clear field
+    (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work of that registration was
+    refused (`agent_hub.records.operations.refused`), each only where it is given."""
     append_audit(
         connection,
         AuditRow(

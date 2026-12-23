@@ -173,6 +173,32 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   The two counters `record_agreed` and `record_differed` of `hub.core_pull` hold the result; the Agent API serves them as `counts.agreement`.
 - The to-do a finding finds not done (`reopens`) is carried in the registration but not stored by this step: opening and reopening to-dos from findings is the step of the switch `task_todos`, which passes them to `agent_hub.records.store.insert_record` at the place `agent_hub.operations.review_records.record` names.
 
+### The local CI record
+
+The local CI record is stored in addition to the report comment while the switch `pull_records` is on (`agent_hub.operations.local_ci_records`, check H3g of the registration).
+How it decides the details the order left open:
+
+- No operation is added: the registration of the `github.comment` that posts the report carries the clear facts, as `review.verdict` carries those of a review.
+  So a local agent, the hosted orchestrator and every other device give it by the path that posts the report today.
+- The runner reads the report's machine block with the guard's own parser (`agent_cli.local_ci.parse_comment`) and names the facts as `local_ci_record` beside the sealed parameters, only toward a hub of `limits.api` 13 or later.
+- Only a report of schema `dfx-local-ci/v2` names them, because only that schema names the base.
+  A report of schema `dfx-local-ci/v1`, of another repository, with more than 32 jobs or a time out of the bounds of the columns names nothing and stays a comment alone.
+- The clear facts are the repository, the number, the head, the base, the time the run recorded (`ran_at`), whether the report says the repository is private, why it omitted its jobs (`markdown`, `readme`, `guard_docs`) and per job its ID, result, exit code, duration and time limit in milliseconds.
+  A command, a job's name, an output or a file is never named ([E-67](KONZEPT.md#e-67)).
+- The hub adds the runner version of the registering device as it keeps it (`hub.device.runner_version`, null while unknown); the device does not name it.
+- The session may record the run when its task has a link of the pull request in `hub.core_pull_task`, in any role, and the head is the head the hub keeps.
+- No reason refuses the comment, because the comment is the one that counts until the kind `local_ci` starts.
+  The comment is decided as without the facts, and the answer and the comment's result name whether a record was stored or why not: `not_core`, `ci_facts`, `not_kept`, `stale_head`, `not_linked` or `local_ci_recorded`.
+- A head has one local CI record per session and run: the row is unique on repository, number, head, session and `ran_at` where the kind is `local_ci`.
+  A session that runs the tests again records a second run, and both stay.
+  The same report posted again under a new operation ID is the `duplicate` of the first by the dedupe slot of `github.comment`, so it never answers `local_ci_recorded`.
+- The record is stored when the registration is accepted, before the guard's report gate runs on the device, so a report the gate refuses keeps its record.
+  It says what the session ran, not what the guard counts: the job set of `.github/a38.json` and the order to Review 1 apply where a reader takes the record, from the start of the kind `local_ci` on.
+- The record is clear only: the report's text stays the comment and the sealed parameters of its operation, and the hub writes no sealed half for it.
+- No reader takes the record yet: the approval gate and the guard keep reading the report comment until the kind `local_ci` starts, which needs the devices' read of records from the hub (DFXswiss/agent#2345) and a switch of its own.
+- The page shows the record among the other records of the head, with passed or failed and the count of jobs per result, for members only, as every record.
+- While `pull_records` is off the hub ignores the field, answers every registration as before and stores nothing.
+
 ### What follows a record instead of a comment
 
 - The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction that stores it; the reader parses no review comment into them any more.
@@ -401,6 +427,8 @@ Clear columns only; every text is a sealed event.
 | `hub.task` | one task, as today | gets the count of open to-dos |
 
 - `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
+  It is unique on repository, number, head, session and `ran_at` where the kind is `local_ci`, so a session records each of its runs once.
+  The facts of a local CI record are nullable columns of the same row, set exactly for that kind: the base, `ran_at`, the runner version, whether the repository is private, the reason of an omission, and per job in order its ID, result, exit code, duration and time limit as five arrays of equal length, at most 32.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
 - `hub.task_todo_item` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
   The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
@@ -485,7 +513,7 @@ What the web client decides for the page and for the list of a task (behind `pul
 
 ## Shapes
 
-The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record and its reads of the first step use them behind `pull_records`, and no other route or operation does yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record, the local CI record and their reads of the first step use them behind `pull_records`, and no other route or operation does yet.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 
@@ -493,6 +521,9 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
   Its counts per class follow from the findings; the hub computes them.
   The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
 - A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models`, `counts` by class and the auto-merge class it confirms (null for none).
+  It also has `local_ci` (null for every other kind) with `base_sha`, `ran_at`, `runner_version`, `private`, `omitted`, `passed`, `counts` by result and the `jobs` in order.
+  `passed` is the hub's reading of the report's own check (`agent_cli.local_ci.evaluate`): every job passed with exit code 0 within its limit, or did not apply to an omitted change set.
+  A report that says the repository is not private passes as not applicable, and one without jobs passes only when it omitted them.
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.

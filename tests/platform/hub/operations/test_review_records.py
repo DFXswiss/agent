@@ -681,7 +681,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     unrecorded = parse_decision(ops.register(body).json())
     assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
-    assert runner_record.HUB_API == API
+    assert runner_record.HUB_API <= API  # 12 takes `review_record`; a later API takes it as well
 
 
 @pytest.mark.parametrize(

@@ -212,9 +212,10 @@ export function isPullRecord(value: unknown): value is PullRecord {
   if (!isRecord(value) || !isUuid(value.id) || !isNumber(value.number) || !among(RECORD_KINDS, value.kind))
     return false;
   if (!isSha(value.head_sha) || !isId(value.session_id) || !isId(value.task_id) || !isTime(value.at)) return false;
-  // the facts of a local CI record exactly on one (absent from a hub before them, which stores no such record)
+  // the facts of a local CI record only on one; absent or null from a hub before them, and the page then names only
+  // who gave it
   const local = value.local_ci;
-  if (value.kind === 'local_ci' ? !isLocalCi(local) : !(local === null || local === undefined)) return false;
+  if (local !== null && local !== undefined && (value.kind !== 'local_ci' || !isLocalCi(local))) return false;
   return value.kind === 'review' ? isReview(value.review) : value.review === null;
 }
 

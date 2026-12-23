@@ -192,6 +192,30 @@ describe('the records of the head', () => {
     expect(within(others[0]!).getByTestId('records.record.kind')).toHaveTextContent('Local CI report');
   });
 
+  it('shows whether the local CI run passed and its jobs per result, or who gave it without its facts', async () => {
+    const t = await taskWorld();
+    const job = { id: 'ruff', result: 'pass', exit_code: 0, duration_ms: 4200, timeout_ms: 600000 };
+    const facts = {
+      base_sha: 'e'.repeat(40),
+      ran_at: AT,
+      runner_version: 47,
+      private: true,
+      omitted: null,
+      passed: false,
+      counts: { pass: 1, fail: 1, error: 0, timeout: 0, not_applicable: 0 },
+      jobs: [job, { ...job, id: 'pytest-unit', result: 'fail', exit_code: 1 }],
+    };
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({ head_records: [otherRecord(R3, 'local_ci', { local_ci: facts }), otherRecord(R2, 'local_ci')] }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const cell = await screen.findByTestId('records.record.local_ci');
+    expect(cell).toHaveAttribute('data-passed', 'false');
+    expect(cell).toHaveTextContent('Failed · 2 jobs: 1 passed, 1 failed, 0 not applicable');
+    expect(screen.getAllByTestId('records.record')).toHaveLength(2);
+  });
+
   it('shows no review at a head without one', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [otherRecord(R3, 'notice')] }));
