@@ -71,7 +71,8 @@ NOT_RELEASED, SEALED_USE, RECORD_INVALID = "not_released", "sealed_use", "record
 TOKEN_EXPIRED, UNREADABLE, ABSENT = "token_expired", "unreadable", "missing"
 ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served", "logs_read"
 """The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
-of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
+outside the permitted provider families (DFX access, a family without a direct path) for a task that has read
+production logs (ADR-775 section 3 as amended on 2026-12-23, `model.ordered.outside`)."""
 STATUSES = frozenset({401, 403, 429, 402})
 GATEWAY_REFUSAL = "gateway_refusal"
 """The field of a usage record the gateway answered itself (its turn gate, its budget, a missing credential, a model

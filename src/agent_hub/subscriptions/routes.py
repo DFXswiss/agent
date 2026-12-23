@@ -668,11 +668,21 @@ async def put_subscription_transfer_item(
     if (body.failed is None) == (body.record is None) or (body.record is None) != (body.expected_version is None):
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     effects = Effects()
+    ended: list[str] = []
 
     def work(connection: Any) -> tuple[records.Change | None, UUID | None]:
         if body.failed is not None:
-            orgowned.fail_item(
-                connection, org=found, user=user, transfer_id=transfer, record_id=record_id, reason=body.failed, now=now
+            # the item's state: `failed`, or that of an item that was no longer pending (`orgowned.fail_item`)
+            ended.append(
+                orgowned.fail_item(
+                    connection,
+                    org=found,
+                    user=user,
+                    transfer_id=transfer,
+                    record_id=record_id,
+                    reason=body.failed,
+                    now=now,
+                )
             )
             return None, None
         change = orgowned.put_item(
@@ -687,25 +697,23 @@ async def put_subscription_transfer_item(
             now=now,
             root_key=context.config.platform_root_key,
         )
-        owner = records.load_identity(connection, record_id, KIND)
-        if owner is not None and change.stored:
+        owner = orgowned.moved_record(connection, record_id)
+        if change.stored and owner.kind == KIND:
             _decide_again(connection, effects, owner.owner.id, record_id, now)
-        if owner is None:
+        elif change.stored:
             # the primary subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
             # 2026-12-23): the sessions of the person who held it are decided again right after the answer, as after
             # any change of an own record; the organization's sessions take it with their next decision
             # (`agent_hub.models.occasions`), as after a login of the organization's record
             # (the job's starter is the person whose own record it was or becomes again, `orgowned.put_item`)
-            owner = orgowned.program_record(connection, record_id)
-            if owner is not None and change.stored:
-                pending.credential(connection, effects, user, owner.kind, now)
-        return change, None if owner is None else owner.owner.id
+            pending.credential(connection, effects, user, owner.kind, now)
+        return change, owner.owner.id
 
     change, owner_id = await _in_transaction(context, work)
     if change is None:
-        return {"state": "failed"}
-    if owner_id is not None:
-        await _after(context, change, owner_id, [])
+        return {"state": ended[-1]}
+    assert owner_id is not None  # a stored or repeated item names its record's owner
+    await _after(context, change, owner_id, [])
     effects.flush()
     return {"state": "done", "version": change.version}
 

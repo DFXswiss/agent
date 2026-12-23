@@ -71,7 +71,7 @@ from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import segment
+from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.identities import fetch_identity, list_identities
 from agent_platform.reader import excluded
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
@@ -216,8 +216,12 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
 
 def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --program` (module docstring): the caller's own subscription login of the second
-    program moves to the organization's one record of the kind, without a new login."""
-    found = _own_program(account)
+    program moves to the organization's one record of the kind, without a new login. A login that does not open is
+    `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of it is printed."""
+    try:
+        found = _own_program(account)
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
     if found is None:
         raise PlatformError("invalid_argument", reason="program_missing")
     record_id, version, body = found
@@ -232,8 +236,36 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     ensure_key(account, org)
     job = uuid7()
     body_of_job = {"id": job, "direction": "to_org", "filter": f"program={PROGRAM_KIND}", "subscriptions": [record_id]}
-    account.call("POST", f"{_base(org)}/subscription-transfers", body_of_job)
-    return _resume(account, org, job)
+    return _started_job(account, org, body_of_job)
+
+
+def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Start the job `body` (`POST .../subscription-transfers`) and move its items (`_resume`), for the program login
+    towards the organization and for every way back: a login another job's pending item reserves is
+    `invalid_argument` `transfer_pending` naming that job (the hub's `409 conflict` `duplicate` with `transfer_id`), and
+    every refusal after the start names this job's `transfer_id` (a hub's `detail` is never printed and the tool lists
+    no jobs), so `--job` finds it again. A start whose answer was lost or did not verify (`hub.may_have_taken_effect`)
+    may have been recorded all the same: it names the attempted `transfer_id` with the reason `transfer_unconfirmed`,
+    whose next step looks the job up with `--job` (the hub answers `not_found` when it was not recorded); every verified
+    refusal stays as the hub gave it."""
+    job = str(body["id"])
+    try:
+        account.call("POST", f"{_base(org)}/subscription-transfers", body)
+    except PlatformError as error:
+        pending = error.detail.get("transfer_id")
+        if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "duplicate" and pending:
+            # the login has a pending item of an earlier job, which can still finish: go on with exactly that one
+            raise PlatformError("invalid_argument", reason="transfer_pending", transfer_id=str(pending)) from None
+        if may_have_taken_effect(error):
+            # the hub may hold the job: the failure names its ID, never claiming that it exists
+            error.fields.update(reason="transfer_unconfirmed", transfer_id=job)
+        raise
+    try:
+        return _resume(account, org, job)
+    except PlatformError as error:
+        # the job exists from here on: every refusal names it, so `--job` (or `--back --job`) finds it again
+        error.fields.setdefault("transfer_id", job)
+        raise
 
 
 def _program_id(account: Account, org: str, *, to_org: bool) -> str | None:
@@ -391,14 +423,18 @@ def _move(
             else:
                 version, body = _open(account, record_id, org if target is not None else None)
         except subscriptions.Unverifiable as error:
-            account.call("PUT", url, {"failed": error.code})
+            # the hub answers the item's state: `done` when an earlier write moved it (no failure is recorded then)
+            answer = account.call("PUT", url, {"failed": error.code})
+            if answer.get("state") == "done":
+                return {"id": record_id, "state": "done"}
             return {"id": record_id, "state": "failed", "reason": error.code}
         due = _renewal_due(body, datetime.now(UTC).timestamp()) if program else None
         if due is not None:
-            # a renewal may start while it moves: the item stays pending, and `--job <id>` moves it later
+            # a renewal may start while it moves: the item stays pending, and `--job <transfer_id>` moves it later
+            # (the next step names that, `renewal_due_job`: a new forward job would be refused `duplicate`)
             body.clear()
             retry = format_time(datetime.fromtimestamp(due, UTC))
-            raise PlatformError("invalid_argument", reason="renewal_due", retry_after=retry, transfer_id=job)
+            raise PlatformError("invalid_argument", reason="renewal_due_job", retry_after=retry, transfer_id=job)
         try:
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
@@ -409,9 +445,9 @@ def _move(
         try:
             answer = account.call("PUT", url, {"record": record, "expected_version": version})
         except PlatformError as error:
-            if not retried and program and error.fields.get("hub_error") == "version_conflict":
-                retried = True
-                continue  # a renewal stored a newer version: open it and seal it again
+            if program and not retried and error.fields.get("hub_error") == "version_conflict":
+                retried = True  # a renewal stored a newer version: open it and seal it again, once
+                continue
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
@@ -488,8 +524,7 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
         return {"org_id": org, "subscriptions": []}
     back = uuid7()
     body = {"id": back, "direction": "to_user", "filter": f"back={job}", "subscriptions": done}
-    account.call("POST", f"{_base(org)}/subscription-transfers", body)
-    return _resume(account, org, back)
+    return _started_job(account, org, body)
 
 
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:

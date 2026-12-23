@@ -24,10 +24,17 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
 FAKE_GH = r"""#!/usr/bin/env bash
 # The part of the gh CLI the step uses: `pr list --base B --head H ... --jq ...` answers the number of open release pull
-# requests of the pair, `pr create ... --base B --head H ...` records the call and opens one; FAKE_CREATE=race opens it
-# and fails (a parallel run was first), FAKE_CREATE=fail only fails.
+# requests of the pair, `pr create ... --base B --head H ...` records the call, opens one and prints its address with
+# the next number; FAKE_CREATE=race opens it and fails (a parallel run was first), FAKE_CREATE=fail only fails,
+# FAKE_CREATE=nonumber prints an address without a number. `workflow run ...` records the dispatch with its arguments;
+# FAKE_DISPATCH=fail fails it.
 set -euo pipefail
 cmd="$1 $2"; shift 2
+if [ "$cmd" = "workflow run" ]; then
+  echo "$*" >> "$FAKE_STATE/dispatched"
+  if [ "${FAKE_DISPATCH:-ok}" = fail ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+  exit 0
+fi
 base=""; head=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -41,8 +48,10 @@ case "$cmd" in
   "pr list") if [ -f "$open" ]; then echo 1; else echo 0; fi ;;
   "pr create")
     echo "$head->$base" >> "$FAKE_STATE/created"
+    number=$(( $(wc -l < "$FAKE_STATE/created") + 40 ))
     case "${FAKE_CREATE:-ok}" in
-      ok) touch "$open"; echo "https://github.com/x/y/pull/1" ;;
+      ok) touch "$open"; echo "https://github.com/x/y/pull/$number" ;;
+      nonumber) touch "$open"; echo "https://github.com/x/y/pull/" ;;
       race) touch "$open"; echo "a pull request for $head into $base already exists" >&2; exit 1 ;;
       *) echo "GraphQL: something failed" >&2; exit 1 ;;
     esac ;;
@@ -119,7 +128,9 @@ def released(tmp: Path) -> Origin:
     return origin
 
 
-def run(tmp: Path, origin: Origin, sha: str, create: str = "ok", opened: tuple[str, ...] = ()) -> tuple[int, str, Path]:
+def run(
+    tmp: Path, origin: Origin, sha: str, *, create: str = "ok", opened: tuple[str, ...] = (), dispatch: str = "ok"
+) -> tuple[int, str, Path]:
     """Run the step as the runner does (`bash -e -o pipefail`, the step's env) in an empty work directory."""
     origin.publish()
     state = tmp / "state"
@@ -158,6 +169,7 @@ def run(tmp: Path, origin: Origin, sha: str, create: str = "ok", opened: tuple[s
         "RUNNER_TEMP": str(runner_temp),
         "FAKE_STATE": str(state),
         "FAKE_CREATE": create,
+        "FAKE_DISPATCH": dispatch,
     }
     done = subprocess.run(
         ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", str(script)],
@@ -174,6 +186,14 @@ def run(tmp: Path, origin: Origin, sha: str, create: str = "ok", opened: tuple[s
 def created(state: Path) -> list[str]:
     path = state / "created"
     return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+def dispatched(state: Path) -> list[str]:
+    path = state / "dispatched"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+SOURCE = "platform-release-source.yml"
 
 
 def test_the_job_needs_no_checkout_and_each_branch_has_its_own_group() -> None:
@@ -200,6 +220,9 @@ def test_it_opens_both_missing_release_pull_requests_from_the_commit_graph_only(
     code, out, state = run(tmp_path, origin, origin.tip("develop"))
     assert code == 0, out
     assert created(state) == ["develop->staging", "staging->main"]
+    # each opened pull request gets its release source check on its head branch at once (ADR-943, addendum)
+    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", f"{SOURCE} --ref staging -f pr=42"]
+    assert "develop -> staging: opened https://github.com/x/y/pull/41" in out
     # treeless: the fetch brought commits only, the trees of the tips are still missing in the work directory
     missing = git(tmp_path / "workspace", "rev-list", "--objects", "--missing=print", "origin/main")
     assert any(line.startswith("?") for line in missing.splitlines()), missing
@@ -211,6 +234,8 @@ def test_an_open_release_pull_request_is_kept(tmp_path: Path) -> None:
     assert code == 0, out
     assert "develop -> staging: the release pull request is open" in out
     assert created(state) == ["staging->main"]
+    # the open one got its check when it was opened, and its newer commits start their own runs
+    assert dispatched(state) == [f"{SOURCE} --ref staging -f pr=41"]
 
 
 def test_nothing_to_release_and_a_missing_branch_open_nothing(tmp_path: Path) -> None:
@@ -232,6 +257,8 @@ def test_a_parallel_run_that_opened_it_first_is_no_failure(tmp_path: Path) -> No
     assert "develop -> staging: the release pull request is open (opened by a parallel run)" in out
     assert "staging -> main: the release pull request is open (opened by a parallel run)" in out
     assert created(state) == ["develop->staging", "staging->main"]
+    # the run that opened it dispatches its check
+    assert dispatched(state) == []
 
 
 def test_a_failed_create_fails_the_run_after_the_other_pair(tmp_path: Path) -> None:
@@ -240,7 +267,30 @@ def test_a_failed_create_fails_the_run_after_the_other_pair(tmp_path: Path) -> N
     assert code == 1, out
     assert "::error::develop -> staging: the release pull request could not be opened" in out
     assert created(state) == ["develop->staging", "staging->main"]
-    assert "::error::No release pull request for: develop->staging staging->main" in out
+    assert "::error::The release step failed for: develop->staging staging->main" in out
+    assert dispatched(state) == []
+
+
+def test_a_failed_dispatch_fails_the_run_after_the_other_pair(tmp_path: Path) -> None:
+    """The release pull request is open, but without its check: the run fails, names how to start it by hand, and
+    still opens and checks the other pair."""
+    origin = released(tmp_path)
+    code, out, state = run(tmp_path, origin, origin.tip("develop"), dispatch="fail")
+    assert code == 1, out
+    assert created(state) == ["develop->staging", "staging->main"]
+    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41", f"{SOURCE} --ref staging -f pr=42"]
+    assert "::error::develop -> staging: the release source check of #41 could not be started" in out
+    assert "Run workflow on develop with pr 41" in out
+    assert "::error::The release step failed for: develop->staging staging->main" in out
+
+
+def test_an_address_without_a_number_dispatches_nothing_and_fails_the_run(tmp_path: Path) -> None:
+    origin = released(tmp_path)
+    code, out, state = run(tmp_path, origin, origin.tip("develop"), create="nonumber")
+    assert code == 1, out
+    assert dispatched(state) == []
+    assert "::error::develop -> staging: no pull request number in 'https://github.com/x/y/pull/'" in out
+    assert "::error::The release step failed for: develop->staging staging->main" in out
 
 
 def test_a_failed_ancestry_check_opens_nothing_for_its_pair_and_fails_the_run(tmp_path: Path) -> None:
@@ -251,8 +301,9 @@ def test_a_failed_ancestry_check_opens_nothing_for_its_pair_and_fails_the_run(tm
     code, out, state = run(tmp_path, origin, origin.tip("develop"))
     assert code == 1, out
     assert created(state) == ["develop->staging"]
+    assert dispatched(state) == [f"{SOURCE} --ref develop -f pr=41"]
     assert "::error::staging -> main: the ancestry check failed" in out
-    assert "::error::No release pull request for: staging->main" in out
+    assert "::error::The release step failed for: staging->main" in out
 
 
 def test_the_ancestry_script_comes_from_the_pushed_commit(tmp_path: Path) -> None:
