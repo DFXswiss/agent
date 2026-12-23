@@ -64,7 +64,8 @@ Jobs of the hub that run outside a request are no calls, but they must not hold 
 
 **Amendment (2026-12-23, #2267): the jobs' threads.**
 A worker thread is such a resource.
-Until #2267 every pass of a job ran on the default executor of the served hub's loop (`agent_hub.http.timing.TimedExecutor`, its general lane), whose threads also run the requests' work; the loops of one interval began together, and while 35 passes of 5 ms or more began within 150 ms of each other a request of 13 ms in the database waited 155.6 ms for a thread (inventory [F-PR2267](../hub-call-inventory/F-PR2267.md)).
+Until #2267 every pass of a job ran on the default executor of the served hub's loop (`agent_hub.http.timing.TimedExecutor`, its general lane), whose threads also run the requests' work.
+The loops of one interval began together, and while 35 passes of 5 ms or more began within 150 ms of each other a request of 13 ms in the database waited 155.6 ms for a thread (inventory [F-PR2267](../hub-call-inventory/F-PR2267.md)).
 Since #2267 the job runner (`agent_hub.jobs.runner.JobRunner`) runs every pass on a pool of threads of its own, `agent-hub-job`, as many as `timing.default_workers()`, never on the requests' executor; the pass runs in a copy of the context that names the job, so its statements are still attributed to it.
 The first pass of each loop waits an offset of its own (`spread_offsets`): the jobs of one interval start in even steps below the smaller of the interval and 5 s, at least 150 ms apart with the jobs of #2267's snapshot; after the first pass the cadence is the one before.
 `JobRunner.stop` and `JobRunner.prepare` end the runner's threads; the stop waits for a running pass up to its grace period as before, and a pass still running after it ends on its own thread.
