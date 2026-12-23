@@ -428,6 +428,78 @@ describe('the settings of a topic', () => {
     );
   });
 
+  it('applies an action to the list the hub holds right before the write, never to the read of the page', async () => {
+    const t = await world();
+    const state = hub(t, {
+      listed: true,
+      items: [
+        { issue_type: 'story', type_id: null, hidden: false },
+        { issue_type: 'task', type_id: null, hidden: false },
+        { issue_type: 'bug', type_id: null, hidden: false },
+        { issue_type: 'epic', type_id: null, hidden: false },
+      ],
+    });
+    mount(t, settings(t));
+    await read();
+    // another admin hides Bug after this page was read
+    state.items = state.items.map((item) => (item.issue_type === 'bug' ? { ...item, hidden: true } : item));
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`).length;
+    await choose(screen.getAllByTestId('topicconfig.types.list.item')[3]!, 'topicconfig.type.up');
+    await waitFor(() => expect(screen.getByTestId('topicconfig.notice')).toHaveTextContent('Epic is now at place 3.'));
+    // the list was read again before the write, and Bug stays hidden
+    expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`).length).toBeGreaterThan(reads);
+    expect(state.items).toEqual([
+      { issue_type: 'story', type_id: null, hidden: false },
+      { issue_type: 'task', type_id: null, hidden: false },
+      { issue_type: 'epic', type_id: null, hidden: false },
+      { issue_type: 'bug', type_id: null, hidden: true },
+    ]);
+    await read();
+    // another admin takes Task out of the list and hides Story: actions on them no longer apply and write nothing
+    state.items = state.items
+      .filter((item) => item.issue_type !== 'task')
+      .map((item) => (item.issue_type === 'story' ? { ...item, hidden: true } : item));
+    const rows = screen.getAllByTestId('topicconfig.types.list.item');
+    await choose(rows[1]!, 'topicconfig.type.hide');
+    await waitFor(() =>
+      expect(screen.getByTestId('topicconfig.notice')).toHaveTextContent('The list of types changed meanwhile'),
+    );
+    await read();
+    await choose(screen.getAllByTestId('topicconfig.types.list.item')[0]!, 'topicconfig.type.offer');
+    await waitFor(() => expect(screen.getByTestId('topicconfig.notice')).toHaveTextContent('Story is offered again.'));
+    await read();
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/topics/${TOPIC}/types`)).toHaveLength(2);
+  });
+
+  it('starts the first list from the default one as the hub holds it right before the write', async () => {
+    const t = await world();
+    const state = hub(t, { types: [ownType(id(1))] });
+    name(t, TYPE_KIND, [
+      [id(1), { name: 'Spike' }],
+      [id(2), { name: 'Chore' }],
+    ]);
+    mount(t, settings(t));
+    await read();
+    // an own type created after this page was read is part of the default list the first change stores
+    t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => ({
+      built_in: BUILT_IN,
+      types: [ownType(id(1)), ownType(id(2))],
+      icons: [],
+      colors: [],
+    }));
+    await choose(screen.getAllByTestId('topicconfig.types.list.item')[0]!, 'topicconfig.type.hide');
+    await waitFor(() => expect(screen.getByTestId('topicconfig.notice')).toHaveTextContent('Epic is hidden.'));
+    expect(state.items.map((item) => [item.issue_type, item.type_id, item.hidden])).toEqual([
+      ['epic', null, true],
+      ['story', null, false],
+      ['task', null, false],
+      ['bug', null, false],
+      ['subtask', null, false],
+      ['custom', id(2), false],
+      ['custom', id(1), false],
+    ]);
+  });
+
   it('starts its own list from the default one with the first change', async () => {
     const t = await world();
     const state = hub(t, { types: [ownType(id(1))] });
