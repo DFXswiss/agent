@@ -6,7 +6,8 @@ A transaction that wrote a task under the previous trigger and had not committed
 moves (its backfill) is not seen by that backfill: a status archived meanwhile, which a task of it holds, would be named
 by no move, and once the previous code's job, which read every task, is gone nothing would find the task.
 20261223082312 builds its index concurrently, which waits for every transaction that wrote `hub.task` before the
-build began, and records the moves again after it, in a statement of its own: the task's status is named."""
+build began; once it is recorded, the job `workflows.moves` records the moves again (`moves.handover`): the task's
+status is named."""
 
 from __future__ import annotations
 
@@ -15,12 +16,16 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 
+from agent_core.record.connection import parse_connection_string
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.db.pool import open_pool
+from agent_hub.workflows import moves
 from tests.platform.hub.conftest import HubDatabase, uuid7
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -104,11 +109,19 @@ def test_a_task_written_under_the_previous_trigger_and_committed_after_the_backf
         incoming.commit()
     worker.join(timeout=60.0)
     assert answers == [(f"applied {len(load_migrations())}", 0)]
+    pool = open_pool(parse_connection_string(hub_db.writer_url), min_size=1, max_size=2)
+    try:
+        context = SimpleNamespace(pool=pool, clock=lambda: AT)
+        # the job's first pass after the migration looks at every topic again, then never in this process
+        assert moves.handover(context) == 1
+        assert moves.handover(context) == 0
+    finally:
+        pool.close()
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         held = writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (task,)).fetchone()
-        moves = writer.execute(
+        recorded = writer.execute(
             "SELECT statuses, state, org_id FROM hub.topic_move WHERE topic_id = %s", (TOPIC,)
         ).fetchall()
     # the task holds the archived status, and a running move of its topic names it: the job moves it
     assert held == (GOING,)
-    assert moves == [([GOING], "running", ORG)]
+    assert recorded == [([GOING], "running", ORG)]

@@ -233,7 +233,8 @@ SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, now(), 'running', 0, now(
   CROSS JOIN LATERAL (
     SELECT ARRAY(
       SELECT DISTINCT t.status_id FROM hub.task t JOIN hub.workflow_status s ON s.id = t.status_id
-       WHERE t.topic_id = w.topic_id AND (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)
+       WHERE t.topic_id = w.topic_id AND t.org_id = w.org_id
+         AND (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)
        ORDER BY t.status_id
     ) AS statuses
   ) g

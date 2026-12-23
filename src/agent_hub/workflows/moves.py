@@ -148,7 +148,7 @@ BUSY_SECONDS = 1
 PROBES_MAX = 50
 """The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
 PASS_STEPS = 50
-"""The steps of one pass: at most 500 tasks."""
+"""The steps of one pass: at most 250 tasks (`BATCH` each)."""
 PAUSE_SECONDS = 0.01
 """The pause after each step: the job runs in the hub's process, and its work in one stretch takes a share of a core
 that a request waits for (as the follow job, inventory V39)."""
@@ -754,12 +754,102 @@ def _one_step(context: Any, move: Move) -> int:
     return count or 0
 
 
+HANDOVER_VERSION = 20261223082312
+"""The migration whose recorded version says that no writer of the previous trigger is left (`handover`)."""
+HANDOVER_DAYS = 7
+"""How long after that migration the job looks for tasks the previous trigger's writers left behind (`handover`)."""
+HANDOVER_TOPICS = 20
+"""The topics `handover` looks at in one pass, each in a transaction of its own."""
+HANDOVER_SQL = (
+    "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
+    " moved, generation) SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, %(now)s, 'running', 0, %(now)s, 0, 1"
+    " FROM hub.topic_workflow w CROSS JOIN LATERAL (SELECT ARRAY("
+    " WITH RECURSIVE held(id) AS ("
+    " SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id IS NOT NULL"
+    " ORDER BY t.status_id LIMIT 1)"
+    " UNION ALL SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id > held.id"
+    " ORDER BY t.status_id LIMIT 1) FROM held WHERE held.id IS NOT NULL)"
+    " SELECT held.id FROM held JOIN hub.workflow_status s ON s.id = held.id"
+    " WHERE (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)"
+    " AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id = held.id"
+    " AND t.org_id = w.org_id)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.topic_move m WHERE m.topic_id = w.topic_id AND m.org_id = w.org_id"
+    " AND m.state <> 'done' AND (held.id = ANY(m.statuses) OR m.cursor_status = held.id))"
+    " ORDER BY held.id) AS statuses) g"
+    " WHERE w.topic_id = %(topic)s AND cardinality(g.statuses) > 0" + _UPSERT
+)
+"""The move of one topic's statuses that its organization's tasks hold, that are no live status of the topic's
+workflow and that no running or failed move of the topic names: the distinct statuses of the topic's tasks read by
+skipping through the index `task_topic_status` (one probe per status), joined into the topic's move as a change does.
+No row when nothing was left behind."""
+_HANDOVER: dict[int, tuple[Any, UUID | None]] = {}
+"""Per pool of this process: the last topic `handover` looked at, None once it looked at every topic."""
+
+
+def handover(context: Any) -> int:
+    """The handover from the previous trigger (ADR-906 section 12, invariant 6; migration
+    `20261223082312_task_topic_status`): a transaction that wrote a task under the trigger before
+    `20261223082311_topic_move`, which took no lock of the workflow's row, and committed after that migration recorded
+    the moves, may have left its task in a status that went and that no move names. Once `HANDOVER_VERSION` is
+    recorded no such transaction is left (its concurrent index build waited for each), so the job then looks at every
+    topic once more - `HANDOVER_TOPICS` per pass, in the order of their IDs, each in a transaction of its own that waits
+    for no lock longer than `ROW_LOCK_WAIT_MS` - and records what it finds (`HANDOVER_SQL`). It does so once per process
+    of the hub for `HANDOVER_DAYS` after the migration, so a restart in the middle starts it again; afterwards it reads
+    one row per pass and does nothing. The topics it recorded a move for."""
+    pool = context.pool
+    kept = _HANDOVER.get(id(pool))
+    after = FIRST_ID if kept is None or kept[0] is not pool else kept[1]
+    if after is None:
+        return 0
+    with context.pool.connection() as connection:
+        due_now = connection.execute(
+            "SELECT 1 FROM hub.schema_version WHERE version = %s"
+            " AND applied_at > pg_catalog.now() - make_interval(days => %s)",
+            (HANDOVER_VERSION, HANDOVER_DAYS),
+        ).fetchone()
+        if due_now is None:
+            recorded = connection.execute(
+                "SELECT 1 FROM hub.schema_version WHERE version = %s", (HANDOVER_VERSION,)
+            ).fetchone()
+            if recorded is not None:
+                _HANDOVER[id(pool)] = (pool, None)
+            return 0
+        topics = [
+            row[0]
+            for row in connection.execute(
+                "SELECT topic_id FROM hub.topic_workflow WHERE topic_id > %s ORDER BY topic_id LIMIT %s",
+                (after, HANDOVER_TOPICS),
+            ).fetchall()
+        ]
+    recorded_moves = 0
+    for topic in topics:
+        try:
+            with transaction(context.pool) as connection:
+                connection.execute(
+                    "SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",)
+                )
+                found = connection.execute(HANDOVER_SQL + " RETURNING 1", {"topic": topic, "now": context.clock()})
+                recorded_moves += len(found.fetchall())
+        except _TRANSIENT as error:
+            # the topic is looked at again in the next pass
+            LOG.warning("workflows.moves: the handover of a topic failed with %s", type(error).__name__)
+            return recorded_moves
+        _HANDOVER[id(pool)] = (pool, topic)
+    if len(topics) < HANDOVER_TOPICS:
+        _HANDOVER[id(pool)] = (pool, None)
+    if recorded_moves:
+        LOG.warning("workflows.moves: the handover recorded the moves of %d topics", recorded_moves)
+    return recorded_moves
+
+
 def run(context: Any) -> int:
     """One pass of the job `workflows.moves` (module docstring): the number of tasks it moved (logged when there were
-    some). Fair to every move: a pass goes in rounds, each round one step of every due move in turn (`due_moves`,
-    oldest `next_at` first), at most `PASS_STEPS` steps in all; and a step that moved tasks puts its move behind the
-    others (`next_at`), so the next round or pass starts with the moves that waited. A small move of another
-    organization ends within its first round, whatever a large one recorded before it holds."""
+    some). First the handover from the previous trigger (`handover`). Fair to every move: a pass goes in rounds, each
+    round one step of every due move in turn (`due_moves`, oldest `next_at` first), at most `PASS_STEPS` steps in all;
+    and a step that moved tasks puts its move behind the others (`next_at`), so the next round or pass starts with the
+    moves that waited. A small move of another organization ends within its first round, whatever a large one
+    recorded before it holds."""
+    handover(context)
     total = steps = 0
     while steps < PASS_STEPS:
         with context.pool.connection() as connection:
