@@ -439,9 +439,12 @@ Each step is complete in itself and behind its own switch.
 - The comments end, repository by repository, and the link line is written.
   Before a repository whose checks of `.agent/ci.json` the CI controller runs leaves comments, the hub offers the start of the comment command `/agent-ci run <head sha> [<check> ...]` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
   The action does what the command does: it names the current head of an open pull request and optionally checks, light or heavy; without names it starts every heavy check of the base's definition.
-  It starts a check that already has a run on the head only when that run ended `error`.
-  A heavy check it starts still waits for the Review 1 of the head, which is then the record.
-  The head of a release pull request `staging` -> `main` of a controller entry with `release=staging>main` needs no action: its heavy checks start by themselves ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+  Within one run of the controller it starts a check that already has a run on the head only when that run ended `error`.
+  After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error`.
+  On an ordinary head every check it starts, light or heavy, still waits for the Review 1 of the head, which is then the record.
+  The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
+  The head of a release pull request `staging` -> `main` of a controller entry with `release=staging>main` starts its heavy checks by itself only while the pull request is no draft or carries the label `ci` ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+  On a draft without `ci` it starts none, and there the action still starts the checks it names.
   The comment command keeps working until then.
   The link line comes in two steps.
   First the runner's write and the rule for pull request texts (pull request #2279).
@@ -681,8 +684,13 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
 - `src/agent_runner/ci/github.py:1204`: once per poll the CI controller reads the newest 100 comments of the whole repository for a line `/agent-ci run <head sha> [<check> ...]` ([ADR-889](adr/889-one-ci-start-rule.md)).
   A command counts only when its author is a person's account (GitHub type `User`, never a bot or an App) with the permission `admin`, `maintain` or `write` on the repository; a session posts it only on a person's explicit order.
   It starts the named checks of `.agent/ci.json`, light or heavy, for exactly the current head of an open pull request; without names, every heavy check of the base's definition.
-  A named light check runs also on a draft without the label `ci`; a heavy check so started still waits for the head's Review 1 comment ([ADR-655](adr/655-full-suite-after-review-1.md)).
-  A check that already has a run on the head starts again only when that run ended `error`; a command for another head starts nothing.
+  A named light check runs also on a draft without the label `ci`.
+  On an ordinary head every check so started, light or heavy, still waits for the head's Review 1 comment ([ADR-655](adr/655-full-suite-after-review-1.md), `src/agent_runner/ci/controller.py:705` to `src/agent_runner/ci/controller.py:708`).
+  The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance and waits for none (`src/agent_runner/ci/controller.py:2419` to `src/agent_runner/ci/controller.py:2429`, ADR-1929 point 4).
+  Within one run of the controller a check that already has a run on the head starts again only when that run ended `error`.
+  After a restart a new command starts a heavy check again whatever its earlier end, and a light check only after `error` (`src/agent_runner/ci/controller.py:1877` to `src/agent_runner/ci/controller.py:1891`, `src/agent_runner/ci/controller.py:2515` to `src/agent_runner/ci/controller.py:2518`, ADR-1929 point 6).
+  The heavy checks of a `staging` -> `main` release head start by themselves only while the pull request is no draft or carries `ci` (`src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433`, `src/agent_runner/ci/controller.py:2531`, ADR-1929 point 7); on a draft without `ci` only a command starts them.
+  A command for another head starts nothing.
   The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch` or `release suites`.
   `images/harness/RULES.md:864` to `images/harness/RULES.md:865` names the command and `workflow_dispatch` to sessions.
   `src/agent_hub/prflow/triggers.py:57` lists it as a command that is `ignored` once the hub alone coordinates the repository.
