@@ -23,7 +23,6 @@ import {
 import { historyRange, loadSummary, type Summary, type VariantName } from '../../core/subscriptions/summary';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
-import { syncAddresses } from './addressBook';
 
 export const REFRESH_MS = 60_000;
 
@@ -70,9 +69,8 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     let live = true;
     openSubscriptions(app.tasks, list).then(
       (found) => {
-        // the addresses of the opened records for the members who may only use them (`syncAddresses`, owner order of
-        // 2026-12-23): written in the background, whatever the page shows meanwhile
-        void syncAddresses(app.tasks, found).catch(() => undefined);
+        // no address is sealed for the members from here (`subscription.address`): its writes are stopped until their
+        // design is settled, because its events are permanent (ADR-1892 section 6b, stop of 2026-12-23)
         if (!live) return;
         setRows(found);
         setError(null);
