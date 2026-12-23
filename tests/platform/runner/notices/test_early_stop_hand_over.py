@@ -11,6 +11,7 @@ handed a waiting instruction first and then the continuation, and read the turn 
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -163,5 +164,91 @@ def test_a_working_session_holds_it(store_dsn: str, rig: Any) -> None:
         await _idle(pool, "working")
         assert await delivery.hand(_context(), NOTICE) == delivery.HELD
         assert env.prompts == []
+
+    _run(store_dsn, body)
+
+
+def test_a_prompt_with_still_gives_way_to_a_waiting_instruction_before_the_lock(store_dsn: str, rig: Any) -> None:
+    """`drivers.deliver` with `still`: an instruction of a person that waits is neither handed first nor followed; the
+    hand-over ends before it takes the session's lock and asks `still` nothing."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        locked: list[bool] = []
+        asked: list[bool] = []
+
+        async def entered() -> None:
+            locked.append(True)
+
+        async def still() -> bool:
+            asked.append(True)
+            return True
+
+        deliverer = Locking(env, entered)
+        rig(deliverer)
+        await _idle(pool)
+        await _person(pool, "pending")
+        handed = await drivers.deliver(_context(), MAIN, PROMPT, TEXT, line=LINE, still=still)
+        assert (handed, locked, asked, env.prompts, deliverer.advanced) == (False, [], [], [], [])
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("state", [None, "suspended", "resuming", "stopped", "failed"])
+def test_running_vm_answers_none_and_never_resumes(store_dsn: str, rig: Any, state: str | None) -> None:
+    """`prompts.wake.running_vm`: no VM for a session the runner does not know (None), one that is paused or on its
+    way back, and one that ended - and no resume for any of them."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        deliverer = Locking(env)
+        rig(deliverer)
+        if state is not None:
+            await _idle(pool, state)
+        assert await prompts_wake.running_vm(deliverer, MAIN) is None
+        assert deliverer.resumed == []
+
+    _run(store_dsn, body)
+
+
+def test_running_vm_of_an_idle_session_is_its_running_vm(store_dsn: str, rig: Any) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        deliverer = Locking(env)
+        rig(deliverer)
+        await _idle(pool)
+        found = await prompts_wake.running_vm(deliverer, MAIN)
+        assert (found.id, deliverer.resumed) == ("vm-00000001", [])
+
+    _run(store_dsn, body)
+
+
+def test_idle_turn_without_a_deliverer_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(delivery, "deliverer_for", lambda _context: None)
+
+    async def body() -> None:
+        assert await delivery.idle_turn(_context(), MAIN) is None
+
+    asyncio.run(body())
+
+
+def test_idle_turn_of_a_session_the_runner_does_not_know_is_none(store_dsn: str, rig: Any) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Env(pool)))
+        assert await delivery.idle_turn(_context(), MAIN) is None
+
+    _run(store_dsn, body)
+
+
+def test_idle_turn_names_the_state_and_the_last_accepted_prompt(store_dsn: str, rig: Any) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Env(pool)))
+        await _idle(pool)
+        before = await delivery.idle_turn(_context(), MAIN)
+        await _person(pool, "accepted")
+        after = await delivery.idle_turn(_context(), MAIN)
+        assert before is not None and after is not None
+        assert (before[0], after[0]) == ("idle", "idle")
+        assert before != after
 
     _run(store_dsn, body)

@@ -556,6 +556,23 @@ def test_a_report_is_bound_to_its_own_turn_end_once(ops: Ops) -> None:
     assert _decide(ops, now) == {}
 
 
+def test_a_report_of_a_turn_end_beyond_the_newest_transitions_is_no_case(ops: Ops) -> None:
+    """`store.TURN_SCAN_LIMIT`: a report reaches the hub right after its own transition, so a turn end further back
+    than the session's newest `TURN_SCAN_LIMIT` transitions is a report so late that newer turns ended since - it
+    stores nothing; the same turn end within them stores its case."""
+    now = _now(ops)
+    _task, session = ops.session()
+    first = now - timedelta(minutes=80)
+    _turn(ops, session, first)  # its end at first + 1 minute
+    for index in range(store.TURN_SCAN_LIMIT // 2):  # two transitions each: the first turn's end falls out of the scan
+        _turn(ops, session, first + timedelta(minutes=2 + 2 * index))
+    assert _report(ops, session, first + timedelta(minutes=1)) == [(SEQ[0], "ok", None)]
+    assert _events(ops, session) == []
+    last = first + timedelta(minutes=2 * (store.TURN_SCAN_LIMIT // 2) + 1)  # the newest turn's end
+    assert _report(ops, session, last) == [(SEQ[0], "ok", None)]
+    assert _events(ops, session) == [("found", None, None)]
+
+
 @pytest.mark.parametrize("version", [rule.VERSION + 1, 2**31 - 1])
 def test_a_report_of_a_rule_version_the_hub_never_wrote_is_refused(ops: Ops, version: int) -> None:
     now = _now(ops)
