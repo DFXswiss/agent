@@ -1643,9 +1643,7 @@
                 "$ref": "../common.json#/$defs/uuid"
               },
               "cpus": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 64
+                "$ref": "../common.json#/$defs/vm_cpus"
               },
               "state": {
                 "type": "string",

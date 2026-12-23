@@ -358,8 +358,10 @@ class RemoteShell:
             "input": stdin is not None,
         }
         start = out.tell() if out is not None and not isinstance(out, Path) and out.seekable() else None
-        for attempt in range(ATTEMPTS):
-            if attempt and start is not None and out is not None and not isinstance(out, Path):
+        attempt = 0
+        while True:  # each attempt returns its answer or fails; the last failure is raised (`ATTEMPTS`)
+            attempt += 1
+            if attempt > 1 and start is not None and out is not None and not isinstance(out, Path):
                 out.seek(start)  # the repetition answers the whole output again: what the broken one wrote goes
                 out.truncate()
             pending = self._pending[call] = _Pending(out, limit)
@@ -375,7 +377,7 @@ class RemoteShell:
                     # only the stream this attempt was sent on; an opener that failed opened none, so the current
                     # stream (another call's, reopened meanwhile) is left as it is
                     await self._drop(link)
-                if attempt == ATTEMPTS - 1:
+                if attempt >= ATTEMPTS:
                     raise
             finally:
                 found = self._pending.pop(call, None)
@@ -383,7 +385,6 @@ class RemoteShell:
                     found.sink.close()
                 if found is not None and found.done is not None and found.done.done() and not found.done.cancelled():
                     found.done.exception()  # retrieved: a failure that ended this attempt is no unhandled error
-        raise LinkBroken("attempts")  # pragma: no cover - the loop returns or raises
 
     async def _connected(self) -> Link:
         async with self._lock:
