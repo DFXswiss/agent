@@ -91,6 +91,12 @@ class Hub:
         state = self.log.state
         return {principal for principal in state.principals if state.is_admin(principal)}
 
+    def unassign_device(self) -> None:
+        """Log entries of `alice` that take the device out of its workgroup: no reader of the key any more."""
+        self.builder.add("device_unassign", "alice", device=v.pid("device"), wg=v.W0)
+        self.builder.add("rotate", "alice", scope="wg", scope_id=v.W0, epoch=2)
+        self.log = verify_log(self.builder.entries, v.sig_pk("alice"))
+
     def demote(self, label: str) -> None:
         """A log entry of `alice` that makes `label` a member: no admin and no reader of the key any more."""
         self.builder.add("role", "alice", subject=v.pid(label), role="member")
@@ -474,6 +480,67 @@ def test_a_kas_login_of_an_author_who_never_read_the_key_stays_refused(hub: Hub)
         orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
     assert refused_rotation.value.fields["reason"] == "author_not_writer"
     assert hub.epoch == 1
+
+
+def _forged(hub: Hub, label: str, epoch: int, version: int) -> Json:
+    """A `kas` record of the organization signed by `label` under the organization's key of `epoch`, as a hub could
+    serve it."""
+    assert hub.org_record is not None
+    fields = new_header(
+        id=hub.org_record["header"]["id"],
+        owner=hub.org,
+        kind="kas",
+        version=version,
+        epoch=epoch,
+        author=v.pid(label),
+        ts=TS,
+    )
+    body = body_json({"login": KAS_LOGIN, "password": "KASCANARY-forged"})
+    return seal_credential(hub.keys[epoch][0], fields, body, v.identity(label).sig)
+
+
+def _all_refused(hub: Hub, alice: Person) -> None:
+    """show, reveal, the dry run of `--from-kas` and the rotation refuse the served record: `author_not_writer`."""
+    for command in (orgkas.show, orgkas.reveal):
+        with pytest.raises(PlatformError) as refused_read:
+            command(cast(Any, alice), _args())
+        assert refused_read.value.fields["reason"] == "author_not_writer", command
+    dry = SimpleNamespace(id=None, all_missing=True, dry_run=True, wait=0, device=None, org=None)
+    with pytest.raises(PlatformError) as refused_dry:
+        kas_mailbox.from_kas(cast(Any, alice), dry, cast(Any, None))
+    assert refused_dry.value.fields["reason"] == "author_not_writer"
+    epoch = hub.epoch
+    with pytest.raises(PlatformError) as refused_rotation:
+        orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert refused_rotation.value.fields["reason"] == "author_not_writer"
+    assert hub.epoch == epoch
+    assert hub.reveals == []
+
+
+def test_a_former_admin_cannot_sign_under_an_older_epoch_after_the_rotation(hub: Hub, kas_api: KasFake) -> None:
+    """After the former admin left and the key was rotated, a record it signs under an epoch it still holds (1) is not
+    under the newest epoch the reading admin holds (2): the former-reader rule refuses it everywhere."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice)
+    hub.demote("carol")
+    orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert hub.org_record is not None
+    hub.org_record = _forged(hub, "carol", 1, int(hub.org_record["header"]["version"]) + 1)
+    assert 1 in carol.org_cred_keys(hub.org)  # the former admin holds the old epoch, never the new one
+    _all_refused(hub, alice)
+    assert kas_api.calls == []
+
+
+def test_a_device_that_was_a_reader_never_writes_the_kas_login(hub: Hub, kas_api: KasFake) -> None:
+    """A device reader that left (its workgroup unassigned by a log entry) is no former author of the KAS login, also
+    under the newest epoch: no device writes the organization's record."""
+    alice = person(hub, "alice")
+    store(alice)
+    assert v.pid("device") in hub.keys[1][1]  # the device held epoch 1
+    hub.unassign_device()
+    hub.org_record = _forged(hub, "device", 1, 2)
+    _all_refused(hub, alice)
+    assert kas_api.calls == []
 
 
 # --- the move ---

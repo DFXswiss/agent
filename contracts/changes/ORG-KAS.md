@@ -28,5 +28,7 @@ Everything new is behind the feature `org_kas` (`config.response.json`); off, no
 
 ## Order of deployment
 - The hub deploys first.
-- A tool or web client from before against the new hub: its `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; its `subscriptions org-rotate` seals the organization's `kas` record again from `program_records`, so the rotation stays complete; it knows no route of the organization's KAS login.
+- A tool or web client from before against the new hub: its `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; it knows no route of the organization's KAS login.
+  Its `subscriptions org-rotate` seals the organization's `kas` record again from `program_records` only while the record's author is still a reader of the organization's key: it knows only the rule of the current readers, so once the admin who stored the record has left, its all-or-nothing rotation is blocked by the record.
+- Condition of switching `org_kas` on: every admin's agent tool and the web client are updated first (they know the rule of a former admin, ADR-418 as amended: the author may be a former admin or admin's agent, never a device, and only under the newest epoch the client holds).
 - A new client against a hub from before: the routes answer `404 not_found` (unknown route), `GET /v1/config` names no `org_kas` (off), so the client keeps the user's record as before and moves nothing.

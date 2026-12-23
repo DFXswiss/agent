@@ -60,8 +60,10 @@ Their only readers are the organization's devices; an admin wraps each epoch but
   its signature verifies under the key that log names for the author, and its epoch is an epoch of `OCK` the hub holds; else it is `unverifiable`.
   A member that is no admin, a removed or demoted admin, a revoked agent, a device outside the organization's workgroups or decertified, and an admin of another organization write nothing that verifies.
   Like the stored wraps of the admins, the verdict does not read the switch `org_subscriptions`.
-  *Amended 2026-12-23 ([ADR-418](418-subscription-mailboxes-from-kas.md), "The author of the organization's record: a former reader"):* the organization's `kas` record, which the hub's verdict does not judge, is opened by the clients also when its author was a reader of `OCK` in an earlier state of the verified log and left.
-  So the remaining admins read it and the all-or-nothing rotation is not blocked; every other record of the organization keeps the rule of the current readers.
+  *Amended 2026-12-23 ([ADR-418](418-subscription-mailboxes-from-kas.md), "The author of the organization's record: a former reader"):* the hub's verdict does not judge the organization's `kas` record.
+  The clients open it also when its author was an admin of the organization (or an admin's agent that is not revoked, never a device) in an earlier state of the verified log and left, but only under the newest epoch of `OCK` the client holds.
+  So the remaining admins read it and the all-or-nothing rotation is not blocked, and nothing a former admin signs under an older epoch after the rotation opens; before the rotation, and for a client that has not received the newest epoch yet, the former admin's signature under the epoch it still holds is accepted (`rotation_due` marks it).
+  Every other record of the organization keeps the rule of the current readers.
   *Fixed 2026-12-22:* the verdict looked for the readers only in the organizations the owner is a member of; an organization is a member of none, so every record of an organization was `unverifiable` and no session was placed on it.
 - **Platform devices**: `OCK` is never sealed for the platform key (amended after the review after the merge of #1913): a platform device holds it only as a device reader, that is while it is assigned to a workgroup of the organization (KM-35), like every other device.
   (Superseded on 2026-12-21: a device is a reader only while a valid central certificate names it, section 6 "Amended 2026-12-21"; a platform runner device never.)
@@ -189,7 +191,7 @@ What follows (the details in [ADR-418](418-subscription-mailboxes-from-kas.md), 
 - Every active admin stores, replaces, reads and removes it (`/v1/orgs/{org}/kas`); the password is shown only to the person's own identity, and each reveal is audited without the value (`credential.reveal`).
 - A user's `kas` record from before moves to the organization without the password being typed again (`POST /v1/orgs/{org}/kas/move`, one statement); until it is moved it stays readable, deletable and rotated with the user's `CK`.
 - The rotation of `OCK` (section 2) seals the organization's `kas` record again with every other record, all or nothing: `GET /v1/orgs/{org}/subscriptions` lists it among `program_records`, and `POST /v1/orgs/{org}/credentials/rotate` takes one record more.
-  A `kas` record whose author left the organization still opens for the remaining admins (the rule of a former reader, ADR-418), so it never blocks the rotation.
+  A `kas` record whose author left the organization still opens for the remaining admins under the newest epoch (the rule of a former admin, ADR-418), so it does not block the rotation of an updated tool; a tool from before blocks on it, so `org_kas` is switched on only after the tools are updated.
 - Behind the switch `org_kas` (`src/agent_hub/features.json`), which works together with `org_subscriptions`; the key rule needs no switch, as in section 2.
 
 ## Open questions for the owner

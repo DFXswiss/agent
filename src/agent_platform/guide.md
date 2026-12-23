@@ -2544,6 +2544,9 @@ interruption; `--back --job` moves them back to you).
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`; it seals every record of the organization again - its KAS login too, and then the
 answer counts them by kind (`kinds`).
+A KAS login whose author was an admin who left still opens, only under the newest key epoch (ADR-418 as amended), so it
+does not block the rotation; a tool from before blocks on it, which is why `org_kas` is switched on only after every
+admin's tool is updated.
 A member that is no admin sees none of it.
 
 **Own mailboxes from the KAS account.**

@@ -363,7 +363,9 @@ record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/r
 deletable and rotated with the user's `CK`. The routes work together with `org_subscriptions`, whose wraps give the
 admins the organization's key: without it they answer `404 not_found`. Off, the routes do not exist and a user stores a
 `kas` record as before; a record of an organization stored while it was on stays stored, is listed for and sealed again
-by every rotation of the organization's key, and no device reads it."""
+by every rotation of the organization's key, and no device reads it. Condition of switching it on (ADR-418 as amended):
+every admin's agent tool and the web client are updated first - a tool from before knows only the rule of the current
+readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

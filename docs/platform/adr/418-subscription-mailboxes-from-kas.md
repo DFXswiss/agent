@@ -153,17 +153,21 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 ### The author of the organization's record: a former reader
 
 - A client opens a record of the organization only when its author is a reader of `OCK` (ADR-1892 section 2).
-  For the `kas` record alone the client accepts, besides a reader of the verified log's current state, a **former reader**: a principal that was a reader of `OCK` in some earlier state of the organization's verified membership log, unless it is an agent revoked by the current state.
-  A reader of one state is what `cred_readers` of that one state names: an active admin, an agent of such an admin, or an active device assigned to a workgroup.
-  Its signature is checked with the signing key it had in the newest state in which it was a reader (`agent_platform.orgsubs.former_reader_key`).
-  `opened_org_record` applies it with `former` for the kind `kas` only: in `credentials show-kas`, `reveal-kas`, `--from-kas` and the rotation's own read in `subscriptions org-rotate`.
+  For the `kas` record alone the client accepts, besides a reader of the verified log's current state, a **former admin**: a principal that was an admin of the organization, or an agent of such an admin, in some earlier state of the organization's verified membership log, unless it is an agent revoked by the current state.
+  Never a device: no device writes this record, so a device that was a reader is no former author.
+  Its signature is checked with the signing key it had in the newest such state (`agent_platform.orgsubs.former_reader_key`).
+  A key of this path is valid **only for a record under the newest epoch of `OCK` the reading client holds** (`max` of its epochs); a record under an older epoch is `author_not_writer`.
+  `opened_org_record` applies the rule with `former` for the kind `kas` only: in `credentials show-kas`, `reveal-kas`, `--from-kas` and the rotation's own read in `subscriptions org-rotate`; the web client mirrors it (`orgAuthorKey`).
 - Why: when the admin who stored the KAS login is removed or demoted, its record would otherwise not open any more, and `org-rotate`, which is all or nothing, would be blocked for the whole organization exactly when the rotation must run.
   The rotation then seals the record again, signed by the rotating admin under the new epoch.
-- Why it weakens nothing:
-  - The epochs of `OCK` are no entries of the membership log, so the log cannot say that the author was a reader when the record's epoch was made; the epoch is bound by the keys instead.
-  - A former reader gets no wrap of an epoch made after it left (the rotation wraps only the current readers), so it cannot seal anything that opens under such an epoch; the record must open under an epoch the reading admin holds.
-  - Until the rotation the former reader still holds the current epoch anyway (`rotation_due` marks it), and the hub stores no write of anybody who is no active admin at the time of the write.
-  - A principal that never was a reader in any state of the log (a member, a stranger, a device outside the workgroups) and a revoked agent stay refused (`author_not_writer`), as does every other record of the organization.
+- Why this suffices: every rotation seals every record of the organization again, signed by the rotating admin, so a legitimate record of an author who left lies under the newest epoch until the next rotation.
+- What stays refused:
+  - After a rotation, anything a former admin signs under an older epoch it still holds (admins keep the old epochs, and a hub could serve such a record): it is not under the newest epoch.
+  - The former admin gets no wrap of an epoch made after it left (the rotation wraps only the current readers), so it cannot seal anything under the newest epoch after the rotation.
+  - A principal that never was an admin or an admin's agent in any state of the log (a member, a stranger, any device) and a revoked agent (`author_not_writer`), and every other record kind of the organization, which keeps the rule of the current readers.
+- The remaining window: before the rotation, a former admin still holds the current epoch and could sign a record under it, which a hub could serve (`rotation_due` marks the organization until an admin rotates; the hub itself stores no write of anybody who is no active admin).
+  The same holds for a client that has not received the newest epoch yet (its catch-up still pending): for it the newest epoch it holds is an older one.
+  The epochs of `OCK` are no entries of the membership log, so the log cannot bound the window more tightly.
 - The hub judges no `kas` record (its verdict judges the subscription kinds only), so no route of the hub is blocked by such a record.
 
 ### The password and the reveal
@@ -191,7 +195,9 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 ### Order of deployment
 
 - The hub deploys first.
-- An agent tool or web client from before against the new hub: `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; a user's record stays as it is; `subscriptions org-rotate` of a tool from before seals the organization's `kas` record again from `program_records` by its header, so its rotation stays complete.
+- An agent tool or web client from before against the new hub: `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; a user's record stays as it is.
+  `subscriptions org-rotate` of a tool from before seals the organization's `kas` record again from `program_records` by its header, but it knows only the rule of the current readers: it rotates only while the record's author is still a reader, and once that admin has left, its all-or-nothing rotation is blocked by the record.
+- **Condition of switching `org_kas` on**: every admin's agent tool (and the web client) has the version that knows the rule of a former admin above; the switch is turned on only after the tools are updated.
 - A new tool against a hub from before: the hub names no `org_kas` in `GET /v1/config`, so the tool keeps the user's record as before and the organization's commands answer `hub_refused` (`org_kas_off`); a route the hub does not have answers `404`, which the tool reports as `org_kas_missing`.
 
 ## Alternatives considered
