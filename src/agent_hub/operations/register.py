@@ -708,7 +708,16 @@ def _replay(
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
         )
-    body.update(_replayed_todo_field(connection, request, str(decision[0]), session.task_id, switches, audited[2]))
+    body.update(
+        _replayed_todo_field(
+            connection,
+            request,
+            str(decision[0]),
+            task_id=session.task_id,
+            switches=switches,
+            kept_refused=audited[2],
+        )
+    )
     # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
     decisions.operation_fields(
         decisions.OperationDecisionRequest(
@@ -939,6 +948,7 @@ def _replayed_todo_field(
     connection: Connection,
     request: RegistrationRequest,
     state: str,
+    *,
     task_id: UUID,
     switches: Switches,
     kept_refused: str | None,
