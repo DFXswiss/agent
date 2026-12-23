@@ -9,8 +9,12 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
   The course's figures are those of then: a step after it has no value yet.
   A course that used no part (none of the caller's subscriptions has a sample) has the time of the job's last pass that prepared every subscription and token file with samples.
   Absent from older hubs, and absent until the job has prepared every subscription and token file with samples once (right after the release): the course is then still an object with its steps, and every value is null, also where a first pass that ran out of its budget prepared some parts already; it is never null for a request with a span.
-- The course equals the one the request computed before from every sample at the time of its preparation; `subscriptions.prune_history` may since have removed samples it was computed from.
-  A record of the caller counts only the samples stored under the caller, as the request read the caller's own samples before; the newest sample before the prepared window counts whoever stored it, as the newest sample before the request's span did.
+- The course equals the one the request computed before from every sample at the time of its preparation, except in the two cases below; `subscriptions.prune_history` may since have removed samples it was computed from.
+  A record of the caller counts only the samples stored under the caller, as the request read the caller's own samples before.
+  Decided change: the newest sample before the span counts whoever stored it only when it lies before the prepared window; inside the window only the owner's samples count.
+  Before, a sample of a former owner counted when it was the newest before the request's span, so the same step showed different values in the ranges of 1 hour and 24 hours; the course no longer depends on where the span starts.
+  Corrected bug: a record the caller transferred away and that is shared back to the caller counts each of its samples once, in time order.
+  Before, the request put the caller's own samples of it and all its shared samples into one list, out of time order and with duplicates, which it searched as if sorted, so a figure could come from the wrong sample.
   A subscription of another owner counts every sample of the record, also one stored while the record had a former owner, as the request read it before.
   A token file's part follows the devices that list the file now: when a device drops or adds the file, or an organization is granted or no longer granted, the next pass computes the file's part again over its whole window.
   When a record changes its owner, the next pass computes its owner's part again the same way, and when a record becomes shared, the next pass computes its part of every sample first.
