@@ -32,6 +32,7 @@ from psycopg.rows import dict_row
 from agent_hub.audit.chain import AUDIT_LOCK, append_audits, touch
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
 from agent_hub.workflows import moves, store
 from tests.platform.hub import lock_waits
 from tests.platform.hub.conftest import switched_off
@@ -441,7 +442,7 @@ def test_a_failed_read_of_the_frames_after_the_commit_keeps_the_step(
         raise psycopg.OperationalError("the connection was lost: secret text")
 
     monkeypatch.setattr(moves, "announce", announce)
-    monkeypatch.setattr(moves.Effects, "flush", lambda self: flushed.append(1))
+    monkeypatch.setattr(Effects, "flush", lambda self: flushed.append(1))
     with caplog.at_level("ERROR", logger="agent_hub.workflows"):
         assert moves.run(_context(desk)) == 1
     assert _held(desk, tasks).count(own[0]) == 1
