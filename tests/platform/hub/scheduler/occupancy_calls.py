@@ -10,10 +10,13 @@ on, one live image build per device and 200,000 ended ones, and one `occupancy.I
 - `tests/platform/hub/scheduler/test_occupancy_task_model_timing.py`: `PUT /v1/tasks/{task}/model` (the inventory
   entry V25), the task's main session waits to start on a device that runs no chosen model, so the choice takes it back
   and places its successor (`agent_hub.models.choice.replace_outdated`, `load.decide`).
-- `tests/platform/hub/credentials/test_occupancy_my_login_timing.py` and `test_occupancy_device_login_timing.py` there:
-  `PUT /v1/me/credentials/{kind}` (V48) and `PUT /v1/device/credentials/{owner}/{kind}` (M54), the owner's task failed
-  for want of model access, so the stored login starts its next attempt (`agent_hub.sessions.model_retry`,
-  `load.decide`), over the estate of those entries' own measurements (`login_timing.placed`).
+- `tests/platform/hub/credentials/occupancy_logins.py`, run by `test_occupancy_my_login_timing.py`,
+  `test_occupancy_my_login_on_timing.py`, `test_occupancy_device_login_timing.py` and
+  `test_occupancy_device_login_on_timing.py` there (the switch off and on in files of their own, since each run builds
+  the whole estate): `PUT /v1/me/credentials/{kind}` (V48) and `PUT /v1/device/credentials/{owner}/{kind}` (M54), the
+  owner's task failed for want of model access, so the stored login starts its next attempt
+  (`agent_hub.sessions.model_retry`, `load.decide`), over the estate of those entries' own measurements
+  (`login_timing.placed`).
 - `tests/platform/hub/contexts/test_occupancy_pr_watch_timing.py`: `POST /v1/device/pr-watch` (V17), a conflict of a
   pull request whose task's main session failed, so the watch starts a new main session (`agent_hub.contexts.watch`,
   `load.decide`), over the volume of V17's own measurements (`tests/platform/hub/automerge/reasons_timing.py`).

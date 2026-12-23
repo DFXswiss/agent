@@ -20,9 +20,10 @@ holding every single call to 100 ms with the switch off and on:
 - `POST /v1/me/telegram/test`: `tests/platform/hub/monitorops/test_notices_timing.py`;
 - `PUT /v1/tasks/{task}/placement` and `PUT /v1/tasks/{task}/model`: `test_occupancy_task_placement_timing.py` and
   `test_occupancy_task_model_timing.py` of `tests/platform/hub/scheduler`;
-- `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}`: `test_occupancy_my_login_timing.py`
-  and `test_occupancy_device_login_timing.py` of `tests/platform/hub/credentials`, on the estate of V48's and M54's own
-  measurements;
+- `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}`: `test_occupancy_my_login_timing.py`,
+  `test_occupancy_device_login_timing.py` (switch off) and `test_occupancy_my_login_on_timing.py`,
+  `test_occupancy_device_login_on_timing.py` (switch on) of `tests/platform/hub/credentials`, on the estate of V48's
+  and M54's own measurements (`occupancy_logins.py` there);
 - `POST /v1/device/pr-watch`: `tests/platform/hub/contexts/test_occupancy_pr_watch_timing.py`, on the volume of V17's
   own measurements; the shared parts of those five in `tests/platform/hub/scheduler/occupancy_calls.py`.
 
