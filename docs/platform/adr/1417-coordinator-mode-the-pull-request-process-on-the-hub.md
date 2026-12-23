@@ -87,6 +87,7 @@ The steps, in the order of today's process:
 - Step: `review_1`, `review_2`
   - The hub: no valid Review 1 (then Review 2) comment names the head.
     It gives the job `review_1` / `review_2`.
+    Amended by the addendum of 2026-12-23: no review job while GitHub's merge state is not known for the current head and base (`merge_unknown`).
     As today, a review run posts its A38 comment only without a defect: its findings go to the session in the job, which fixes them and pushes a new head, whose review the hub orders again.
     No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
 - Step: `fixing`
@@ -126,6 +127,7 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
 - Job: `review_1`, `review_2`
   - The session: requests `subagent.request` with an explicit `model_id` and the hub's fixed review prompt for exactly this head (read CONTRIBUTING.md and REVIEW.md at the base, review, post the A38 review comment of the run with `github.comment` and `a38_review`, give `review.verdict`, change nothing).
     Before Review 2: on a draft without the label `ci` it sets the labels the hub names (ADR-902), and in a private repository it runs the full suite and posts the local CI report (ADR-655).
+    Amended by the addendum of 2026-12-23: the subagent of Review 1 runs under the profile `review`, answers with its comment, and the session posts that text unchanged, as for a Review 2 the central policy governs (ADR-1882).
 - Job: `fix_review`
   - The session: reads the named review comment, fixes every finding on the same branch, runs the targeted tests, commits and pushes.
 - Job: `fix_checks`
@@ -359,6 +361,30 @@ No mode is on by itself still (ADR-098 section 2): the default is a choice the c
   The fix is one rule on the outcome, not on the kind of pull request: when a task in the mode has ended its turn, takes part in an open pull request in any role, and the machine gives it no job, the hub sends exactly one job that hands the process back with the reason, and the open-pull guard counts the task as a normal one from then on.
   That rule is its own pull request, which must be merged before the switch goes on in any environment.
 - The owner's condition for switching it on in an environment is that merged hand-back and the evidence of one task that went from its implementation to a mergeable or merged pull request without any manual steering; switching it on is then the one line of `features.json` for that environment (CONTRIBUTING.md).
+
+## Addendum 2026-12-23: the gaps of the evidence run of #2149
+
+The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four gaps; the hub's audit rows `task.mode_driver` of that task name the jobs and heads below.
+
+- **The first `review_1` job of a head named no light checks** (22:41Z, head `123f23a`).
+  The hub named them only while its last build of the pull request's facts said "no fork", and auto-merge had built none yet: its rows `pr.auto_merge` of the task read `not_read_yet` until 22:43Z.
+  The job of a head that names them is its first (`State.lit`), so the head never got them; every later head had a build.
+  Now `store.light_of` names them unless a build says the head is a fork's ([ADR-1478](1478-coordinator-light-checks-on-push.md), amendment of 2026-12-23).
+  Check H4c of the hub still admits a light dispatch only for the head branch of the task's own pull request in the repository itself, so a fork's branch is refused there.
+- **A light dispatch was refused although GitHub ran it** (22:57Z, head `fb2bbb7`, `platform-pr-check.yml`; run 51192021828 succeeded).
+  The executor of `github.workflow_dispatch` read the run once, right after GitHub's answer, and a run GitHub did not list yet counted as one on "an unreadable head", which it cancelled or failed to cancel.
+  Now it reads the run again after 1, 2 and 4 seconds before it judges the head ([ADR-1259](1259-sessions-start-allowed-workflows.md), amendment of 2026-12-23).
+  The refusals of 23:41Z on another branch were dispatches without inputs, and both light workflows of DFXswiss/agent declare the input `head` as required, so GitHub refused them (`422`); every `review_1` job that names the light checks names the inputs `pr` and `head`.
+- **A review was ordered on a conflicting head** (23:11Z, head `bc96745`).
+  The machine took every merge state other than `conflict` as clean, also `unknown`: a push makes the stored answer not current (`hub.core_pull.mergeable_current` false) until the reader reads GitHub's new one.
+  Now the machine orders no review job while the merge state is `unknown` and waits with the reason `merge_unknown` (section 3, point 4a of `agent_hub.coordinator.machine`); a conflict, once known, is the job `conflict` with the hub's list of ADR-1469.
+  The merge state counts as known only for the current head and, where the hub lists the base branch, for its current tip (`hub.core_branch.head_sha` equal to `mergeable_base_sha`).
+  The audit's `reason` takes `merge_unknown` (`contracts/changes/ADR-1417.md`).
+- **The session posted the review comments the job asked the subagent to post** (both reviews of #2149).
+  The job `review_1` told its subagent to post the A38 comment, and the profile `review` the session gave it is refused `github.comment`.
+  The hub's own posting of a review comment (section 6) waits for the hub-started review runs (task T2): the reviewer's text and verdict are sealed for the hub, so only such a run can tell the hub that a pass was clean.
+  That is larger than this amendment, so the job `review_1` now says what the job `review_2` says where the central policy governs it: the subagent runs under the profile `review` and answers with its comment, and the session posts it unchanged with `github.comment` and `a38_review`.
+- No new refusal or gate; the switch `coordinator_default` is unchanged.
 
 ## Later
 

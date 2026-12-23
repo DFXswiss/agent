@@ -68,8 +68,9 @@ Executor `dispatch` (the dispatch names a branch, and GitHub runs its tip, so th
    (for example an input the workflow does not declare) - is `rights_denied` (`REFUSED`); an access refusal keeps its
    next step
    (`repo_not_accessible`, `ops.executor`);
-3. GitHub answers `200` with `workflow_run_id` and the run's `html_url`: the run is read (`GET /actions/runs/{id}`); a
-   run of another head (a push between steps 1 and 2), or one whose head cannot be read, is cancelled (`POST
+3. GitHub answers `200` with `workflow_run_id` and the run's `html_url`: the run is read (`GET /actions/runs/{id}`),
+   again after each delay of `RUN_READ_DELAYS` while GitHub does not know it yet or names no head (`_run_head`); a
+   run of another head (a push between steps 1 and 2), or one whose head still cannot be read, is cancelled (`POST
    /actions/runs/{id}/cancel`) and the operation fails `rights_denied` naming the run (`OTHER_HEAD`, or
    `NOT_CANCELLED` with its URL when the cancel failed). An answer without a run (`204`, an older GitHub Enterprise
    Server) leaves `run_id` `null` with `note` (`NO_RUN_ID`) and the workflow's page as `html_url`; there only step 1
@@ -83,6 +84,7 @@ The run's status and conclusion are read with `github.get_job_logs` (`run_id`: i
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import re
@@ -137,6 +139,9 @@ NOT_CANCELLED = (
     "GitHub started run {run_id} on {head} instead of the checked head, and cancelling it failed: cancel it by hand"
     " ({url}) and ask again."
 )
+RUN_READ_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0)
+"""The seconds before each further read of a run GitHub just started that was not readable yet (`_run_head`): at most
+four reads within seven seconds of waiting."""
 NO_RUN_ID = (
     "GitHub started the workflow but named no run; find it with github.get_checks on head_sha or on the workflow's"
     " page."
@@ -366,14 +371,33 @@ async def _cancelled(github: GitHubClient, repo: str, run_id: int) -> bool:
     return True
 
 
+async def _run_head(github: GitHubClient, repo: str, run_id: int) -> str | None:
+    """The head of the run GitHub just started, None when it cannot be read. GitHub answers the dispatch before every
+    replica knows the run: a read right after it may find no run (`404`) or one without its head yet, so a read that
+    finds none is repeated after each delay of `RUN_READ_DELAYS` (evidence run of #2149, 2026-12-22: a run on the
+    checked head was refused as one on "an unreadable head"). A run that names a head is answered at once, also another
+    head; any other error of GitHub is not repeated."""
+    for delay in (*RUN_READ_DELAYS, None):
+        try:
+            run = await actions.read_run(github, repo, run_id, OperationFailed)
+            return ops.text(run.get("head_sha"), ops.SHA_RE)
+        except OperationFailed:
+            pass  # GitHub knows no such run yet (`actions.read_run`: `not_found`): read again
+        except GitHubError as error:
+            if error.kind != "invalid_response":
+                return None  # another error of GitHub: not repeated
+            # a run without its head yet: read again
+        if delay is None:
+            return None
+        await asyncio.sleep(delay)
+    return None
+
+
 async def _guard_run(github: GitHubClient, repo: str, run_id: int, url: str, checked: str) -> None:
-    """The run GitHub started must be of the checked head; otherwise (or when its head cannot be read) it is cancelled
-    and the operation fails `rights_denied` with a sentence that names the run (module docstring, executor step 3)."""
-    try:
-        run = await actions.read_run(github, repo, run_id, OperationFailed)
-        head: str | None = ops.text(run.get("head_sha"), ops.SHA_RE)
-    except (GitHubError, OperationFailed):
-        head = None
+    """The run GitHub started must be of the checked head; otherwise (or when its head cannot be read, `_run_head`) it
+    is cancelled and the operation fails `rights_denied` with a sentence that names the run (module docstring, executor
+    step 3)."""
+    head = await _run_head(github, repo, run_id)
     if head == checked:
         return
     done = await _cancelled(github, repo, run_id)

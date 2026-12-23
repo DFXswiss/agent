@@ -97,13 +97,17 @@ write (`agent_hub.coordinator.carry.keep`)."""
 _PULLS = (
     "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true),"
     " p.mergeable,"
-    " coalesce(p.mergeable IS NOT NULL AND p.mergeable_head_sha = p.head_sha AND p.mergeable_current, false),"
+    # GitHub's answer counts only for the current head and, where the hub lists the base branch, its current tip
+    # (`machine.Facts.mergeable`, ADR-1417 addendum of 2026-12-23)
+    " coalesce(p.mergeable IS NOT NULL AND p.mergeable_head_sha = p.head_sha AND p.mergeable_current"
+    " AND (b.head_sha IS NULL OR b.head_sha = p.mergeable_base_sha), false),"
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " LEFT JOIN hub.core_branch b ON b.repo_id = p.repo_id AND b.name = p.base AND b.unlisted_at IS NULL"
     " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
     " AND r.unlisted_at IS NULL AND r.coordinated{open} ORDER BY p.number DESC, p.read_at DESC"
 )
@@ -145,12 +149,15 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
 
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
     """The light workflows the session starts on push (ADR-1478): those of the repository (`light.workflows_of`) while
-    the switch `coordinator_light_on_push` is on and the hub's last build of the pull request's facts, of any head,
-    says it is no fork's (`fork` false: the head repository does not change with the head); none without a build. The
-    hub's check H4c admits the dispatch only for a task in the mode and an own branch, whatever this says."""
+    the switch `coordinator_light_on_push` is on, unless the hub's last build of the pull request's facts, of any head,
+    says it is a fork's (`fork` true: the head repository does not change with the head). Without a build, or one that
+    does not tell, they are named too (amendment of 2026-12-23: the first head of a new pull request is mostly decided
+    before auto-merge built its facts, and its first `review_1` job, the head's only one naming them, named none in the
+    evidence run of #2149); the hub's check H4c admits the dispatch only for a task in the mode and an own branch of
+    the repository itself, so a fork's branch is refused there, whatever this says."""
     if switches is None or not switches.enabled(COORDINATOR_LIGHT_ON_PUSH):
         return ()
-    if built is None or built.get("fork") is not False:
+    if built is not None and built.get("fork") is True:
         return ()
     return light.workflows_of(repo)
 

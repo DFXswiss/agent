@@ -1225,7 +1225,9 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
     assert "earlier review comments" not in plain
     assert plain.endswith("- (none: no file of the pull request changed since then)")
     unscoped = texts.review_prompt(_order("review_1", run=1), REPO, 7)
-    assert unscoped == texts.REVIEW_PROMPT.format(title="Review 1", run=1, repo=REPO, number=7, head=HEAD)
+    fixed = texts.REVIEW_PROMPT.format(title="Review 1", run=1, repo=REPO, number=7, head=HEAD)
+    # Review 1's subagent of the profile `review` answers with its comment (amendment of 2026-12-23)
+    assert unscoped == fixed.replace(texts.REVIEW2_POSTING.format(run=1), texts.REVIEW2_ANSWER.format(run=1))
 
 
 def _order(kind: str, **params: object) -> Order:
@@ -1249,7 +1251,7 @@ def test_every_job_has_the_hub_s_text() -> None:
     assert quality in review1
     # today's loop: findings go to the session, the comment only without a defect
     assert "If you find any defect, post nothing on GitHub" in review1
-    assert all(line in review1 for line in texts.REVIEW_LOOP)
+    assert all(line in review1 for line in texts.REVIEW_LOOP[:-1])
     review2 = texts.text(_order("review_2", run=2, comments=(101,), labels=("x", "ci"), report=True), REPO, 7)
     assert "(comment 101)" in review2
     assert '["x", "ci"]' in review2
@@ -1339,3 +1341,72 @@ def test_every_question_names_its_reason() -> None:
         assert words in text
         assert "human.question" in text
     assert set(reasons) == set(machine.REASONS)
+
+
+def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
+    """Evidence run of #2149 (2026-12-22, head bc96745): the hub ordered Review 1 on a head that conflicted with the
+    moved base, because an `unknown` merge state (no answer yet after the push, or one for an older head or base tip)
+    counted as clean. Now no review job while it is unknown: the machine waits with `merge_unknown`, a conflict once
+    known is the job `conflict` (ADR-1469), and a clean one orders the review."""
+    unknown = facts(mergeable="unknown")
+    waiting = step(unknown, State())
+    assert (waiting.step, waiting.order, waiting.wait_reason) == (machine.OBSERVE, None, machine.MERGE_UNKNOWN)
+    assert step(unknown, waiting, timedelta(minutes=5)) == waiting  # the same reason: nothing new to audit
+    conflict = step(facts(mergeable="conflict"), waiting, timedelta(minutes=6))
+    assert conflict.order is not None
+    assert (conflict.step, conflict.order.kind, conflict.wait_reason) == (machine.CONFLICT, "conflict", None)
+    reviewed = step(facts(), waiting, timedelta(minutes=6))
+    assert reviewed.order is not None
+    assert (reviewed.step, reviewed.order.kind, reviewed.wait_reason) == ("review_1", "review_1", None)
+    # Review 2 after a clean Review 1 waits too, and so does the second start of a review
+    second = step(facts(mergeable="unknown", review1=clean(1)), State())
+    assert (second.order, second.wait_reason) == (None, machine.MERGE_UNKNOWN)
+    again = step(unknown, delivered(reviewed), machine.REVIEW_WAIT + timedelta(hours=1))
+    assert again.order == delivered(reviewed).order  # no second start of Review 1 on an unknown merge state
+    assert (again.step, again.tries, again.wait_reason) == ("review_1", 1, machine.MERGE_UNKNOWN)
+    assert machine.MERGE_UNKNOWN in machine.WAITS
+    # the audit takes the reason, in the hub's detail schema and in the contract
+    [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(machine.WAITS) <= set(schema["enum"]) == set(contract["properties"]["reason"]["enum"])
+
+
+def test_the_first_review_1_job_of_a_new_head_names_the_light_checks() -> None:
+    """ADR-1478 as amended on 2026-12-23 (evidence run of #2149, head 123f23a): the head's first `review_1` job is its
+    only one that names the light checks, so it must name them whenever the facts name them."""
+    lit = facts(light=("platform-pr-check.yml", "platform-static.yml"), branch="feature", base="develop")
+    first = step(lit, State())
+    assert first.order is not None
+    assert (first.order.kind, first.order.light, first.order.branch, first.lit) == (
+        "review_1",
+        ("platform-pr-check.yml", "platform-static.yml"),
+        "feature",
+        True,
+    )
+    again = step(lit, delivered(first), machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.order.light) == ("review_1", ())  # the head's later jobs name none
+    text = texts.text(first.order, "DFXswiss/agent", 7)
+    for workflow in first.order.light:
+        call = (
+            f'{{"repo": "DFXswiss/agent", "workflow": "{workflow}", "ref": "feature", "inputs": {{"pr": "7", "head":'
+            f' "{HEAD}"}}}}'
+        )
+        assert call in text  # every dispatch names `pr` and `head`; the light workflows require `head`
+
+
+def test_the_review_1_subagent_answers_and_the_session_posts_its_comment() -> None:
+    """Evidence run of #2149: the `review_1` job told its subagent to post the A38 comment, which the profile `review`
+    refuses (`github.comment`), so the session posted it unasked. The job now says what the job `review_2` says: the
+    subagent of the profile `review` answers with the comment, and the session posts it unchanged with
+    `"a38_review": true` (ADR-1417 section 6, amendment of 2026-12-23)."""
+    for order in (_order("review_1", run=1), _order("review_1", run=1, scope=scoped())):
+        text = texts.text(order, REPO, 7)
+        assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in text
+        assert texts.REVIEW2_ANSWER.format(run=1) in text
+        assert texts.REVIEW2_POSTING.format(run=1) not in text
+        assert texts.REVIEW2_LOOP[-1] in text
+        assert texts.REVIEW_LOOP[-1] not in text
+    assert texts.REVIEW2_ANSWER.format(run=1) in texts.run_prompt(1, REPO, 7, HEAD, None)
+    assert texts.answers(1, REPO, None)
+    assert not texts.answers(2, REPO, None)  # a Review 2 outside the policy keeps the job before it

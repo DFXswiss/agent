@@ -438,13 +438,13 @@ def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch
         assert texts.REVIEW2_POSTING.format(run=2) not in review2
         assert texts.REVIEW2_LOOP[-1] in review2
         assert texts.REVIEW_LOOP[-1] not in review2
-    # Review 1 is unchanged: no model, no profile, it posts its own comment, whatever the acceptance says
+    # Review 1 is unchanged by the policy: no model, whatever the acceptance says; its subagent of the profile `review`
+    # answers with the comment and the session posts it (ADR-1417 section 6, amendment of 2026-12-23)
     review1 = texts.text(_order("review_1", 1), REPO, 7)
     assert review1 == review1_before
-    assert "Request subagent.request with an explicit model_id, the purpose" in review1
-    assert "profile" not in review1
-    assert texts.REVIEW2_POSTING.format(run=1) in review1
-    assert texts.REVIEW_LOOP[-1] in review1
+    assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in review1
+    assert texts.REVIEW2_ANSWER.format(run=1) in review1
+    assert texts.REVIEW2_LOOP[-1] in review1
     assert ASTRA not in review1
     assert FABLE not in review1
     # outside the centrally governed scope (a repository the policy does not serve, a release base, no base): the

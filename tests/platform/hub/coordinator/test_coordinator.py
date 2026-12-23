@@ -90,18 +90,20 @@ def _tied(ops: Ops, task: str) -> str:
 
 def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> str:
     """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137); in the
-    repository `repo` of `_tied` when given."""
+    repository `repo` of `_tied` when given. GitHub's merge state is `clean` for the head unless `columns` say
+    otherwise: no review is ordered on an unknown one (ADR-1417 point 4a), see `_head`."""
     repo = repo or _tied(ops, task)
     pull = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
-        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
+        " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
+        " release, read_at, written_by) VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop',"
+        " 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false, false, now(), 'reconcile')",
         pull,
         ops.desk.org,
         repo,
         NUMBER,
+        HEAD,
         HEAD,
     )
     _set(ops, repo, **columns)
@@ -109,6 +111,10 @@ def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> st
 
 
 def _set(ops: Ops, repo: str, **columns: Any) -> None:
+    """Set `columns` of the repository's pull requests; a new head comes with GitHub's merge state computed for it, as
+    the reader writes it, unless `columns` name the merge state's head themselves."""
+    if "head_sha" in columns and "mergeable_head_sha" not in columns:
+        columns = {**columns, "mergeable_head_sha": columns["head_sha"]}
     for name, value in columns.items():
         ops.desk.execute(f"UPDATE hub.core_pull SET {name} = %s WHERE repo_id = %s", value, repo)
 
@@ -664,16 +670,18 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
 
 
 def _another(ops: Ops, task: str, repo: str, number: int, head: str) -> None:
-    """A further pull request `number` of the task in the repository `repo` of `_tied`, linked by its title."""
+    """A further pull request `number` of the task in the repository `repo` of `_tied`, linked by its title, clean for
+    its head as `_pull`."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
-        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
+        " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
+        " release, read_at, written_by) VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop',"
+        " 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false, false, now(), 'reconcile')",
         str(uuid7()),
         ops.desk.org,
         repo,
         number,
+        head,
         head,
     )
     ops.desk.execute(
@@ -1376,6 +1384,105 @@ def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> N
     assert (found[0].mergeable, found[0].fixer, str(found[1])) == ("unknown", False, str(ops.device.id))
 
 
+def _base(ops: Ops, repo: str, tip: str) -> None:
+    """The listed base branch `develop` of the repository at `tip`, as the hand-off of a push writes it."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha) VALUES (%s, %s, %s, 'develop',"
+        " now(), %s) ON CONFLICT (repo_id, name) DO UPDATE SET head_sha = EXCLUDED.head_sha",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        tip,
+    )
+
+
+def test_no_review_is_ordered_while_the_merge_state_is_unknown_or_stale_for_the_base(ops: Ops) -> None:
+    """Evidence run of #2149 (2026-12-22, head bc96745): the sweep ordered Review 1 on a head that conflicted with the
+    moved base. Now the stored merge state counts only for the current head and the listed base branch's current tip
+    (`store._PULLS`); while it is unknown or stale the machine orders no review and records `merge_unknown`, once,
+    and a conflict once known is the job `conflict` (ADR-1417 point 4a, ADR-1469)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    old, tip = "1" * 40, "2" * 40
+    # GitHub's answer is for the head and an older tip of the base: a moved base the reader has not read again
+    repo = _pull(ops, task, mergeable_base_sha=old)
+    _base(ops, repo, tip)
+    _session(ops, session, "idle")
+    switches = ops.hub.app.state.hub.config.features
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), switches, now)
+    assert found is not None
+    assert found[0].mergeable == "unknown"
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.step, state.order, state.wait_reason) == ("observe", None, machine.MERGE_UNKNOWN)
+    assert _jobs(ops) == []
+    assert _sweep(ops, now + timedelta(minutes=1)) == 0  # the same reason: no second row
+    # no answer at all after a push (the hand-off made it not current): the same wait
+    _set(ops, repo, mergeable_base_sha=tip, mergeable_current=False)
+    assert _sweep(ops, now + timedelta(minutes=2)) == 0
+    assert _state(ops, task).wait_reason == machine.MERGE_UNKNOWN
+    reasons = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert reasons.count({"mode": "coordinator", "step": "observe", "reason": "merge_unknown"}) == 1
+    # the reader's answer for the new tip: a conflict is the job `conflict`, never a review
+    _set(ops, repo, mergeable="conflict", mergeable_current=True)
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
+        pull,
+        ops.desk.org,
+        ops.scene.writer.id,
+    )
+    _checks(ops, repo, "pending", built=now, more={"conflict_paths": {"paths": ["src/a.py"], "total": 1}})
+    assert _sweep(ops, now + timedelta(minutes=3)) == 1
+    conflict = _state(ops, task)
+    assert conflict.order is not None
+    assert (conflict.step, conflict.order.kind, conflict.wait_reason) == ("conflict", "conflict", None)
+    # the session merged the base: the new head is clean for the current tip, and Review 1 comes
+    _post(ops, str(conflict.order.id), session)
+    _turn(ops, session)
+    _session(ops, session, "idle")
+    _set(ops, repo, head_sha="d" * 40, mergeable="clean")
+    assert _sweep(ops, now + timedelta(minutes=30)) == 1
+    reviewed = _state(ops, task)
+    assert reviewed.order is not None
+    assert (reviewed.step, reviewed.order.kind, reviewed.order.head) == ("review_1", "review_1", "d" * 40)
+
+
+def test_the_first_review_1_job_of_a_new_pull_request_names_the_light_checks(ops: Ops) -> None:
+    """Evidence run of #2149 (2026-12-22, head 123f23a): the first `review_1` job of a new pull request - decided
+    before auto-merge built any facts of it - named no light checks, and it is the head's only job that names them.
+    Now it names them without a build; a build that says the head is a fork's names none (ADR-1478, amendment of
+    2026-12-23)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    ops.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/agent' WHERE id = %s", repo)
+    _session(ops, session, "idle")
+    assert ops.desk.rows("SELECT 1 FROM hub.core_pull_facts WHERE repo_id = %s", repo) == []  # no build yet
+    assert _sweep(ops, now) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.kind, state.order.light, state.order.branch, state.lit) == (
+        "review_1",
+        light.workflows_of("dfxswiss/agent"),
+        "feature",
+        True,
+    )
+    [job] = _jobs(ops)
+    for workflow in light.workflows_of("dfxswiss/agent"):
+        call = (
+            f'{{"repo": "dfxswiss/agent", "workflow": "{workflow}", "ref": "feature", "inputs": {{"pr": "{NUMBER}",'
+            f' "head": "{HEAD}"}}}}'
+        )
+        assert call in job["text"]
+    _checks(ops, repo, "pending", built=now, more={"fork": True})
+    with ops.hub.pool.connection() as connection:
+        forked = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+    assert forked is not None
+    assert forked[0].light == ()
+
+
 def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_lists_nothing(ops: Ops) -> None:
     """ADR-1469: without fresh facts of the conflicting head the job waits in `conflict` (`PREPARE_WAIT`), then goes
     without the list; facts of the head without a list (cut or unread) give the job without it at once; with the switch
@@ -1702,16 +1809,19 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
 
 
 def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the_switch() -> None:
-    """ADR-1478 (`store.light_of`): the repository's light workflows while the switch is on and the last build of the
-    facts, of any head, says no fork; none without a build, for a fork, with the switch off or another repository."""
+    """ADR-1478 (`store.light_of`) as amended on 2026-12-23: the repository's light workflows while the switch is on,
+    unless the last build of the facts, of any head, says a fork; also without a build or one that does not tell (the
+    first head of a new pull request, evidence run of #2149: check H4c refuses a fork's branch); none for a fork, with
+    the switch off or for another repository."""
     on = features.Switches("dev", frozenset({features.COORDINATOR_LIGHT_ON_PUSH}))
     own = {"fork": False}
-    assert store.light_of(own, "DFXswiss/agent", on) == ("platform-pr-check.yml", "platform-static.yml")
+    agent = ("platform-pr-check.yml", "platform-static.yml")
+    assert store.light_of(own, "DFXswiss/agent", on) == agent
     assert store.light_of(own, "dfxswiss/APP", on) == ("pr.yml",)
     assert store.light_of(own, REPO, on) == ()
     assert store.light_of({"fork": True}, "DFXswiss/agent", on) == ()
-    assert store.light_of({}, "DFXswiss/agent", on) == ()
-    assert store.light_of(None, "DFXswiss/agent", on) == ()
+    assert store.light_of({}, "DFXswiss/agent", on) == agent
+    assert store.light_of(None, "DFXswiss/agent", on) == agent
     assert store.light_of(own, "DFXswiss/agent", features.Switches("prd")) == ()
     assert store.light_of(own, "DFXswiss/agent", None) == ()
 

@@ -30,6 +30,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import httpx
 import pytest
@@ -482,23 +483,25 @@ def dispatch_with(
     *,
     company_app: str | None = None,
     tip: tuple[int, Any] = (200, {"ref": "refs/heads/feature", "object": {"sha": CHECKED, "type": "commit"}}),
-    run: tuple[int, Any] = (200, {"id": 77, "head_sha": CHECKED}),
+    run: tuple[int, Any] | list[tuple[int, Any]] = (200, {"id": 77, "head_sha": CHECKED}),
     cancel: tuple[int, Any] = (202, {}),
     decided: dict[str, Any] | None = None,
     registered: dict[str, Any] | None = None,
     **params: Any,
 ) -> Any:
     """The executor against the branch's tip `tip`, the answer `answer` to its post, the run `run` GitHub reads back
-    and the answer `cancel` to a cancel, with the hub's decision `decided` (default: the tag the registration
-    `registered` reported); the posted dispatch bodies are kept, the cancels in `CANCELS`, every request in `READS`
-    (`ops.executor` is left out: the error the body raises is returned)."""
+    (a list: one answer per read in turn, the last one for every further read) and the answer `cancel` to a cancel,
+    with the hub's decision `decided` (default: the tag the registration `registered` reported); the posted dispatch
+    bodies are kept, the cancels in `CANCELS`, every request in `READS` (`ops.executor` is left out: the error the body
+    raises is returned). The reads of a run not readable yet wait no time (`dispatch.RUN_READ_DELAYS`)."""
     posted: list[bytes] = []
     CANCELS.clear()
     READS.clear()
     path = "/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"
+    run_path = "/repos/octo-org/hello/actions/runs/77"
+    answers = list(run) if isinstance(run, list) else [run]
     routes = {
         ("GET", "/repos/octo-org/hello/git/ref/heads/feature"): tip,
-        ("GET", "/repos/octo-org/hello/actions/runs/77"): run,
         ("POST", "/repos/octo-org/hello/actions/runs/77/cancel"): cancel,
     }
 
@@ -509,7 +512,10 @@ def dispatch_with(
             return answer
         if http.url.path.endswith("/cancel"):
             CANCELS.append(http.url.path)
-        status, payload = routes[(http.method, http.url.path)]
+        if (http.method, http.url.path) == ("GET", run_path):
+            status, payload = answers.pop(0) if len(answers) > 1 else answers[0]
+        else:
+            status, payload = routes[(http.method, http.url.path)]
         return httpx.Response(status, json=payload)
 
     data = {"head_sha": CHECKED, dispatch_facts.DATA: [1]}
@@ -525,7 +531,8 @@ def dispatch_with(
             return await dispatch.dispatch(context, github)
 
     try:
-        return asyncio.run(main()), posted
+        with mock.patch.object(dispatch, "RUN_READ_DELAYS", (0.0,) * len(dispatch.RUN_READ_DELAYS)):
+            return asyncio.run(main()), posted
     except (OperationFailed, GitHubError) as error:
         return error, posted
 
@@ -612,6 +619,39 @@ def test_the_executor_holds_the_checked_head() -> None:
     # a GitHub without the run details (204): only the read of the tip holds the head, no run is read or cancelled
     found, posted = dispatch_with(httpx.Response(204), run=(500, {}))
     assert (found["run_id"], found["note"], len(posted), CANCELS) == (None, dispatch.NO_RUN_ID, 1, [])
+
+
+def test_a_run_github_does_not_know_yet_is_read_again_before_it_is_cancelled() -> None:
+    """Evidence run of #2149 (2026-12-22): GitHub answers the dispatch before every replica knows the run, so the read
+    right after it found no run, and a run on the checked head was cancelled as one on "an unreadable head" (or kept
+    running when its cancel failed too). The run is read again after each delay of `RUN_READ_DELAYS`; a run on the
+    checked head then passes, one of another head is cancelled at once, and one never readable is cancelled after the
+    last read."""
+    url = "https://github.example/octo-org/hello/actions/runs/77"
+    started = httpx.Response(200, json={"workflow_run_id": 77, "html_url": url})
+    reads = len(dispatch.RUN_READ_DELAYS) + 1
+    unknown, headless = (404, {"message": "Not Found"}), (200, {"id": 77, "head_sha": None})
+    for late in ([unknown, (200, {"id": 77, "head_sha": CHECKED})], [headless, unknown, (200, {"head_sha": CHECKED})]):
+        found, posted = dispatch_with(started, run=late)
+        assert (found["run_id"], found["head_sha"], len(posted), CANCELS) == (77, CHECKED, 1, [])
+        assert READS.count("/repos/octo-org/hello/actions/runs/77") == len(late)
+    # another head is no race: cancelled after one read
+    error, _posted = dispatch_with(started, run=[(200, {"id": 77, "head_sha": "c" * 40})])
+    assert isinstance(error, OperationFailed)
+    assert error.message == dispatch.OTHER_HEAD.format(run_id=77, head="c" * 40)
+    assert READS.count("/repos/octo-org/hello/actions/runs/77") == 1
+    # never readable: every read, then cancelled as before
+    error, _posted = dispatch_with(started, run=[unknown])
+    assert isinstance(error, OperationFailed)
+    assert error.message == dispatch.OTHER_HEAD.format(run_id=77, head="an unreadable head")
+    assert READS.count("/repos/octo-org/hello/actions/runs/77") == reads
+    assert CANCELS == ["/repos/octo-org/hello/actions/runs/77/cancel"]
+    # an error of GitHub that is no race is not read again
+    error, _posted = dispatch_with(started, run=[(500, {})])
+    assert isinstance(error, OperationFailed)
+    assert READS.count("/repos/octo-org/hello/actions/runs/77") == 1
+    # the waits are bounded: at most four reads within seven seconds
+    assert (reads, sum(dispatch.RUN_READ_DELAYS)) == (4, 7.0)
 
 
 # -- the pipeline with the GitHub double (the hub's check H4c emulated: `run10_kit.Links`) --------------------------

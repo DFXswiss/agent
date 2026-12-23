@@ -18,6 +18,10 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
    waits in `conflict`. With the switch `coordinator_base_merge` (ADR-1469) the job names the files both sides changed,
    and it waits up to `PREPARE_WAIT` in `conflict` for the build that lists them.
+4a. No review job while GitHub's merge state is not known for the current head and base (`Facts.mergeable` `unknown`:
+   no answer yet after a push, or one computed for an older head or base tip, `store._PULLS`): the machine waits with
+   the reason `merge_unknown` instead, and a conflict, once known, is point 4 (evidence run of #2149, 2026-12-22: a
+   review was ordered on a head that conflicted with the moved base).
 5. Review 1, then Review 2 of the head (the newest comment of each run that names the head): none yet - the job
    `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
@@ -127,7 +131,10 @@ REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
-WAITS = (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN)
+MERGE_UNKNOWN = "merge_unknown"
+CLEAN = "clean"
+"""GitHub's merge state of the head without a conflict, for the current head and base (`Facts.mergeable`)."""
+WAITS = (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN, MERGE_UNKNOWN)
 """Why the machine waits in a step without a job (`State.wait_reason`, module docstring "Silent waits"), besides
 auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`): `checks_pending` - the checks of the
 head still run or have not started; `checks_held` - no check of the head is red, yet the checks are not green (a failed
@@ -135,7 +142,9 @@ A38 verdict status, a skipped or neutral run, the gate's hold), so nothing turns
 light workflow the lifecycle requires has no run on the head; `auto_fix` - auto-fix (ADR-1088) orders the fix of the
 conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
 the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the session's turn runs, so the machine
-decides nothing (point 3) and the reason of the wait before it may no longer hold."""
+decides nothing (point 3) and the reason of the wait before it may no longer hold; `merge_unknown` - GitHub's merge
+state of the head is not known for the current head and base (`Facts.mergeable` `unknown`), so no review is ordered on
+a head that may conflict with the base (module docstring, point 4a)."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
@@ -291,6 +300,8 @@ class Facts:
     labels: tuple[str, ...]
     private: bool
     mergeable: str
+    """GitHub's merge state of the head: `clean` or `conflict` only while it was computed for the current head and the
+    base branch's current tip the hub lists (`store._PULLS`), else `unknown` (point 4a)."""
     ci: str
     review1: Review | None
     review2: Review | None
@@ -871,13 +882,7 @@ def _review(
             wait_read=(),
         )
     if state.step != kind:
-        first = _review_facts(facts, state, run, reviews)
-        if run == 1 and facts.light and not state.lit:
-            # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
-            # parallel with the review; every later job of the head names none (the checks ran on this head)
-            first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
-            return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
-        return _labelled(facts, _order(state, now, make_id, kind, tries=1, **first), now, make_id)
+        return _first_review(facts, state, run, now, make_id, reviews=reviews)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
@@ -885,8 +890,26 @@ def _review(
         return _waiting(state, NO_WHY)
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
+    if facts.mergeable != CLEAN:
+        return _waiting(state, (MERGE_UNKNOWN, None, ()))  # point 4a, also before the run's second start
     again = _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
     return _labelled(facts, again, now, make_id)
+
+
+def _first_review(
+    facts: Facts, state: State, run: int, now: datetime, make_id: MakeId, *, reviews: Mapping[int, Review | None]
+) -> State:
+    """The first job of review run `run` for the head (`_review`), unless the merge state is not known (point 4a)."""
+    kind = REVIEW_1 if run == 1 else REVIEW_2
+    if facts.mergeable != CLEAN:
+        return _waiting(state, (MERGE_UNKNOWN, None, ()))  # point 4a: no review of a head that may conflict
+    first = _review_facts(facts, state, run, reviews)
+    if run == 1 and facts.light and not state.lit:
+        # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
+        # parallel with the review; every later job of the head names none (the checks ran on this head)
+        first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
+        return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
+    return _labelled(facts, _order(state, now, make_id, kind, tries=1, **first), now, make_id)
 
 
 def _labelled(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
