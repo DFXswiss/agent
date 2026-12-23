@@ -3620,6 +3620,7 @@
    "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/duration_ms/maximum": "integer",
    "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/timeout_ms/maximum": "integer",
    "/$defs/pull_record/properties/release/anyOf/0/properties/findings/maximum": "answer",
+   "/$defs/pull_record_pull/properties/number/maximum": "integer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
    "/$defs/auto_fix_open/properties/fixing/maxItems": "answer",
@@ -5368,7 +5369,8 @@
    "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-records.response.json": {
-   "/properties/records/maxItems": "page"
+   "/properties/records/maxItems": "page",
+   "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-record-findings.response.json": {
    "/properties/findings/maxItems": "answer"

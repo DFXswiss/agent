@@ -36,13 +36,15 @@
     ["visual_result", "text"],
     ["visual_defects", "smallint"],
     ["visual_files", "smallint"],
-    ["visual_digest", "text"]
+    ["visual_digest", "text"],
+    ["pull_id", "uuid"]
   ],
   "unique": [
     "repo_id, number, head_sha, run",
     "repo_id, number, head_sha, session_id, ran_at",
     "repo_id, number, head_sha",
-    "repo_id, number, head_sha, release_type"
+    "repo_id, number, head_sha, release_type",
+    "pull_id, head_sha, run"
   ],
   "indexes": [
     "(repo_id, number, head_sha, run) WHERE (kind = 'review'::text)",
@@ -50,7 +52,10 @@
     "(repo_id, number, head_sha, kind, at, id)",
     "(repo_id, number, at, id)",
     "(repo_id, number, head_sha, session_id, ran_at) WHERE (kind = 'local_ci'::text)",
-    "(repo_id, number, head_sha, release_type) WHERE (kind = 'release'::text)"
+    "(repo_id, number, head_sha, release_type) WHERE (kind = 'release'::text)",
+    "(pull_id, head_sha, run) WHERE (kind = 'review'::text)",
+    "(pull_id, head_sha, kind, at, id) WHERE (pull_id IS NOT NULL)",
+    "(pull_id, at, id) WHERE (pull_id IS NOT NULL)"
   ],
   "closed": [
     ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]],
@@ -100,7 +105,8 @@
     "visual_result": null,
     "visual_defects": null,
     "visual_files": null,
-    "visual_digest": null
+    "visual_digest": null,
+    "pull_id": null
   },
   "notes": {
     "columns": [
@@ -114,7 +120,9 @@
       "(migration 20261223201000_pull_record_codes, \"Closing and notice records\")",
       "the facts of a release record (type, outcome, count of findings, base branch) only on a release record (migration",
       "20261223201500_pull_record_release); the clear facts of a visual review (the reviewed head, approved or rejected,",
-      "its defects, the number and digest of its baselines) only on a visual_review record (20261223202000_pull_record_visual)"
+      "its defects, the number and digest of its baselines) only on a visual_review record (20261223202000_pull_record_visual);",
+      "a record of a pull request outside the core repositories names its row of",
+      "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)"
     ],
     "unique": [
       "one closing record with codes per pull request and head (pull_record_closing_once, the hub's duplicate rule)"

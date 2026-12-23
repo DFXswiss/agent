@@ -127,6 +127,12 @@ async def read(context: Any, repo: str, number: int, head: str) -> local_ci_gate
     if not owner or not name or not SHA_RE.fullmatch(head):
         return _unread(repo, BROKEN)
     target = TARGET.format(owner=quote(owner), name=quote(name), number=number, head=head)
+    return await _fetch(sync, repo, target, head)
+
+
+async def _fetch(sync: Any, repo: str, target: str, head: str) -> local_ci_gate.Records | None:
+    """The records of `read` from the hub at `target`: None while the hub says the comments decide, an unread answer for
+    a refusal, an unreachable hub or a broken answer; it keeps whether the records decide for `repo` (`DECIDING`)."""
     try:
         answer = await sync.client.request("GET", target)
     except (HubTransportError, HubRefusal) as error:

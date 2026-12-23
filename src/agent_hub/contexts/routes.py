@@ -64,7 +64,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, tasks
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import device_local_ci
+from agent_hub.records import device_local_ci, outside
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
@@ -233,6 +233,10 @@ class PullRef(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
     number: int = Field(ge=1, le=MAX_EPOCH)
+    head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
+    """The head of a pull request outside the core repositories, for `created`, `adopted`, `pushed` and `rebased` only
+    (another role is refused at `/pull/head_sha`), while the hub publishes `all_repositories`
+    (`agent_hub.records.outside`; with the switch off again the route drops such a `pull`)."""
 
 
 class InvolvementRequest(BaseModel):
@@ -766,6 +770,12 @@ async def put_pr_link_assignee(
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
     now, effects, core_org = context.clock(), Effects(), context.config.core_repos_org
     aliases = _tags(body.aliases, "/aliases", epoch=body.epoch)
+    pull = None if body.pull is None else (body.pull.repo, body.pull.number)
+    head = None if body.pull is None else body.pull.head_sha
+    if head is not None and body.role not in outside.NOTED:
+        raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
+    if head is not None and not outside.on(context.config.features):
+        pull = head = None  # switched off since the device read `all_repositories`: the row stays opaque, as before
     replayed = await _device_work(
         context,
         principal,
@@ -781,9 +791,10 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             sealed=body.sealed,
             now=now,
             effects=effects,
-            pull=None if body.pull is None else (body.pull.repo, body.pull.number),
+            pull=pull,
             core_org=core_org,
             aliases=aliases,
+            head=head,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
@@ -793,11 +804,11 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
 @router.get("/v1/device/core-repos", auth="device", right="device:wg", read_resource="device.core_repos")
 async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`)."""
-    core_org = context.config.core_repos_org
+    core_org, every = context.config.core_repos_org, outside.on(context.config.features)
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: tasks.device_list(connection, view, core_org),
+        lambda connection, view, _device: tasks.device_list(connection, view, core_org, all_repositories=every),
         read=True,
     )
 

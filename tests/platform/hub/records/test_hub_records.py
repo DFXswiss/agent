@@ -159,7 +159,7 @@ def test_the_notices_of_the_hub_and_of_a_session(writer: psycopg.Connection[Any]
 
 
 @pytest.mark.parametrize(
-    ("kind", "session", "codes", "login"),
+    "case",
     [
         ("notice", False, ["unknown"], None),
         ("notice", False, ["closed"], None),  # a session's code without a session
@@ -173,8 +173,9 @@ def test_the_notices_of_the_hub_and_of_a_session(writer: psycopg.Connection[Any]
     ],
 )
 def test_the_database_refuses_codes_out_of_the_catalog(
-    writer: psycopg.Connection[Any], scene: Scene, kind: str, session: bool, codes: list[str], login: str | None
+    writer: psycopg.Connection[Any], scene: Scene, case: tuple[str, bool, list[str], str | None]
 ) -> None:
+    kind, session, codes, login = case
     with pytest.raises(psycopg.errors.CheckViolation), writer.transaction():
         writer.execute(
             "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"

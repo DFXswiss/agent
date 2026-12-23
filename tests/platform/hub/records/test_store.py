@@ -1051,6 +1051,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "mergepolicy/engine.py",
         "records/hub_records.py",
         "records/operations.py",
+        "records/outside.py",
         "records/routes.py",
         "records/store.py",
         "records/todos.py",

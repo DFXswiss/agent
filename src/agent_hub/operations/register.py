@@ -295,6 +295,7 @@ from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
 from agent_hub.records import operations as todo_ops
+from agent_hub.records import outside
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -791,13 +792,8 @@ def _replay(
         wg_id=session.wg_id,
         task_id=session.task_id,
     )
-    # H3f, H3g and H3h: exactly what the registration decided, kept with its audit row under the record's field
-    # (`review_records.outcome`; `REPLAY_AUDIT` reads the fields of `review_records.ANSWERS` in their order)
-    answers = len(review_records.ANSWERS)
-    kept = dict(zip(review_records.ANSWERS, (audited[1], *audited[4 : answers + 3]), strict=True))
-    body.update(readying.refused_field(readied) | review_records.replayed(kept))
-    # H3b: the end of a review comment as the registration decided it, to a device whose parser takes the flag
-    body.update(reviews.ended_field(audited[answers + 3] == "true", announced=REVIEW_ENDED in announced_now))
+    # H3f, H3g, H3h and H3b: exactly what the registration decided, kept with its audit row (`_kept_answers`)
+    body.update(readying.refused_field(readied) | _kept_answers(audited, announced=REVIEW_ENDED in announced_now))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -1054,6 +1050,16 @@ def _check_kept_todo(request: RegistrationRequest, kept_todo: str | None, switch
         raise HubError("id_conflict")
 
 
+def _kept_answers(audited: tuple[Any, ...], *, announced: bool) -> dict[str, Any]:
+    """The answers a repetition gives again from the replay's one audit read (`REPLAY_AUDIT`): what H3f, H3g and H3h
+    decided, under the field of the record (`review_records.outcome`; the fields of `review_records.ANSWERS` in their
+    order), and the end of a review comment as H3b decided it, to a device whose parser takes the flag (`announced`,
+    `reviews.ended_field`)."""
+    answers = len(review_records.ANSWERS)
+    kept = dict(zip(review_records.ANSWERS, (audited[1], *audited[4 : answers + 3]), strict=True))
+    return review_records.replayed(kept) | reviews.ended_field(audited[answers + 3] == "true", announced=announced)
+
+
 def _replayed_todo_field(
     connection: Connection,
     request: RegistrationRequest,
@@ -1102,6 +1108,7 @@ def _replayed_todo(
         operation=UUID(request.operation_id),
         session=UUID(request.session_id),
         first_refused=first_refused,
+        beyond=outside.on(switches),
     )
 
 
@@ -1113,17 +1120,27 @@ def _todo_work(
     parent: Parent,
     person: UUID | None,
     now: datetime,
+    switches: Switches = OFF,
 ) -> dict[str, Any] | None:
     """The work of an accepted `task.todo_list`, `task.todo_add` or `task.todo_done` (`todo_ops.perform`), done before
     the operation's audit row `operation.accepted`, which keeps whether it was refused (`todo_ops.refused`) for a
-    repetition; None for every other type."""
+    repetition; None for every other type. `switches`: a `task.todo_done` may name a pull request outside the core
+    repositories while `pull_records_all_repositories` is on (`agent_hub.records.outside.on`)."""
     field = request.task_todo
     if field is None or request.type not in todo_ops.WORK:
         return None
     session = todo_ops.Session(
         task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
     )
-    return todo_ops.perform(connection, request.type, session, field, operation=UUID(request.operation_id), now=now)
+    return todo_ops.perform(
+        connection,
+        request.type,
+        session,
+        field,
+        operation=UUID(request.operation_id),
+        now=now,
+        beyond=outside.on(switches),
+    )
 
 
 def _answer_todo(
@@ -1810,6 +1827,63 @@ def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
         outcome.effects.hint(executor, "reconcile", {})
 
 
+def _answer_decision(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    decision: tuple[str, str | None, UUID | None],
+    *,
+    child: UUID | None,
+    announced_now: frozenset[str],
+    device: UUID,
+    operation: UUID,
+    task: TaskRow,
+    now: datetime,
+    executor: UUID | None,
+    refused: tuple[dispatch.Decision | None, readying.Decision | None, str | None],
+    ended: bool,
+) -> None:
+    """The answer of the decision written (`register`, after the child): the body of the decision with the fields the
+    parent's device announced (`announced_now`), the fields later work packages register (ADR-820), the executor of a
+    routed operation, the reasons of a refusal of H4c, H3e and H3f (`refused`: `dispatched`, `readied` and the outcome
+    of H3f) and the end of a review comment of H3b (`ended`), in this order and in the caller's transaction."""
+    state, error_code, duplicate_of = decision
+    dispatched, readied, record_outcome = refused
+    knows = compat.KNOWS_CODE in announced_now
+    outcome.body = _answer(
+        connection,
+        state,
+        error_code,
+        duplicate_of,
+        child,
+        with_profile=_with_profile(connection, request),
+        with_access=MODEL_ACCESS_ORDER in announced_now,
+        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
+        tools=PROFILE_TOOLS in announced_now,
+        with_cpus=VM_CPUS in announced_now,
+        knows_outdated=knows,
+        request=request,
+    )
+    outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
+    # ADR-820 (WP-00): the fields later work packages register for the answer (`<area>/operation_decisions.py:FIELDS`)
+    decisions.operation_fields(
+        decisions.OperationDecisionRequest(
+            connection=connection,
+            device_id=device,
+            operation_id=operation,
+            operation_type=request.type,
+            state=state,
+            task_id=task.id,
+            now=now,
+        ),
+        outcome.body,
+    )
+    _announce_executor(outcome, executor)
+    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
+    # H3b: the end of a review comment, only to a device whose parser takes the flag (`reviews.ended_field`)
+    outcome.body.update(reviews.ended_field(ended, announced=REVIEW_ENDED in announced_now))
+
+
 def _audit_decision(
     connection: Connection,
     request: RegistrationRequest,
@@ -1820,6 +1894,7 @@ def _audit_decision(
     now: datetime,
     record: tuple[str, str | None] = (review_records.FIELD, None),
     review_ended: bool = False,
+    switches: Switches = OFF,
 ) -> tuple[UUID | None, dict[str, Any] | None]:
     """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
     started for (an active member of the org, else nobody, ADR-636); the work of an accepted to-do registration
@@ -1843,7 +1918,7 @@ def _audit_decision(
     person = on_behalf_of(connection, task.org_id, ref.triggered_by)
     worked = None
     if state == "accepted":
-        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now)
+        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now, switches=switches)
     audit_step(
         connection,
         ref,
@@ -1996,6 +2071,7 @@ def register(
         now=now,
         record=record_outcome,
         review_ended=ended,
+        switches=switches,
     )
     outcome = Outcome({})
     child = (
@@ -2028,39 +2104,21 @@ def register(
         else None
     )
     _keep_fallback(connection, request, task, child, now=now, operation=operation)
-    knows = compat.KNOWS_CODE in announced_now
-    outcome.body = _answer(
+    _answer_decision(
         connection,
-        state,
-        error_code,
-        duplicate_of,
-        child,
-        with_profile=_with_profile(connection, request),
-        with_access=MODEL_ACCESS_ORDER in announced_now,
-        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
-        tools=PROFILE_TOOLS in announced_now,
-        with_cpus=VM_CPUS in announced_now,
-        knows_outdated=knows,
-        request=request,
+        outcome,
+        request,
+        (state, error_code, duplicate_of),
+        child=child,
+        announced_now=announced_now,
+        device=device,
+        operation=operation,
+        task=task,
+        now=now,
+        executor=executor,
+        refused=(dispatched, readied, record_outcome),
+        ended=ended,
     )
-    outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
-    # ADR-820 (WP-00): the fields later work packages register for the answer (`<area>/operation_decisions.py:FIELDS`)
-    decisions.operation_fields(
-        decisions.OperationDecisionRequest(
-            connection=connection,
-            device_id=device,
-            operation_id=operation,
-            operation_type=request.type,
-            state=state,
-            task_id=task.id,
-            now=now,
-        ),
-        outcome.body,
-    )
-    _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
-    # H3b: the end of a review comment, only to a device whose parser takes the flag (`reviews.ended_field`)
-    outcome.body.update(reviews.ended_field(ended, announced=REVIEW_ENDED in announced_now))
     _answer_work(
         connection,
         outcome,

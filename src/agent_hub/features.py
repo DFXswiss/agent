@@ -492,6 +492,17 @@ on, the record alone counts - the answer says `decides`, a visual review comment
 repository is refused (`visual_recorded`), and the facts build adds the carry of the records (`visual_carry.on`). With
 it off, or with the other switch off, that part is exactly as before: the facts are ignored, the comment is posted and
 the carry reads the comments."""
+PULL_RECORDS_ALL_REPOSITORIES = "pull_records_all_repositories"
+"""The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
+work", last step; `agent_hub.records.outside`). It acts only while `pull_records` is on as well. On, the hub names
+`all_repositories` in `GET /v1/device/core-repos`, so a device names a pull request it creates, pushes to or rebases
+with its head in the clear also outside the core repositories, and the hub keeps it as a row of `hub.pull_record_pull`
+(`POST /v1/device/pr-involvement`); check H3f of a `review.verdict` stores the review record of such a pull request
+against that row (`agent_hub.operations.review_records`), without a comparison with a comment; the record routes and
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` serve such a pull request. A repository the hub lists only for
+the overview (`hub.core_repo.coordinated` false) keeps its review comments (`not_core`). Off, a pull request outside the
+core repositories behaves exactly as before: its review stays a comment, the device names nothing more and the routes
+answer `404` for it."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -594,6 +605,7 @@ FEATURES = (
     PULL_RECORDS_NOTICE,
     PULL_RECORDS_RELEASE,
     PULL_RECORDS_VISUAL_REVIEW,
+    PULL_RECORDS_ALL_REPOSITORIES,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,
