@@ -11,8 +11,9 @@
   ],
   "unique": ["build_id"],
   "indexes": [
-    "(kind, published_at DESC, sha256)",
-    "(retired_at DESC, sha256) WHERE (retired_at IS NOT NULL)"
+    "(kind, published_at DESC, sha256 DESC) WHERE (retired_at IS NULL)",
+    "(retired_at DESC, sha256 DESC) WHERE (retired_at IS NOT NULL)",
+    "(published_at DESC, sha256 DESC)"
   ],
   "closed": [
     ["kind", ["golden", "work"]]
@@ -24,8 +25,8 @@
       "hub's database (ADR-2020 D-2020-8, ML-05, migration 20261223114500_vm_images)"
     ],
     "indexes": [
-      "ML-05, migration 20261223114500_vm_images: the newest images of a kind and the newest retired ones, each one",
-      "probe with a fixed bound"
+      "ML-05, migration 20261223114500_vm_images: the newest images of a kind that are not retired, the newest",
+      "retired ones and the newest of all, each one probe in the order of its query with a fixed bound"
     ],
     "writer": [
       "a retired image stays (E-66, migration 20261223114500_vm_images)"

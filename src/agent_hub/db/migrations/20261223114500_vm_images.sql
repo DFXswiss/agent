@@ -20,7 +20,8 @@
 -- `hub.vm_image` holds one row per published image, by its SHA-256, never deleted: the image itself lies with the
 -- executor, never in the hub's database (D-2020-8); the row holds its kind, size, build, commit and executor and, once
 -- the job retired it, `retired_at` (all but the two newest images of a kind; a device deletes a retired image it holds).
--- The newest images of a kind are read by `vm_image_kind`, the retired ones by `vm_image_retired`.
+-- The newest images of a kind that are not retired are read by `vm_image_current`, the retired ones by
+-- `vm_image_retired`, the operator's newest list by `vm_image_newest`, each in the order of its query.
 --
 -- Both tables are hub-wide like the central builds of ADR-538 section 4c: no foreign key to a task or a device (the hub
 -- checks the task when the build is ordered and names only devices it chose), so every export carries them whole
@@ -87,8 +88,9 @@ CREATE TABLE hub.vm_image (
   retired_at timestamptz,
   CHECK (retired_at IS NULL OR retired_at >= published_at)
 );
-CREATE INDEX vm_image_kind ON hub.vm_image (kind, published_at DESC, sha256);
-CREATE INDEX vm_image_retired ON hub.vm_image (retired_at DESC, sha256) WHERE retired_at IS NOT NULL;
+CREATE INDEX vm_image_current ON hub.vm_image (kind, published_at DESC, sha256 DESC) WHERE retired_at IS NULL;
+CREATE INDEX vm_image_retired ON hub.vm_image (retired_at DESC, sha256 DESC) WHERE retired_at IS NOT NULL;
+CREATE INDEX vm_image_newest ON hub.vm_image (published_at DESC, sha256 DESC);
 REVOKE ALL ON hub.vm_image FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.vm_image TO {writer};
 

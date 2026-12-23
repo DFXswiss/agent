@@ -963,7 +963,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per published image of the VMs by its SHA-256 (ML-05, 20261223114500_vm_images), the image itself"
             " kept by a central executor, never here; retired once and never deleted (E-66); readers load the newest"
-            " of a kind and the newest retired ones (indexes vm_image_kind, vm_image_retired)",
+            " of a kind, the newest retired ones and the newest of all (indexes vm_image_current, vm_image_retired,"
+            " vm_image_newest)",
         ),
         "launcher_order": (
             "record",

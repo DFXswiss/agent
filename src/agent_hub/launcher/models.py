@@ -107,11 +107,13 @@ STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
 class Image(BaseModel):
-    """An image by its digest and size (D-2020-8)."""
+    """An image by its digest and size (D-2020-8) and, in a start order, the address the launcher fetches it from
+    (ADR-2020 section 3 point 1, ML-05: `agent_hub.images.store.start_image`; the order's signature covers it)."""
 
     model_config = STRICT
     sha256: Sha256
     size_bytes: Annotated[int, Field(ge=1, le=1_099_511_627_776)]
+    address: Annotated[str, Field(pattern=r"^https://[!-~]{1,2040}$")] | None = None
 
 
 class StartParams(BaseModel):

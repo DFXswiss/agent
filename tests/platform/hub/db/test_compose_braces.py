@@ -69,6 +69,11 @@ OTHER_BRACES = {
     "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
     # the quantifiers of the head a pull request's count of changed files was read for (#2149)
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # quantifiers of checks and a field list in a comment of three migrations no entry listed yet (Review 1 of #2231,
+    # as #1851 did): the automation rules (WM-14), the moved-target event (P9b) and the delivery ledger (ADR-2032 S1a)
+    "20261219174512_automation_rules": "{0,62}",
+    "20261221212136_moved_target_event": "{rule, at}",
+    "20261222182000_github_delivery_ledger": "{0,79}",
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the same check widened for the routes of placed work VMs (ML-18), keeping the launcher's routes

@@ -172,6 +172,53 @@ def test_an_oversized_image_and_an_archive_that_differs_end_the_build(bench: Ben
     assert bench.rows("SELECT count(*) FROM hub.vm_image") == [(0,)]
 
 
+def test_an_image_another_build_published_ends_the_build_failed(bench: Bench) -> None:
+    first = bench.publish()
+    second = bench.order(commit=OTHER_COMMIT)["build"]["id"]
+    bench.place(second)
+    bench.client.post(report_path(second), json=_built())
+    assert bench.executor_client.post(report_path(second), json=_stored()).json() == {"state": "failed"}
+    assert bench.state(second)[:2] == ("failed", store.DUPLICATE_IMAGE)
+    assert bench.rows("SELECT build_id::text FROM hub.vm_image WHERE sha256 = %s", SHA) == [(first,)]
+
+
+def test_a_start_order_names_the_current_image_only_with_an_address(bench: Bench) -> None:
+    with bench.hub.pool.connection() as connection:
+        assert store.start_image(connection, "golden") is None  # no image yet
+    bench.publish()
+    with bench.hub.pool.connection() as connection:
+        assert store.start_image(connection, "golden") is None  # the executor reported no archive channel
+        connection.execute(
+            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s)",
+            (bench.executor.id, "https://archive.example/", bench.now),
+        )
+        assert store.start_image(connection, "golden") == {
+            "sha256": SHA,
+            "size_bytes": SIZE,
+            "address": f"https://archive.example/archive/v1/images/{SHA}",
+        }
+        with pytest.raises(ValueError):
+            store.start_image(connection, "browser")
+
+
+def test_a_start_order_carries_the_address_in_its_signed_parameters() -> None:
+    from agent_hub.launcher import orders  # noqa: PLC0415 - only this test
+
+    image = {"sha256": SHA, "size_bytes": SIZE, "address": f"https://archive.example/archive/v1/images/{SHA}"}
+    params = {
+        "vm_id": "vm-0a1b2c3d",
+        "image": image,
+        "cpus": 1,
+        "memory_mib": 2048,
+        "disk_gib": 15,
+        "network": "platform",
+        "boot": "I2Nsb3VkLWNvbmZpZwo",
+    }
+    assert orders.checked_params("start", params)["image"] == image
+    with pytest.raises(ValueError):
+        orders.checked_params("start", {**params, "image": {**image, "address": "http://archive.example/x"}})
+
+
 def test_a_refused_build_waits_without_the_refusing_device_until_its_fourth_placement(bench: Bench) -> None:
     build_id = bench.order()["build"]["id"]
     for placement in range(1, store.MAX_PLACEMENTS + 1):

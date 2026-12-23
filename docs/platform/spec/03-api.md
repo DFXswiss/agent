@@ -5213,10 +5213,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
     `images` are the current and previous image of each kind with their `address` and SHA-256 and the 16 newest retired ones without address, which a device deletes; `builds` the builds placed on the calling device (at most 8), each with its commit, cores, limits, task and the executor's archive channel; `stores` the builds whose image the calling central executor keeps (at most 8).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
+    The route serves today's runner during the transition; the launcher of ADR-2020 does not read it.
+  - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/image`), which the hub takes from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09) and which the order's signature covers.
+    No start order is queued while the image has no address, and no route `/v1/device/launcher/images/{sha256}` exists: the hub never serves the bytes of an image.
+    The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor that accepts such signed ranged requests is part 2 of ML-05.
 - Endpoint: `POST /v1/device/image-builds/{id}/report` **(ML-05)**
   - Right: device, `device`: the build's device (`started`, `built`, `failed`) or its executor (`stored`, `refused`), else `404 not_found`; only while `central_images` is on
   - Request → Response: body `{event, reason?, sha256?, size_bytes?}` → `{state}`.
     A report that does not fit the build's state changes nothing and answers the state; a device's `failed` with `refused` sends the build back to wait without that device, at most four placements; the executor's `stored` of exactly the reported image publishes it (`hub.vm_image`).
+    A stored image whose SHA-256 another build published already ends the build `failed` with `duplicate_image`; the image stays the earlier build's.
     No audit row of its own (the generic `request.write`); the build's history keeps every change of its state.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)

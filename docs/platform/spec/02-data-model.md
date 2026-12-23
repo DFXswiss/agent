@@ -400,7 +400,7 @@ Size limits from `04-crypto.md` E8.
   - Notes: ordered by `POST /v1/platform/image-builds`, placed and sent back to wait by the job `images.loop`, reported by `POST /v1/device/image-builds/{id}/report` (`agent_hub.images.store`); no audit row of its own (the generic `request.write`).
 - Table: `vm_image` (ML-05, hub migration `20261223114500_vm_images`)
   - Columns: `sha256` text PK (64 hex), `kind`, `size_bytes`, `build_id` uuid UNIQUE FK `vm_image_build`, `source_commit`, `executor_id` uuid (no foreign key), `published_at`, `retired_at` NULL.
-  - Indexes `vm_image_kind` (`kind`,`published_at` DESC,`sha256`) and partial `vm_image_retired` (`retired_at` DESC,`sha256`) WHERE `retired_at` IS NOT NULL.
+  - Partial index `vm_image_current` (`kind`,`published_at` DESC,`sha256` DESC) WHERE `retired_at` IS NULL, partial index `vm_image_retired` (`retired_at` DESC,`sha256` DESC) WHERE `retired_at` IS NOT NULL, index `vm_image_newest` (`published_at` DESC,`sha256` DESC).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE (E-66); history trigger `vm_image_history` keeps a change of `retired_at`.
   - Export: hub-wide (`ALL_ROWS`).
   - Notes: one row per published image; the image itself lies with the central executor that keeps it, never in the hub's database (ADR-2020 D-2020-8); the job `images.loop` retires all but the two newest of a kind.
