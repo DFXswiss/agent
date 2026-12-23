@@ -85,12 +85,13 @@ def test_a_granted_token_file_that_cannot_be_read_does_not_count(keys: Keys) -> 
     assert _body(keys, platform) == OK_BODY
 
 
-def test_the_operators_pool_does_not_count_with_or_without_the_grant(keys: Keys) -> None:
+def test_the_operators_pool_does_not_count_even_with_the_grant(keys: Keys) -> None:
+    """A member's record in the operator's pool reaches the organization's sessions through the grant, yet it is not
+    the organization's: it never counts, with the grant or without a verified platform state."""
     found = _scene(keys, own=False)
     _need(keys, found["pooled"], "token_refused", "login_failed")
-    for granted in (False, True):
-        assert _waiting(keys, _platform(keys, operators=(keys.bill.scene.admin.id,), granted=granted)) == []
     assert _waiting(keys, None) == []
+    assert _waiting(keys, _platform(keys, operators=(keys.bill.scene.admin.id,), granted=True)) == []
 
 
 def test_foreign_tenants_and_private_subscriptions_never_count(keys: Keys) -> None:
