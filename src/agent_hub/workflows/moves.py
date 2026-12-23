@@ -53,6 +53,15 @@ failed move leaves its tasks where they are; a new change of the topic takes it 
 (`retry`, `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`), under a new `generation` and the admin who
 retries.
 
+**No wait for the disk** (ADR-1191 section 4, as the nonce of `agent_hub.http.nonces`). A step commits with
+`synchronous_commit` off for its own transaction: it is visible to every other transaction at once, but its commit
+does not wait for PostgreSQL's flush of the write-ahead log - a stall of the disk put single `COMMIT`s of a step at 75
+ms and two steps of 1,601 over 100 ms at 100,000 tasks (inventory M-PR2190). A crash of the database within the span
+of the log writer (at most three times `wal_writer_delay`, 600 ms by default) forgets the last steps whole - their
+tasks, their audit rows and the move's row in one transaction -, and the job does them again: a step is idempotent.
+The frames of such a step went out already; the step done again sends them again. Requests, the retry included,
+commit synchronously as before.
+
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
 tasks, so it holds the organization's lock of the configuration and the task rows for the time of `BATCH` rows; the job
 pauses `PAUSE_SECONDS` after each step; a pass makes at most `PASS_STEPS` steps. The job runs whatever the feature
@@ -85,14 +94,14 @@ from agent_hub.tasks.fields import topic_known
 LOG = logging.getLogger("agent_hub.workflows")
 Connection = psycopg.Connection[Any]
 
-BATCH = 200
+BATCH = 50
 """The tasks one step moves at most: the time the step holds the organization's lock of the configuration and the
-task rows. Measured on a work VM of one core through the served hub (inventory M-PR2190): a step of 200 tasks takes
-well under 100 ms, every statement of it as well."""
+task rows. Measured on a work VM of one core (inventory M-PR2190): a step of 200 tasks took 69 to 77 ms in the median
+and up to 125.5 ms, so 50."""
 PROBES_MAX = 50
 """The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
 PASS_STEPS = 50
-"""The steps of one pass: at most 10,000 tasks."""
+"""The steps of one pass: at most 2,500 tasks."""
 PAUSE_SECONDS = 0.01
 """The pause after each step: the job runs in the hub's process, and its work in one stretch takes a share of a core
 that a request waits for (as the follow job, inventory V39)."""
@@ -213,9 +222,17 @@ def due(connection: Connection, now: datetime) -> Move | None:
     return None if found is None else Move(*found)
 
 
-def _lock_org(connection: Connection, org: UUID) -> None:
+def _lock_org(connection: Connection, org: UUID, *, step: bool = False) -> None:
+    """The organization's lock of the configuration; for a step of the job (`step`) in the same statement
+    `synchronous_commit` off for the step's transaction (module docstring, "No wait for the disk")."""
     from agent_hub.workflows.store import CONFIG_LOCK  # noqa: PLC0415 - the store imports this module
 
+    if step:
+        connection.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s)), pg_catalog.set_config('synchronous_commit', 'off', true)",
+            (CONFIG_LOCK, str(org)),
+        )
+        return
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (CONFIG_LOCK, str(org)))
 
 
@@ -280,7 +297,7 @@ def step(connection: Connection, move: Move, now: datetime, effects: Effects) ->
     on is read under its locks: the move's statuses as they are now, the configuration, the tasks; a change that
     committed after `due` read the move is the one the step carries out. A step that moves tasks or ends the move sets
     the failed steps in a row back to 0."""
-    _lock_org(connection, move.org_id)
+    _lock_org(connection, move.org_id, step=True)
     held = connection.execute(
         "SELECT statuses FROM hub.topic_move WHERE topic_id = %s AND state = 'running' AND next_at <= %s FOR UPDATE",
         (move.topic_id, now),

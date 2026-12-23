@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/orgs/{org}/topics/{topic}/work` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/work` | browser | plain | holds [M-PR2190](../M-PR2190.md) |

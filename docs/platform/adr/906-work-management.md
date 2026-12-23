@@ -320,7 +320,7 @@ the contract changes `contracts/changes/WM-02.md`).
      topic's workflow for the statuses of the old configuration its tasks hold (one probe of the index
      `task_topic_status` per status, migration `20261223082312_task_topic_status`, built concurrently).
      The job `workflows.moves` (`agent_hub.workflows.moves`) takes the due move, the organization's lock of the
-     configuration, the move's row, then at most 200 tasks of its first status, moves them to their final status with
+     configuration, the move's row, then at most 50 tasks of its first status, moves them to their final status with
      one append of their audit rows and one read of their frames, and pauses; a status without a task leaves the list,
      an empty list ends the move `done`.
      The global scan of the job before (every task of every topic) is gone: the job reads only the recorded moves.

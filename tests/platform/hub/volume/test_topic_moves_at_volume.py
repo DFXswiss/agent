@@ -1,0 +1,274 @@
+"""U-HUB-topic-moves-volume (ADR-1191, rule E-87; ADR-906 section 1; inventory V-PR2182, M-PR2190): a change of a
+topic's workflow and an archive of a status answer within 100 ms at every size of the topic, and so do the move's read,
+its retry and every step of the job `workflows.moves`, with every statement behind them: the requests record the move
+and move no task (`agent_hub.workflows.moves`).
+
+**The scene and the served hub** follow `test_fields_subtasks_at_volume.py` (V39): own workflows at the live bounds (30
+statuses, 200 transitions); topic `A` with `TASKS` tasks of the first workflow spread over 5 of its non-default
+statuses, topic `B` likewise for the archive (copies grown in SQL); the whole database vacuumed and analysed; per cell a
+hub served by uvicorn on a loopback port, started as production starts it, its jobs not running; every request signed
+and sent over real HTTP, one at a time, measured by the hub's own figures (`agent_hub.http.timing`).
+
+**The cells:**
+
+- `change`: `PUT /v1/orgs/{org}/topics/{A}/workflow` to the next workflow each time, the mapping naming every live status
+  of the old one; the job does not run in between, so every request finds the tasks of every earlier change still
+  waiting (the worst case of the probes and of the move's list);
+- `move`: `GET /v1/orgs/{org}/topics/{A}/workflow/move` while the move runs with every task still to move; `work`:
+  `GET /v1/orgs/{org}/topics/{A}/work`;
+- `steps-change`: every step of the job until the move of `A` is done, each step's time and its statements;
+- `move-beside`: the read again after one more change, while the job runs beside it on a pool of its own without its
+  pause;
+- `archive`: `PUT /v1/orgs/{org}/workflows/{workflow}` archiving one held status of `B`'s workflow per request;
+  `steps-archive`: every step until the move of `B` is done;
+- `retry`: `POST …/workflow/move/retry` of a move written `failed` on the test's own connection before each request.
+
+Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_MOVES_TASKS`,
+`AGENT_HUB_MOVES_WARM` and `AGENT_HUB_MOVES_CHANGES` change the scene for a shorter local run.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import statistics
+import threading
+import time
+from collections.abc import Iterator
+from typing import Any
+
+import httpx
+import psycopg
+import pytest
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import open_pool, transaction
+from agent_hub.http import limits, timing
+from agent_hub.sessions.effects import Effects
+from agent_hub.workflows import moves
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
+from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.volume.test_fields_subtasks_at_volume import SESSION_REQUESTS, Cell, quiet_whole, served
+from tests.platform.hub.workflows.support import Flow, assign, capture, fields, move, status, topic
+
+__all__ = ["desk", "fresh_state", "published", "world"]
+
+LIMIT_SECONDS = 6 * 3600
+pytestmark = [pytest.mark.volume, pytest.mark.timeout(LIMIT_SECONDS)]
+
+TASKS = int(os.environ.get("AGENT_HUB_MOVES_TASKS", "100000"))
+WARM = int(os.environ.get("AGENT_HUB_MOVES_WARM", "300"))
+CHANGES = int(os.environ.get("AGENT_HUB_MOVES_CHANGES", "11"))
+FIRST = 3
+HELD = 5
+CATEGORIES = ("todo", "inProgress", "completed")
+FIRST_NUMBER = 10_000_000
+BOUND = 0.1
+
+
+def _flow(desk: Desk) -> Flow:
+    """An own workflow at the live bounds: 30 statuses and 200 transitions among them."""
+    extra = [status(new_id(), CATEGORIES[index % 3]) for index in range(27)]
+    built = Flow(desk, statuses=extra)
+    ids = [item["status_id"] for item in built.statuses]
+    built.transitions = [move(new_id(), source, target) for source in ids for target in ids if source != target][:200]
+    return built.saved()
+
+
+def _grow(desk: Desk, database: HubDatabase, topic_id: str, count: int, held: list[dict[str, Any]]) -> None:
+    """`count` copies of a captured task of `topic_id`, grown in SQL, spread over the statuses `held`."""
+    template = capture(desk)
+    assert fields(desk, template, {"topic_id": topic_id}).status_code == 200
+    with psycopg.connect(database.writer_url, autocommit=True) as seed:
+        first = seed.execute("SELECT coalesce(max(number), 0) FROM hub.task").fetchone()[0] + FIRST_NUMBER
+        ids, kinds = [item["status_id"] for item in held], [item["category"] for item in held]
+        seed.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at,"
+            " last_activity_at, closed_at, number, status, status_id, urgency, assignee_id, topic_id, model_consent)"
+            # a UUIDv7 per copy (the audit chain takes no other task ID): the time in ms, version 7, variant 8
+            " SELECT (lpad(to_hex((extract(epoch FROM clock_timestamp()) * 1000)::bigint), 12, '0') || '7'"
+            " || substr(md5(random()::text), 1, 3) || '8' || substr(md5(random()::text || g), 1, 15))::uuid, s.org_id,"
+            " s.wg_id, s.owner_id, s.state, s.state_reason,"
+            " s.created_at - g * interval '1 minute', s.state_at, s.last_activity_at - g * interval '1 minute', NULL,"
+            " %s + g, (%s::text[])[1 + g %% %s], (%s::uuid[])[1 + g %% %s], s.urgency, s.assignee_id, s.topic_id,"
+            " s.model_consent FROM hub.task s, generate_series(1, %s) g WHERE s.id = %s",
+            (first, kinds, len(held), ids, len(held), count, template),
+        )
+
+
+class Steps:
+    """The figures of the job's steps of one move: per step its time, its statements and the longest of them."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.seconds: list[float] = []
+        self.statements: list[int] = []
+        self.moved: list[int] = []
+        self.longest = 0.0
+        self.longest_shape = ""
+        self.statements_over = 0
+
+    def document(self) -> dict[str, Any]:
+        ordered = sorted(self.seconds)
+        return {
+            "cell": self.name,
+            "steps": len(ordered),
+            "moved": sum(self.moved),
+            "median_ms": round(statistics.median(ordered) * 1000, 1),
+            "p99_ms": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))] * 1000, 1),
+            "slowest_ms": round(max(ordered) * 1000, 1),
+            "steps_over": sum(1 for seconds in ordered if seconds > BOUND),
+            "statements_median": statistics.median(self.statements),
+            "statements_max": max(self.statements),
+            "longest_statement_ms": round(self.longest * 1000, 1),
+            "longest_statement": self.longest_shape[:90],
+            "statements_over": self.statements_over,
+        }
+
+
+def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> Steps:
+    """Every step of the job until no move is due, each on its own connection, owned by the job."""
+    found = Steps(name)
+    pool = open_pool(parse_connection_string(database.writer_url), max_size=1)
+    try:
+        while True:
+            figures = timing.Timings()
+            monkeypatch.setattr(timing, "TIMINGS", figures)
+            with pool.connection() as connection:
+                due = moves.due(connection, clock())
+            if due is None:
+                break
+            started = time.perf_counter()
+            with timing.attributed("workflows.moves"), transaction(pool) as connection:
+                count = moves.step(connection, due, clock(), Effects())
+            found.seconds.append(time.perf_counter() - started)
+            found.moved.append(count or 0)
+            owned = [s for s in figures.snapshot().statements if s.owner.endswith("workflows.moves")]
+            found.statements.append(sum(s.count for s in owned))
+            for statement in owned:
+                found.statements_over += statement.over
+                if statement.largest > found.longest:
+                    found.longest, found.longest_shape = statement.largest, str(statement.shape)
+    finally:
+        pool.close()
+    return found
+
+
+@contextlib.contextmanager
+def _job_beside(database: HubDatabase, clock: Any) -> Iterator[list[int]]:
+    """The job without a pause on a pool of its own while the block runs; the counts it moved."""
+    pool = open_pool(parse_connection_string(database.writer_url), max_size=2)
+    context = type("Context", (), {"pool": pool, "clock": staticmethod(clock)})()
+    moved: list[int] = []
+    stop = threading.Event()
+
+    def run() -> None:
+        with timing.attributed("workflows.moves"):
+            while not stop.is_set():
+                moved.append(moves.run(context))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        yield moved
+    finally:
+        stop.set()
+        thread.join(120)
+        pool.close()
+
+
+def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells in order
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
+    monkeypatch.setattr(moves, "PAUSE_SECONDS", 0.0)
+    began = time.perf_counter()
+    flows = [_flow(desk) for _ in range(CHANGES + 2)]
+    a = topic(desk)
+    assert assign(desk, a, flows[0].id).status_code == 200
+    held_a = [s for s in flows[0].statuses if not s.get("category_default")][:HELD]
+    _grow(desk, migrated_db, a, TASKS, held_a)
+    w_b = _flow(desk)
+    b = topic(desk)
+    assert assign(desk, b, w_b.id).status_code == 200
+    held_b = [s for s in w_b.statuses if not s.get("category_default")][:HELD]
+    _grow(desk, migrated_db, b, TASKS, held_b)
+    print(f"\nscene: {TASKS} tasks in A and in B, {CHANGES + 3} workflows, {time.perf_counter() - began:.0f} s")
+    quiet_whole(migrated_db)
+    org, admin = desk.org, desk.scene.admin.browser.auth
+    found: list[dict[str, Any]] = []
+
+    def cell(name: str, method: str, route: str, send: Any, count: int, first: int = FIRST) -> None:
+        measured = Cell(name, TASKS, 200, method, route)
+        with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
+            for index in range(count):
+                figures = timing.Timings()
+                monkeypatch.setattr(timing, "TIMINGS", figures)
+                response = send(client, index)
+                assert response.status_code == 200, f"{name}: {response.status_code} {response.text[:300]}"
+                measured.add(figures.snapshot(), index < first)
+        print(measured.line(), flush=True)
+        found.append(measured.document())
+
+    def change(client: httpx.Client, index: int) -> httpx.Response:
+        old, new = flows[index], flows[index + 1]
+        targets = {
+            kind: next(s["status_id"] for s in new.statuses if s["category"] == kind and not s.get("category_default"))
+            for kind in CATEGORIES
+        }
+        mapping = {s["status_id"]: targets[s["category"]] for s in old.statuses}
+        return client.put(f"/v1/orgs/{org}/topics/{a}/workflow", json={"workflow_id": new.id, "mapping": mapping})
+
+    def read(client: httpx.Client, _index: int) -> httpx.Response:
+        return client.get(f"/v1/orgs/{org}/topics/{a}/workflow/move")
+
+    def work(client: httpx.Client, _index: int) -> httpx.Response:
+        return client.get(f"/v1/orgs/{org}/topics/{a}/work")
+
+    cell("change", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", change, CHANGES)
+    cell("move", "GET", "/v1/orgs/{org}/topics/{topic}/workflow/move", read, FIRST + WARM)
+    cell("work", "GET", "/v1/orgs/{org}/topics/{topic}/work", work, FIRST + WARM)
+    stepped = _steps("steps-change", migrated_db, desk.hub.clock, monkeypatch)
+    print(json.dumps(stepped.document()), flush=True)
+    found.append(stepped.document())
+    # one more change makes every task of A wait again: the reads beside the running job
+    with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
+        assert change(client, CHANGES).status_code == 200
+    with _job_beside(migrated_db, desk.hub.clock) as beside:
+        cell("move-beside", "GET", "/v1/orgs/{org}/topics/{topic}/workflow/move", read, FIRST + WARM)
+    print(f"the job moved {sum(beside)} tasks beside the reads", flush=True)
+
+    def archive(client: httpx.Client, index: int) -> httpx.Response:
+        going = held_b[index]
+        going["archived"] = True
+        for transition in w_b.transitions:
+            if going["status_id"] in (transition["from_status_id"], transition["to_status_id"]):
+                transition["archived"] = True
+        response = client.put(f"/v1/orgs/{org}/workflows/{w_b.id}", json=w_b.body())
+        if response.status_code == 200:
+            w_b.version = response.json()["workflow"]["version"]
+        return response
+
+    cell("archive", "PUT", "/v1/orgs/{org}/workflows/{workflow}", archive, HELD, first=1)
+    stepped = _steps("steps-archive", migrated_db, desk.hub.clock, monkeypatch)
+    print(json.dumps(stepped.document()), flush=True)
+    found.append(stepped.document())
+
+    def retry(client: httpx.Client, _index: int) -> httpx.Response:
+        with psycopg.connect(migrated_db.writer_url, autocommit=True) as seed:
+            seed.execute(
+                "UPDATE hub.topic_move SET state = 'failed', attempts = 5, finished_at = now(),"
+                " reason = 'attempts_exhausted', statuses = ARRAY[%s]::uuid[] WHERE topic_id = %s",
+                (held_a[0]["status_id"], a),
+            )
+        return client.post(f"/v1/orgs/{org}/topics/{a}/workflow/move/retry", json={})
+
+    cell("retry", "POST", "/v1/orgs/{org}/topics/{topic}/workflow/move/retry", retry, FIRST + 50)
+    print("moves-report-json: " + json.dumps(found))
+    for document in found:
+        assert document.get("requests_over", 0) == 0, document
+        assert document.get("steps_over", 0) == 0, document
+        assert document["statements_over"] == 0, document

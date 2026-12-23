@@ -62,7 +62,7 @@ def _move(desk: Desk, subject: str) -> tuple[Any, ...]:
 def test_the_job_is_registered() -> None:
     (job,) = jobs.JOBS
     assert (job.name, job.interval_seconds, job.run) == ("workflows.moves", 1.0, moves.run)
-    assert (moves.BATCH, moves.PASS_STEPS, moves.PROBES_MAX, moves.ATTEMPTS_MAX) == (200, 50, 50, 5)
+    assert (moves.BATCH, moves.PASS_STEPS, moves.PROBES_MAX, moves.ATTEMPTS_MAX) == (50, 50, 50, 5)
 
 
 def test_a_request_moves_no_task_and_the_job_moves_them_all(
