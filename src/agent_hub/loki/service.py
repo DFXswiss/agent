@@ -171,10 +171,10 @@ REALLY_OUTSIDE = (
 """Whether a session of the task is outside in a way a later report cannot lift - a known access outside, an open claim
 or another program; it stops at its first row."""
 COUNTS = (
-    "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
-    " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s),"
-    " count(*) FILTER (WHERE started_at > %(window)s AND owner_id = %(owner)s),"
-    " count(*) FILTER (WHERE started_at > %(window)s AND task_id = %(task)s)"
+    "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s) AS open_all,"
+    " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s) AS open_owner,"
+    " count(*) FILTER (WHERE started_at > %(window)s AND owner_id = %(owner)s) AS owner_minute,"
+    " count(*) FILTER (WHERE started_at > %(window)s AND task_id = %(task)s) AS task_minute"
     " FROM hub.log_query WHERE started_at > %(oldest)s"
 )
 RAN = "SELECT 1 FROM hub.log_query WHERE operation_id = %(operation)s AND attempt = %(attempt)s"
@@ -183,7 +183,8 @@ GATE = f"SELECT EXISTS ({_RELEASED}), EXISTS ({_OUTSIDE_ROW} LIMIT 1)"
 """Steps 3 and 4 of the module docstring in one statement: the workgroup is released, and a session of the task that
 has not ended is outside (`_OUTSIDE_ROW`, the scan of `outside_anthropic`, stopping at its first row)."""
 NOT_KNOWN_FACTS = (
-    f"SELECT r.*, a.*, c.* FROM (SELECT EXISTS ({REALLY_OUTSIDE})) r, (SELECT EXISTS ({RAN})) a, ({COUNTS}) c"
+    f"SELECT EXISTS ({REALLY_OUTSIDE}), EXISTS ({RAN}), c.open_all, c.open_owner, c.owner_minute, c.task_minute"
+    f" FROM ({COUNTS}) c"
 )
 """Read only after `GATE` found a session outside, in one statement: whether one is really outside (`REALLY_OUTSIDE`,
 step 4), whether this attempt ran (step 7) and the counts of the bounds (step 8, under `LOCK`), so the refusal for an
