@@ -36,6 +36,11 @@ first row of a key, and a stop loses only those of a window whose first row was 
 in the log (`unplaced`). The reads a runner reports through its outbox count in a window whose first row waits like
 in any other (`_recorded`).
 
+The first row of a write that committed without waiting for the disk (`agent_hub.db.flush`) commits so as well; a
+crash of the database may lose it, and the next row appended then takes its `seq`. Before a repeat row names such a
+first row, the sweep reads the row at its `seq` by the primary key and compares its hash; a first row not found is
+appended again and the repeat row names the new `seq` (`ReadLog._confirmed`).
+
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
 window (`opened`) or counts the read in the window that was open (`repeat_window`, `count`).
@@ -78,6 +83,7 @@ from agent_hub.audit.chain import (
     validate_row,
 )
 from agent_hub.audit.placement import named_ids, place, target
+from agent_hub.audit.recorder import Noted, committed
 from agent_hub.auth.keys import Principal
 from agent_hub.clock import Clock, system_clock
 from agent_hub.db.flush import LATER
@@ -200,6 +206,11 @@ class _Window:
     repeats: int = 0
     failed: bool = False
     stored: threading.Event = field(default_factory=threading.Event)
+    first_hash: str | None = None
+    """The chain hash of the first row at `first_seq`, kept while `unsure`."""
+    unsure: bool = False
+    """The first row committed without waiting for the disk (`flush_later`): a crash of the database may have lost it,
+    and the next row appended took its `seq`; checked before a repeat row names it (`_confirmed`)."""
 
 
 def _recorded(window: _Window) -> bool:
@@ -277,7 +288,7 @@ class ReadLog:
                 raise ReadNotStored(row.action)
             return
         try:
-            first, first_seq, waiting = self._store_first(row, flush_later=flush_later)
+            first, first_seq, waiting, first_hash = self._store_first(row, flush_later=flush_later)
         except BaseException:
             with self._lock:
                 mine.failed = True
@@ -289,28 +300,35 @@ class ReadLog:
             mine.first = first  # placed: the repeats carry exactly the IDs of the first row (review M1)
             mine.first_seq = first_seq
             mine.waiting = waiting
+            if flush_later and first_seq is not None:
+                mine.first_hash, mine.unsure = first_hash, True
         mine.stored.set()
 
-    def _store_first(self, row: AuditRow, *, flush_later: bool = False) -> tuple[AuditRow, int | None, int | None]:
+    def _store_first(
+        self, row: AuditRow, *, flush_later: bool = False
+    ) -> tuple[AuditRow, int | None, int | None, str | None]:
         """Store the first row of a key in a transaction of its own, committed before the read's answer leaves: a read
         (`read.*`) is appended to the chain at once when the audit lock is free, else stored to wait for its place
         (`agent_hub.audit.readwait`), so it never waits for a writer of the chain (ADR-1191); so is a write log row of
         a route of `readwait.ROUTES` (`readwait.deferrable_write`, ADR-1191 V51, ML-20); every other row (the write
-        log's of every other route) is appended as before. With `flush_later` the transaction commits without waiting
-        for the disk (`agent_hub.db.flush.LATER`, the row of a write that committed so). The stored row, its `seq` when
-        appended, its waiting `id` when not."""
+        log's of every other route) is appended as before. With `flush_later` a row appended to the chain commits
+        without waiting for the disk (`agent_hub.db.flush.LATER`, the row of a write that committed so; `_confirmed`
+        checks it before a repeat row names it); a row stored to wait commits with the wait, since nothing checks it
+        later. The stored row, its `seq` when appended, its waiting `id` when not, and its chain hash when appended."""
         with transaction(self._pool) as connection:
-            if flush_later:
-                connection.execute(LATER)
             placed = place(connection, row)
             if not (placed.action.startswith(DEFERRABLE) or readwait.deferrable_write(placed)):
+                if flush_later:
+                    connection.execute(LATER)
                 stored = append_audit(connection, placed)
-                return stored.row, stored.seq, None
+                return stored.row, stored.seq, None, stored.hash
             appended = try_append_audits(connection, [placed])
             if appended is not None:
-                return appended[0].row, appended[0].seq, None
+                if flush_later:
+                    connection.execute(LATER)
+                return appended[0].row, appended[0].seq, None, appended[0].hash
             prepared = prepare(placed)  # in the request's context: its acting agent (`chain.ACTING_AGENT`)
-            return prepared, None, readwait.store(connection, prepared)
+            return prepared, None, readwait.store(connection, prepared), None
 
     def repeat_window(self, row: AuditRow, query: str = "") -> _Window | None:
         """For a read whose row the caller appends inside a transaction of its own (the reads a runner reports through
@@ -439,7 +457,54 @@ class ReadLog:
             batch = [window for window in settled if not window.failed and window.repeats]
         if not batch:
             return 0
-        return self._write_repeats(batch)
+        return self._write_repeats(self._confirmed(batch))
+
+    def _confirmed(self, batch: list[_Window]) -> list[_Window]:
+        """`batch` with every first row that committed without waiting for the disk (`unsure`) confirmed before a repeat
+        row names it: one read by the chain's primary key per `readwait.BATCH` windows (`recorder.committed`) finds
+        whether the row at `first_seq` still carries the first row's hash. A crash of the database may have lost that
+        row, and the next row appended took its `seq`; such a first row is appended again (`try_append_audits`, which
+        never waits for the lock) and its window takes the new `seq`. While another transaction holds the audit lock
+        those windows wait for the next call in `_ended`; the windows written now in their order. A failure puts the
+        whole batch back and raises (ADR-1191: nothing here waits for the lock)."""
+        unsure = [window for window in batch if window.unsure]
+        if not unsure:
+            return batch
+        noted = [Noted(seq=int(window.first_seq or 0), hash=str(window.first_hash), result="ok") for window in unsure]
+        step = readwait.BATCH
+        try:
+            with transaction(self._pool) as connection:
+                kept = {
+                    (item.seq, item.hash)
+                    for start in range(0, len(noted), step)
+                    for item in committed(connection, noted[start : start + step])
+                }
+                lost = [window for window in unsure if (window.first_seq, window.first_hash) not in kept]
+                again: list[StoredAudit] | None = []
+                for start in range(0, len(lost), step):
+                    # the first call takes the audit lock without waiting or finds it held; the later ones hold it
+                    appended = try_append_audits(connection, [window.first for window in lost[start : start + step]])
+                    if appended is None:
+                        again = None
+                        break
+                    assert again is not None
+                    again.extend(appended)
+        except BaseException:
+            with self._lock:
+                self._ended = batch + self._ended
+            raise
+        held = {id(window) for window in lost} if again is None else set()
+        with self._lock:
+            for window, stored in zip(lost, again or [], strict=again is not None):
+                window.first_seq = stored.seq
+            for window in unsure:
+                if id(window) not in held:
+                    window.unsure, window.first_hash = False, None
+            # the lock is held: the lost first rows wait for the next call, the other windows are written now
+            self._ended = [window for window in lost if id(window) in held] + self._ended
+        if lost and again is not None:
+            LOG.warning("read log: %d first rows were lost from the chain and appended again", len(lost))
+        return [window for window in batch if id(window) not in held]
 
     def _write_repeats(self, batch: list[_Window]) -> int:
         """Write the `audit.repeat` rows of `batch` in its order, at most `readwait.BATCH` per transaction: a batch

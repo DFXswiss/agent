@@ -1,20 +1,25 @@
 """U-HUB-db (ADR-1191 section 4, `agent_hub.db.flush`, V23 of docs/platform/hub-call-inventory/): a transaction marked
 `later` commits without waiting for the flush of the write-ahead log, for that transaction only; `now` takes the wait
 back; the request being processed is marked with it, and its write log row follows: the first row of its window commits
-the same way, a refusal's row and the row of an unmarked request wait for the disk as before."""
+the same way, a refusal's row and the row of an unmarked request wait for the disk as before. Before a repeat row names
+such a first row, the read log confirms it with one read by the chain's primary key and appends a lost one again
+(`ReadLog._confirmed`)."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit import placement, recorder
-from agent_hub.audit.chain import AuditRow
+from agent_hub.audit import recorder
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, StoredAudit, read_audit
 from agent_hub.auth.keys import Principal
 from agent_hub.db import flush
+from agent_hub.db import pool as pool_module
 from agent_hub.http import readlog, writelog
 from agent_hub.http.readlog import ReadLog, read_row
 from tests.platform.hub.conftest import FIXED_NOW, uuid7
@@ -81,27 +86,161 @@ def _row() -> AuditRow:
     return read_row(actor, resource="me", status=200, path_params={}, query={}, at=FIXED_NOW)
 
 
+def _write_row(route: str = "/v1/device/work-start") -> AuditRow:
+    actor = Principal(kind="device", key_id="device." + "0" * 32, principal_id=uuid7(), actor_kind="device")
+    return writelog.guard_row(
+        actor, method="POST", route=route, status=200, code="ok", path_params={}, query={}, at=FIXED_NOW
+    )
+
+
+def _committing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The setting `synchronous_commit` of every transaction of the read log, read right before its commit."""
+    seen: list[str] = []
+    original = pool_module.transaction
+
+    @contextmanager
+    def transaction(pool: Pool) -> Iterator[psycopg.Connection[Any]]:
+        with original(pool) as connection:
+            yield connection
+            seen.append(setting(connection))
+
+    monkeypatch.setattr(readlog, "transaction", transaction)
+    return seen
+
+
+@pytest.mark.parametrize("kind", ["read", "write"])
 @pytest.mark.parametrize(("flush_later", "expected"), [(True, "off"), (False, "on")])
 def test_the_first_row_of_a_window_follows_its_request(
-    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch, flush_later: bool, expected: str
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch, kind: str, flush_later: bool, expected: str
 ) -> None:
-    """`ReadLog.admit` with `flush_later`: the transaction of the window's first row commits without the wait; a repeat
-    of the window writes nothing; without it the row waits for the disk as before."""
-    seen: list[str] = []
-    original = placement.place
-
-    def place(connection: psycopg.Connection[Any], row: AuditRow) -> AuditRow:
-        seen.append(setting(connection))
-        return original(connection, row)
-
-    monkeypatch.setattr(readlog, "place", place)
+    """`ReadLog.admit` with `flush_later`: the transaction of the window's first row commits without the wait, whether
+    the row is appended with a wait for the lock (a write log row) or only while it is free (a read); a repeat of the
+    window writes nothing; without it the row waits for the disk as before. The window keeps the row's hash only while
+    it is unsure."""
+    seen = _committing(monkeypatch)
     log = ReadLog(hub_pool, window=10.0, monotonic=lambda: 0.0, clock=lambda: FIXED_NOW)
-    row = _row()
+    row = _row() if kind == "read" else _write_row()
     log.admit(row, flush_later=flush_later)
     log.admit(row, flush_later=flush_later)
     assert seen == [expected]
+    [window] = log._open.values()
+    assert window.unsure is flush_later
+    assert (window.first_hash is not None) is flush_later
     with hub_pool.connection() as connection:
         assert setting(connection) == "on"  # the pooled connection's next borrower waits as before
+
+
+def test_a_first_row_that_waits_for_its_place_waits_for_the_disk(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first row stored to wait for its place in the chain (the audit lock is held) commits with the wait, whatever
+    the request: no later check names it, so it is never left to a flush that a crash could lose."""
+    seen = _committing(monkeypatch)
+    log = ReadLog(hub_pool, window=10.0, monotonic=lambda: 0.0, clock=lambda: FIXED_NOW)
+    with hub_pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        log.admit(_row(), flush_later=True)
+    assert seen == ["on"]
+    [window] = log._open.values()
+    assert (window.waiting is not None, window.unsure) == (True, False)
+
+
+def _lose(window: Any) -> None:
+    """The crash of the database lost the window's first row and another row took its `seq`: the chain's row at that
+    `seq` carries another hash than the window kept."""
+    window.first_hash = "0" * 64
+
+
+def _stored(pool: Pool) -> list[StoredAudit]:
+    with pool.connection() as connection:
+        return list(read_audit(connection))
+
+
+def _repeats(pool: Pool) -> list[StoredAudit]:
+    return [item for item in _stored(pool) if item.row.action == "audit.repeat"]
+
+
+def test_a_repeat_row_names_a_first_row_that_is_still_there(hub_pool: Pool) -> None:
+    """The first row that committed without the wait is read once by its `seq` before its repeat row names it; found
+    with its hash, it is named as it is and nothing is appended again."""
+    now = [0.0]
+    log = ReadLog(hub_pool, window=10.0, monotonic=lambda: now[0], clock=lambda: FIXED_NOW)
+    row = _write_row()
+    log.admit(row, flush_later=True)
+    log.admit(row, flush_later=True)
+    [first] = [item for item in _stored(hub_pool) if item.row.action == "request.write"]
+    now[0] = 10.0
+    assert log.flush(all_windows=False) == 1
+    assert [item for item in _stored(hub_pool) if item.row.action == "request.write"] == [first]
+    [repeat] = _repeats(hub_pool)
+    assert repeat.row.detail["first_seq"] == first.seq
+
+
+def test_a_lost_first_row_is_appended_again_before_its_repeat_row_names_it(hub_pool: Pool) -> None:
+    """A crash of the database lost the first row, and another row took its `seq` (simulated: the chain's row at that
+    `seq` carries another hash than the window kept). The sweep finds it by the one read, appends the first row again
+    and its repeat row names the new `seq`, never the other row."""
+    now = [0.0]
+    log = ReadLog(hub_pool, window=10.0, monotonic=lambda: now[0], clock=lambda: FIXED_NOW)
+    row = _write_row()
+    log.admit(row, flush_later=True)
+    log.admit(row, flush_later=True)
+    [window] = log._open.values()
+    _lose(window)
+    lost = window.first_seq
+    now[0] = 10.0
+    assert log.flush(all_windows=False) == 1
+    firsts = [item for item in _stored(hub_pool) if item.row.action == "request.write"]
+    assert len(firsts) == 2
+    assert firsts[1].seq != lost
+    assert dict(firsts[1].row.detail) == dict(firsts[0].row.detail)
+    [repeat] = _repeats(hub_pool)
+    assert repeat.row.detail["first_seq"] == firsts[1].seq
+    assert (window.unsure, window.first_hash) == (False, None)
+
+
+def test_a_lost_first_row_waits_for_the_next_sweep_while_the_audit_lock_is_held(hub_pool: Pool) -> None:
+    """The sweep never waits for the audit lock: while another transaction holds it, the window whose first row was
+    lost stays ended with its repeats for the next sweep, and a window whose first row is confirmed is written."""
+    now = [0.0]
+    log = ReadLog(hub_pool, window=10.0, monotonic=lambda: now[0], clock=lambda: FIXED_NOW)
+    lost_row, kept_row = _write_row(), _write_row("/v1/device/run-placements/cancel")
+    for row in (lost_row, lost_row, kept_row, kept_row):
+        log.admit(row, flush_later=True)
+    windows = {window.first.detail["route"]: window for window in log._open.values()}
+    _lose(windows["/v1/device/work-start"])
+    now[0] = 10.0
+    with hub_pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert log.flush(all_windows=False) == 1  # the confirmed window's row, stored to wait for its place
+    assert log.pending() == 1
+    assert windows["/v1/device/work-start"].unsure is True
+    assert log.flush(all_windows=False) == 1
+    assert log.pending() == 0
+    firsts = [item for item in _stored(hub_pool) if item.row.detail.get("route") == "/v1/device/work-start"]
+    assert len([item for item in firsts if item.row.action == "request.write"]) == 2
+
+
+def test_the_read_of_the_first_rows_fails_and_every_window_waits(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed read puts the whole batch back for the next sweep, in its order, and raises."""
+    now = [0.0]
+    log = ReadLog(hub_pool, window=10.0, monotonic=lambda: now[0], clock=lambda: FIXED_NOW)
+    row = _write_row()
+    log.admit(row, flush_later=True)
+    log.admit(row, flush_later=True)
+    now[0] = 10.0
+
+    def broken(connection: Any, noted: Any) -> Any:
+        raise psycopg.OperationalError("gone")
+
+    monkeypatch.setattr(readlog, "committed", broken)
+    with pytest.raises(psycopg.OperationalError):
+        log.flush(all_windows=False)
+    assert log.pending() == 1
+    monkeypatch.undo()
+    assert log.flush(all_windows=False) == 1
 
 
 class _Log:

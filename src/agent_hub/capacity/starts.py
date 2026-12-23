@@ -75,17 +75,26 @@ device only by the move of its task (`_move`), until the placement of a work VM 
 
 No wait for the disk (ADR-1191 section 4, V23 of docs/platform/hub-call-inventory/): the transaction of a work start
 commits without waiting for the flush of the write-ahead log (`agent_hub.db.flush.later`), and so does its write log
-row; a busy disk made single commits of this route take up to 294.9 ms while their work took a few. That is safe
-because every answer of this route is a lease its device renews with the next poll of the same ticket (every two to
-three seconds) and the hub decides each poll from what its rows hold: a crash of the database within the log writer's
-interval (at most 600 ms) loses only the newest polls, which the next poll judges again. No answer makes a device act
-in a way the hub must remember before it is on the disk: a grant lets the caller's own runner boot a VM on its own
-device while it renews the grant with every poll until it closes the ticket, so a lost grant is judged again at the next
-poll as a lapsed lease is; a placed run (kind `run`) is only an order the target reads from its
-desired state and answers with its own reports (`agent_hub.runplace.store.report`), and the one report that lets a run
-execute (`started`) commits synchronously, which flushes the log in order and so the placement before it. The one
-judgement that orders another device at once - a move, which asks the release of a session (`_move`,
-`rebalance.consider`) - takes the wait back (`agent_hub.db.flush.now`) and is on the disk before its answer leaves.
+row; a busy disk made single commits of this route take up to 294.9 ms while their work took a few. A crash of the
+database within the log writer's interval (at most 600 ms) loses the newest of these writes, never part of one, and the
+hub decides each later request from what its rows hold. What such a loss can do, by answer:
+
+- A poll (a grant, its renewal, a wait, a placement) is a lease its device renews with the next poll of the same ticket
+  (every two to three seconds): a lost one is judged again at the next poll, as a lapsed lease is. A grant lets the
+  caller's own runner boot a VM on its own device; a placed run (kind `run`) is only an order the target reads from its
+  desired state and answers with its own reports (`agent_hub.runplace.store.report`), and the one report that lets a run
+  execute (`started`) commits synchronously, which flushes the log in order and so the placement before it.
+- A `close` of a granted ticket of kind `work` or `ci`: the device stopped asking, so a lost close leaves the grant in
+  place until its lease (`LEASE`, 30 s) lapses, and the device's one grant is held that long.
+- A final answer - `impossible` (`_end`: no device can ever hold the start, or the backstop ended its wait) or the
+  refusal of the one-core rule: the device has ended its start; a lost one leaves the ticket open until its lease
+  lapses, and the device's next start is judged anew.
+- The close of a run ticket that ends a live attempt (`_close`, also by the one-core rule) takes the wait back: the
+  target stops once its orders drop the attempt, so a lost end would revive an attempt that no longer runs, and its
+  lease would later end it `lost` with `device_lost` - a false loss of the device in the record.
+- A move, the one judgement that orders another device at once - it asks the release of a session (`_move`,
+  `rebalance.consider`) - takes the wait back as well (`agent_hub.db.flush.now`) and is on the disk before its answer
+  leaves.
 """
 
 from __future__ import annotations
@@ -744,13 +753,17 @@ def _close(
         (now, *key),
     )
     if key[3] == "run":  # a closed run ticket ends its live attempt: the target stops once its orders drop it
-        db.execute(
+        ended = db.execute(
             "UPDATE hub.run_placement p SET state='cancelled',reason='operation_ended',ended_at=%s"
             " FROM hub.work_start w WHERE p.work_start=w.seq"
             " AND w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
             " AND p.state IN ('placed','accepted','running')" + (" AND p.started_at IS NULL" if unstarted else ""),
             (now, *key),
         )
+        if ended.rowcount:
+            # the target stops once its orders drop the attempt: the end is on the disk before the answer leaves, or a
+            # crash would revive an attempt the target already stopped (module docstring, "No wait for the disk")
+            flush.now(db)
     return {"state": "closed"}
 
 
