@@ -321,17 +321,18 @@ The checks read stored columns and counts only, never a body, over the hub's rea
 *The part to do now.*
 It keeps the App's webhook on an `owner` hook; its only deadline is the one between steps 3 and 3a.
 
-- **Step 0:** The switch `github_hook_kinds` is on in production (its activation pull request, #2185, merged and released); nothing for anybody to do at GitHub.
+- **Step 0:** The switch `github_hook_kinds` is on in production; nothing for anybody to do at GitHub.
+  Its activation pull request, #2185, is merged into `develop` (2026-12-23) but not yet released to production: step 0 holds once the release that carries that merge to production (the release pull requests `develop` → `staging` → `main` and the production hub's deploy of `main`) is out.
   It is the precondition of step 2 only; every other step of this part needs nothing merged or released.
-  Check: the refusals by reason of the day before and after the release differ by no new reason, and the main organization's `owner` hook keeps a growing `last_delivery_at`.
-  Way back: the switch's production line set back; this way back holds only before the later step 5.
+  Check: the refusals by reason of the day before and after that release differ by no new reason, and the main organization's `owner` hook keeps a growing `last_delivery_at`.
+  Way back: a pull request that sets the switch's production line back, released the same way; this way back holds only before the later step 5.
   A pause of a week: nothing changes for any delivery.
 - **Step 1:** A check, no change (a platform operator with the hub's read-only owner connection and the hub's settings, production hub): every row of the choices query whose `org_id` is the setting `AGENT_HUB_CORE_REPOS_ORG` names the same installation, the setting `AGENT_HUB_DFX_APP_INSTALLATION_ID`, with its account, and that installation is the App's installation on the main organization.
   On production that holds already, because the provider refuses every operation otherwise.
   Only if that row has no installation: an active admin of the provider's organization sets exactly the installation of that setting and the ID of its account, both together, with `PUT /v1/github-identities/{id}/installation` on the organization's company record of the App (ADR-1759 section 1); nobody else, and no other value.
   This step has no way back, because it changes nothing; a choice that is set is never changed or cleared (Never, below).
   A pause of a week: nothing changes.
-- **Step 2:** The `app` hook, made ahead of time (a platform operator, production hub, after step 0): `agent-platform github webhook create --owner <login of the account the App belongs to> --app <the App's numeric ID>`.
+- **Step 2:** The `app` hook, made ahead of time (a platform operator, production hub, after step 0, that is after the release that carries #2185 to production; before it the hub answers `request_invalid`): `agent-platform github webhook create --owner <login of the account the App belongs to> --app <the App's numeric ID>`.
   Its secret is entered at GitHub only in the later step 5; until then nothing is signed with it.
   Check: `agent-platform github webhook list` shows the hook of kind `app` with the App's `app_id`, active and without deliveries, and the main organization's `owner` hook still active without `retired_at`.
   Way back: `agent-platform github webhook retire --id <id of the app hook>`.
@@ -407,6 +408,9 @@ Its activation beyond the development hub follows S1c: without the redelivery ev
 It needs no setting of its own: it lists with the App's JWT, which needs no permission; the owners' webhooks stay unlisted until the owner decides O-3 of `github-request-inventory.md`.
 Amended on 2026-12-23: the owner decided O-3 yes; the owners' webhooks stay unlisted until S1c lists them behind its switch, once the permission "Webhooks" is set at GitHub and verified.
 `GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared (`compared_through`), its open gaps and the newest of them.
+While the switch `github_mirror` is on as well, it also shows the mirror's figures (`mirror`: the projector's position, how far it is behind, its outcomes, the open reasons, the differences and the state of a rebuild; ADR-2032 S3a), the same as the textfile's `agent_hub_github_mirror_*`.
+Both read the running totals of `hub.gh_total`, moved with their rows; `agent-hub ghmirror totals` (hub environment) counts the rows again in one read-only snapshot, page by page by their keys, prints one JSON line with each drift and exits 1 when there is one.
+A drift is a defect of the statement that moved the total: report it with the line the command printed.
 A hook's first walk, after the switch is turned on, starts at the hub's newest stored delivery less 10 minutes: deliveries GitHub lists from before that are not compared, also by later walks; if an incident before the switch lost deliveries, they come back through the reader's reconciliation (§2.1), not through the ledger.
 The job yields to the App's other uses: below 1 000 remaining points of the App's JWT limit it sends nothing (`error.code` `throttled`), and for "DFX Agent" also while the provider's rate guard admits no request (a low window of the provider's own answers); a rate limit answer to its own request holds only the job, and without GitHub's rate headers it reads one page a pass (`budget_unknown`).
 

@@ -134,6 +134,10 @@ Completeness is shown by the exit functions: every request leaves through one of
 - Every Agent API call and every statement behind it stays within 100 ms on every request ([E-87](../KONZEPT.md#e-87), ADR-1191); the projector's own statements are held to the same bound.
 - The projector applies one delivery per transaction with a bounded number of indexed statements and never computes over a whole table.
 - The hub deletes nothing ([E-66](../KONZEPT.md#e-66)): the mirror's overwritten rows go to `hub.row_history`, and the plan's section 9 bounds their growth.
+- Amended on 2026-12-22 (S3a, #2110): the tables written only from deliveries are of the class `projection` instead, rebuilt from the append-only `hub.github_delivery_raw`, each row naming its delivery in `seq`; the plan's section 4.1 gives the reason.
+- Amended on 2026-12-23 (S3a, #2110): unlike the other tables of the class `projection`, the mirror's are not rebuilt by `agent-hub rebuild-projections`, whose one transaction holds an EXCLUSIVE lock on every mutable table: a replay of every stored delivery there would hold every hub write for a time without bound.
+  Their own projector rebuilds them on an operator's request (`agent-hub ghmirror rebuild`, `agent_hub.ghmirror.rebuild`): it empties them in batches and replays the stored deliveries in its normal steps, one transaction each within 100 ms, and the comparison pauses meanwhile.
+  The class stays `projection`, the nearest of `agent_hub.storage.history`: the rows are rebuilt from an append-only log, by another rebuilder than the class's others.
 
 ### 3.11 An act that cannot be taken back is confirmed by one read
 
@@ -241,6 +245,7 @@ The other decisions of this list stay open, and each keeps the state the plan's 
 - O-1: stretch the anchor reconciliation from 60 to 900 seconds for a healthy owner after seven clean days (recommended), or keep 60 seconds.
 - O-2: keep the facts of every repository of a hooked owner in the clear in the mirror (recommended), or only those of the core and overview repositories.
   Decided by the owner on 2026-12-23: yes, for every repository whose deliveries the hub stores, readable by every member of the platform organization the GitHub owner is mapped to.
+  A precondition of the build stays: nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it (the plan's section 8, S3).
 - O-3: give the App the organization permissions the events and the list of an organization webhook need, among them "Webhooks" at write, and let the hub's own executor send the redelivery (recommended), or rely on the App's own webhook alone.
   It is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36, as ADR-1937 section 4.7 says, and it changes the sentence of ADR-1759 that no operation asks for an organization permission.
   Decided by the owner on 2026-12-23: yes; the App "DFX Agent" gets the permissions of the plan's section 7, the organization permissions included, and the hub's own executor sends the redelivery.

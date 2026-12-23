@@ -121,7 +121,10 @@ def test_environment_is_exactly_the_allow_list() -> None:
         "ANTHROPIC_AUTH_TOKEN": TOKEN,
         "ANTHROPIC_BASE_URL": "http://127.0.0.1:7700/model",
         "ANTHROPIC_MODEL": "deepseek/deepseek-v4",
+        "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
+        "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
         "CLAUDE_CODE_MAX_RETRIES": "3",
         "CLAUDE_CODE_SUBAGENT_MODEL": "m",
         "CLAUDE_CONFIG_DIR": f"/srv/sessions/{SID}/home/.claude",
@@ -136,6 +139,47 @@ def test_environment_is_exactly_the_allow_list() -> None:
     }
     keys = [arg.split("=", 2)[0] for arg in argv if arg.startswith("--setenv=")]
     assert keys == sorted(keys)
+
+
+def test_the_default_models_come_only_from_the_start() -> None:
+    """CLI-355 decision 9 (owner decision of 2026-12-23, E-76): the guest fixes no model ID. The models of the agent's
+    own Opus and Sonnet choice are the hub's `decisions.default_models`, which the runner passes in the start's model
+    environment; the guest applies them only when sent and sets none of its own."""
+    assert not unit.DEFAULT_MODEL_KEYS & {key for key, _value in unit.FIXED_MODEL_ENV}
+    assert unit.DEFAULT_MODEL_KEYS <= unit.MODEL_ENV_KEYS
+    found = env(unit.build(spec(), []))
+    assert not unit.DEFAULT_MODEL_KEYS & set(found)
+    assert "ANTHROPIC_MODEL" not in found
+    sent = {"ANTHROPIC_DEFAULT_OPUS_MODEL": "opus-of-the-hub", "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet-of-the-hub"}
+    found = env(unit.build(spec(model_env=sent), []))
+    assert {key: found[key] for key in sent} == sent
+    assert "ANTHROPIC_MODEL" not in found
+
+
+@pytest.mark.parametrize("model_env", [{}, {"ANTHROPIC_MODEL": "deepseek/deepseek-v4"}])
+def test_no_session_leaves_its_model_by_itself(model_env: dict[str, str]) -> None:
+    """CLI-355 decisions 4 and 10 (ADR-791): neither a flagged request nor a refused model moves a session to another
+    model by Claude Code's own choice - both automatic fallbacks are off for every Claude Code session, whatever its
+    model access."""
+    found = env(unit.build(spec(model_env=model_env), []))
+    assert found["CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"] == "1"
+    assert found["CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK"] == "1"
+
+
+@pytest.mark.parametrize("model_env", [{}, {"ANTHROPIC_MODEL": "deepseek/deepseek-v4"}])
+def test_no_session_asks_a_model_for_its_terminal_title(model_env: dict[str, str]) -> None:
+    """CLI-355 decision 11: with non-essential traffic off, Claude Code 2.1.355 asks the session's model for every
+    terminal title (two extra requests per prompt); the switch keeps one request per prompt, as with 2.1.330."""
+    found = env(unit.build(spec(model_env=model_env), []))
+    assert found["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+    assert found["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1"
+
+
+def test_the_platform_access_sets_the_default_aliases_to_its_model() -> None:
+    keys = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL")
+    chosen = dict.fromkeys(keys, "deepseek/deepseek-v4")
+    found = env(unit.build(spec(model_env=chosen), []))
+    assert {key: found[key] for key in chosen} == chosen
 
 
 def test_codex_keeps_the_same_sandbox_with_a_closed_environment_and_binary() -> None:
