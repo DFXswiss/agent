@@ -54,8 +54,12 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction. A
   request
   for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
-  fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued -
-  this is the one place where the rule leans to answer-only, because every question would otherwise count as work.
+  fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
+  This is one of the two places where the rule leans to answer-only, because every question would otherwise count as
+  work. The other is an imperative of class (2): only "explain", "erklär…" and "tell me/us" or "sag mir/uns" before a
+  question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one, so "answer",
+  "clarify" and "tell me when" are work, and such an imperative that names a document to write ("explain the flag in
+  the README") is still read as an answer.
 - The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
   phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
   (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
@@ -100,14 +104,16 @@ _NEGATED = re.compile(
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"
     r"|\b(?:i|we)\s+(?:will|shall)\s+not\b|\b(?:i|we)\s+won't\b|\bwerde\s+ich\s+nicht\b|\bwerden\s+wir\s+nicht\b"
     r"|\b(?:ich\s+werde|wir\s+werden)\s+(?:nicht|nichts|kein\w*)\b|\b(?:i\s+am|i'm|we\s+are|we're)\s+not\s+going\s+to\b"
-    r"|\b(?:fixed|addressed|resolved|handled|finished|completed|closed|removed|implemented|done\s+with)\s+"
-    r"(?:\w+\s+){0,3}?(?:remaining|open|outstanding)\s+(?:\w+\s+){0,1}?"
+    r"|\b(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
+    r"(?:fixed|addressed|resolved|handled|finished|completed|closed|removed|implemented|done\s+with)\s+"
+    r"(?:(?!(?:but|except|besides|other)\b)\w+\s+){0,3}?(?:remaining|open|outstanding)\s+(?:\w+\s+){0,1}?"
     r"(?:work|steps?|points?|items?|tasks?|todos?|findings?|issues?|comments?)\b"
     r"|\b(?:(?:remaining|open|outstanding)\s+(?:work|steps?|points?|items?|tasks?|todos?|to-dos?|findings?)"
     r"|todos?|to-dos?)\s+(?:is|are|was|were|(?:has|have|had)(?:\s+(?:now|all))?\s+been)\s+(?:now\s+|all\s+)?"
     r"(?:done|fixed|addressed|resolved|handled|finished|completed|closed|implemented|removed)\b"
-    r"|\b(?:removed|deleted|resolved|fixed|addressed|cleared|dropped|completed|finished|handled|implemented)\s+"
-    r"(?:\w+\s+){0,3}?(?:todos?|to-dos?)\b"
+    r"|\b(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
+    r"(?:removed|deleted|resolved|fixed|addressed|cleared|dropped|completed|finished|handled|implemented)\s+"
+    r"(?:(?!(?:but|except|besides|other)\b)\w+\s+){0,3}?(?:todos?|to-dos?)\b"
     r"|\b(?:(?:verbleibenden?|offenen?|restlichen?)\s+(?:punkte|schritte|aufgaben|todos|befunde)|todos?|to-dos?)\s+"
     r"(?:(?:ist|sind|wurde|wurden|habe\s+ich|haben\s+wir)\s+)?(?:jetzt\s+|nun\s+|alle\s+)?"
     r"(?:behoben|erledigt|umgesetzt|abgeschlossen|gefixt|entfernt|gelöscht)\b"
@@ -131,7 +137,11 @@ _NEGATED = re.compile(
 open work named as finished, the verb before or after it and in the perfect ("addressed the remaining points", "the
 remaining steps are done", "the remaining tasks have been completed", "the TODO is done", "removed the TODO", "die
 offenen Punkte sind behoben", "das TODO ist erledigt", "ich habe das TODO entfernt", "TODO entfernt"; not "the TODO is
-not done yet" or "das TODO ist noch nicht erledigt"); a status line whose value is none ("Remaining steps: none.",
+not done yet", "I have not finished the TODO", "we haven't implemented the TODO yet", "finished everything but the
+TODO", "das TODO ist noch nicht erledigt" or "ich habe das TODO nicht entfernt": an English verb after "not", "n't",
+"yet" or "never", or with "but", "except", "besides" or "other" between it and the open work, names no finished work
+(#2310, Review 1); the German forms put the negation between the open work and its verb, where no form lets it
+through); a status line whose value is none ("Remaining steps: none.",
 "Next steps: -", "Offene Punkte: keine."); and a closing courtesy that asks the reader nothing about the task ("Let me
 know if you have any questions.", "Feel free to ...", "Gib Bescheid, wenn du noch etwas brauchst.", "Melde dich, falls
 ...", "Anything else I can help with?"). A real question stays one: "Let me know which option you prefer.", "Let me
@@ -226,14 +236,20 @@ _DE_UNJOINED = r"(?:(?!\b(?:und|sowie)\b)[^.;!?])"
 joined before that verb ("kannst du den Fehler beheben und mir die Ursache erklären?", "behebst du den Fehler und
 erklärst mir die Ursache?") may ask for work, so the answer verb counts only with nothing joined before it either
 (#2310, Review 2 of #2194 finding 4)."""
-_DE_PLAN = r"(?:einen|den)\splan\s(?:mach|erstell|schreib|entw[iu]rf)\w*"
-"""A plan as the object of a German request whose verb comes last ("kannst du einen Plan machen?"): no work."""
-_ASK = r"(?:explain|clarify|answer|tell\s(?:me|us)|erklär\w*|sag\w*\s(?:mir|uns))\b"
+_DE_PLAN = r"(?:einen|den)\splan\s(?:mach|erstell|schreib|entw(?:[iu]rf|erf)|ausarbeit|skizzier)\w*"
+"""A plan as the object of a German request whose verb comes last, also in the infinitive ("kannst du einen Plan
+machen?", "kannst du einen Plan entwerfen?", "könnt ihr einen Plan ausarbeiten?"): no work."""
+_ASK = (
+    r"(?:explain|erklär\w*|tell\s(?:me|us),?\s(?:why|which|what|how|whether|if)"
+    r"|sag\w*\s(?:mir|uns),?\s(?:warum|weshalb|welche\w*|was|wie|ob))\b"
+)
 """An imperative that asks for an answer and nothing else ("please explain the failure", "tell me why the build
 failed", "erkläre mir den Fehler", "sag mir, warum ..."): a narrower list than `_ANSWER`, whose "describe", "show",
 "list" or "summarize" may name work ("summarize the changes in the changelog"), so only these open an answer-only
-instruction. An imperative of these verbs that names a document to write ("explain the flag in the README") still
-reads as an answer: the honest limit of this class."""
+instruction. "tell me/us" and "sag mir/uns" count only before a question word; "answer", "clarify" and "tell me when"
+name work ("answer the review comments", "clarify the error message", "tell me when the migration is done"; #2310,
+Review 1). An imperative of these verbs that names a document to write ("explain the flag in the README") still reads
+as an answer: the honest limit of this class (module docstring, "Which way the detection leans")."""
 _FILLER = (
     r"(?:(?:please|just|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst"
     r"|erst|mal|kurz|und|aber|sowie|danach)\s){0,3}"

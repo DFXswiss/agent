@@ -196,10 +196,15 @@ def test_a_continuation_is_handed_as_a_platform_notice_and_reported(store_dsn: s
         hub.posted += [{"state": "delivered"}]
         assert await delivery.run_once(notices_context()) == 1
         assert env.prompts == [(MAIN, PROMPT, TEXT)]
+        assert env.speakers == [speaker.check(speaker.PLATFORM + LINE)]  # the line the guest got: the platform's
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT session_id::text, cause FROM runner.platform_prompt WHERE prompt_id = %s", (PROMPT,)
+            )
+            assert await cursor.fetchall() == [(MAIN, delivery.CAUSES["early_stop"])]
 
     _run(store_dsn, body)
     assert delivery.CAUSES["early_stop"] == "branch"
-    assert speaker.check(speaker.PLATFORM + LINE).startswith(speaker.PLATFORM)
     posts = [call[2] for call in hub.calls if call[0] == "POST"]
     assert posts == [{"kind": "early_stop", "outcome": "delivered", "session_id": MAIN, "covers": [KEY]}]
     assert {"early_stop", "moved_target"} <= delivery.TURN_BOUND & delivery.REPORT_UNLISTED

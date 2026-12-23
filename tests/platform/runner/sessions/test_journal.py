@@ -922,6 +922,37 @@ def test_every_accepted_prompt_of_a_main_session_counts_a_turn(rig: Rig) -> None
     run(rig, body)
 
 
+def test_an_early_stop_at_a_turn_end_the_store_counted_no_turn_of_is_not_reported(rig: Rig) -> None:
+    """#2310, Review 1: a main session's turn end that names an early stop while the runner's store counts no turn of
+    the session (`runner.session_turn` wiped since its prompt was accepted) is reported for no turn
+    (`journal.stopped_early`): nothing names the turn the hub's continuation would answer. The turn end itself is
+    carried, and the next counted turn is reported again."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        early = state("idle", early_stop={"rule": 1, "cause": "question"})
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        await consume(found, reader)
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.session_turn WHERE session_id = %s", (sid,))
+            assert await records_module.turn_of(conn, sid) == 0
+        found.guest.emit(sid, "session.state", early)
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.stopped_early"]
+        assert audits == []
+        idle = [item for item in await found.of_kind("session_transition") if item["state"] == "idle"]
+        assert len(idle) == 1  # the turn ended: only its early stop is left out
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "session.state", early)
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.stopped_early"]
+        assert [(item["detail"]["cause"], item["detail"]["turn"]) for item in audits] == [("question", 1)]
+
+    run(rig, body)
+
+
 def test_the_tools_at_the_agent_are_a_measured_start_step(rig: Rig) -> None:
     """HOT-09: `session.tools_ready` changes no state and sends nothing; the start logs its own step `tools_ready`
     between `agent_starting` and `prompt_delivering`."""

@@ -22,6 +22,7 @@ import jsonschema
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
 from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -36,6 +37,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.http.routing import served_routes
 from agent_hub.notices import early_stop
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
 from tests.platform.hub.operations.support import Ops
@@ -624,6 +626,16 @@ def test_a_report_with_a_turn_out_of_form_never_reaches_a_case(ops: Ops, turn: A
     with pytest.raises(jsonschema.ValidationError):
         ops.outbox.statuses(item)
     assert _events(ops, session) == []
+
+
+def test_the_hubs_model_takes_a_turn_absent_or_named_never_null() -> None:
+    """`bodies.StoppedEarly` (#2310, Review 1): `turn` may be left out (a runner before #2310) or name a turn, never be
+    `null` (`bodies._absent_not_null`): the hub's own model refuses what the outbox contract has no form for."""
+    base = {"rule": rule.VERSION, "cause": "open", "at": "2026-12-23T12:00:00.000Z"}
+    assert bodies.StoppedEarly.model_validate(base).turn is None
+    assert bodies.StoppedEarly.model_validate({**base, "turn": 7}).turn == 7
+    with pytest.raises(ValidationError):
+        bodies.StoppedEarly.model_validate({**base, "turn": None})
 
 
 def test_a_report_of_the_rules_first_version_is_still_taken(ops: Ops) -> None:

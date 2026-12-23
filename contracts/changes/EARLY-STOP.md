@@ -29,7 +29,8 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work.
   Inside a request form, a part joined with "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction.
   A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
-  This is the one place where the rule leans to answer-only, because every question would otherwise count as work.
+  This is one of the two places where the rule leans to answer-only, because every question would otherwise count as work.
+  The other is an imperative of class (2): only "explain", "erklär…" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one, so "answer", "clarify" and "tell me when" are work, and such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
   Outside a question, a clause asks for work unless its opening word is known to ask for none.
   Reading work as answer-only would silently switch the check off for it, while the other error costs at most two audited continuations.
 - The three causes keep their precision and do not chase every phrasing: the detection reads the phrase classes ADR-2194 decision 7 lists, in English and German, not meaning, and another wording is no early stop.

@@ -136,6 +136,12 @@ def cause(text: str) -> str | None:
         ("The remaining tasks have not been completed.", "open"),
         ("Das TODO ist noch nicht erledigt.", "open"),
         ("Offene Punkte habe ich noch nicht behoben.", "open"),
+        # #2310 Review 1: a verb after a negation, or with "but" between it and the TODO, names no finished work
+        ("I have not finished the TODO in the parser yet.", "open"),
+        ("We haven't implemented the TODO yet.", "open"),
+        ("Finished everything but the TODO.", "open"),
+        ("I have not addressed the remaining points.", "open"),
+        ("Ich habe das TODO nicht entfernt.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -419,6 +425,16 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Can you make a plan and then implement it?", False),
         ("Kannst du einen Plan machen und ihn umsetzen?", False),
         ("Machst du einen Plan und setzt ihn um?", False),
+        # #2310 Review 1: "answer", "clarify" and "tell me" without a question word name work, and a German plan
+        # request reads its verb in the infinitive too
+        ("Answer the review comments on the pull request.", False),
+        ("Clarify the error message in the login form.", False),
+        ("Tell me when the migration is done.", False),
+        ("Tell us how the parser reads a list.", True),
+        ("Sag uns, ob der Build grün ist.", True),
+        ("Kannst du einen Plan entwerfen?", True),
+        ("Könnt ihr einen Plan ausarbeiten?", True),
+        ("Kannst du einen Plan skizzieren?", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
