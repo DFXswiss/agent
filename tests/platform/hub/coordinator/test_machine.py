@@ -470,6 +470,100 @@ def test_the_hub_sets_the_label_ci_itself_while_it_writes_for_the_organization()
     assert (moved.head, moved.writes) == (OTHER, ())
 
 
+def test_while_the_record_decides_the_review_jobs_ask_for_the_record() -> None:
+    """The switch `records_decide` (`Facts.records`, docs/platform/pull-request-records.md, "When the comments end"):
+    every review job asks for the record of `review.verdict` and for no review comment, and the job keeps it in its
+    JSON; off, the job and its stored form are as before."""
+    first = step(facts(records=True), State())
+    assert first.order is not None
+    assert (first.order.kind, first.order.records) == ("review_1", True)
+    prompt = texts.text(first.order, REPO, 7)
+    assert texts.RECORD_PART.format(run=1) in prompt
+    assert texts.RECORD_LOOP[-1] in prompt
+    assert "a38_review" not in prompt
+    assert "github.comment" not in prompt
+    assert Order.of(first.order.json()) == first.order
+    off = step(facts(), State())
+    assert off.order is not None
+    assert off.order.records is False
+    assert "records" not in off.order.json()  # off: the stored form as before
+    assert texts.RECORD_PART.format(run=1) not in texts.text(off.order, REPO, 7)
+    assert '"a38_review": true' in texts.text(off.order, REPO, 7)
+    retried = step(facts(records=True), delivered(first), machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert retried.order is not None
+    assert (retried.tries, retried.order.records) == (2, True)
+    # with the finding classes (ADR-2294) the paragraph names the record, no comment and no machine block of one
+    both = texts.run_prompt(1, REPO, 7, HEAD, "develop", classes=True, records=True)
+    assert both.endswith(texts.CLASSES_RECORD)
+    assert "comment" not in texts.CLASSES_RECORD
+    assert "machine block" not in texts.CLASSES_RECORD
+    assert texts.CLASSES_RECORD in texts.CLASSES_PROMPT.replace("never hold the comment", "never hold the review")
+    assert texts.run_prompt(1, REPO, 7, HEAD, "develop", classes=True).endswith(texts.CLASSES_PROMPT)  # off: as before
+
+
+def test_while_the_record_decides_review_2_names_no_label_and_the_hub_writes_none() -> None:
+    """With `records_decide` the label `ci` starts nothing (the light checks start on the Review 1 record): Review 2
+    names no label, the hub records no label write even while it writes for the organization, and the job names
+    Review 1 by its record."""
+    for hub_writes in (False, True):
+        second = step(facts(review1=clean(1), records=True, hub_writes=hub_writes), State())
+        assert second.order is not None
+        order = second.order
+        found = (order.kind, order.labels, order.hub, order.records, second.writes)
+        assert found == ("review_2", None, False, True, ())
+        text = texts.text(order, REPO, 7)
+        assert texts.HUB_LABEL not in text
+        assert "github.update_pull_request" not in text
+        assert texts.RECORD_PART.format(run=2) in text
+        assert "reports no defect (its review record)" in text
+        assert "github.comment" not in text
+    before = step(facts(review1=clean(1)), State())
+    assert before.order is not None
+    assert (before.order.labels, before.order.records) == (("platform", "ci"), False)
+    assert "reports no defect (comment 101)" in texts.text(before.order, REPO, 7)
+
+
+def test_while_the_record_decides_a_label_the_hub_could_not_set_goes_back_to_no_one() -> None:
+    """A label write recorded before the switch that ended without being written is no job once the record decides:
+    the label starts nothing; off, it goes back to the session as before."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    refused = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:http_404"),))
+    kept = step(replace(found, records=True), refused)
+    assert kept.order == refused.order
+    assert kept.writes[0].back is False
+    given = step(found, refused)
+    assert given.order is not None
+    assert given.order.kind == machine.WRITE_BACK
+
+
+def test_while_the_record_decides_the_fix_jobs_name_the_record_s_findings() -> None:
+    """With `records_decide` a fix job of review findings, a fix job of a red check with Review 1's findings and a
+    `rerun` that leaves a review running name the review record and post no comment; off, they name the comment."""
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 52, NOW))
+    fixing = step(replace(found, records=True), State())
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.records) == ("fix_review", True)
+    fix = texts.text(fixing.order, REPO, 7)
+    assert "its review record and your review subagent's answer list them." in fix
+    assert "review comment 52" not in fix
+    plain = step(found, State())
+    assert plain.order is not None
+    assert "its review comment 52 lists them" in texts.text(plain.order, REPO, 7)
+    red = facts(review1=clean(1), review2=clean(2), ci="failure", rerun=((5, 1),), records=True)
+    rerun = step(red, State())
+    assert rerun.order is not None
+    assert (rerun.order.kind, rerun.order.records) == ("rerun", True)
+    running = Order(id=make_id(), kind=machine.RERUN, head=HEAD, at=NOW, runs=((5, 1),), run=1, records=True)
+    assert texts.RECORD_REVIEWING_STEP.format(title="Review 1") in texts.text(running, REPO, 7)
+    assert "github.comment" not in texts.text(running, REPO, 7)
+    assert texts.REVIEWING_STEP.format(title="Review 1") in texts.text(replace(running, records=False), REPO, 7)
+    checks = Order(id=make_id(), kind=machine.FIX_CHECKS, head=HEAD, at=NOW, run=1, comment_id=9, records=True)
+    assert texts.RECORD_FINDINGS_STEP in texts.text(checks, REPO, 7)
+    assert texts.FINDINGS_STEP.format(comment=9) in texts.text(replace(checks, records=False), REPO, 7)
+
+
 def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organization() -> None:
     reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
     closing = step(facts(**reviewed), State())
