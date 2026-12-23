@@ -59,7 +59,8 @@ parent's device waits for it in that operation (`agent_runner.subagents.remote.R
 nothing starts it, and the sweep ends it `stopped` (`orphaned`). It too never goes to its parent's device (above).
 Such a child is created only while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), and only then
 does the sweep read every waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
-waiting attempt through `candidates` and `parent_device` with the statements of before the switch. A first child left
+waiting attempt through `candidates` and `parent_device` with the lookups of before the switch (`fitting` reads the
+bookings and features of all candidates at once, on and off). A first child left
 waiting from a time the switch was on (`leftovers`, one more statement per sweep while it is off) is then never placed:
 the sweep ends it `stopped`, as `orphaned` once its request ended, else with the reason `SWITCHED_OFF`.
 """
@@ -77,7 +78,14 @@ import psycopg
 from agent_hub.agents import review2_fallback, review_child
 from agent_hub.agents.combinations import RUNTIME_FEATURES
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import CAPACITY_MOVE, SUBAGENT_RETRY, announced, other_announced, outdated_devices
+from agent_hub.device.features import (
+    CAPACITY_MOVE,
+    MODEL_ACCESS_ORDER,
+    SUBAGENT_RETRY,
+    announced,
+    other_announced,
+    outdated_devices,
+)
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, settings
@@ -207,22 +215,21 @@ def fitting(
     announced `capacity.move` (it takes a remote child; the field `retry_of` is not sent for it); not the parent's
     device (protocol: the parent's runner starts only a child it requested itself, ADR-1774 gap V5 (a)); room for a
     child (`agent_hub.operations.placement.room`) and - for a child that took the subagent setting (`setting`) -
-    announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`)."""
+    announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`). Each condition is read for
+    all candidates at once (`following`, `placement.with_room`), so its statements do not grow with the number of
+    candidates (ADR-1191)."""
     taking = following(connection, candidates, SUBAGENT_RETRY if attempt else CAPACITY_MOVE)
-    return [
-        item
-        for item in taking
-        if item.device_id != parent_device
-        and placement.room(connection, item, now)
-        and not (setting and placement.outdated_for_setting(connection, UUID(item.device_id)))
-    ]
+    others = [item for item in taking if item.device_id != parent_device]
+    if setting:
+        others = following(connection, others, MODEL_ACCESS_ORDER)
+    return placement.with_room(connection, others, now)
 
 
 def following(connection: Connection, candidates: list[Candidate], feature: str) -> list[Candidate]:
-    """The candidates that announced `feature`, in their order: `subagent.retry` for an attempt (an older runner would
-    refuse the field `retry_of` of the attempt in its device state and the parent's instructions that name the first
-    child), `capacity.move` for a first child that waits since its registration (it takes a remote child, ADR-1284
-    decision 6)."""
+    """The candidates that announced `feature`, in their order, in one statement: `subagent.retry` for an attempt (an
+    older runner would refuse the field `retry_of` of the attempt in its device state and the parent's instructions
+    that name the first child), `capacity.move` for a first child that waits since its registration (it takes a remote
+    child, ADR-1284 decision 6), `model.access_order` for a child that took the subagent setting (`fitting`)."""
     outdated = set(outdated_devices(connection, [item.device_id for item in candidates], feature))
     return [item for item in candidates if item.device_id not in outdated]
 

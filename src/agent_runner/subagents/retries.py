@@ -136,11 +136,15 @@ def reason_of(code: str, detail: str | None) -> dict[str, str]:
 
 def listed_reason(entry: Mapping[str, Any], child_id: str, log: Callable[[str], None]) -> str | None:
     """The `reason` of a child's entry in `remote_children` exactly as the hub named it: a text is passed on unchanged,
-    whatever code it is (this device keeps no list of the hub's reasons); a reason that is present but no text is a
-    missing decision, logged (`decision_missing field=reason cause=not_text`) and passed on as none; None without
-    one."""
-    reason = entry.get("reason")
-    if reason is None or isinstance(reason, str):
+    whatever code it is (this device keeps no list of the hub's reasons, and checks a text no further than the entry's
+    other fields, `retry_of`, `operation_id` and `session_id`, which it takes as any text); a field that is present but
+    no text - `null` included - is a missing decision, logged (`decision_missing field=reason cause=not_text`) and
+    passed on as none, as the device treats a value of the device state it cannot read (`agent_runner.vm.pool.
+    warm_pool_unreadable`); None without the field (the contract allows its omission)."""
+    if "reason" not in entry:
+        return None
+    reason = entry["reason"]
+    if isinstance(reason, str):
         return reason
     log(f"decision_missing field=reason child_session_id={child_id} cause=not_text")
     return None

@@ -23,6 +23,10 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
 The test runs with the switch `child_anywhere` as the test feature file binds it (on). It also runs on the base of the
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former
 calls, so a run on each can compare the same scene; such a comparison is only as good as the runs that made it.
+Before the paths of a waiting child are measured, the test asserts that they run their waiting branch: on the head
+every registration of `_full_phase` made a first child without a device whose request lives, `child_retry.leftovers`
+finds each of them and the parent's listing names them; on the base, the expectation of `develop`, no child waits
+without a device and none is listed as a child elsewhere.
 """
 
 from __future__ import annotations
@@ -149,6 +153,9 @@ def _full_phase(
     now, online = hub.clock(), hub.config.device_online_seconds
     with hub.pool.connection() as connection:
         locked = cast(TaskRow, lock_task(connection, task))
+        none = placement.device_for(connection, locked, UUID(ops.device.id), now, online)
+        # the head names no device (`Waits`); the base keeps the child on its parent's device
+        assert isinstance(none, getattr(placement, "Waits", UUID)), none
         figures["placement.device_for (none with room)"] = _slowest(
             lambda: placement.device_for(connection, locked, UUID(ops.device.id), now, online)
         )
@@ -162,9 +169,24 @@ def _full_phase(
         assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
         registered.append(hub_time.seconds[-1])
     figures["POST /v1/device/operations (subagent.request, none with room)"] = registered
+    head = hasattr(child_retry, "leftovers")
+    made = ops.desk.rows(
+        "SELECT device_id IS NULL, retry_of IS NULL, state FROM hub.session WHERE id = ANY(%s::uuid[])", children
+    )
+    assert len(made) == TRIES, made
+    if head:
+        # the head with the switch on: every registration made a first child that waits without a device, so the
+        # paths below run their waiting branch, never an empty one
+        assert all(row == (True, True, "requested") for row in made), made
+    else:
+        # the base (`develop`): no child waits without a device - each is placed, with no room anywhere on its parent's
+        assert not any(row[0] for row in made), made
     now = hub.clock()
     with hub.pool.connection() as connection:
         found = load.candidates(connection, ops.desk.wg, now, online)
+        if head:
+            waiting_child = child_retry.waiting(connection, children[-1])
+            assert waiting_child is not None and not waiting_child.attempt and waiting_child.live, waiting_child
 
         def candidates() -> object:
             """The sweep's read and filter of one waiting child; on the base (no `waiting`) its former call."""
@@ -174,16 +196,21 @@ def _full_phase(
             return None if child is None else child_retry.waiting_candidates(connection, child, found, now)
 
         figures["child_retry.waiting + candidates (waiting child)"] = _slowest(candidates)
-        if hasattr(child_retry, "leftovers"):
+        if head:
             # the one statement the sweep adds while the switch is off, over the IDs of every waiting session it read
             rows = connection.execute(
                 "SELECT id FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND wg_id = %s",
                 (ops.desk.wg,),
             ).fetchall()
             ids = [UUID(str(row[0])) for row in rows]
+            # it finds every waiting first child of the registrations above (none is measured on an empty result)
+            assert {UUID(child) for child in children} <= child_retry.leftovers(connection, ids), ids
             figures[f"child_retry.leftovers ({len(ids)} sessions waiting)"] = _slowest(
                 lambda: child_retry.leftovers(connection, ids)
             )
+        listed = remote.listing(connection, UUID(ops.device.id), now)
+        # the parent's device lists the waiting children on the head (children elsewhere); on the base they are on it
+        assert head == ({item["session_id"] for item in listed} >= set(children)), listed
         figures["remote.listing (parent's device)"] = _slowest(
             lambda: remote.listing(connection, UUID(ops.device.id), now)
         )
@@ -237,6 +264,8 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
         locked: TaskRow = row
         found = load.inputs(connection, locked.wg_id, now, online, owner=locked.owner_id, task=locked.id).candidates
         assert len(placement.order(found, now) if hasattr(placement, "order") else found) >= DEVICES, len(found)
+        # with room on every device a child gets one, on the head and on the base: the path measured is a placement
+        assert isinstance(placement.device_for(connection, locked, parent_device, now, online), UUID)
         figures["placement.device_for"] = _slowest(
             lambda: placement.device_for(connection, locked, parent_device, now, online)
         )

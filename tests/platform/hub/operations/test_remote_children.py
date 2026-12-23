@@ -708,6 +708,68 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
         assert placement.room(connection, candidate(tight), now) is False
 
 
+@pytest.mark.parametrize("setting", [False, True], ids=["task_model", "subagent_setting"])
+def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting: bool) -> None:
+    """ADR-1191: the room of a child's candidates (`placement.with_room`, which the first placement and
+    `child_retry.fitting` use) reads the bookings of all of them at once (`capacity_room.booked_many`), so one candidate
+    and 300 cost the same statements; the outcome and its order are those of `capacity_room.booked_mib` per candidate,
+    and a move booked on the scene's other device still leaves it no room."""
+    budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_measured_free_mib": BUDGET}
+    fits = Capacity.of({**budget, "memory_free_mib": 2 * placement.CHILD_MIB})
+    warned = Capacity.of({**budget, "memory_free_mib": 1024})
+    other = ops.scene.other_device
+    _moving_task, moving_session = ops.session()
+    # a move booked on the other device: it leaves no room there for a child (`capacity_room.booked_mib`)
+    ops.desk.execute(
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_need_mib = %s WHERE id = %s",
+        other.id,
+        ops.hub.clock(),
+        2 * placement.CHILD_MIB,
+        moving_session,
+    )
+    many = [Candidate(other.id, True, fits), Candidate(ops.device.id, True, fits)] + [
+        Candidate(new_id(), True, warned if index % 3 == 0 else fits) for index in range(298)
+    ]
+    now = ops.hub.clock()
+
+    def sent(call: Any) -> tuple[list[str], Any]:
+        found: list[str] = []
+        with ops.hub.pool.connection() as connection:
+            execute = connection.execute
+
+            def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+                found.append(str(query))
+                return execute(query, *args, **kwargs)
+
+            connection.execute = counted
+            try:
+                return found, call(connection)
+            finally:
+                del connection.execute
+
+    # one candidate - the one with the booked move, so both read its task's need - against all 300
+    one, _ = sent(lambda connection: placement.with_room(connection, many[:1], now))
+    alls, chosen = sent(lambda connection: placement.with_room(connection, many, now))
+    assert len(alls) == len(one), (one, alls)
+    with ops.hub.pool.connection() as connection:
+        each = [
+            item
+            for item in many
+            if capacity_room.has_room(
+                item, placement.CHILD_MIB, capacity_room.booked_mib(connection, item.device_id, now)
+            )
+        ]
+    found = [item.device_id for item in chosen]
+    assert found == [item.device_id for item in each]
+    assert other.id not in found and ops.device.id in found and len(found) == 1 + 2 * 298 // 3, len(found)
+    # the filter of a child placed later reads every condition for all candidates at once as well; the parent's device
+    # is left out, and devices the hub does not know announced nothing it would leave out
+    fitting = child_retry.fitting
+    one, _ = sent(lambda connection: fitting(connection, many[2:3], ops.device.id, now, setting=setting, attempt=False))
+    alls, _ = sent(lambda connection: fitting(connection, many[1:], ops.device.id, now, setting=setting, attempt=False))
+    assert len(alls) == len(one), (one, alls)
+
+
 def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> None:
     """The bookings of the moves count for a child placement (`agent_hub.capacity.room.booked_mib`, ADR-631 section
     1): an open release mark whose target is `other_device` books the moving task's need there, so the child goes to

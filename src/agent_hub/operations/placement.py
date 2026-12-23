@@ -51,7 +51,8 @@ tied to the parent's device is protocol or ownership, never the order:
 
 **The switch `child_anywhere`** (ADR-2020 package ML-17, ADR-1774 gap V5, `agent_hub.scheduler.load.child_anywhere`):
 everything above holds while the hub switch is on (`src/agent_hub/features.json` names where it is on). While it is
-off, `device_for` decides as before it (`_beside_parent`) and never answers `Waits`:
+off, `device_for` takes the decision of before it (`_beside_parent`, its bookings read at once, below) and never
+answers `Waits`:
 
 - the candidates and their order are the same, but the parent's device keeps the child while it is a candidate with
   room that is not strained (`room_key` is `NOT_STRAINED`) and is as little occupied as the best other candidate with
@@ -111,7 +112,9 @@ the child's size `CHILD_MIB` plus everything already **booked** on it (`agent_hu
 section 1): every child placed there that has not ended (`booked_mib`) - one kept with its parent as well as one whose
 parent runs on another device -, until that device reported the child's VM and then a capacity report newer than that
 (ADR-631 section 7.1: a start in flight is booked on its device) and the moves booked there (open release marks and
-moved sessions without a VM).
+moved sessions without a VM). Every placement here, on or off the switch, reads the bookings of all its candidates at
+once (`with_room`, `agent_hub.capacity.room.booked_many`), so its statements do not grow with the number of candidates
+(ADR-1191).
 """
 
 from __future__ import annotations
@@ -189,8 +192,19 @@ def booked_many(connection: Connection, device_ids: list[str]) -> dict[str, int]
 
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
     """The eligible candidate's device has room for one more child beyond everything booked on it (module
-    docstring)."""
-    return capacity_room.has_room(item, CHILD_MIB, capacity_room.booked_mib(connection, item.device_id, now))
+    docstring); one candidate of `with_room`."""
+    return bool(with_room(connection, [item], now))
+
+
+def with_room(connection: Connection, items: list[Candidate], now: datetime) -> list[Candidate]:
+    """The candidates of `items` whose device has room for one more child beyond everything booked on it (`room`), in
+    their order: the bookings of all of them in one read (`capacity_room.booked_many`: the same sum as
+    `capacity_room.booked_mib`, with statements that do not grow with the number of candidates, ADR-1191), never one
+    round of statements per candidate; none without a statement for no candidate."""
+    if not items:
+        return []
+    booked = capacity_room.booked_many(connection, [item.device_id for item in items], now)
+    return [item for item in items if capacity_room.has_room(item, CHILD_MIB, booked[str(item.device_id)])]
 
 
 def _bound(connection: Connection, task: TaskRow) -> bool:
@@ -314,8 +328,9 @@ def _by_order(
     candidates = load.refreshed(connection, candidates)
     eligible = order(candidates, now)
     ordered = usable(connection, eligible, parent_device, moving=moving)
-    # the first usable candidate with room, in the one order (rule E-92: the parent's device is judged like any other)
-    chosen = next((item for item in ordered if room(connection, item, now)), None)
+    # the first usable candidate with room, in the one order (rule E-92: the parent's device is judged like any other);
+    # the bookings of every usable candidate in one read (`with_room`, ADR-1191)
+    chosen = next(iter(with_room(connection, ordered, now)), None)
     if chosen is not None:
         return UUID(chosen.device_id)
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
@@ -399,7 +414,8 @@ def _beside_parent(
     runtime: str | None,
 ) -> UUID | None:
     """`device_for` while the switch `child_anywhere` is off (module docstring, "The switch"): the decision before
-    ML-17, unchanged - the parent's device keeps the child while it has room, is not strained and is as little
+    ML-17, unchanged, with the bookings of every eligible candidate read at once (`with_room`) instead of once per
+    candidate - the parent's device keeps the child while it has room, is not strained and is as little
     occupied as the best other candidate with room, else the first other candidate with room, else the parent's
     device; None whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child
     that takes the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the
@@ -443,11 +459,13 @@ def _beside_parent(
     # ML-22: among equal occupancies the freer device, while every eligible one has a free figure (`core.free_ordered`)
     by_free = free_ordered(item for item, _fit in judged)
     own = str(parent_device)
+    # the bookings of every eligible candidate in one read (`with_room`, ADR-1191), then the decision of before ML-17
+    roomy = {item.device_id for item in with_room(connection, [item for item, _fit in judged], now)}
     parent = next(
         (
             (item, fit)
             for item, fit in judged
-            if item.device_id == own and room_key(item, fit) == NOT_STRAINED and room(connection, item, now)
+            if item.device_id == own and room_key(item, fit) == NOT_STRAINED and item.device_id in roomy
         ),
         None,
     )
@@ -457,7 +475,7 @@ def _beside_parent(
         (
             (item, fit)
             for item, fit in judged
-            if item.device_id != own and item.device_id not in older and room(connection, item, now)
+            if item.device_id != own and item.device_id not in older and item.device_id in roomy
         ),
         None,
     )

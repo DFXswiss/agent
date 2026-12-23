@@ -105,8 +105,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
                 continue
             # a waiting child (an attempt, or a first child that waits since its registration), read once: for every
             # waiting session while the switch `child_anywhere` is on (ML-17), and while it is off only for a leftover
-            # (above); for every other session off, nothing is read here and `_one` judges it with the statements of
-            # before the switch (`child_retry.candidates`)
+            # (above); for every other session off, nothing is read here and `_one` judges it by the lookups of before
+            # the switch (`child_retry.candidates`, whose `fitting` reads the bookings of all candidates at once)
             child = child_retry.waiting(connection, session_id) if anywhere or session_id in left else None
             if child is not None and child.orphaned:
                 # a first child whose `subagent.request` ended meanwhile, the switch on or off: no device will ever

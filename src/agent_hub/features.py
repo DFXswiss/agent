@@ -318,8 +318,10 @@ to the first usable eligible device with room in the one order of every candidat
 other with no preference and no fallback, and with none it waits without a device until the sweep places it
 (`agent_hub.scheduler.reschedule`) or its request is denied `workvm_unavailable` where no device could ever start it.
 Off, the parent's device keeps the child while it has room and is as little occupied as the best other, else another
-device with room takes it, else the parent's device, as before; the sweep then reads no waiting first child, and the
-device state's listing of remote children and the sweep run their statements of before the switch. The acceptance of
+device with room takes it, else the parent's device, as before; no new child waits without a device, and the sweep
+looks up, among the waiting sessions it read, the first children without a device left from a time the switch was on
+(`agent_hub.sessions.child_retry.leftovers`, one statement while a session waits) and ends each `stopped` - with the
+reason `child_anywhere_off` while its request lives -, never placing it. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
 COORDINATOR_DEFAULT = "coordinator_default"
