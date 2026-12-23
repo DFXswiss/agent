@@ -4,13 +4,17 @@
 // and orders; the pages read with the hub's `next_after` ("Load more"); a failed first read said instead of the list
 // and a failed further page above it, each with "Read again"; and a page read and a write that end in either order -
 // the read that a write ended during is read again, so neither the hub's count nor a to-do the write added is lost.
+// The address goes through the app's real route registry as well (`screens/task/routes.tsx`, `TODOS_ROUTE`): with
+// `task_todos` off it is the not-found page and reads nothing, with it on it resolves to the list.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
+import { featureCheck } from '../../src/core/work/features';
 import { I18nProvider } from '../../src/ui/i18n';
+import { appRoutes, PROVIDER_FUTURE, ROUTER_FUTURE } from '../../src/ui/router';
 import { TodosScreen } from '../../src/ui/screens/task/todos/TodosScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { putTodoText, todoRow, todosAnswer, writtenAnswer } from '../core/records/fixtures';
@@ -79,6 +83,60 @@ function drop(n: number) {
   fireEvent.click(within(row).getByTestId('todos.drop'));
   fireEvent.click(screen.getByTestId('todos.drop.dialog.confirm'));
 }
+
+const taskScreen = import.meta.glob('../../src/ui/screens/task/routes.tsx', { eager: true });
+const notFound = import.meta.glob('../../src/ui/screens/notfound/routes.tsx', { eager: true });
+
+/** Switches `task_todos` on or off in the hub configuration the browser holds, beside its other switches. */
+function switchTodos(t: WorkWorld, on: boolean) {
+  t.store.update('config', (config) => {
+    const features: unknown = config.config?.features;
+    return {
+      ...config,
+      config: { ...config.config, features: { ...(features as object), task_todos: on } } as never,
+    };
+  });
+}
+
+/** Mounts the address of the full list through the app's real route registry, as the hub's switches serve it. */
+function mountRegistry(t: WorkWorld) {
+  const routes = appRoutes({ ...taskScreen, ...notFound }, {}, featureCheck(t.store.getState().config.config));
+  const router = createMemoryRouter(routes, { initialEntries: [`/o/${t.org}/t/${TASK}/todos`], future: ROUTER_FUTURE });
+  render(
+    <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+      <I18nProvider value={createI18n('en')}>
+        <RouterProvider router={router} future={PROVIDER_FUTURE} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+  return router;
+}
+
+describe('the route of the full list in the route registry', () => {
+  it('is the not-found page while task_todos is off, and reads no to-do', async () => {
+    const t = await world();
+    t.client.on(TODOS, () => todosAnswer([todo(1)], 1));
+    switchTodos(t, false);
+    const router = mountRegistry(t);
+    expect(await screen.findByTestId('notfound.title')).toHaveTextContent('Page not found');
+    expect(router.state.matches.at(-1)?.route.path).toBe('*');
+    expect(screen.queryByTestId('task.todos.page')).toBeNull();
+    expect(t.client.of(TODOS)).toHaveLength(0);
+    router.dispose();
+  });
+
+  it('resolves to the full list while task_todos is on, and reads it', async () => {
+    const t = await world();
+    t.client.on(TODOS, () => todosAnswer([todo(1), todo(2)], 2));
+    switchTodos(t, true);
+    const router = mountRegistry(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(router.state.matches.at(-1)?.route.path).toBe('/o/:org/t/:task/todos');
+    expect(screen.getByTestId('task.todos.page.title')).toHaveTextContent('To-dos of #9 Fix the login');
+    expect(t.client.of(TODOS)).toHaveLength(1);
+    router.dispose();
+  });
+});
 
 describe('the full to-do list of a task', () => {
   it('shows the task, every row of the pages read and the hub count, and loads the next page with after', async () => {

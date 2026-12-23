@@ -2609,6 +2609,9 @@ The task list links here
   `session_id`, whose operation is the to-do; of that writer's events the earliest counts, and when they carry
   different words the to-do has none; one that is not found or does not open reads "This to-do cannot be opened
   here.".
+  A session's to-do is named by its operation, so the event found is its text; a person's to-do names no event, so its
+  text opens only after the walk over the task's events reached their start (bounded; at the bound or on a failure it
+  stays unopened).
   The card is the compact overview of the list (calm pages C3): the first ten of the hub's first page, then "Show all
   {n}" (`todos.overview.show-all`) - or, while the hub has a further page, "Show all to-dos"
   (`todos.overview.remainder`) - to the task's full list.
@@ -2625,9 +2628,9 @@ The task list links here
   The pages and the writes are held together (`ui/records/useTodoPages.ts`): every write counts up a generation, and a
   page read that a write ended during is read again before it is applied, so neither the count nor a to-do the write
   added is lost, whichever ends first.
-  The volume gate covers the route and the list (`e2e/volume/task-watchers.spec.ts`); while `task_todos` is off in every
-  environment of the hub, the data set reports both as unseedable (`e2e/volume/gaps.ts`, `NEVER_SEEDED` of
-  `scripts/hub_test_volume.py`) and they are measured once the switch is on in the local hub.
+  The volume gate measures the route and the list on the small task (`e2e/volume/task-watchers.spec.ts`), whose data set
+  holds 120 to-dos with their sealed texts (`todos` of `scripts/hub_test_volume.py`), on the test hub, which runs with
+  every feature on (`scripts/hub_test_server.py`).
   A writer of the task's workgroup adds a to-do: its text sealed here under the workgroup's key as the event
   `task.todo` with `ref` = a new ID and stored through the event route (`POST /v1/events`) first, then `POST
   /v1/tasks/{task}/todos {todo_id}` with that ID.
@@ -3640,7 +3643,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
   An answer without records says "The hub sends no records for this pull request.", a pull request the hub keeps no row of says "The platform keeps no records of this pull request."; the page says nothing an answer does not hold.
   No answer carries a text: the summary of a review is the sealed parameters of its `review.verdict` (`operation.params` of the reviewing session, found by session, task, repository, number, head and run), read from the workgroup's events into the event reader and opened there; one that is not found or does not open is said in words.
-  The record carries no `operation_id` of the verdict it records, so an accepted verdict cannot be told from a refused one of the same session, head and run: when the events read hold more than one candidate, the summary is not opened ("cannot be opened here"); a field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
+  The record carries no `operation_id` of the verdict it records, so an accepted verdict cannot be told from a refused one of the same session, head and run.
+  So the page reads the session's events to their start, whatever the store holds, and opens the summary only when they hold exactly one candidate; more than one, or a walk that hit its bound or failed, leaves it unopened ("cannot be opened here").
+  A field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
   The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
 - Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.rest`, `.blockers.more`, `.note`).

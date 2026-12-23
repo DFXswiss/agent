@@ -16,9 +16,9 @@ import {
   todoErrorReason,
 } from '../../../src/core/records/api';
 import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy } from '../../../src/core/records/model';
-import { OPERATION_PARAMS, TASK_TODO, todoValid } from '../../../src/core/records/sealed';
+import { OPERATION_PARAMS, TASK_TODO, TEXT_PAGES, todoValid } from '../../../src/core/records/sealed';
 import { putEvents } from '../../../src/core/store/slices/events';
-import { taskWorld } from '../tasks/world';
+import { type TaskWorld, taskWorld } from '../tasks/world';
 import findingsBasic from './contract/findings-basic.json';
 import pullDecision from './contract/pull-decision.json';
 import pullDecisionNone from './contract/pull-decision-none.json';
@@ -71,6 +71,24 @@ import {
 const REF = { repo: REPO, number: NUMBER };
 /** The pull request of #2293's fixtures (`dfxswiss/agent#7`; its records name 2293, the fixtures' own number). */
 const FIXTURE_REF = { repo: 'dfxswiss/agent', number: 7 };
+
+/**
+ * The workgroup's event pages, newest first: reading page `i` runs `steps[i]`, which puts its events into the store as
+ * the reader enters what it verified, and names a further page unless it is the last (`bounded`: always a further one;
+ * `failAt`: that read fails). Returns the count of reads so far.
+ */
+function pages(t: TaskWorld, steps: readonly (() => void)[], { bounded = false, failAt = -1 } = {}): () => number {
+  let reads = 0;
+  t.client.on(eventsRoute(t.wg), () => {
+    const index = reads;
+    reads += 1;
+    if (index === failAt) throw new HubError('unavailable', 503);
+    steps[index]?.();
+    const last = !bounded && index >= steps.length - 1;
+    return { events: [], next_before: last ? null : 900 - index, head: 0 };
+  });
+  return () => reads;
+}
 
 async function rejects(promise: Promise<unknown>): Promise<string> {
   try {
@@ -129,13 +147,51 @@ describe('readPull', () => {
         counts: counts(1, 0),
       }),
     );
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
     const view = await readPull(t.context, t.org, REF, () => t.wg);
     expect(view.head.map((row) => row.record.id)).toEqual([R1, R3]);
     expect(view.head[0]!.text).toEqual({ summary: 'Two findings' });
     // a record of the hub has no sealed half
     expect(view.head[1]!.text).toBeNull();
-    // the text was already in the store: no read of the events
-    expect(t.client.calls).toHaveLength(1);
+    // a candidate in the store proves nothing: the session's events are read to their start
+    expect(t.client.of(eventsRoute(t.wg))).toHaveLength(1);
+  });
+
+  it('opens no summary when the accepted and a refused verdict stand on separate pages', async () => {
+    const t = await taskWorld();
+    // the newer refused verdict on the first page, the accepted one on the second
+    const reads = pages(t, [() => putVerdict(t, 'Refused'), () => putVerdict(t, 'Accepted')]);
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    const view = await readPull(t.context, t.org, REF, () => t.wg);
+    expect(view.head[0]!.text).toBeNull();
+    expect(reads()).toBe(2);
+  });
+
+  it('reads on when the store already holds a candidate, and opens nothing when a page holds another', async () => {
+    const t = await taskWorld();
+    putVerdict(t, 'Accepted');
+    const reads = pages(t, [() => putVerdict(t, 'Refused')]);
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    expect((await readPull(t.context, t.org, REF, () => t.wg)).head[0]!.text).toBeNull();
+    expect(reads()).toBe(1);
+  });
+
+  it('opens no summary after a walk that hit its bound or failed, and looks for it again next time', async () => {
+    const t = await taskWorld();
+    // one candidate on the first page, but the session's events go on beyond the bound of the walk
+    const reads = pages(t, [() => putVerdict(t, 'Only one so far')], { bounded: true });
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    expect((await readPull(t.context, t.org, REF, () => t.wg)).head[0]!.text).toBeNull();
+    expect(reads()).toBe(TEXT_PAGES);
+    // an incomplete walk is not remembered as "no text"
+    await readPull(t.context, t.org, REF, () => t.wg);
+    expect(reads()).toBe(2 * TEXT_PAGES);
+    // a walk whose second page failed
+    const other = await taskWorld();
+    const tried = pages(other, [() => putVerdict(other, 'Only one so far')], { failAt: 1 });
+    other.client.on(`GET ${pullPath(other.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    expect((await readPull(other.context, other.org, REF, () => other.wg)).head[0]!.text).toBeNull();
+    expect(tried()).toBe(2);
   });
 
   it('opens no summary when two verdicts of the same session, head and run compete (no operation in the record)', async () => {
@@ -413,6 +469,66 @@ describe('the to-dos of a task', () => {
       'Same text',
       null,
     ]);
+  });
+
+  it("reads a person's to-do texts to the start: other words of its creator on a later page or in the store open none", async () => {
+    // two events of its creator on separate pages: the first page alone would hold one text
+    const t = await taskWorld();
+    const reads = pages(t, [() => putTodoText(t, TODO1, 'Newer words'), () => putTodoText(t, TODO1, 'Older words')]);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1)], 1));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+    expect(reads()).toBe(2);
+    // one event of its creator in the store already, another on the page: the store alone would hold one text
+    const other = await taskWorld();
+    putTodoText(other, TODO1, 'Stored words');
+    const read = pages(other, [() => putTodoText(other, TODO1, 'Other words')]);
+    other.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1)], 1));
+    expect((await readTaskTodos(other.context, other.org, other.wg, TASK, null)).rows[0]!.text).toBeNull();
+    expect(read()).toBe(1);
+  });
+
+  it("opens a session's to-do by its operation, and no person's to-do, after a walk that hit its bound or failed", async () => {
+    const t = await taskWorld();
+    const session = { origin: 'session', session_id: SESSION, created_by: null };
+    const reads = pages(
+      t,
+      [
+        () => {
+          putTodoText(t, TODO1, 'Only one so far');
+          putTodoAddText(t, TODO2, 'Its operation says this');
+        },
+      ],
+      { bounded: true },
+    );
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1), todoRow(TODO2, 2, session)], 2));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows.map((row) => row.text)).toEqual([
+      null,
+      'Its operation says this',
+    ]);
+    expect(reads()).toBe(TEXT_PAGES);
+    // a failed walk: the texts in the store open only where the operation names them
+    const other = await taskWorld();
+    putTodoText(other, TODO1, 'Only one so far');
+    putTodoAddText(other, TODO2, 'Its operation says this');
+    pages(other, [], { failAt: 0 });
+    other.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([todoRow(TODO1, 1), todoRow(TODO2, 2, session)], 2),
+    );
+    expect((await readTaskTodos(other.context, other.org, other.wg, TASK, null)).rows.map((row) => row.text)).toEqual([
+      null,
+      'Its operation says this',
+    ]);
+  });
+
+  it("reads no events when every to-do is a session's and the store holds its operation", async () => {
+    const t = await taskWorld();
+    putTodoAddText(t, TODO1, 'Its operation says this');
+    const reads = pages(t, []);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([todoRow(TODO1, 1, { origin: 'session', session_id: SESSION, created_by: null })], 1),
+    );
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBe('Its operation says this');
+    expect(reads()).toBe(0);
   });
 
   it('refuses a to-do of another task, a state without its facts and an answer without next_after or open_todos', async () => {

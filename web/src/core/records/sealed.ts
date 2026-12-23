@@ -11,8 +11,9 @@
 //   device of the reviewing session. The record names no operation, so the event is found by what both name: the
 //   session and task of its header, and in its body the type `review.verdict`, repository, number, head and the run of
 //   its `record`. Those facts do not tell the accepted verdict from a refused one of the same session, head and run:
-//   the record carries no `operation_id` of its verdict. So the page fails closed: when the events it read hold more
-//   than one candidate, the record's text is not opened. A finding has no words of its own in the sealed parameters
+//   the record carries no `operation_id` of its verdict. So the page fails closed: it reads every event of the session
+//   (a complete walk, below) and opens the text only when they hold exactly one candidate; a walk that hit its bound
+//   or failed opens none. A finding has no words of its own in the sealed parameters
 //   (`review_record.findings` holds class, harm and the reopened to-do only), so the page shows a finding by its clear
 //   facts.
 // - The text of a to-do is an event of the workgroup whose `ref` is the to-do and whose `task` is its task
@@ -21,10 +22,14 @@
 //   and stores through the event route before the to-do itself; a to-do of a session the `operation.params` of the
 //   `task.todo_add` of the to-do's session, whose operation ID is the to-do's ID. An event of another writer is never
 //   its text; of the creator's events the earliest counts, and when they carry different words the to-do has none.
+//   The operation ID is an authoritative reference: a session's to-do opens with the event found. A person's to-do
+//   names no event, so its text opens only after a complete walk.
 //
-// Each read is one bounded walk back over newest-first pages (`TEXT_PAGES` pages of `PAGE_MAX` events at most) and stops
-// as soon as every wanted text is in the store. A record whose text a walk did not find is remembered for the sign-in,
-// so the page's next check reads no pages for it.
+// Each read is one bounded walk back over newest-first pages (`TEXT_PAGES` pages of `PAGE_MAX` events at most). It is
+// complete when it reached the start of the query's events; only a complete walk tells that a text is unique or absent,
+// whatever the store already held. It ends early only when every wanted text has an authoritative reference and is in
+// the store. A record that a complete walk left without one text is remembered for the sign-in (a later event only adds
+// candidates), so the page's next check reads no pages for it.
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { uuid7 } from '../encoding/ids';
@@ -124,25 +129,30 @@ function verified(state: StoreState, wg: string, kind: string): EventEntry[] {
 }
 
 /**
- * Reads newest-first pages of `query` of the workgroup `wg` into the event reader until `done` holds for the store or
- * `TEXT_PAGES` pages were read or the start is reached (module comment). An answer after a sign-out enters nothing.
+ * Reads newest-first pages of `query` of the workgroup `wg` into the event reader until the start of the query's events
+ * is reached, `TEXT_PAGES` pages were read, or `enough` holds for the store - only a text with an authoritative
+ * reference may end the walk early (module comment). True when the walk reached the start: only then does the store
+ * hold every event of the query, and only then may the absence or the uniqueness of a candidate be told. An answer
+ * after a sign-out enters nothing and ends the walk as incomplete; a failed read rejects.
  */
-async function pullUntil(
+async function walk(
   context: TextContext,
   org: string,
   wg: string,
   query: EventsQuery,
-  done: (state: StoreState) => boolean,
-): Promise<void> {
+  enough: (state: StoreState) => boolean = () => false,
+): Promise<boolean> {
   const generation = context.store.generation;
-  let before: number | null = NEWEST;
-  for (let page = 0; page < TEXT_PAGES && before !== null && !done(context.store.getState()); page += 1) {
+  let before = NEWEST;
+  for (let page = 0; page < TEXT_PAGES && !enough(context.store.getState()); page += 1) {
     const read = await eventsBefore(context.client, wg, query, before, PAGE_MAX);
-    if (context.store.generation !== generation) return;
+    if (context.store.generation !== generation) return false;
     await context.ingest(org, wg, read.events);
-    if (context.store.generation !== generation) return;
+    if (context.store.generation !== generation) return false;
+    if (read.nextBefore === null) return true;
     before = read.nextBefore;
   }
+  return false;
 }
 
 const text = (value: unknown, max: number): string | null =>
@@ -204,32 +214,33 @@ export async function readRecordTexts(
   }
   const missing = missingOf(context);
   for (const { wg, task, records: own } of sessions.values()) {
+    // a record that a complete walk left without a text is not looked for again: the next check reads no pages for it
+    const wanted = own.filter((record) => !missing.has(record.id));
+    if (wanted.length === 0) continue;
     const session = own[0]!.session_id!;
-    // a record whose text one walk did not find is not looked for again: the next check of the page reads no pages
-    const all = (state: StoreState) => {
-      const entries = verified(state, wg, OPERATION_PARAMS);
-      return own.every((record) => missing.has(record.id) || summaryOf(entries, repo, record) !== null);
-    };
     const query = { kinds: [OPERATION_PARAMS], session, ...(task !== null && { task }) };
-    // only a walk that ended without a failure says a text is not there
-    let walked = !all(context.store.getState());
+    // the record names no verdict, so a candidate in the store or on the first page proves nothing: the walk always
+    // reads to the start of the session's events, and a walk that hit its bound or failed opens no text
+    let complete: boolean;
     try {
-      await pullUntil(context, org, wg, query, all);
+      complete = await walk(context, org, wg, query);
     } catch {
       // the texts of this session stay unopened; the records are shown by their clear facts
-      walked = false;
+      complete = false;
     }
+    if (!complete) continue;
     const entries = verified(context.store.getState(), wg, OPERATION_PARAMS);
-    for (const record of own) {
+    for (const record of wanted) {
       const summary = summaryOf(entries, repo, record);
-      if (summary !== null) found.set(record.id, { summary });
-      else if (walked) missing.add(record.id);
+      // a later event only adds candidates: a record without one text after a complete walk never gets one
+      if (summary === null) missing.add(record.id);
+      else found.set(record.id, { summary });
     }
   }
   return found;
 }
 
-/** The records whose text a finished walk did not find, per store and sign-in (a new sign-in starts empty). */
+/** The records a complete walk left without one text, per store and sign-in (a new sign-in starts empty). */
 const MISSING = new WeakMap<object, { generation: number; ids: Set<string> }>();
 /** The most record IDs remembered as not found; beyond it the set starts again. */
 const MISSING_MAX = 1000;
@@ -263,11 +274,25 @@ function todoWords(entry: EventEntry, todo: Todo): string | null {
 }
 
 /**
+ * Whether the text of `todo` has an authoritative reference: a session's to-do is the ID of its `task.todo_add`, which
+ * names exactly one operation, so the event found is its text; a person's to-do names no event, so only the complete
+ * set of its creator's events tells its text.
+ */
+const referenced = (todo: Todo): boolean => todo.origin !== 'person';
+
+/**
  * The text of each to-do of `todos` of the task `task` among `entries`: the words of the earliest event of its writer
  * (the one that created it, `todoWords`); when an event of the same writer carries other words, which one created the
- * to-do is not certain and the to-do has no text.
+ * to-do is not certain and the to-do has no text. Unless `complete` (the walk reached the start of the task's events), a
+ * to-do without an authoritative reference (`referenced`) has no text: an unread page may hold another event of its
+ * writer.
  */
-function todoTexts(entries: readonly EventEntry[], task: string, todos: ReadonlyMap<string, Todo>): Map<string, string> {
+function todoTexts(
+  entries: readonly EventEntry[],
+  task: string,
+  todos: ReadonlyMap<string, Todo>,
+  complete: boolean,
+): Map<string, string> {
   const earliest = new Map<string, { seq: number; text: string; other: boolean }>();
   for (const entry of entries) {
     const header = entry.header!;
@@ -284,11 +309,16 @@ function todoTexts(entries: readonly EventEntry[], task: string, todos: Readonly
       });
   }
   const found = new Map<string, string>();
-  for (const [id, value] of earliest) if (!value.other) found.set(id, value.text);
+  for (const [id, value] of earliest)
+    if (!value.other && (complete || referenced(todos.get(id)!))) found.set(id, value.text);
   return found;
 }
 
-/** The texts of the to-dos `todos` of the task `task` of the workgroup `wg`, by to-do (module comment). */
+/**
+ * The texts of the to-dos `todos` of the task `task` of the workgroup `wg`, by to-do (module comment). While a person's
+ * to-do is wanted the walk always reads to the start of the task's events; with only sessions' to-dos it ends as soon
+ * as each has its referenced event, and reads nothing when the store holds them all.
+ */
 export async function readTodoTexts(
   context: TextContext,
   org: string,
@@ -299,11 +329,13 @@ export async function readTodoTexts(
   const wanted = new Map(todos.map((todo) => [todo.id, todo]));
   if (wanted.size === 0) return new Map();
   const of = (state: StoreState) => [...verified(state, wg, TASK_TODO), ...verified(state, wg, OPERATION_PARAMS)];
-  const all = (state: StoreState) => todoTexts(of(state), task, wanted).size === wanted.size;
+  const enough = (state: StoreState) =>
+    todos.every(referenced) && todoTexts(of(state), task, wanted, false).size === wanted.size;
+  let complete = false;
   try {
-    await pullUntil(context, org, wg, { kinds: [TASK_TODO, OPERATION_PARAMS], task }, all);
+    complete = await walk(context, org, wg, { kinds: [TASK_TODO, OPERATION_PARAMS], task }, enough);
   } catch {
-    // the texts stay unopened; the to-dos are shown by their clear facts
+    // the texts without an authoritative reference stay unopened; the to-dos are shown by their clear facts
   }
-  return todoTexts(of(context.store.getState()), task, wanted);
+  return todoTexts(of(context.store.getState()), task, wanted, complete);
 }
