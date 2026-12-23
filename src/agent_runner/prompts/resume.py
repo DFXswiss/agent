@@ -398,7 +398,7 @@ class Resumer:
             await self.starter._check_guest(guest, desired)
             # never waiting for an order: a resume runs inside reconcile steps (`model.fallback`, `billing`)
             choice, credential = await self.starter._model(desired, wait=False)
-            # the model as the guest of the VM it resumes on may run it (the hub's rule, decisions/CLI-355.md decision 9)
+            # the model as the guest of the VM it resumes on may run it (the hub's rule, CLI-355 decision 9)
             choice = await known_model(env, desired, choice, row.id)
             request: dict[str, Any] = {
                 "session_id": session.id,

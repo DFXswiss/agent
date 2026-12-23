@@ -312,7 +312,8 @@ def test_the_default_models_go_only_to_a_guest_that_knows_both(golden: set[str])
         body(selection.Choice(access="subscription", model_id=None))
     assert dict(failed.value.details or {})["model_guest_change"] == "ADR-1905"
     golden.add("ADR-1905")
-    assert body(selection.Choice(access="subscription", model_id=None))["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"] == NEW_OPUS
+    found = body(selection.Choice(access="subscription", model_id=None))
+    assert found["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"] == NEW_OPUS
 
 
 # -- through the two places that build a guest start body: `Starter.start` and `Resumer.resume` ---------------------

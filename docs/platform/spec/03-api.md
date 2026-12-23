@@ -3612,7 +3612,8 @@ row a reader does not see.
     a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
     `decisions` also names `default_models` `{opus, sonnet}`, the same for every device: the models the first agent program takes for its own Opus and Sonnet choice, the model catalog's `first_program_defaults` (`agent_hub.models.decisions`, no statement; decisions/CLI-355.md decision 9);
     the runner passes them to every start of that program on `subscription` or `api_key` access (05-runner.md §10.3) and refuses such a start without them (`contracts/changes/CLI-355.md`).
-    Since the amendment of decision 9 of 2026-12-23 the catalog names `claude-opus-5-6` and `claude-sonnet-5-5`, and `decisions` also names `model_guest_changes` `{model_id: change}`, the same for every device: per model the guest contract change a VM's golden must hold for that program to know the model, the catalog's `requires_guest_change` (the two 5.6 models: `CLI-355-default-models`), computed once from the catalog (no statement), always sent and empty when no model names one;
+    Since the amendment of decision 9 of 2026-12-23 the catalog names `claude-opus-5-6` and `claude-sonnet-5-5`, and `decisions` also names `model_guest_changes` `{model_id: change}`, the same for every device:
+    per model the guest contract change a VM's golden must hold for that program to know the model, the catalog's `requires_guest_change` (the two 5.6 models: `CLI-355-default-models`), computed once from the catalog (no statement), always sent and empty when no model names one;
     the runner passes such a model to no guest without the change - a preference is left out, a required model fails the start visibly - and refuses a start of that program on a credential access without the field (`decision_missing model_guest_changes`).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
@@ -4050,7 +4051,8 @@ The task row always carries it (`task_row.handling`).
     Feature route
 - Method and path: `GET /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:member`
-  - Answer: `{settings: {orchestrator_model, executor_model, session_model, default_handling}, defaults: {the same four}, stored, set_at}` (read resource `org.task_handling`); `defaults` are DFX's (`claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`; the executor and single-session model `claude-opus-5-5` until the owner's decision of 2026-12-23, ADR-1012 amendment), `settings` the organization's row or the defaults, `stored` whether a row exists, `set_at` its time or null.
+  - Answer: `{settings: {orchestrator_model, executor_model, session_model, default_handling}, defaults: {the same four}, stored, set_at}` (read resource `org.task_handling`); `defaults` are DFX's (`claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`;
+    the executor and single-session model `claude-opus-5-5` until the owner's decision of 2026-12-23, ADR-1012 amendment), `settings` the organization's row or the defaults, `stored` whether a row exists, `set_at` its time or null.
     Feature route
 - Method and path: `PUT /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:admin`

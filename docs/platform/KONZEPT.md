@@ -4395,7 +4395,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Die Standards von Sonnet, Haiku und Fable bleiben, wie sie sind.
   3. **Nie auf einem Gerät, dessen Programm es nicht kennt.**
      Der Katalog nennt je Modell die Änderung des Gasts, die das Golden einer VM haben muss, damit sein Programm das Modell kennt; der Hub sendet diese Regel jedem Gerät, und der Runner gibt ein solches Modell keinem Gast ohne diese Änderung: ein bloss bevorzugtes Modell lässt er weg, ein verlangtes lässt den Start sichtbar scheitern.
-- **Wortlaut:** Der Auftraggeber entschied am 2026-12-23, in der englischen Fassung des Auftrags dieser Aufgabe: „claude-opus-5-6 becomes the default wherever claude-opus-5-5 is the platform's default today for a session without a chosen model. The value stays the hub's. A model a person, a task or an organization chose explicitly stays unchanged. The Sonnet, Haiku and Fable defaults stay as they are.“ – mit der Bedingung „5.6 must never be the default on a device whose CLI does not know it.“
+- **Wortlaut:** Der Auftraggeber entschied am 2026-12-23, in der englischen Fassung des Auftrags dieser Aufgabe: „claude-opus-5-6 becomes the default wherever claude-opus-5-5 is the platform's default today for a session without a chosen model.
+  The value stays the hub's.
+  A model a person, a task or an organization chose explicitly stays unchanged.
+  The Sonnet, Haiku and Fable defaults stay as they are.“ – mit der Bedingung „5.6 must never be the default on a device whose CLI does not know it.“
 - **Bezug:** Ändert [E-82](#e-82) Punkt 3 (Voreinstellung von DFX für Ausführenden und einzelne Session) und Entscheid 9 von [decisions/CLI-355.md](decisions/CLI-355.md) („die Standardmodelle bleiben die Generation 5.5“; Nachtrag vom 2026-12-23).
   Hält [E-76](#e-76) (der Hub entscheidet, der Runner wendet die Regel des Hubs auf die VM an, die nur er kennt) und [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 - **Umsetzung:** gebaut – Pull Request #2229 (Nachtrag zu Entscheid 9 in decisions/CLI-355.md, Nachtrag zu [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); die Reihenfolge der Releases und der Weg zurück stehen im Nachtrag zu Entscheid 9.
