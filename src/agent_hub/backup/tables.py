@@ -651,6 +651,8 @@ RULES: tuple[TableRule, ...] = (
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
+    # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `tasks.hub_outcomes`): after its link
+    TableRule("pr_link_outcome_compare", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
@@ -679,6 +681,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ui_health_daily", ALL_ROWS),
     # ... and their slots, which concurrent reports add to (20261219013056_ui_health_slot), likewise
     TableRule("ui_health_slot", ALL_ROWS),
+    # the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8), hub-wide counts of kinds and kept (E-66)
+    TableRule("pr_link_outcome_compare_day", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
@@ -766,6 +770,11 @@ EXCLUDED: Mapping[str, str] = {
         "the totals of an organization's accounts and access the job orgs.access_totals counts (migration"
         " 20261219165512_org_access_totals, ADR-1811), derived from the members, passkeys, agents and sessions: a"
         " restored hub counts again when an admin asks, and until then the first page says it counts"
+    ),
+    "pr_link_outcome_compare_cycle": (
+        "the newest complete cycle of the outcome comparison (ADR-1316 P8, migration"
+        " 20261223040233_pr_outcome_compare), a position of the hub's job: no org's data; a restored hub's next"
+        " complete cycle writes it again"
     ),
     "audit_verify": (
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
