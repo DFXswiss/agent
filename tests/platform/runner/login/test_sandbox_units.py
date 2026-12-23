@@ -305,11 +305,11 @@ def test_the_process_sandbox_drives_one_page_and_maps_every_failure(
     assert fake.context.closed
     assert fake.exited == 1
     assert fake_page.mouse.clicks == [(3.0, 4.0)]
-    # no certificate pin without SSL_CERT_FILE; the browser does not announce itself as remote-controlled (2026-12-22)
-    assert fake.args == ["--disable-blink-features=AutomationControlled"]
+    # no certificate pin without SSL_CERT_FILE, and no flag that disguises the browser (ADR-100 section 4)
+    assert fake.args == []
 
 
-def test_the_process_sandbox_takes_the_flag_with_the_pin_and_observes_page_and_picture(
+def test_the_process_sandbox_takes_the_pin_and_observes_page_and_picture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sandbox, "server_pin", lambda _url: "PIN=")
@@ -324,7 +324,7 @@ def test_the_process_sandbox_takes_the_flag_with_the_pin_and_observes_page_and_p
             await box.close()
 
     text, picture = asyncio.run(main())
-    assert fake.args == ["--disable-blink-features=AutomationControlled", "--ignore-certificate-errors-spki-list=PIN="]
+    assert fake.args == ["--ignore-certificate-errors-spki-list=PIN="]
     assert (json.loads(text), picture) == ({"script": "2"}, Picture(1280, 720, b"shot"))
 
 

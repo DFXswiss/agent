@@ -57,7 +57,8 @@ While the device's browser gets through, it needs no mailbox access and no passw
 
 A login started with the agent tool cannot be answered in the web: its pictures and answers are sealed to the tool's
 own key.
-"Log in now" in the web starts a new login of the same subscription, which replaces the tool's one.
+"Log in now" in the web starts a new login of the same subscription instead; it replaces the tool's one only when
+the same person started both on the same device (a login of another admin runs beside it).
 
 Needs (2026-12-22): the hub and the web of the pull request "Fix the human-check loop of the automatic subscription
 login", and on the device that holds the organization's key a runner of that release with a work image built from it

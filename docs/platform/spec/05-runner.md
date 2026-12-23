@@ -4327,8 +4327,7 @@ Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
 over.
 A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
-sends the address itself; the browsers of the login sandboxes do not announce themselves as remote-controlled
-(`--disable-blink-features=AutomationControlled`), and one round of the check reads the page and its picture with one
+sends the address itself; the browsers stay undisguised (ADR-100 section 4), and one round of the check reads the page and its picture with one
 call (`observe`); a page that cannot be read in a round (it navigates) neither ends the check nor sends a picture,
 the next round looks again; a page that stays unreadable for `page_timeout` ends the login as `unknown_page`
 (`verify_unknown`), as the automation's wait for a page does.

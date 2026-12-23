@@ -272,27 +272,14 @@ def test_navigate_answers_the_page_with_snapshot_refs_and_no_picture(helper: Hel
     assert 0 < image["width"] <= 960
 
 
-def test_the_browser_does_not_announce_itself_as_remote_controlled(helper: Helper, site: str) -> None:
-    """2026-12-22: the login VM's browser said `navigator.webdriver === true`, which a provider's check for humans reads
-    as a driven browser; the person still answers every check, the browser only stops announcing its driver."""
-    helper.call("browser_navigate", url=f"{site}/")
-    answer = helper.call("browser_evaluate", expression="navigator.webdriver", snapshot=False)
-    assert (answer["ok"], answer["result"]) == (True, "false")
-
-
 def test_the_screen_holds_the_whole_window() -> None:
     """The X screen of the window is taller than the viewport: the browser's bars fit on it, so a person on VNC sees and
     reaches the whole page (with a screen of the viewport's size the window reached 131 pixels below its edge)."""
     source = HELPER.read_text(encoding="utf-8")
     assert "const SCREEN = { width: 1360, height: 1024 };" in source
     assert "const screenSize = `${SCREEN.width}x${SCREEN.height}x24`;" in source
-    assert "const BROWSER_ARGS = ['--disable-blink-features=AutomationControlled'];" in source
-    # both starts take the flags: headless (the test machine) and on the display (production, VNC)
-    assert "? ['--no-sandbox', ...BROWSER_ARGS]\n" in source
-    assert (
-        ": ['--no-sandbox', ...BROWSER_ARGS, '--window-position=0,0', "
-        "`--window-size=${VIEWPORT.width},${VIEWPORT.height}`],"
-    ) in source
+    # no flag disguises the browser (ADR-100 section 4, ADR-106 section 2)
+    assert "AutomationControlled" not in source
 
 
 def test_on_the_display_the_window_fits_its_screen_and_the_page_its_viewport(
@@ -300,7 +287,7 @@ def test_on_the_display_the_window_fits_its_screen_and_the_page_its_viewport(
 ) -> None:
     """2026-12-23 (Review 2): the window the browser gets on the X display, not only the helper's source: it is no
     larger than its screen (a person on VNC reaches the whole page), the page keeps the viewport the pictures are scaled
-    to, and the browser does not announce itself as remote-controlled. Runs where Xvfb is installed, as in the image."""
+    to. Runs where Xvfb is installed, as in the image."""
     if not Path("/usr/bin/Xvfb").is_file():
         _unavailable("Xvfb is not installed (apt-get install xvfb)")
     base = Path(tempfile.mkdtemp(prefix="wd-", dir="/tmp"))
@@ -311,9 +298,9 @@ def test_on_the_display_the_window_fits_its_screen_and_the_page_its_viewport(
         found = shown.call(
             "browser_evaluate",
             snapshot=False,
-            expression="[outerWidth, outerHeight, innerWidth, innerHeight, navigator.webdriver]",
+            expression="[outerWidth, outerHeight, innerWidth, innerHeight]",
         )
-        outer_w, outer_h, inner_w, inner_h, driven = json.loads(found["result"])
+        outer_w, outer_h, inner_w, inner_h = json.loads(found["result"])
         # the page's `screen` is the emulated viewport: the X screen is the one the helper's Xvfb was started with
         listed = subprocess.run(["pgrep", "-a", "Xvfb"], capture_output=True, text=True, check=False).stdout
         sizes = re.findall(r":99 -screen 0 ([0-9]+)x([0-9]+)x24", listed)
@@ -324,7 +311,6 @@ def test_on_the_display_the_window_fits_its_screen_and_the_page_its_viewport(
         assert outer_h <= screen_h
         assert outer_h > inner_h  # a real window with its bars, on the display
         assert (inner_w, inner_h) == (1280, 800)
-        assert driven is False
     finally:
         shown.stop()
         shutil.rmtree(base, ignore_errors=True)

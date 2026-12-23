@@ -55,10 +55,6 @@ IMAGE_BYTES = 100 * 1024
 QUALITIES = (60, 45, 30)
 CALL_TIMEOUT = 27.0
 TLS_TIMEOUT = 10.0
-BROWSER_ARGS = ("--disable-blink-features=AutomationControlled",)
-"""The login browser does not announce itself as remote-controlled (`navigator.webdriver`), so the provider's check for
-humans judges the owner's answer and not the driver of the page (2026-12-22); the owner still answers every check. The
-login VM's browser takes the same flag (`workvm-browser`), the login container's too (`image/server.js`)."""
 BROWSERS_DIR = "ms-playwright"
 """Chromium of the platform install profile, below the runner home (`profile.py`)."""
 
@@ -243,7 +239,7 @@ class ProcessSandbox:
         manager = starter()
         try:
             pin = await asyncio.to_thread(server_pin, url)
-            args = [*BROWSER_ARGS, *([] if pin is None else [f"--ignore-certificate-errors-spki-list={pin}"])]
+            args = [] if pin is None else [f"--ignore-certificate-errors-spki-list={pin}"]
             playwright = await manager.__aenter__()
             context = await playwright.chromium.launch_persistent_context(str(profile_dir), headless=True, args=args)
             page = await context.new_page()
