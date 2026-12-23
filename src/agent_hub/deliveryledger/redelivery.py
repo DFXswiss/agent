@@ -42,8 +42,9 @@ counted `error` and never stops the comparison).
    `MAX_HOLD_SECONDS` - so nothing is asked every pass. A request the source did not send (its own hold, an unverified
    provider) is counted `not_sent`, its ask taken back, and ends the pass's asks.
    An ask GitHub accepts clears the hook's holds in a row, also for an answer of the hook later in the same pass.
-   The provider of DFX Agent refuses at the admission of each request while it is refused or unverified, also for a
-   source kept across its refusal (`DfxAppProvider._ledger_admitted`).
+   The provider of DFX Agent admits each request under its lock right before it is sent, never while it is refused or
+   unverified, also for a source kept across its refusal, and never while a verification or a mint holds that lock
+   (`provider_busy`, `DfxAppProvider._admit_verified`).
    The hub's log names the code of each `no_answer` and `not_sent`, `deadline` and `address_expired` for an ask the
    step itself did not send; an `unrecorded` ask has no recorded cause beyond the pass that ended.
 

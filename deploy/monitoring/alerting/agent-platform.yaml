@@ -1380,7 +1380,8 @@ groups:
             connection, an unreadable answer; it counts as an ask of the
             gap), unrecorded (a pass ended between the ask and its record:
             GitHub may have taken it), not_sent (nothing left: the source's
-            own hold, a provider that is refused or unverified, the pass's
+            own hold, a provider that is refused or unverified, a provider
+            whose lock a verification or a mint holds, the pass's
             deadline or a reading of the webhook's address that ended during
             the ask; the gap's ask taken back) or error (the step failed in
             the hub; the comparison went on). The hub's log

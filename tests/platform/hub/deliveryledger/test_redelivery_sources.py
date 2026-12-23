@@ -10,6 +10,8 @@ GitHub's real hooks are checked after the release (the PR's text names what).
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -177,6 +179,64 @@ def test_a_source_kept_across_a_refusal_of_the_provider_sends_nothing_until_it_v
     made.verify()
     assert hook.redeliver(12) == listing.Answered(202)
     assert hook.address() == HOOK_URL
+
+
+@pytest.mark.parametrize("call", ["redeliver", "address"])
+def test_a_refusal_after_the_call_started_and_before_its_admission_sends_nothing(
+    call: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The binding is refused after `hook_redeliver` or `hook_address` started and before `_send` admits its request:
+    the refusal comes inside the rate guard's admission, the step of `_send` before the request leaves, so nothing
+    leaves and the call fails with the refusal's code (L1 of Review 2 at 3215c439)."""
+    github = GitHub()
+    github.answers[("POST", "/app/hook/deliveries/12/attempts")] = (202, {}, {})
+    github.answers[("GET", "/app/hook/config")] = (200, {"url": HOOK_URL}, {})
+    made = provider(github, installation.key())
+    made.verify()
+    hook = sources.ProviderHook(made)
+    guard = made._admitted
+
+    def refused_meanwhile(*args: Any, **kwargs: Any) -> None:
+        made._refuse("org_not_bound")  # the background verification found the binding removed
+        guard(*args, **kwargs)
+
+    monkeypatch.setattr(made, "_admitted", refused_meanwhile)
+    started: Callable[[int], object] = hook.redeliver if call == "redeliver" else lambda _attempt: hook.address()
+    sent = len(github.calls)
+    with pytest.raises(listing.Failed) as refused:
+        started(12)
+    assert refused.value.code == "org_not_bound"
+    assert len(github.calls) == sent  # nothing left
+
+
+def test_a_redelivery_is_not_admitted_while_another_holds_the_provider_s_lock() -> None:
+    """While another thread holds the provider's lock (a verification or a mint), the request is not admitted and
+    nothing leaves (`provider_busy`); once the lock is free it is sent."""
+    github = GitHub()
+    github.answers[("POST", "/app/hook/deliveries/12/attempts")] = (202, {}, {})
+    made = provider(github, installation.key())
+    made.verify()
+    hook = sources.ProviderHook(made)
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with made._lock:
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert held.wait(10)
+    sent = len(github.calls)
+    try:
+        with pytest.raises(listing.Failed) as busy:
+            hook.redeliver(12)
+    finally:
+        release.set()
+        holder.join()
+    assert busy.value.code == "provider_busy"
+    assert len(github.calls) == sent
+    assert hook.redeliver(12) == listing.Answered(202)
 
 
 def test_a_provider_never_verified_sends_no_redelivery() -> None:
