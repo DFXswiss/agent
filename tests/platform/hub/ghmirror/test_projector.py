@@ -13,6 +13,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
@@ -185,6 +186,22 @@ def test_a_tie_keeps_the_larger_digest_and_gets_a_reason_that_a_newer_fact_close
     assert one(writer, "SELECT closed_seq FROM hub.gh_sync_reason") == (seq,)
 
 
+def test_a_tie_over_both_hooks_opens_one_reason_and_counts_once_in_every_order(writer: Connection) -> None:
+    """Plan section 5.2: the two facts of a tie, each over both hooks, in every order of the four deliveries."""
+    one_way = gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000)
+    other = gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000)
+    sent = [*both("pull_request", one_way), *both("pull_request", other)]
+    results = set()
+    for order in itertools.permutations(sent):
+        with writer.transaction(force_rollback=True):
+            deliver(writer, list(order), NOW)
+            reasons = writer.execute("SELECT kind, object_id, cause, closed_at FROM hub.gh_sync_reason").fetchall()
+            assert reasons == [("pull", 1212, "tie", None)], order
+            assert counts(writer)[("tie", "gh_pull")] == 1, order
+            results.add(one(writer, "SELECT array_to_string(labels, ','), fact_digest FROM hub.gh_pull"))
+    assert len(results) == 1
+
+
 def test_a_deleted_comment_is_final_and_its_review_record_ends(writer: Connection) -> None:
     created = Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST))
     deleted = Sent("issue_comment", gh.issue_comment(double(), 12, "deleted", 3600, comment=41, body=FIRST))
@@ -274,20 +291,80 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
     assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (steps[-1].seq,)
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
 
+    caplog.set_level("WARNING", logger="agent_hub.ghmirror")
+    for error in projector.CONTENT_ERRORS:
+
+        def fail(*_: Any, error: type[BaseException] = error) -> None:
+            raise error("boom")
+
+        monkeypatch.setattr(store, "apply", fail)
+        failed = deliver(writer, [good], NOW)
+        assert [(step.outcome, step.name) for step in failed] == [("failed", "pull_request")]
+        assert one(writer, "SELECT kind, cause, detail FROM hub.gh_sync_reason ORDER BY seq DESC LIMIT 1") == (
+            "delivery",
+            "failed",
+            error.__name__,
+        )
+        assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (failed[0].seq,)
+    assert "ghmirror.project seq=" in caplog.text
+
+
+@pytest.mark.parametrize("error", [RuntimeError, psycopg.OperationalError, psycopg.InterfaceError, KeyError])
+def test_any_other_error_inside_the_savepoint_leaves_the_position(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+
     def fail(*_: Any) -> None:
-        raise RuntimeError("boom")
+        raise error("the database's own failure")
 
     monkeypatch.setattr(store, "apply", fail)
-    caplog.set_level("WARNING", logger="agent_hub.ghmirror")
-    failed = deliver(writer, [good], NOW)
-    assert [(step.outcome, step.name) for step in failed] == [("failed", "pull_request")]
-    assert one(writer, "SELECT kind, cause, detail FROM hub.gh_sync_reason ORDER BY seq DESC LIMIT 1") == (
-        "delivery",
-        "failed",
-        "RuntimeError",
-    )
-    assert "ghmirror.project seq=" in caplog.text
-    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (failed[0].seq,)
+    with pytest.raises(error), writer.transaction():
+        projector.project_one(writer, NOW)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (0,)
+    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason") == (0,)
+    assert counts(writer) == {}
+
+
+def test_a_cancelled_statement_inside_the_savepoint_leaves_the_position(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+    applied = store.apply
+
+    def cancelled(connection: Connection, *_: Any) -> None:
+        connection.execute("SET LOCAL statement_timeout = '10ms'")
+        connection.execute("SELECT pg_sleep(1)")
+
+    monkeypatch.setattr(store, "apply", cancelled)
+    with pytest.raises(psycopg.errors.QueryCanceled), writer.transaction():
+        projector.project_one(writer, NOW)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (0,)
+    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason") == (0,)
+    monkeypatch.setattr(store, "apply", applied)
+    assert [step.outcome for step in project_all(writer, NOW)] == ["projected"]
+
+
+def test_a_reason_opened_before_its_object_exists_is_closed_by_the_fact_that_inserts_it(writer: Connection) -> None:
+    broken = gh.pull_request(double(), pull(), "opened", 2000)
+    broken["pull_request"] = {**broken["pull_request"], "updated_at": None}
+    no_time = gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST)
+    no_time["comment"] = {**no_time["comment"], "created_at": None}
+    steps = deliver(writer, [Sent("pull_request", broken), Sent("issue_comment", no_time)], NOW)
+    assert [step.outcome for step in steps] == ["failed", "failed"]
+    open_reasons = "SELECT kind, object_id, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL ORDER BY kind"
+    assert writer.execute(open_reasons).fetchall() == [
+        ("comment", 41, "field_missing"),
+        ("pull", 1212, "field_missing"),
+    ]
+    complete = [
+        Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)),
+        Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST)),
+    ]
+    closing = deliver(writer, complete, NOW)
+    assert writer.execute(open_reasons).fetchall() == []
+    closed = "SELECT kind, closed_seq FROM hub.gh_sync_reason ORDER BY kind"
+    assert writer.execute(closed).fetchall() == [("comment", closing[1].seq), ("pull", closing[0].seq)]
 
 
 def test_a_failure_of_the_database_leaves_the_position(writer: Connection, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -12,9 +12,10 @@ like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. 
 
 A delivery the projector cannot apply does not stop it: the savepoint is rolled back alone, the failure is recorded in
 `hub.gh_sync_reason` - `unreadable` for a body that is no JSON object, `field_missing` with the field for a known event
-whose payload lacks one (for the object it names), `failed` with the class of the error for any other failure (for the
-delivery) -, counted, and the position moves on. A failure outside the savepoint (the database itself) rolls the whole
-step back, so the position stays and the next pass takes the delivery again. An event or action this version does not
+whose payload lacks one (for the object it names), `failed` with the class of the error for a value of its content the
+reader or a check of the database refuses (`CONTENT_ERRORS`) -, counted, and the position moves on. An error of the
+database itself - inside the savepoint or outside it - rolls the whole step back, so the position stays and the next
+pass takes the delivery again. An event or action this version does not
 project is counted `skipped` by its name; its repository is still kept.
 
 A pass projects at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS` while the switch `github_mirror`
@@ -29,6 +30,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+
+import psycopg
 
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_MIRROR
@@ -50,6 +53,17 @@ COUNT = (
 )
 STATEMENTS = (LOCK, NEXT, ADVANCE, COUNT)
 """The projector's own statements beside those of `store.STATEMENTS`."""
+CONTENT_ERRORS: tuple[type[BaseException], ...] = (
+    ValueError,
+    TypeError,
+    RecursionError,
+    psycopg.DataError,
+    psycopg.IntegrityError,
+)
+"""The errors of a delivery's own content (module docstring): a value the reader or a check of the database refuses.
+Every other error - a cancelled statement, a lock or statement timeout, a deadlock, a serialization failure, a full
+disk, a lost connection (`psycopg.OperationalError`, `InterfaceError` and the rest) - is the database's: it propagates,
+the step rolls back and the position stays."""
 
 
 @dataclass(frozen=True)
@@ -89,7 +103,7 @@ def _project(connection: Any, seq: int, event: str, body: bytes, now: datetime) 
         subject = store.Subject(missing.kind, missing.object_id, None if repo is None else repo.id)
         store.open_reason(connection, subject, "field_missing", seq, now, detail=missing.field)
         return "failed", event
-    except Exception as exc:  # the savepoint is rolled back alone; the position moves on (module docstring)
+    except CONTENT_ERRORS as exc:  # the savepoint is rolled back alone; the position moves on (module docstring)
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
         store.open_reason(connection, store.Subject("delivery"), "failed", seq, now, detail=type(exc).__name__)
         return "failed", event

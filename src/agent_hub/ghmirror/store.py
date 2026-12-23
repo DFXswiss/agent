@@ -5,9 +5,9 @@ caller's transaction, with a fixed number of statements per kind of fact, each b
 key or a unique index (`STATEMENTS`):
 
 - a repository, a pull request and a comment are read with their order key (`FIND_*`, `FOR UPDATE`) and written
-  (`WRITE_*`) only when `decide` says so; a write that replaces an older fact closes the open reasons of the object
-  (`CLOSE`); a comment's write also writes its A38 review record (`WRITE_REVIEW`) or ends one it no longer holds
-  (`END_REVIEW`);
+  (`WRITE_*`) only when `decide` says so; a write of a new row or of a newer fact closes the open reasons of the
+  object (`CLOSE`), and a tie reads them (`FIND_OPEN`) to open its reason only once; a comment's write also writes
+  its A38 review record (`WRITE_REVIEW`) or ends one it no longer holds (`END_REVIEW`);
 - a pull request event is inserted once (`ADD_EVENT`, the unique index `gh_pull_event_once` makes a second hook's
   copy nothing);
 - the labels a pull request or a `label` `created` names are inserted when they are new (`ADD_LABELS`, one statement
@@ -138,6 +138,7 @@ OPEN = (
     "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
 )
+FIND_OPEN = "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
 STATEMENTS = (
     FIND_REPO,
     WRITE_REPO,
@@ -153,6 +154,7 @@ STATEMENTS = (
     END_REVIEW,
     CLOSE,
     OPEN,
+    FIND_OPEN,
 )
 """Every statement of the projector's writes; `tests/platform/hub/ghmirror/test_timing.py` times each of them."""
 
@@ -190,13 +192,21 @@ TABLES = {"repository": "gh_repo", "pull": "gh_pull", "label": "gh_label", "comm
 """The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`)."""
 
 
+def open_causes(connection: Any, subject: Subject) -> set[str]:
+    """The causes of the open reasons of an object (`FIND_OPEN`, the partial index `gh_sync_reason_open`)."""
+    return {str(row[0]) for row in connection.execute(FIND_OPEN, (subject.kind, subject.object_id)).fetchall()}
+
+
 def _settle(connection: Any, applied: Applied, subject: Subject, decision: str, at: tuple[int, datetime]) -> None:
-    """The reasons of one decision: a tie opens one, a newer fact closes the open ones of the object."""
+    """The reasons of one decision: a tie opens one - none while the object has an open one, so a second hook's copy
+    of the losing fact neither opens nor counts a second -, and a fact that is written as new or newer closes the open
+    ones of the object."""
     seq, now = at
     if decision in TIES:
-        applied.ties.append(TABLES[subject.kind])
-        open_reason(connection, subject, "tie", seq, now)
-    elif decision == REPLACE:
+        if "tie" not in open_causes(connection, subject):
+            applied.ties.append(TABLES[subject.kind])
+            open_reason(connection, subject, "tie", seq, now)
+    elif decision in (INSERT, REPLACE):
         connection.execute(CLOSE, (now, seq, subject.kind, subject.object_id))
 
 

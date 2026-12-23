@@ -230,6 +230,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         store.FIND_COMMENT: ((comment,), "gh_comment_pkey"),
         store.END_REVIEW: ((1, NOW, NOW, comment), "gh_a38_review_pkey"),
         store.CLOSE: ((NOW, 2, "pull", REASONS_EVERY * 7), "gh_sync_reason_open"),
+        store.FIND_OPEN: (("pull", REASONS_EVERY * 7), "gh_sync_reason_open"),
     }
     for statement, (params, index) in finds.items():
         _uses(writer, statement, params, index)
