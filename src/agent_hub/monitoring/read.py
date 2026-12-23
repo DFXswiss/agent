@@ -400,32 +400,22 @@ def cpu_state(
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates, without the
-    disk reads (`FLEET_COLUMNS`: the overview lists thousands of entities, #1865): `latest_samples_of` of one kind."""
-    return latest_samples_of(connection, {kind: ids})[kind]
-
-
-def latest_samples_of(
-    connection: Connection, wanted: Mapping[str, Iterable[str]]
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """`latest_samples` of several kinds at once (`wanted`: the IDs of each kind), by kind, in one statement: every
-    kind of `wanted` has its entry, empty without a sample. The overview asks for devices, VMs, sessions and work VMs
-    (V57, #2273: four statements before). The kinds and IDs go as two array literals (`entity_array`) instead of lists
-    psycopg dumps element by element (2,200 work VMs in one overview)."""
-    pairs = sorted({(kind, entity) for kind, ids in wanted.items() for entity in ids})
-    found: dict[str, dict[str, dict[str, Any]]] = {kind: {} for kind in wanted}
-    if not pairs:
-        return found
+    disk reads (`FLEET_COLUMNS`: the overview lists thousands of entities, #1865). The IDs go as one array literal
+    (`entity_array`) instead of a list psycopg dumps element by element (V57, #2273: 2,200 work VMs in one overview).
+    One statement per kind: a statement over the four kinds at once (`unnest` of kinds and IDs) saved nothing that
+    counts and took 33 to 43 ms in some requests instead of about 18 ms (#2273, 5 rounds of 50 warm requests)."""
+    wanted = sorted(set(ids))
+    if not wanted:
+        return {}
     width = len(FLEET_COLUMNS)
     rows = connection.execute(
-        f"SELECT e.kind, e.id, s.ts, {latest_select('s', FLEET_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
-        " prev.net_tx_bytes FROM unnest(%s::text[], %s::text[]) AS e(kind, id) CROSS JOIN LATERAL (SELECT * FROM"
-        " hub.metric_sample m WHERE m.entity_kind = e.kind AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
+        f"SELECT e.id, s.ts, {latest_select('s', FLEET_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
+        " prev.net_tx_bytes FROM unnest(%s::text[]) AS e(id) CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample m"
+        " WHERE m.entity_kind = %s AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
         + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts"),
-        (entity_array(kind for kind, _ in pairs), entity_array(entity for _, entity in pairs)),
+        (entity_array(wanted), kind),
     ).fetchall()
-    for row in rows:
-        found[str(row[0])][str(row[1])] = sample_json(row[2], row[3 : 3 + width], row[3 + width :], disk=False)
-    return found
+    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :], disk=False) for row in rows}
 
 
 def memory_alarmed(items: Iterable[Mapping[str, Any]]) -> int:
@@ -651,18 +641,10 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         # `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
         connection.execute("SET LOCAL jit = off")
         view = org_view(connection, org, user, now, online_seconds)
-        # the newest sample of every listed entity of the four kinds in one statement (V57, #2273: one each before)
-        found = latest_samples_of(
-            connection,
-            {
-                "device": [item["device_id"] for item in view.devices],
-                "vm": [vm[0] for vm in view.vms],
-                "session": [session[0] for session in view.sessions],
-                "workvm": [workvm[0] for workvm in view.workvms],
-            },
-        )
-        device_latest, vm_latest, session_latest = found["device"], found["vm"], found["session"]
-        workvm_latest = found["workvm"]
+        device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
+        vm_latest = latest_samples(connection, "vm", (vm[0] for vm in view.vms))
+        session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
+        workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
         usage = usage_rows(connection, (session[0] for session in view.sessions))
     # every sample judged once against the hub clock (`Staleness`: a comparison of texts; V57, #2273)
     is_old = Staleness(now)

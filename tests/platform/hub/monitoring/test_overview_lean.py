@@ -1,14 +1,16 @@
-"""U-HUB-monitoring (V57, #2273, release suites run 51277376431): `GET /v1/monitoring/overview` reads the newest sample
-of every listed entity of the four kinds in one statement (`read.latest_samples_of`), passes its ID lists as array
-literals (`agent_hub.db.arrays.entity_array`, `uuid_array`) and judges every sample once against the hub clock
-(`read.Staleness`) - with the same answers. Red on develop d1ad0a53: one `latest_samples` statement per kind, and
-neither `Staleness` nor `entity_array` existed."""
+"""U-HUB-monitoring (V57, #2273, release suites run 51277376431): `GET /v1/monitoring/overview` passes the ID lists of
+its sample and usage reads as array literals (`agent_hub.db.arrays.entity_array`, `uuid_array`) instead of lists
+psycopg dumps element by element, and judges every sample once against the hub clock (`read.Staleness`) - with the
+same answers. Red on develop d1ad0a53: the lists went as Python lists, and neither `Staleness` nor `entity_array`
+existed."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
@@ -18,7 +20,7 @@ from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_workvm import WVM, overview
 
 
-def test_the_overview_reads_the_samples_of_every_kind_in_one_statement(
+def test_the_overview_passes_its_id_lists_as_array_literals_and_judges_each_sample_once(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     default = watch.mine.default_wg
@@ -28,32 +30,37 @@ def test_the_overview_reads_the_samples_of_every_kind_in_one_statement(
     watch.sample("vm", vm, watch.own, age=5)
     watch.sample("session", session, watch.own, age=90)
     watch.sample("workvm", WVM, watch.own, age=5, session=session, state="running")
-    calls: list[dict[str, Any]] = []
-    real = read.latest_samples_of
+    lists: list[str] = []
+    real_execute = psycopg.Connection.execute
 
-    def counted(connection: Any, wanted: Any) -> Any:
-        calls.append({kind: sorted(ids) for kind, ids in wanted.items()})
-        return real(connection, wanted)
+    def execute(self: Any, query: Any, params: Any = None, **kwargs: Any) -> Any:
+        # every parameter of a statement of the overview: no Python list or tuple (an array goes as its literal)
+        values = params.values() if isinstance(params, dict) else (params or ())
+        lists.extend(str(query)[:60] for value in values if isinstance(value, list | tuple))
+        return real_execute(self, query, params, **kwargs)
 
-    def refused(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("one statement per kind")
+    judged: list[int] = []
+    real_call = read.Staleness.__call__
 
-    monkeypatch.setattr(read, "latest_samples_of", counted)
-    monkeypatch.setattr(read, "latest_samples", refused)
-    found = overview(watch, watch.member)
-    assert len(calls) == 1
-    assert set(calls[0]) == {"device", "vm", "session", "workvm"}
+    def counted(self: Any, latest: Any) -> bool:
+        judged.append(1)
+        return real_call(self, latest)
+
+    monkeypatch.setattr(read.Staleness, "__call__", counted)
+    with monkeypatch.context() as patch:
+        patch.setattr(psycopg.Connection, "execute", execute)
+        with watch.hub.pool.connection() as connection:
+            online = watch.hub.config.device_online_seconds
+            found = read.overview(connection, UUID(watch.mine.id), UUID(watch.member.id), watch.now(), online)
+    assert [text for text in lists if "metric_sample" in text or "usage_counter" in text] == []
+    assert judged  # every staleness of the answer through `Staleness`
     device = next(item for item in found["devices"] if item["device_id"] == watch.own.id)
     assert (device["latest"] is not None, device["stale"]) == (True, False)
     assert next(item for item in found["vms"] if item["vm_id"] == vm)["stale"] is False
     listed = next(item for item in found["sessions"] if item["session_id"] == session)
     assert (listed["latest"] is not None, listed["stale"]) == (True, True)  # 90 s old
     assert [(item["workvm_id"], item["stale"]) for item in found["workvms"]] == [(WVM, False)]
-
-
-def test_latest_samples_of_answers_every_kind_also_without_ids(watch: Watch) -> None:
-    with watch.hub.pool.connection() as connection:
-        assert read.latest_samples_of(connection, {"vm": [], "workvm": []}) == {"vm": {}, "workvm": {}}
+    assert overview(watch, watch.member)["workvms"][0]["stale"] is False  # the route answers the same
 
 
 def test_staleness_judges_as_is_stale_at_every_boundary() -> None:
