@@ -437,7 +437,9 @@ no further subscriptions - program logins of other people, records deleted befor
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(desk: Any, owner: Any) -> None:
+def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(
+    desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Second review of #2302, finding 7: with `NOT_COUNTING` pending items towards the organization that count
     nothing, the start of a job of one further subscription stays within 100 ms, and its count
     (`orgowned._PENDING_FURTHER`) reads the partial index of the pending items of further subscriptions - one entry,
@@ -467,7 +469,8 @@ def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(des
     url = f"/v1/orgs/{studio.org}/subscription-transfers"
     figures = {
         "POST /v1/orgs/{org}/subscription-transfers (one further subscription, 100,000 pending items not counting)": (
-            slowest_once(lambda: status(admin.browser.post(url, json=body), 200))
+            # at the hub (`AtHub`, ADR-1191 section 2), like every HTTP call of this file
+            AtHub(desk, monkeypatch).once(lambda: status(admin.browser.post(url, json=body), 200))
         )
     }
     with studio.hub.pool.connection() as connection:
@@ -483,7 +486,9 @@ def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(des
 
 
 def slowest_once(call: Any) -> float:
-    """One call, measured on its own (a write that cannot be repeated with the same body)."""
+    """One call, measured on its own (a write that cannot be repeated with the same body), in the process: no test of
+    this file uses it (each HTTP call here is measured at the hub, `AtHub`); `test_org_program_subscription_timing.py`
+    imports it."""
     started = time.perf_counter()
     call()
     return time.perf_counter() - started
