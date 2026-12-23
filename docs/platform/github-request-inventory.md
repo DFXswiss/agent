@@ -793,6 +793,14 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: the synchronizer's requests per hour by kind from S0's counter, against the formula of section 6.
 - Removes: nothing by itself; the rows the parts assign to S6 are call sites whose read becomes a kept read, and they switch to the kept answers with the package of their consumer, S8 to S11.
 - Switch: `github_mirror_reads`, which stops every read of this package without stopping the projector.
+- Amended on 2026-12-23 (#2250): S6 is built in slices, each behind `github_mirror_reads`.
+  S6a (#2250) is the read by event of whether a pull request can be merged: the job `ghmirror.merges` (`agent_hub.ghmirror.merges`), the queue `gh_merge_read`, the kept answers `gh_pull_merge`, its position `gh_sync_position` and its counts `gh_sync_count` with their running totals `gh_sync_total`.
+  The pull requests a push concerns are taken from the pull reader's listed repositories (`hub.core_pull`), the anchor's scope of section 5.4, until the import of S3c marks the mirror's `gh_pull` complete; a repository outside the scope of the installation the hub reads with is never read.
+  The pair is the head commit and the tip of the base branch of the same answer, not the base GitHub records on the pull request (`baseRefOid`), which does not follow the base branch (ADR-1417 addendum of 2026-12-23); `MERGEABLE` counts only when the test merge commit's two parents are exactly that pair, else it is asked again like `UNKNOWN`.
+  The comparison is against the reader's answer for the same head and recorded base (`hub.core_pull.mergeable_head_sha`, `mergeable_base_sha`), 120 seconds after the read; only `differs` counts against a clean day (`agent_hub.ghmirror.merges`, `hub-call-inventory/F-PR2250.md`).
+  The own budget kind is the caller `job ghmirror.merges` of S0's counter with its own client, pacing and floor: it sends nothing below the reader's slow mark of 1 000 remaining points; the lane of ADR-1051 stays `read`, as for every client of the hub.
+  The table of comparisons of commits is not named `gh_compare`, which S3a's comparison already holds; the slice that builds it takes another name.
+  What remains of S6: the reads by key (files and commits per head and merge base, the comparison of two commits, a commit's parents and verification, the annotations), the rule files by event, the approvers' permissions, the comparison of the reader's answers no push read (a push the hub never stored), and the confirming read and the waited heads, which wait for O-9.
 
 ### S7: the hub's pull reader stops reading after a delivery
 

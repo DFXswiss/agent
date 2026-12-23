@@ -308,6 +308,18 @@ The job yields to the App's other uses: below 1 000 remaining points of the App'
 - `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
+### 2.6 The merge state reads of the synchronizer (ADR-2032 S6, switch `github_mirror_reads`; added 2026-12-23)
+
+While the switch `github_mirror_reads` of `src/agent_hub/features.json` is on, the job `ghmirror.merges` reads, after each stored `push` to a branch, whether the open pull requests of the listed repositories (§2.1) whose head or base is that branch can be merged.
+It reads with the same installation and scope as the reader (§2.1), needs no setting of its own and sends at most 5 queries in 10 seconds, none while fewer than 1 000 points of the installation's GraphQL budget are left.
+It keeps each answer for its head commit and base tip and compares it, 120 seconds later, with the reader's answer for the same pair; nothing reads the kept answers yet.
+The first pass after the switch is turned on starts at the newest stored delivery: older pushes are not read.
+
+- The figures: `agent_hub_github_mirror_merge_events_total{kind,name}` of the textfile, its requests `agent_hub_github_requests_total{caller="job ghmirror.merges"}`.
+- A day with `differs` above 0: the reader and GitHub's answer read by the synchronizer disagree for the same head and recorded base; name the day and the count in the comparison's record before a consumer moves to the kept answers.
+- `agent_hub_github_mirror_merge_due_seconds` that grows: the reads wait for the budget floor or the pacing, or no read client is configured; the reader's state (§2.1) names a low budget.
+- Many `failed` reads (`kind="read"`): GitHub refused the queries; the code of each is in `hub.gh_merge_read.error`.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;

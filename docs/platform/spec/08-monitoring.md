@@ -419,6 +419,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
     An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
     `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
+- Metric: `agent_hub_github_mirror_merge_events_total` (the synchronizer's read by event of the merge state, ADR-2032 S6, `agent_hub.ghmirror.merges`: pushes walked and pull requests queued, queries sent and each read's outcome, each comparison's cause; only while the switch `github_mirror_reads` is on)
+  - Type: counter
+  - Labels: `kind` (`push`, `read`, `compare`), `name` (the closed set `merges.NAMES`)
+  - Source: the running totals of `hub.gh_sync_total`, moved in the same statement as the day's row of `hub.gh_sync_count`; the textfile reads at most one row per name.
+  - A clean day of the comparison: `increase(agent_hub_github_mirror_merge_events_total{kind="compare",name="differs"}[1d])` is 0; `differs` counts only an answer for the same head and recorded base that the pull reader answered otherwise, compared 120 seconds after the read.
+- Metric: `agent_hub_github_mirror_merge_behind` (stored deliveries the merge state walk has not read yet) / `agent_hub_github_mirror_merge_due_seconds` (the age of the oldest due merge state read; 0 without one)
+  - Type: gauge
+  - Labels: none
+  - No alert rule reads them yet; the synchronizer's requests are `agent_hub_github_requests_total{caller="job ghmirror.merges"}` of S0.
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`

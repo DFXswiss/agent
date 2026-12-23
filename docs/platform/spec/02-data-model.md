@@ -1458,6 +1458,23 @@ audit row.
   - Notes: the running totals the mirror's figures read (ADR-2032 S3a, `agent_hub.ghmirror.totals`, amendment of 2026-12-23): `count` per outcome and name of `gh_count` over every day, `difference` per subject and cause of `gh_compare`, `reason` per kind and cause of the open reasons of `gh_sync_reason`;
     each moved in the same statement as the rows it totals (the projector's and the comparison's `COUNT`, the reasons' `OPEN`, `CLOSE`, `REPAIR`), so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows whatever the counted tables hold;
     an outcome keeps at most `totals.NAMES_MAX` names of events or actions and adds every further one to `other`; `agent-hub ghmirror totals` counts the rows again in one snapshot, page by page by their keys, and names each drift (class `3c`); not exported
+- Table: `gh_merge_read` **(new, ADR-2032 S6)**
+  - Columns: (`repo_id` (the pull reader's repository, `core_repo`), `number`) PK, `org_id`, `full_name`, `seq` (the newest stored push that opened the read), `cause` (`head`, `base`), `round_at`, `due_at` NULL, `unknown`, `failures`, `read_at` NULL;
+    `outcome` NULL (`answered`, `unknown`, `closed`, `gone`, `out_of_scope`, `failed`), `error` NULL (the code of a failed read, set exactly with `failed`), `head_sha` NULL, `base_sha` NULL (the pair of the last answer); partial index (`due_at`) WHERE `due_at` IS NOT NULL
+  - Notes: the queue of the synchronizer's read by event of the merge state (`agent_hub.ghmirror.merges`, migration `20261223115756_github_mirror_merge_reads`): a push opens a new round of every open listed pull request whose head or base it moved, its outcome closes it (class `3c`); not exported
+- Table: `gh_pull_merge` **(new, ADR-2032 S6)**
+  - Columns: (`repository_id` (GitHub's), `number`, `head_sha`, `base_sha` (the base branch's tip)) PK, `recorded_base_sha` (GitHub's `baseRefOid`), `repo_id`, `mergeable` (`mergeable`, `conflicting`), `seq`, `read_at`, `source` (`read`);
+    `compare_due_at` NULL, `compare_cause` NULL (`equal`, `differs`, `other_pair`, `core_unanswered`, `core_missing`), `compared_at` NULL; partial index (`compare_due_at`) WHERE `compare_due_at` IS NOT NULL
+  - Notes: GitHub's answer whether a pull request can be merged, written once per pair, and its comparison with the pull reader's answer for the same head and recorded base, set once 120 seconds after the read (class `kept`); nothing reads it yet; not exported
+- Table: `gh_sync_position` **(new, ADR-2032 S6)**
+  - Columns: `name` PK (`merge_push`), `seq` (the walk's position in `github_delivery_raw`), `moved_at` NULL (null until the first pass, which starts at the newest stored delivery)
+  - Notes: seeded by the migration (class `cursor`); not exported
+- Table: `gh_sync_count` **(new, ADR-2032 S6)**
+  - Columns: (`day`, `kind` (`push`, `read`, `compare`), `name`) PK, `count`
+  - Notes: the merge state reads per UTC day: pushes walked and pull requests queued, queries sent and each read's outcome, each comparison's cause (class `additive`); not exported
+- Table: `gh_sync_total` **(new, ADR-2032 S6)**
+  - Columns: (`kind`, `name`) PK, `count`
+  - Notes: the running totals of `gh_sync_count` over every day, moved in the same statement as the day's row, at most one row per name of `merges.NAMES`; the textfile reads them (class `3c`); not exported
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`,`handoff_skipped`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
@@ -2270,6 +2287,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
+  - Tables (ADR-2032 S6): `gh_merge_read` (the queue of the merge state reads; each answer is kept in `gh_pull_merge` and counted in `gh_sync_count`), `gh_sync_total` (the running totals of `gh_sync_count`, moved with its rows)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
@@ -2285,6 +2303,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
     `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S6): `gh_sync_position` (the merge state walk's position in `github_delivery_raw`, `20261223115756_github_mirror_merge_reads`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)
 - Class: `additive`
@@ -2294,6 +2313,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S6): `gh_sync_count` (the merge state reads' counts per UTC day; `20261223115756_github_mirror_merge_reads`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
@@ -2313,6 +2333,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
   - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, by a rebuild's replay that writes the object's fact for its `failed` and `field_missing` reasons, or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S6): `gh_pull_merge` (GitHub's answer for one pair written once; `compare_due_at` cleared and `compare_cause` and `compared_at` set once by its comparison; `20261223115756_github_mirror_merge_reads`)
 
 Every other table is append-only ([AO]).
 The catalog test `tests/platform/hub/storage/test_history.py` compares
