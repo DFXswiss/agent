@@ -664,12 +664,12 @@ def test_the_tasks_a_step_passed_over_are_taken_a_batch_at_a_time(desk: Desk, mo
         assert due is not None
         assert moves.warm(connection, due, desk.hub.clock()) == ordered[:5]
     with desk.hub.pool.connection() as holder, holder.transaction():
-        # the first of the batch is held again: it stays remembered with the five not tried yet
+        # the first of the batch is held again: it stays remembered behind the five not tried yet
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (ordered[0],))
         counts.append(moves.run(_context(desk)))
     assert counts[-1] == 4
     assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [
-        ([ordered[0], *ordered[5:]],)
+        ([*ordered[5:], ordered[0]],)
     ]
     for _ in range(10):
         if _row(desk, subject)[0] != "running":
@@ -685,8 +685,9 @@ def test_the_tasks_a_step_passed_over_are_taken_a_batch_at_a_time(desk: Desk, mo
 
 
 def test_tasks_still_held_go_behind_the_others_a_step_passed_over(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A task of the batch that is still held goes to the end of the remembered tasks (`skipped`), behind those not tried
-    yet: a batch of tasks a long transaction holds never keeps the next step from the others, which it takes first."""
+    """A task of the batch that is still held goes to the end of the remembered tasks (`skipped`), behind those not
+    tried yet: a batch of tasks a long transaction holds never keeps the next step from the others, which it takes
+    first."""
     monkeypatch.setattr(moves, "BATCH", 5)
     monkeypatch.setattr(moves, "PASS_STEPS", 1)
     subject, tasks, _new, own = _changed(desk, count=10)
@@ -855,15 +856,17 @@ def _step_held_before_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, me
         worker.join(timeout=30.0)
 
 
-def test_a_configuration_request_of_the_organization_waits_for_no_step(
+def test_before_its_append_a_step_holds_nothing_a_configuration_request_of_another_topic_or_workflow_waits_for(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 section 3: a job holds no lock a call waits for beyond the bound. A step holds the configuration it
-    moves by - the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status change holds
-    them - never the organization's lock of the configuration, so a configuration request of another workflow or topic
-    of the organization goes on while a step runs, also one whose pages are cold (a step of 5 tasks held the
-    organization's lock up to 228.5 ms at 100,000 tasks before, inventory M-PR2190). A change of the moving topic
-    itself is refused (`test_a_change_of_the_moving_topic_is_refused_and_holds_no_other_change_behind_it`)."""
+    """ADR-1191 section 3, the window of a step before its audit append. The step holds the configuration it moves by -
+    the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status change holds them - never
+    the organization's lock of the configuration, so in that window a configuration request of another workflow or
+    topic of the organization goes on (a step of 5 tasks held the organization's lock up to 228.5 ms at 100,000 tasks
+    before, inventory M-PR2190). A change of the moving topic itself is refused
+    (`test_a_change_of_the_moving_topic_is_refused_and_holds_no_other_change_behind_it`). From the append to the commit
+    every audited request waits for the step's audit lock
+    (`test_after_its_append_a_change_of_another_topic_waits_for_the_steps_audit_lock_until_its_commit`)."""
     subject, tasks, _new, own = _changed(desk, count=2)
     other, _other_own = _flow(desk)
     elsewhere = topic(desk)
@@ -941,6 +944,8 @@ def _writes_beside(desk: Desk, writes: list[Any], hold: Any) -> list[Any]:
     _until_waiting_for_the_audit(desk, len(writes))
     # every one of them waits for the audit lock alone: none for a row, none for the organization's lock
     assert lock_waits.waiting(desk.hub.pool) == len(writes)
+    # and none answered before the holder lets the lock go
+    assert answers == [None] * len(writes)
     hold()
     for worker in workers:
         worker.join(timeout=30.0)
@@ -995,6 +1000,41 @@ def test_beside_a_step_after_its_append_a_write_waits_for_the_audit_lock_as_besi
         assert lock_waits.waiting(desk.hub.pool) == 1
     worker.join(timeout=30.0)
     assert beside == [True]
+    _drain(desk)
+    assert _unannounced(desk) == []
+
+
+def test_after_its_append_a_change_of_another_topic_waits_for_the_steps_audit_lock_until_its_commit(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 3, the window of a step from its audit append to its commit. A change of another topic's
+    workflow of the same organization (`PUT …/topics/{other}/workflow`) takes the organization's lock and no row the
+    step holds, but its own audit append waits for the global audit lock the step holds: it answers only after the
+    step's commit, as beside any audited write that has appended and not committed. The wait is the audit chain's,
+    shared by every audited request (inventory M-PR2190)."""
+    _subject, tasks, _new, own = _changed(desk, count=2)
+    other, _other_own = _flow(desk)
+    elsewhere = topic(desk)
+    found: list[Any] = []
+    moved_while_waiting: list[bool] = []
+
+    def release_and_note(release: threading.Event) -> None:
+        moved_while_waiting.append(_held(desk, tasks) == [own[0]] * 2)
+        release.set()
+
+    _step_held_after_its_append(
+        desk,
+        monkeypatch,
+        lambda release: found.extend(
+            _writes_beside(
+                desk, [lambda: assign(desk, elsewhere, other.id).status_code], lambda: release_and_note(release)
+            )
+        ),
+    )
+    # while the change waited, no other reader saw the step's tasks moved: the step had not committed
+    assert moved_while_waiting == [False]
+    assert found == [200]
+    assert _held(desk, tasks) == [own[0]] * 2
     _drain(desk)
     assert _unannounced(desk) == []
 
