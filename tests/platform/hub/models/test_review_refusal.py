@@ -9,18 +9,22 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.agents import review_child, review_refusal
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, REVIEW2_REFUSAL
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, REVIEW2_REFUSAL, TASK_MODEL
 from agent_hub.operations import placement
+from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX_RUNTIME, _accepted, _features, _main
 from tests.platform.hub.orgs.support import new_id
 
 SUBAGENT = "subagent.request"
+OPUS = "claude-opus-4-8"
+"""A model of the task's program its owner may choose for the task (as `test_child_model.OPUS`)."""
 
 
 def _announcing(keys: Keys) -> None:
@@ -119,12 +123,19 @@ def test_a_parent_device_that_cannot_have_the_child_stays_model_not_allowed(
 ) -> None:
     """Where the parent's own device cannot have a child (the task's model is chosen and it has not announced
     `task.model`, ADR-641 section 2), the refusal stays `denied` `model_not_allowed` without a reason: updating that
-    device settles it, no other device is missing."""
+    device settles it, no other device is missing. The real condition, as `test_child_model._parent_on_old` makes it:
+    the task's model chosen by its owner, and the parent's device announces no `task.model`."""
     _accepted(monkeypatch, accepted=True)
-    _task, session, ops = _main(keys)
+    task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    _announcing(keys)
-    monkeypatch.setattr(placement, "outdated_parent", lambda _connection, _task, _device: True)
+    _announcing(keys)  # every feature of the scene but `task.model`
+    assert TASK_MODEL not in keys.rows("SELECT features FROM hub.device WHERE id = %s", keys.device.id)[0][0]
+    chosen = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": OPUS})
+    assert chosen.status_code == 200, chosen.text
+    with keys.hub.pool.connection() as connection:
+        found = lock_task(connection, UUID(task))
+        assert found is not None
+        assert placement.outdated_parent(connection, found, UUID(keys.device.id))
     body, answer = _registered(ops, session)
     assert answer == {"state": "denied", "error_code": "model_not_allowed"}
     assert _reason(keys, body["operation_id"]) == [("denied", "model_not_allowed", None)]

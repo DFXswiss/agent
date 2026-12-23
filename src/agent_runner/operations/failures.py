@@ -101,7 +101,8 @@ REVIEW2_REASONS = {
     "no_device": "The hub refused the reviewer of the second agent program (combination_unavailable, no_device): no"
     " device but this session's takes the reviewer - none announces the program's runtime and capacity.move with room"
     " for it, or the task keeps its subagents with their parent (a dedicated Mac, a workgroup with one VM per task)."
-    " Next step: an operator provides such a device; no other model stands in. Nothing was done.",
+    " Next step: an operator provides such a device, or updates the runner of this session's device when it does not"
+    " announce capacity.move; no other model stands in. Nothing was done.",
 }
 """The sentence of each reason of a refused reviewer of the second program (`review2_refused: {reason}` of the hub's
 answer, DFXswiss/intern#787), each with its next step (`review2_reason`); the keys are the contract's enum."""
