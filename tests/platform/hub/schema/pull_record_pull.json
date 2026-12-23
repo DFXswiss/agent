@@ -27,12 +27,13 @@
   "notes": {
     "columns": [
       "one pull request outside the core repositories of one organization, with its head and task as a device names",
-      "them in the registrations of github.create_pull_request and github.push, and the kept counts of its records",
+      "them in the registrations of github.create_pull_request, github.push and github.rebase (role rebased, its new",
+      "head), and the kept counts of its records",
       "(docs/platform/pull-request-records.md, \"Order of the work\", last step; migration 20261223213000_pull_record_pull)"
     ],
     "plaintext_allowed": [
       "the repository as owner/name in lower case, in the clear by the owner's order of 2026-12-23: the last step of the",
-      "concept keeps repository and number in clear for every pull request a task creates or pushes to"
+      "concept keeps repository and number in clear for every pull request a task creates, pushes to or rebases"
     ],
     "writer": [
       "overwritten by the next registration and by a stored review record, never deleted (E-66, migration",

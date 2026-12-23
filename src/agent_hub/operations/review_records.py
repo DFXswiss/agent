@@ -61,8 +61,9 @@ record of the run at the head (`store.review_recorded_outside`, `review_recorded
 (`NewRecord.outside`), and its counts go into the row in the same transaction (`store.insert_record`). No comparison
 with a review comment runs for it, and the record decides nothing of Ready, CI or merge there: `record` calls no
 `store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. This step lands in two
-pull requests: the switch stays off until the second builds the light checks on the record, Ready and the prompts, and
-until then the review is still posted as a comment and also stored as a record, without a comparison of the two.
+pull requests: the switch stays off until the second builds the light checks on the record, Ready and the prompts, so
+until then a review stays a comment; only where the switch is on before then, on a test hub, a review is also stored as
+a record, without a comparison of the two.
 While the switch is off such a repository answers `not_core` as before.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
@@ -283,7 +284,8 @@ def _decide_outside(  # noqa: PLR0911 - one check, its answers in their order
     docstring, "Outside the core repositories")."""
     if outside.listed(connection, org, facts.repo) is not None:
         return Decision(reason="not_core")  # read only for the overview: its workflows read review comments
-    # `store.check` reads no repository: the row is read after the facts, in the order of the reasons
+    # `store.check` reads no repository: the row is read after the facts, in the order of the reasons; `repo=task` is
+    # a placeholder for that check only, never stored (the stored record names the row, below)
     refused = _facts_refused(facts, facts.new_record(org=org, wg=wg, repo=task, session=session, task=task, at=now))
     if refused is not None:
         return Decision(reason=refused)
@@ -348,7 +350,8 @@ def record(
         # comparison with its comment: no decision of the hub (`store.decide_review` coordinates nothing there) and no
         # frame - `pulls` carries the core pull requests only, and the page of such a pull request reads its records
         # anew. This step lands in two pull requests; the switch stays off until the second builds the light checks
-        # on the record, Ready and the prompts, and until then the review is still posted as a comment as well
+        # on the record, Ready and the prompts; while it is on before then, on a test hub, the review is still posted
+        # as a comment as well
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing

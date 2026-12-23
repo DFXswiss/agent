@@ -449,8 +449,8 @@ count. Off, every path is as before: the comments decide."""
 PULL_RECORDS_ALL_REPOSITORIES = "pull_records_all_repositories"
 """The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
 work", last step; `agent_hub.records.outside`). It acts only while `pull_records` is on as well. On, the hub names
-`all_repositories` in `GET /v1/device/core-repos`, so a device names a pull request it creates or pushes to with its
-head in the clear also outside the core repositories, and the hub keeps it as a row of `hub.pull_record_pull`
+`all_repositories` in `GET /v1/device/core-repos`, so a device names a pull request it creates, pushes to or rebases
+with its head in the clear also outside the core repositories, and the hub keeps it as a row of `hub.pull_record_pull`
 (`POST /v1/device/pr-involvement`); check H3f of a `review.verdict` stores the review record of such a pull request
 against that row (`agent_hub.operations.review_records`), without a comparison with a comment; the record routes and
 `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` serve such a pull request. A repository the hub lists only for

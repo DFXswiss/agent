@@ -5,11 +5,11 @@ while `pull_records` is on too (`on`).
 A pull request a task creates, pushes to or rebases through the platform in a repository the hub does not list for the
 task's organization keeps one row of `hub.pull_record_pull`: repository as `owner/name` in lower case, number, head
 and the task as the device names them. Only the registrations of `github.create_pull_request` (roles `created`,
-`adopted`), `github.push` (role `pushed`) and `github.rebase` (role `rebased`, its new head) write it (`NOTED`, `note`, called by
-`agent_hub.contexts.involvement.register` for a new involvement row that names `pull {repo, number, head_sha}`); a
-review never does. A push or rebase of a branch without an open pull request names none, so it writes no row. The
-device names the head only while the hub publishes the switch (`all_repositories` of `GET /v1/device/core-repos`), so
-an older device names none and an older hub never asks.
+`adopted`), `github.push` (role `pushed`) and `github.rebase` (role `rebased`, its new head) write it (`NOTED`,
+`note`, called by `agent_hub.contexts.involvement.register` for a new involvement row that names
+`pull {repo, number, head_sha}`); a review never does. A push or rebase of a branch without an open pull request
+names none, so it writes no row. The device names the head only while the hub publishes the switch
+(`all_repositories` of `GET /v1/device/core-repos`), so an older device names none and an older hub never asks.
 
 A repository the hub lists for the organization is never outside: a listed coordinated one keeps its rows in
 `hub.core_pull`; one the hub reads only for the overview (`coordinated` false, ADR-1516) is a repository whose own

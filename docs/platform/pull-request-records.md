@@ -145,7 +145,7 @@ A record has two halves.
   Unlike that registration, which names the pull request only as a sealed link tag, it names repository and number in clear.
 - The core repositories come first, because the hub already keeps repository and number in clear for every linked pull request of a core repository (`hub.core_pull_task`).
   For a pull request outside them the hub does not keep repository and number in clear today: they stay on the device (`agent_hub.tasks.completion`), and the registration of a review comment names the pull request only as a sealed link tag ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
-  Recording such a pull request therefore needs the hub to keep repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`; this concept names that change of the rule, and it is the last step of the work.
+  Recording such a pull request therefore needs the hub to keep repository and number in clear for every pull request a task creates, pushes to or rebases through the platform, from the registrations of `github.create_pull_request`, `github.push` and `github.rebase`; this concept names that change of the rule, and it is the last step of the work.
   Until that step the review of a pull request outside the core repositories stays a comment.
 - `github.push` names a branch, not a number.
   The device maps the pushed branch to the open pull request that the operations of the same task name with that branch, as it resolves the pull request of a push for its registration today (`agent_runner.contexts.involvement`), and names that number in the registration.
@@ -555,7 +555,7 @@ Every switch stays off until the one activation turns them on together; no step 
   It reads the current text right before it writes and writes exactly that text with the line first (`put_first`) once; a request without a decision is tried again with a fresh read, a bounded number of times.
   Its one gap is accepted: an edit of a person between the read and the write is overwritten, and GitHub keeps the earlier text in the edit history of the description.
 - The other kinds of record follow the review, one kind at a time, each behind its own switch and all of them built before the activation.
-- All other repositories, after the activation: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request`, `github.push` and `github.rebase`.
+- All other repositories, after the activation: the hub keeps repository and number in clear for every pull request a task creates, pushes to or rebases through the platform, from the registrations of `github.create_pull_request`, `github.push` and `github.rebase`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request, pushes to it or rebases it (the registrations of `github.create_pull_request`, `github.push` and `github.rebase`), never as a review names them, and the counts of open merge blockers and to-dos left.
   It records them like those of the core repositories.
@@ -569,7 +569,7 @@ Every switch stays off until the one activation turns them on together; no step 
   The row moves only to a later registration, and at a new head its count of open merge blockers is that of the review records of the new head.
   This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second builds the light checks on the record, Ready from the record and the prompts of the sessions.
   The switch `pull_records_all_repositories` stays off until the second pull request is merged.
-  Until then a review of such a pull request is still posted as a comment and is also stored as a record, without a comparison of the two.
+  Until then a review of such a pull request stays a comment; only where the switch is on before then, on a test hub, a review is also stored as a record, without a comparison of the two.
   With the switch on a review of such a pull request is stored as a record and no comparison with a comment runs; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
   A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
   The first page of the records of the pull request names the row with its head and counts, and its findings and to-dos come through the same calls as those of a core repository.

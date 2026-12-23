@@ -2,13 +2,14 @@
 -- requires: 20261223134000_pull_records
 -- requires: 20261223190000_pull_record_agreement
 --
--- The last step of the concept keeps repository and number in clear for every pull request a task creates or pushes to
--- through the platform, also outside the core repositories, behind the switch `pull_records_all_repositories` of
+-- The last step of the concept keeps repository and number in clear for every pull request a task creates, pushes to or
+-- rebases through the platform, also outside the core repositories, behind the switch `pull_records_all_repositories` of
 -- `src/agent_hub/features.json` (off: nothing writes or reads the new table and columns). `hub.core_pull` and its
 -- neighbours serve the listed coordinated core repositories only, so such a pull request gets a row of its own.
 --
 -- - `pull_record_pull`: one row per pull request outside the core repositories of one organization, written only from
---   the involvement rows of `github.create_pull_request` and `github.push` a device registers
+--   the involvement rows of `github.create_pull_request`, `github.push` and `github.rebase` (its new head) a device
+--   registers
 --   (`agent_hub.records.outside.note`), never from a review: the repository as `owner/name` in lower case (as the hub
 --   keeps the names of `hub.core_repo`), the number, the head and the task as the device names them, the time of the
 --   operation that named them (`head_at`: an older registration that arrives later changes nothing), the count of
