@@ -1,8 +1,8 @@
 """U-TOOL-subscriptions (owner order of 2026-12-23, ADR-1892 section 6b): the agent tool names every subscription by
 its e-mail address by the rule of the web (`agent_platform.subaddresses`): the newest `subscription.address` of a record
 only from an author who may open it - an active admin for an organization's, the owner (or its agent) for a person's,
-a holder of the platform role `operator` for one of the pool -, else the sentence with its ID and who stores it. Every
-address is invented (example.com)."""
+a holder of the platform role `operator` for one of the pool -, else the sentence with its ID and why it is missing.
+Every address is invented (example.com)."""
 
 from __future__ import annotations
 

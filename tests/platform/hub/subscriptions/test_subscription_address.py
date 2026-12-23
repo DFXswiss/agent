@@ -3,9 +3,9 @@ address): the org-scope event kind `subscription.address`, which every member re
 writes (`agent_hub.events.addresses`: an active admin for the organization's record, the owner or the owner's agent for
 a person's; at most `ADDRESSES_PER_REF` per record and scope) - the hub stores it like every sealed name of the
 organization and never sees the address -, and the batched read of an organization's sealed records
-(`GET /v1/orgs/{org}/subscriptions?records=sealed`), with which an admin's client opens them all in one request. The
-timing test measures, per ADR-1191 section 6, every single call at the bound of the records (200 subscriptions of the
-organization): the write of 50 and of 100 address events with the writer's check, the read of the kind a member's page
+(`GET /v1/orgs/{org}/subscriptions?records=sealed`), all in one answer; no client asks it while the writes are
+stopped. The timing test measures, per ADR-1191 section 6, every single call at the bound of the records (200
+subscriptions of the organization): the write of 50 and of 100 address events with the writer's check, the read of the kind a member's page
 makes with 400 such events among the organization's events, and the batched list."""
 
 from __future__ import annotations

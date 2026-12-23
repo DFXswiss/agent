@@ -4,8 +4,8 @@
 //
 // The address stands in the subscription's sealed record, which only its owner opens - a person with the own `CK`,
 // an organization's admins with the organization's credential key (ADR-1892 section 2). A member who sees a
-// subscription only because its sessions may use it (ADR-703, ADR-788) opens nothing of it. So the client that opens
-// the record writes its address once more, sealed for the organization's members: the org-scope event
+// subscription only because its sessions may use it (ADR-703, ADR-788) opens nothing of it. So the client that opened
+// the record wrote its address once more until the writes were stopped (below), sealed for the members: the event
 // `subscription.address` (`ref` the record ID, body `{email}`), like every sealed name of the organization (ADR-073
 // `member.name`, ADR-906 `topic.key`). Every member opens it in the browser; the hub stores ciphertext and never sees
 // the address; a member of another organization holds no key of that scope and gets none of its events.

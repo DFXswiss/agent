@@ -118,8 +118,8 @@ SEALED = (
 
 def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
     """The organization's subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions` with
-    `records=sealed`, ADR-1892 amendment of 2026-12-23): an admin's client opens them with the organization's key in one
-    request to seal their addresses for the members."""
+    `records=sealed`, ADR-1892 section 6b), all in one answer; no client asks it while the writes of
+    `subscription.address` are stopped."""
     rows = connection.execute(SEALED, (org, KIND)).fetchall()
     return [
         {"id": str(record_id), "record": records.record_json(text, bytes(ct), bytes(sig))}

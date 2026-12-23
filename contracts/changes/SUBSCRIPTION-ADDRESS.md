@@ -41,6 +41,8 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
   sealed as stored, `{id, record}` by ID, at most 200 (one statement, `orgowned.SEALED`).
   An admin's client opens them with one request to seal their addresses for the members, instead of one
   `GET /v1/subscriptions/{id}` per record.
+  While the writes of the kind are stopped (ADR-1892 section 6b), no client asks `records=sealed` and none seals the
+  addresses.
   Without the query the answer is unchanged.
 - Fixtures `api/org-subscriptions.request/{valid/records-sealed,invalid/records-other}.json`,
   `api/org-subscriptions.response/{valid/with-records,invalid/records-without-id}.json`.
