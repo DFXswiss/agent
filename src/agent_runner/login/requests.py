@@ -71,7 +71,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from agent_cli.account_login import Mailbox
+from agent_cli.account_login import DATE_SLACK_SECONDS, Mailbox
 from agent_cli.store import StoreError
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
@@ -493,30 +493,76 @@ def _relay_mailbox(flow: Flow, plan: Plan | None, *, extended: bool) -> tuple[Ma
     return plan.mailbox, plan.email
 
 
-async def _watch_mail(flow: Flow, url: str, mailbox: Mailbox, recipient: str, opts: LoginOptions) -> None:
+async def _take_turn(flow: Flow, mailbox: Mailbox, opts: LoginOptions) -> asyncio.Lock | None:
+    """The mailbox's turn (`automation.mail_lock`) for the relay's watch, taken before the link goes out, so the person
+    cannot ask for a mail before this device reads for them; the automation that fell back after it sent an address
+    holds it `mail_turn_hold` (2026-12-23). None when it does not come within `mail_turn_hold` plus the mail's date
+    slack (another login of the mailbox is reading): then the link goes out without a watch (`relay_mail_busy`)."""
+    lock = automation.mail_lock(mailbox)
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout=opts.mail_turn_hold + DATE_SLACK_SECONDS)
+    except TimeoutError:
+        _line(flow, "relay_mail_busy")
+        return None
+    return lock
+
+
+RECEIVE_STEP = 1.0
+"""Seconds of the mail server's receive time (`INTERNALDATE` counts whole seconds)."""
+
+
+def mail_window(turn: float) -> float:
+    """The `since` the watch hands `mailcode` when it got the turn at `turn`: `mailcode` reads back
+    `DATE_SLACK_SECONDS` from it, so the window reaches back to the turn less one step of the receive time (a mail
+    received just after the turn keeps its whole second), never further; the mail of the automation that fell back
+    came before the turn by `mail_turn_hold` (2026-12-23)."""
+    return turn + DATE_SLACK_SECONDS - RECEIVE_STEP
+
+
+async def _watch_mail(
+    flow: Flow,
+    url: str,
+    mailbox: Mailbox,
+    recipient: str,
+    opts: LoginOptions,
+    *,
+    lock: asyncio.Lock,
+    since: float,
+) -> None:
     """The relay's sign-in mail for the person (the fall-back of 2026-12-22): the person opens the link in their own
-    browser and asks the provider for the mail there. The watch first takes the mailbox's turn (`automation.mail_lock`)
-    and only then tells the person (`{step: "mail", watching: true}`), so nobody is asked for a mail before this
-    device reads for them. It then reads the subscription's own mailbox every `mail_poll` seconds - INBOX only, the
-    provider's sender, addressed to `recipient` (the login's address: another alias of the mailbox is another login's),
-    received after the watch got the turn (`mailcode`, with its 5 s slack of the mail server's clock) - and answers
+    browser and asks the provider for the mail there. The watch holds the mailbox's turn already (`_take_turn`, taken
+    before the link went out) and tells the person (`{step: "mail", watching: true}`). It then reads the
+    subscription's own mailbox every `mail_poll` seconds - INBOX only, the provider's sender, addressed to `recipient`
+    (the login's address: another alias of the mailbox is another login's), received after the turn (`since`, see
+    `mail_window`; the automation that fell back held the turn `mail_turn_hold` after it sent an address, so the mail
+    of that attempt is not handed on) - and answers
     `{step: "mail", link}` with the sign-in link of the newest such mail, else `{step: "mail", code}` with its code.
     The person needs no mailbox and no password; the answer is sealed to the person's own key like every response.
     The turn is given up `mail_turn_hold` after the watch ends - a mail found, the code's follow-up (cancelled) or a
     failure -, longer than that slack, so a later login of the mailbox never takes a mail of this one's.
     A mailbox that cannot be read is logged once (`relay_mail_unreadable`) and read again; any other failure ends the
-    watch with `relay_mail_failed reason=<class>` and never the relay itself (the person can still paste a code)."""
+    watch with `relay_mail_failed reason=<class>` and `{step: "mail", watching: false}`, so the person is no longer
+    told that the device reads for them, and never the relay itself (the person can still paste a code)."""
     try:
-        await _read_mail(flow, url, mailbox, recipient, opts)
+        await _read_mail(flow, url, mailbox, recipient, opts, lock=lock, since=since)
     except Exception as error:  # the watch is a help: its failure never ends the login
         _line(flow, f"relay_mail_failed reason={type(error).__name__}")
+        with contextlib.suppress(Exception):
+            await flow.respond({"step": "mail", "watching": False})
 
 
-async def _read_mail(flow: Flow, url: str, mailbox: Mailbox, recipient: str, opts: LoginOptions) -> None:
-    lock = automation.mail_lock(mailbox)
-    await lock.acquire()
+async def _read_mail(
+    flow: Flow,
+    url: str,
+    mailbox: Mailbox,
+    recipient: str,
+    opts: LoginOptions,
+    *,
+    lock: asyncio.Lock,
+    since: float,
+) -> None:
     try:
-        await _poll_mail(flow, mailbox, recipient, automation.magic_pattern(url), opts, since=time.time())
+        await _poll_mail(flow, mailbox, recipient, automation.magic_pattern(url), opts, since=since)
     finally:
         # a turn given up at once would let the next login of the mailbox read within the slack of this one's window
         asyncio.get_running_loop().call_later(opts.mail_turn_hold, lock.release)
@@ -588,10 +634,20 @@ async def _relay(
     flow: Flow, url: str, answer: Mapping[str, object], relay: tuple[Mailbox, str] | None, opts: LoginOptions
 ) -> FollowUp:
     """The relay: the link goes out (`answer`) and the follow-up with the code is awaited; with `relay` the device
-    reads the sign-in mail of the subscription's own mailbox for the person meanwhile (`_watch_mail`), which says so
-    (`mail {watching: true}`) once it holds the mailbox's turn, so a client promises the person the mail only then."""
-    await flow.respond(dict(answer))
-    watch = None if relay is None else asyncio.create_task(_watch_mail(flow, url, relay[0], relay[1], opts))
+    reads the sign-in mail of the subscription's own mailbox for the person meanwhile (`_watch_mail`): it takes the
+    mailbox's turn first (`_take_turn`), so the link goes out only once the device reads for the person, then says so
+    (`mail {watching: true}`); without the turn in time the link goes out without a watch."""
+    lock = None if relay is None else await _take_turn(flow, relay[0], opts)
+    since = mail_window(time.time())  # the turn, before the link goes out
+    try:
+        await flow.respond(dict(answer))
+    except BaseException:
+        if lock is not None:  # the watch never started: the turn is given up as after a watch
+            asyncio.get_running_loop().call_later(opts.mail_turn_hold, lock.release)
+        raise
+    watch = None
+    if relay is not None and lock is not None:
+        watch = asyncio.create_task(_watch_mail(flow, url, relay[0], relay[1], opts, lock=lock, since=since))
     try:
         return await _code(flow, opts)
     finally:

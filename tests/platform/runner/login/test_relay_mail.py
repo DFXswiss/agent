@@ -313,6 +313,9 @@ def test_a_failing_watch_never_ends_the_relay(
         authorize = await _fell_back(run, login)
         await asyncio.sleep(0.5)
         assert "runner.login relay_mail_failed reason=RuntimeError" in run.env.log()
+        # the person is told that the device no longer reads for them (2026-12-23, Review 2)
+        mails = [body for body in run.bodies() if body["step"] == "mail"]
+        assert mails == [{"step": "mail", "watching": True}, {"step": "mail", "watching": False}]
         follow = await run.follow({"code": await asyncio.to_thread(code_for, login, authorize["url"])})
         await run.settle()
         assert run.bodies(follow) == [{"step": "done", "email": USER}]

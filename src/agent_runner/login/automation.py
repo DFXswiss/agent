@@ -188,10 +188,16 @@ class Driver:
             self.release()
 
     def release(self) -> None:
-        """Give the mailbox's turn up; after a mail was read only `mail_turn_hold` later (`check_email`), so the next
-        login's mail window starts after the mail this login took."""
+        """Give the mailbox's turn up; after a mail was read, or after an address was sent whose mail was not read,
+        only `mail_turn_hold` later (`check_email`), so the next login's mail window starts after the mail of this
+        one."""
         if self.holding:
             self.holding = False
+            if self.since is not None and self.turn_ends == float("-inf"):
+                # an address was sent and its mail not read (the login gave up before `check_email`): the provider's
+                # mail of this attempt is still on its way, so the next reader of the mailbox (the relay's watch, an
+                # alias) waits `mail_turn_hold` as after a read and never takes that mail (2026-12-23)
+                self.turn_ends = self.loop.time() + self.opts.mail_turn_hold
             wait = self.turn_ends - self.loop.time()
             if wait > 0:
                 self.loop.call_later(wait, self.lock.release)

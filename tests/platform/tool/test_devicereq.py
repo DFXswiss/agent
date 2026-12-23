@@ -558,9 +558,11 @@ def test_the_relays_mail_keeps_the_authorization_link() -> None:
     assert devicereq.progress(view(watching)) == {"step": "waiting"}
     done = {"step": "done", "email": "tessa@example.com"}
     assert devicereq.progress(view(authorize, watching, link, done)) == done
-    for body in (watching, link, {"step": "mail", "code": "123456"}):
+    ended = {"step": "mail", "watching": False}  # the watch ended without a mail (2026-12-23)
+    assert devicereq.progress(view(authorize, watching, ended)) == {**authorize, "mail": {"watching": False}}
+    for body in (watching, ended, link, {"step": "mail", "code": "123456"}):
         assert devicereq.response_body("claude.login", body) == body
-    for body in ({"step": "mail"}, {"step": "mail", "watching": False}, {**link, "code": "123456"}):
+    for body in ({"step": "mail"}, {"step": "mail", "watching": "no"}, {**link, "code": "123456"}):
         assert devicereq.response_body("claude.login", body) is None
 
 

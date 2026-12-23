@@ -88,6 +88,10 @@ def test_the_next_step_of_a_relay_whose_mail_the_device_reads() -> None:
     assert watching is not None
     assert url in watching
     assert "subscriptions check --request r1" in watching
+    stopped = subscriptions._next("r1", {"step": "authorize", "url": url, "mail": {"watching": False}})
+    assert stopped is not None
+    assert "stopped reading" in stopped
+    assert url in stopped
     read = subscriptions._next("r1", {"step": "authorize", "url": url, "mail": {"link": "https://claude.ai/m#a"}})
     assert read is not None
     assert "claude login --request r1 --code" in read

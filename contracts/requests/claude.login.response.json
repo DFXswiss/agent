@@ -90,15 +90,14 @@
     },
     {
       "type": "object",
-      "description": "mail (the relay's fall-back of 2026-12-22, only to a person's extended request of an automatic full login that fell back to the relay; a manual login gets none): first watching: true once the device holds the turn of the login's mailbox (it reads that mailbox for the person), then, once it read the sign-in mail addressed to the login's address that the person asked for in their own browser, link (its sign-in link, an https address of the authorize URL's origin) or else code (its six-digit code). Sealed to the person's key like every response; the device stores the login only for that address.",
+      "description": "mail (the relay's fall-back of 2026-12-22, only to a person's extended request of an automatic full login that fell back to the relay; a manual login gets none): first watching: true once the device holds the turn of the login's mailbox (it reads that mailbox for the person), then, once it read the sign-in mail addressed to the login's address that the person asked for in their own browser, link (its sign-in link, an https address of the authorize URL's origin) or else code (its six-digit code); watching: false when the watch ended without a mail (it failed), so the person is no longer told that the device reads for them. Sealed to the person's key like every response; the device stores the login only for that address.",
       "properties": {
         "step": {
           "type": "string",
           "const": "mail"
         },
         "watching": {
-          "type": "boolean",
-          "const": true
+          "type": "boolean"
         },
         "link": {
           "type": "string",

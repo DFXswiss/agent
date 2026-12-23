@@ -91,7 +91,7 @@ def _needs_human(body: Mapping[str, object]) -> bool:
 def _mail(body: Mapping[str, object]) -> bool:
     """`mail`: the relay's sign-in mail for the person - the watch announced, then its link or else its code."""
     return (
-        (_fields(body, {"step", "watching"}) and body["watching"] is True)
+        (_fields(body, {"step", "watching"}) and isinstance(body["watching"], bool))
         or (_fields(body, {"step", "link"}) and _text(body["link"], URL_RE, URL_CHARS))
         or (_fields(body, {"step", "code"}) and _text(body["code"], MAIL_CODE_RE, 6))
     )

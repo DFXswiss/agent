@@ -209,7 +209,7 @@ def _login(body: dict[str, Any]) -> bool:
         return _keys(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
     if step == "mail":  # the relay's sign-in mail the device read for the person (2026-12-22)
         return (
-            (_keys(body, {"step", "watching"}) and body.get("watching") is True)
+            (_keys(body, {"step", "watching"}) and isinstance(body.get("watching"), bool))
             or (_keys(body, {"step", "link"}) and _match(body.get("link"), URL_RE))
             or (_keys(body, {"step", "code"}) and _match(body.get("code"), MAIL_CODE_RE))
         )
@@ -650,7 +650,8 @@ def resume(account: Account, request: str, kinds: tuple[str, ...], *, org: str |
 def latest(view: dict[str, Any]) -> dict[str, Any] | None:
     """The newest verified response; the relay's `mail` (2026-12-22) is no state of its own: it belongs to the link it
     follows, so the newest other response decides and an `authorize` carries the newest `mail` as its `mail` (the watch
-    announced, `{"watching": true}`, or the mail read, `{"link"}` or `{"code"}`), as the web's `loginProgress` does."""
+    announced, `{"watching": true}`, the watch ended without a mail, `{"watching": false}`, or the mail read,
+    `{"link"}` or `{"code"}`), as the web's `loginProgress` does."""
     bodies = [cast(dict[str, Any], item["body"]) for item in view["responses"] if item["status"] == "verified"]
     mails = [body for body in bodies if body["step"] == "mail"]
     others = [body for body in bodies if body["step"] != "mail"]

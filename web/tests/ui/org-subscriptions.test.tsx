@@ -119,6 +119,23 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
+  it('stops promising the mail once the device says its watch ended', async () => {
+    const { t } = await orgWorld();
+    const d = device(t);
+    orgDevices(t, t.device.id);
+    mount(t, page(), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await d.respond(0, { step: 'authorize', url: 'https://claude.ai/oauth/authorize?x=3', automation: 'failed' });
+    await d.respond(0, { step: 'mail', watching: true });
+    await screen.findByTestId('claude.mail.waiting');
+    await d.respond(0, { step: 'mail', watching: false });
+    expect(await screen.findByTestId('claude.mail.stopped')).toHaveTextContent('could not read');
+    expect(screen.queryByTestId('claude.mail.waiting')).toBeNull();
+    expect(screen.getByTestId('claude.code')).toBeEnabled(); // a code from the mailbox can still be pasted
+  });
+
   it('shows the code of a sign-in mail that carries no link', async () => {
     const { t } = await orgWorld();
     const d = device(t);

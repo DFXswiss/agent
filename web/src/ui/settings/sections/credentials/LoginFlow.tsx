@@ -44,6 +44,12 @@ function SignInMailStep({ mail }: { readonly mail: SignInMail | null }) {
   const { t } = useI18n();
   // only a device that announced the watch (`mail {watching}`) is promised to read the mail
   if (mail === null) return null;
+  if (mail.stopped)
+    return (
+      <p role="alert" data-testid="claude.mail.stopped">
+        {t('login-check.mail.stopped')}
+      </p>
+    );
   if (mail.link === null && mail.code === null)
     return (
       <p aria-live="polite" data-testid="claude.mail.waiting">

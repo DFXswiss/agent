@@ -90,10 +90,12 @@ export function sendRelay(context: RequestsContext, original: PreparedRequest): 
 }
 
 /** The relay's fall-back: the device reads the sign-in mail for the person; `link` (else `code`) of the mail it read,
- *  both null while it still waits for the mail. */
+ *  both null while it still waits for the mail; `stopped` once the watch ended without a mail (`mail {watching:
+ *  false}`), so the person is no longer told that the device reads for them. */
 export interface SignInMail {
   readonly link: string | null;
   readonly code: string | null;
+  readonly stopped: boolean;
 }
 
 export type LoginProgress =
@@ -152,16 +154,17 @@ function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgre
 export function loginProgress(original: RequestView, followUp: RequestView | null): LoginProgress {
   const all = [...verified(original), ...verified(followUp)];
   // the relay's mail belongs to the link it follows: it adds to `authorize` and is no state of its own
-  // (`watching` first: the device reads the mailbox; then the link or the code it read)
+  // (`watching` first: the device reads the mailbox; then the link or the code it read, or `watching: false`)
   const mails = all.map((item) => item.body).filter((body) => body.step === 'mail');
   const read = mails.filter((body) => body.link !== undefined || body.code !== undefined).at(-1);
+  const stopped = read === undefined && mails.at(-1)?.watching === false;
   const last = all.filter((item) => item.body.step !== 'mail').at(-1);
   let fromLast = last === undefined ? null : fromBody(last.body, original.picture ?? null);
   if (fromLast !== null && fromLast.step === 'authorize' && mails.length > 0)
-    fromLast = { ...fromLast, mail: { link: read?.link ?? null, code: read?.code ?? null } };
+    fromLast = { ...fromLast, mail: { link: read?.link ?? null, code: read?.code ?? null, stopped } };
   if (fromLast !== null && (fromLast.step === 'done' || fromLast.step === 'failed')) return fromLast;
-  const stopped = ended(followUp ?? original);
-  if (stopped !== null) return stopped;
+  const hubEnded = ended(followUp ?? original);
+  if (hubEnded !== null) return hubEnded;
   return fromLast ?? { step: 'waiting' };
 }
 

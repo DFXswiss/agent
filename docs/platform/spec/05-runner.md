@@ -4334,7 +4334,11 @@ It takes the turn first and only then answers `{step:"mail", watching:true}`, th
 `{step:"mail", code}`, once; it stores the login only for that address (`token_invalid` for another account).
 The watch belongs to the mailbox automation and adds no device function (E-62): a manual login reads no mailbox, and a
 device with `LOGIN_AUTOMATION=off` has no plan, so it announces no watch; a failure of the watch ends only the watch
-(`relay_mail_failed`).
+(`relay_mail_failed`) and answers `{step:"mail", watching:false}`, so the person is no longer told that the device
+reads for them.
+The automation that fell back after it sent an address but before it read its mail holds the turn `mail_turn_hold`
+too, and the watch's window starts at its turn (it hands `mailcode` the turn plus the 5 s date slack), so that
+attempt's mail is never handed on.
 The watch gives the turn up `mail_turn_hold` (11 s) after it ended - a mail found, the code arrived or a failure -,
 longer than the date slack, so a later login of the mailbox never reads within its window; an automatic login of an
 alias of the same mailbox waits for the turn meanwhile.

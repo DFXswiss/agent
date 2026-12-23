@@ -618,6 +618,12 @@ def _mail_next(request_id: str, found: dict[str, Any]) -> str:
             "device reads it from the subscription's own mailbox: "
             f"`agent-platform subscriptions check --request {request_id}` shows its link"
         )
+    if found["mail"].get("watching") is False:
+        return (
+            f"the device stopped reading the subscription's mailbox: the user opens {found['url']}, takes the sign-in "
+            "mail from that mailbox by hand, approves, and sends the shown code with "
+            f"`agent-platform claude login --request {request_id} --code` on stdin"
+        )
     return (
         "the device read the sign-in mail from the subscription's own mailbox: the user opens its link (`mail`) in "
         "the browser of the authorization link (or types its code there), approves, and sends the shown code with "

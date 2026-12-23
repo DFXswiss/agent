@@ -10,6 +10,7 @@ import dataclasses
 import imaplib
 import json
 import os
+import time
 from collections.abc import Callable
 from email.message import EmailMessage
 from pathlib import Path
@@ -797,46 +798,163 @@ def test_only_the_relay_of_a_persons_automatic_login_reads_the_mail(
     assert got == ((BOX, "plan@x.example") if found else None)
 
 
-def test_the_watch_announces_itself_only_once_it_holds_the_turn_and_keeps_it_after_it_ends() -> None:
-    """2026-12-23 (Review 2): while another login of the mailbox holds its turn, the watch tells its person nothing yet
-    (nobody is asked for a mail before the device reads for them); a cancelled watch gives the turn up only
-    `mail_turn_hold` later, longer than the mail server's date slack of the next login's window."""
-    sent: list[dict[str, Any]] = []
-    flow = SimpleNamespace(respond=lambda body, **_kw: _record(sent, body), context=None, id="req-1")
+class RelayFlow:
+    """A request flow for `_relay`: the responses in order; the code's follow-up arrives when `code` is set."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.lines: list[str] = []
+        self.id = "req-1"
+        self.context = SimpleNamespace(log=SimpleNamespace(write=self.lines.append, flush=lambda: None))
+        self.code = asyncio.Event()
+
+    async def respond(self, body: dict[str, Any], **_kw: Any) -> None:
+        self.sent.append(body)
+
+    def remaining(self) -> float:
+        return 60.0
+
+    async def wait_follow_up(self, _seconds: float) -> Any:
+        await self.code.wait()
+        return follow({"code": "C#S"})
+
+
+def test_the_link_goes_out_only_once_the_device_holds_the_turn_and_the_turn_outlives_the_watch() -> None:
+    """2026-12-23 (Review 2): while another login of the mailbox holds its turn (the automation that just fell back
+    after it sent an address), the relay sends no link yet - the person can ask for no mail before the device reads for
+    them -; then the link and `watching`; the turn is given up only `mail_turn_hold` after the watch ended, longer
+    than the mail server's date slack of the next login's window."""
     opts = dataclasses.replace(FAST, mail_turn_hold=0.2, mail_poll=0.01)
-    released: list[float] = []
+    url = "https://x.example/oauth/authorize"
 
     def nothing(*_a: Any, **_k: Any) -> str | None:
         return None
 
-    async def main() -> None:
+    async def main() -> float:
         loop = asyncio.get_running_loop()
+        flow = RelayFlow()
         lock = automation.mail_lock(BOX)
         await lock.acquire()  # another login holds the turn
         original = (mailcode.newest_link, mailcode.newest_code)
         mailcode.newest_link = mailcode.newest_code = nothing
         try:
             task = asyncio.create_task(
-                requests._read_mail(flow, "https://x.example/oauth/authorize", BOX, "a@x.example", opts)  # type: ignore[arg-type]
+                requests._relay(flow, url, {"step": "authorize", "url": url}, (BOX, "a@x.example"), opts)  # type: ignore[arg-type]
             )
             await asyncio.sleep(0.05)
-            assert sent == []  # no promise while the turn is another's
+            assert flow.sent == []  # no link while the turn is another's
             lock.release()
             await asyncio.sleep(0.05)
-            assert sent == [{"step": "mail", "watching": True}]
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            assert flow.sent == [{"step": "authorize", "url": url}, {"step": "mail", "watching": True}]
+            flow.code.set()
+            assert (await task).request.body == {"code": "C#S"}
             ended = loop.time()
             assert lock.locked()  # the turn is still held right after the watch ended
             await lock.acquire()
-            released.append(loop.time() - ended)
             lock.release()
+            return loop.time() - ended
         finally:
             mailcode.newest_link, mailcode.newest_code = original
 
+    assert asyncio.run(main()) >= 0.15
+
+
+def test_without_the_turn_in_time_the_link_goes_out_without_a_watch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another login of the mailbox keeps reading longer than `mail_turn_hold` plus the date slack: the relay sends its
+    link without a watch (`relay_mail_busy`), so nobody is promised a mail the device does not read."""
+    opts = dataclasses.replace(FAST, mail_turn_hold=0.05)
+    url = "https://x.example/oauth/authorize"
+
+    monkeypatch.setattr(requests, "DATE_SLACK_SECONDS", 0)
+
+    async def main() -> RelayFlow:
+        flow = RelayFlow()
+        lock = automation.mail_lock(BOX)
+        await lock.acquire()
+        try:
+            task = asyncio.create_task(
+                requests._relay(flow, url, {"step": "authorize", "url": url}, (BOX, "a@x.example"), opts)  # type: ignore[arg-type]
+            )
+            await asyncio.sleep(0.2)
+            flow.code.set()
+            await task
+        finally:
+            lock.release()
+        return flow
+
+    flow = asyncio.run(main())
+    assert flow.sent == [{"step": "authorize", "url": url}]
+    assert any("relay_mail_busy" in line for line in flow.lines)
+
+
+def test_the_watch_reads_only_mails_received_after_its_turn() -> None:
+    """2026-12-23 (Review 2): `mailcode` reads back `DATE_SLACK_SECONDS` from `since`, so the window the relay takes at
+    its turn (`mail_window`) reaches back to the turn less one whole second of the receive time, never further; the
+    watch reads with exactly that window."""
+    assert requests.mail_window(1000.0) - DATE_SLACK_SECONDS == 999.0
+    seen: list[float] = []
+
+    def capture(_box: Any, since: float, **_kw: Any) -> str | None:
+        seen.append(since)
+        return "https://x.example/magic-link#t"
+
+    sent: list[dict[str, Any]] = []
+    flow = SimpleNamespace(
+        respond=lambda body, **_kw: _record(sent, body),
+        context=SimpleNamespace(log=SimpleNamespace(write=lambda _t: None, flush=lambda: None)),
+        id="req-1",
+    )
+    opts = dataclasses.replace(FAST, mail_turn_hold=0.0)
+
+    async def main() -> None:
+        original = mailcode.newest_link
+        mailcode.newest_link = capture  # type: ignore[assignment]
+        try:
+            lock = automation.mail_lock(BOX)
+            await lock.acquire()
+            url = "https://x.example/oauth/authorize"
+            await requests._read_mail(flow, url, BOX, "a@x.example", opts, lock=lock, since=1234.5)  # type: ignore[arg-type]
+        finally:
+            mailcode.newest_link = original
+
     asyncio.run(main())
-    assert released[0] >= 0.15
+    assert seen == [1234.5]
+    assert sent == [{"step": "mail", "watching": True}, {"step": "mail", "link": "https://x.example/magic-link#t"}]
+
+
+def test_an_automation_that_sent_an_address_and_read_no_mail_keeps_the_turn() -> None:
+    """2026-12-23 (Review 2): the automation sent the address and gave up before it read the provider's mail (the
+    person chose the relay in a check after the address): it gives the mailbox's turn up only `mail_turn_hold` later,
+    so the relay's watch never takes that attempt's mail; without an address sent it gives it up at once."""
+    opts = dataclasses.replace(FAST, mail_turn_hold=0.2)
+
+    async def held(send: bool) -> bool:
+        driver = Driver(
+            Scripted([page("email", marks=["email", "continue"])]),
+            PLAN,
+            url="https://x.example/oauth/authorize",
+            opts=opts,
+            progress=_progress,
+            human=None,  # type: ignore[arg-type]
+            end=asyncio.get_running_loop().time() + 10,
+            clock=time.time,
+        )
+        await driver.hold()
+        if send:
+            await driver.email(pages.parse(page("email", marks=["email", "continue"])))
+        driver.release()
+        await asyncio.sleep(0.05)
+        locked = driver.lock.locked()
+        await asyncio.sleep(0.25)
+        assert not driver.lock.locked()
+        return locked
+
+    assert asyncio.run(held(True)) is True
+    assert asyncio.run(held(False)) is False
+
+
+async def _progress(_stage: str) -> None:
+    return None
 
 
 async def _record(sent: list[dict[str, Any]], body: dict[str, Any]) -> None:

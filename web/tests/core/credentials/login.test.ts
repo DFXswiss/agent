@@ -127,7 +127,13 @@ describe('loginProgress', () => {
     const watching = ok(2, { step: 'mail', watching: true });
     expect(loginProgress(view('delivered', [fallback, watching]), null)).toMatchObject({
       step: 'authorize',
-      mail: { link: null, code: null },
+      mail: { link: null, code: null, stopped: false },
+    });
+    // the watch ended without a mail: the person is no longer told that the device reads for them
+    const ended = ok(3, { step: 'mail', watching: false });
+    expect(loginProgress(view('delivered', [fallback, watching, ended]), null)).toMatchObject({
+      step: 'authorize',
+      mail: { link: null, code: null, stopped: true },
     });
     const link = ok(3, { step: 'mail', link: 'https://claude.ai/magic-link#abc' });
     expect(loginProgress(view('delivered', [fallback, watching, link]), null)).toEqual({
@@ -135,7 +141,7 @@ describe('loginProgress', () => {
       url: 'https://claude.ai/x',
       automationFailed: true,
       reason: 'human_check',
-      mail: { link: 'https://claude.ai/magic-link#abc', code: null },
+      mail: { link: 'https://claude.ai/magic-link#abc', code: null, stopped: false },
     });
     const code = ok(2, { step: 'mail', code: '123456' });
     expect(loginProgress(view('delivered', [fallback, code]), null)).toMatchObject({
