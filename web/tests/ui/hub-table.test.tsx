@@ -4,8 +4,10 @@
 // the browser's (no order for the hub, hub-call-inventory V16); while the switch is off it works as before.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { browserZone } from '../../src/core/work/zone';
 import { setConfig } from '../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
@@ -23,6 +25,16 @@ const B = '0190f000-0000-7000-8000-00000000000b';
 const C = '0190f000-0000-7000-8000-00000000000c';
 
 afterEach(cleanup);
+
+/** The browser reports `zone` as its time zone (`Intl`) until the returned spy is restored. */
+function reportingZone(zone: string) {
+  const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+  return vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+    this: Intl.DateTimeFormat,
+  ) {
+    return { ...original.call(this), timeZone: zone };
+  });
+}
 
 let seq = 100;
 function event(t: TaskWorld, scope: string, header: Record<string, unknown>, body: unknown): EventEntry {
@@ -198,6 +210,84 @@ describe('the table with the hub ranges (WM-25a)', () => {
     fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '1900-01-01' } });
     await waitFor(() => expect(lastQuery(t)).toEqual({ where: { field: 'updated', op: '>=', value: '1900-01-01' } }));
     expect(screen.queryByTestId('table.filter.activity.invalid')).toBeNull();
+  });
+
+  it('sends no clause for the years a date input reports while a year is typed', async () => {
+    const t = await world(true);
+    mount(t);
+    await table();
+    for (const day of ['0002-12-23', '0020-12-23', '0202-12-23']) {
+      fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: day } });
+      expect(await screen.findByTestId('table.filter.activity.invalid')).toHaveAttribute('data-problem', 'min');
+    }
+    fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '2026-12-21' } });
+    await waitFor(() => expect(lastQuery(t)).toEqual({ where: { field: 'updated', op: '>=', value: '2026-12-21' } }));
+    // the list and the counters: only the complete day ever reached the hub
+    const sent = [
+      ...t.client.of(`GET /v1/workgroups/${t.wg}/tasks`),
+      ...t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`),
+    ].map((call) => new URL(`https://hub${call.target}`).searchParams.get('query'));
+    expect(sent.filter((query) => query !== null && query.includes('updated'))).toEqual(
+      sent.filter((query) => query !== null && query.includes('2026-12-21')),
+    );
+  });
+
+  it('opens a link with a day the hub does not take with its rows and the marked problem', async () => {
+    const t = await world(true);
+    mount(t, '?f.activity=1800-01-01..');
+    await table();
+    expect(screen.getByTestId('table.filter.activity.invalid')).toHaveAttribute('data-problem', 'min');
+    expect(numbers()).toHaveLength(3);
+    expect(lastQuery(t)).toBeNull();
+  });
+
+  it('keeps a day range in the browser while the browser reports a zone the hub does not take, the number at the hub', async () => {
+    const zone = reportingZone('CET');
+    try {
+      const t = await world(true);
+      mount(t);
+      await table();
+      fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '2026-12-21' } });
+      // the browser's own day of each row: B and C
+      await waitFor(() => expect(numbers()).toEqual([B, C]));
+      expect(lastQuery(t)).toBeNull();
+      // a year the browser applies is any calendar day, as with the switch off
+      fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '1800-01-01' } });
+      await waitFor(() => expect(numbers()).toHaveLength(3));
+      expect(screen.queryByTestId('table.filter.activity.invalid')).toBeNull();
+      fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
+      await waitFor(() => expect(lastQuery(t)).toEqual({ where: { field: 'number', op: '>=', value: 2 } }));
+    } finally {
+      zone.mockRestore();
+    }
+  });
+
+  it('sends a day range with the zone of the browser, and keeps it in the browser once the hub refused that zone', async () => {
+    const t = await world(true);
+    mount(t);
+    await table();
+    fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '2026-12-21' } });
+    await waitFor(() => expect(lastQuery(t)).toEqual({ where: { field: 'updated', op: '>=', value: '2026-12-21' } }));
+    const target = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target;
+    expect(new URL(`https://hub${target}`).searchParams.get('tz')).toBe(browserZone());
+    cleanup();
+    const zone = reportingZone('Asia/Calcutta');
+    try {
+      const u = await world(true);
+      const answer = u.client.routes.get(`GET /v1/workgroups/${u.wg}/tasks`)!;
+      u.client.on(`GET /v1/workgroups/${u.wg}/tasks`, (body, path) => {
+        if (path.includes('tz=Asia')) throw new HubError('request_invalid', 400, { pointers: ['/tz'] });
+        return answer(body, path);
+      });
+      mount(u);
+      await table();
+      fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '2026-12-21' } });
+      // the hub refused the zone: the day range is the browser's, by the browser's own day
+      await waitFor(() => expect(lastQuery(u)).toBeNull());
+      await waitFor(() => expect(numbers()).toEqual([B, C]));
+    } finally {
+      zone.mockRestore();
+    }
   });
 
   it('works as before while the hub has work management off', async () => {

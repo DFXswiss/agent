@@ -1,7 +1,7 @@
 // U-WEB-hub-table (ADR-906 section 6, invariant 7; WM-25a): the table's ranges over values the hub holds as the hub
 // part of a query - the clauses of the tree, joined with the query field's hub part, and the parameter of the list and
 // of the counters.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { countsTarget } from '../../../src/core/tasks/counts';
 import { withQuery } from '../../../src/core/tasks/filters';
 import { listTarget } from '../../../src/core/tasks/list';
@@ -10,16 +10,29 @@ import {
   HUB_RANGE_FIELDS,
   hubRange,
   hubRangeClauses,
+  hubRangeMode,
   hubRangesFit,
   leftToHub,
   type RangeFilter,
+  toHub,
   withTableQuery,
 } from '../../../src/core/tasks/table';
-import { NO_VIEW_FILTERS, saveView, type ViewBody } from '../../../src/core/tasks/views';
+import { NO_VIEW_FILTERS, parseFilters, saveView, type ViewBody } from '../../../src/core/tasks/views';
+import { markRefused, onRefused, ownZone, refusedCount } from '../../../src/core/work/zone';
 import { setSwitch } from '../work/fixtures';
 import { taskWorld } from './world';
 
 const DATE_FIELD = 'field:0190f000-0000-7000-8000-0000000000f1';
+
+/** The browser reports `zone` as its time zone (`Intl`) until the returned spy is restored. */
+function reportingZone(zone: string) {
+  const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+  return vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+    this: Intl.DateTimeFormat,
+  ) {
+    return { ...original.call(this), timeZone: zone };
+  });
+}
 const range = (column: string, min: string, max: string): RangeFilter => ({ column, kind: 'range', min, max });
 
 describe('the hub ranges of the table', () => {
@@ -85,15 +98,20 @@ describe('the hub ranges of the table', () => {
 
   it('marks a day the hub does not take as a problem of its range while the switch is on, and sends no clause', () => {
     // the hub's days are 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`)
-    expect(checkRange(range('created', '1900-01-01', '2999-12-31'), true)).toEqual({
+    expect(checkRange(range('created', '1900-01-01', '2999-12-31'), 'all')).toEqual({
       bounds: ['1900-01-01', '2999-12-31', false],
       problem: null,
     });
-    expect(checkRange(range('activity', '1800-01-01', ''), true).problem).toBe('min');
-    expect(checkRange(range('created', '', '9999-12-31'), true).problem).toBe('max');
-    expect(checkRange(range('created', '1899-12-31', '3000-01-01'), true)).toEqual({ bounds: null, problem: 'min' });
+    expect(checkRange(range('activity', '1800-01-01', ''), 'all').problem).toBe('min');
+    expect(checkRange(range('created', '', '9999-12-31'), 'all').problem).toBe('max');
+    expect(checkRange(range('created', '1899-12-31', '3000-01-01'), 'all')).toEqual({ bounds: null, problem: 'min' });
+    // the years a date input reports while a year is typed (0002, 0020, 0202) are no days of the hub
+    for (const day of ['0002-12-23', '0020-12-23', '0202-12-23']) {
+      expect(checkRange(range('created', day, ''), 'all').problem).toBe('min');
+    }
+    expect(hubRangeClauses([range('created', '0202-12-23', '')])).toEqual([]);
     // with the switch off nothing changes: the browser takes every calendar day, as before (invariant 11)
-    expect(checkRange(range('activity', '1800-01-01', ''), false)).toEqual({
+    expect(checkRange(range('activity', '1800-01-01', ''), 'off')).toEqual({
       bounds: ['1800-01-01', '', false],
       problem: null,
     });
@@ -102,7 +120,7 @@ describe('the hub ranges of the table', () => {
       problem: null,
     });
     // a date custom field stays the browser's range: its days are not the hub's
-    expect(checkRange(range(DATE_FIELD, '1800-01-01', ''), true).problem).toBeNull();
+    expect(checkRange(range(DATE_FIELD, '1800-01-01', ''), 'all').problem).toBeNull();
     expect(
       hubRangeClauses([
         range('created', '', '9999-12-31'),
@@ -146,18 +164,75 @@ describe('the hub ranges of the table', () => {
   it('leaves a hub range out of the browser filters only while the hub applies it or it is a marked problem', () => {
     const sent = range('number', '2', '');
     const old = range('created', '1800-01-01', '');
-    expect([leftToHub(sent, true, true), leftToHub(sent, true, false), leftToHub(sent, false, true)]).toEqual([
+    expect([leftToHub(sent, 'all', true), leftToHub(sent, 'all', false), leftToHub(sent, 'off', true)]).toEqual([
       true,
       false,
       false,
     ]);
-    // a day the hub does not take narrows nothing while the switch is on, sent or not; off, the browser applies it
-    expect([leftToHub(old, true, true), leftToHub(old, true, false), leftToHub(old, false, false)]).toEqual([
+    // a day the hub does not take narrows nothing while the hub evaluates days, sent or not; off, the browser applies it
+    expect([leftToHub(old, 'all', true), leftToHub(old, 'all', false), leftToHub(old, 'off', false)]).toEqual([
       true,
       true,
       false,
     ]);
-    expect(leftToHub(range(DATE_FIELD, '2026-01-01', ''), true, true)).toBe(false);
+    expect(leftToHub(range(DATE_FIELD, '2026-01-01', ''), 'all', true)).toBe(false);
+    // without the browser's own zone a day range is the browser's (any day), the number the hub's
+    expect([leftToHub(old, 'numbers', true), leftToHub(sent, 'numbers', true)]).toEqual([false, true]);
+  });
+
+  it('sends a day range only while the reads name the browser own zone, the number range always while on', () => {
+    expect([hubRangeMode(false, true), hubRangeMode(true, true), hubRangeMode(true, false)]).toEqual([
+      'off',
+      'all',
+      'numbers',
+    ]);
+    const filters = [range('number', '2', ''), range('created', '2026-12-23', '2026-12-23'), range('activity', '', '')];
+    expect(hubRangeClauses(filters, 'numbers')).toEqual([{ field: 'number', op: '>=', value: 2 }]);
+    expect(hubRangeClauses(filters, 'off')).toEqual([]);
+    expect(hubRangeClauses(filters, 'all')).toHaveLength(3);
+    expect(JSON.parse(withTableQuery(null, filters, 'numbers')!)).toEqual({
+      where: { field: 'number', op: '>=', value: 2 },
+    });
+    expect(withTableQuery(null, [range('created', '2026-12-23', '')], 'numbers')).toBeNull();
+    expect(hubRangesFit(null, filters, 'numbers')).toBe(true);
+    // a day range the browser keeps takes any calendar day, as with the switch off
+    expect(checkRange(range('created', '1800-01-01', ''), 'numbers').problem).toBeNull();
+    expect([toHub(filters[0]!, 'numbers'), toHub(filters[1]!, 'numbers'), toHub(filters[1]!, 'all')]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it('knows the browser own zone: a region the hub takes and has not refused, told to the page when refused', () => {
+    expect(ownZone(() => 'Europe/Zurich')).toBe(true);
+    expect(ownZone(() => 'UTC')).toBe(true);
+    // a form the hub does not take: the request names UTC, not the zone of the browser's clock
+    expect(ownZone(() => 'CET')).toBe(false);
+    expect(ownZone(() => 7)).toBe(false);
+    expect(
+      ownZone(() => {
+        throw new Error('no Intl');
+      }),
+    ).toBe(false);
+    const told: number[] = [];
+    const stop = onRefused(() => told.push(refusedCount()));
+    const before = refusedCount();
+    expect(ownZone(() => 'Asia/Calcutta')).toBe(true);
+    markRefused('Asia/Calcutta');
+    markRefused('Asia/Calcutta');
+    expect(ownZone(() => 'Asia/Calcutta')).toBe(false);
+    expect(told).toEqual([before + 1]);
+    stop();
+    markRefused('America/Buenos_Aires');
+    expect(told).toHaveLength(1);
+  });
+
+  it('reads a saved view and a link with a day the hub does not take as a range with a marked problem', () => {
+    const filters = parseFilters({ created: { from: '1800-01-01' }, activity: { to: '0202-12-23' } });
+    expect(filters.ranges).toEqual([range('created', '1800-01-01', ''), range('activity', '', '0202-12-23')]);
+    expect(filters.ranges.map((filter) => checkRange(filter as RangeFilter, 'all').problem)).toEqual(['min', 'max']);
+    expect(hubRangeClauses(filters.ranges, 'all')).toEqual([]);
   });
 
   it('refuses to save a view with a day the hub does not take while the switch is on, and saves it while off', async () => {
@@ -182,6 +257,15 @@ describe('the hub ranges of the table', () => {
     setSwitch(t.store, false);
     await saveView(t.context, t.org, view);
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // switched on in a browser that reports `CET`: the day range stays the browser's, which takes any day
+    setSwitch(t.store, true);
+    const zone = reportingZone('CET');
+    try {
+      await saveView(t.context, t.org, { ...view, name: 'Old in CET' });
+    } finally {
+      zone.mockRestore();
+    }
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
   });
 
   it('sends the ranges to the list in its order of the latest activity and to the counters', () => {
