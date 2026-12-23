@@ -290,3 +290,33 @@ def test_writes_of_a_user_without_eligible_devices_notify_nobody(desk: Desk, pub
     assert _hints(published) == []
     assert desk.world.rows("SELECT 1 FROM hub.credential_notice WHERE owner_id = %s", stranger.id) == []
     assert uuid.UUID(stranger.id).version == 7
+
+
+def test_an_organization_holds_a_primary_record_of_the_second_programs_subscription_only(desk: Desk) -> None:
+    """`records.put_record` with `owner_kind` `org` (ADR-1882 as amended): only a kind of `ORG_PRIMARY_KINDS` - a
+    first-program subscription of the organization is `403 forbidden` there, before anything is read or written (the
+    device route checks the writer first; the guard stays as defence in depth)."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    org = uuid.UUID(desk.scene.org)
+    author = records.Author(id=org, kind="device", sig_public=bytes(32))
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for kind in ("claude_subscription", "github", "anthropic_api_key"):
+            with pytest.raises(HubError) as refused:
+                records.put_record(
+                    connection,
+                    owner=org,
+                    kind=kind,
+                    record={},
+                    expected_version=0,
+                    author=author,
+                    now=desk.hub.clock(),
+                    root_key=desk.hub.config.platform_root_key,
+                    owner_kind=records.ORG,
+                )
+            assert refused.value.code == "forbidden"
+        assert records.primary_kind(records.ORG, "openai_subscription")
+        assert records.primary_kind(records.USER, "claude_subscription")
+        rows = connection.execute("SELECT count(*) FROM hub.credential WHERE owner_id = %s", (org,)).fetchone()
+        assert rows == (0,)

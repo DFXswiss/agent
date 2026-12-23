@@ -96,6 +96,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
   `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
   failed read; ADR-1417, addendum "Every silent wait names its reason").
+  A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
+  2026-12-22).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
   row `closed` once it is merged or closed (ADR-1417, addendum "Every open pull request").
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
