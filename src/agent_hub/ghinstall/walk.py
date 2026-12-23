@@ -96,9 +96,11 @@ OWNER = (
 )
 MEMBERS = (
     "INSERT INTO hub.gh_installation_repo (installation_id, repository_id, full_name, removed, seq, written_at, source)"
-    " SELECT %s, t.id, t.name, t.removed, %s, %s, %s FROM unnest(%s::bigint[], %s::text[], %s::boolean[])"
+    " SELECT %s::bigint, t.id, t.name, t.removed, %s::bigint, %s::timestamptz, %s::text"
+    " FROM unnest(%s::bigint[], %s::text[], %s::boolean[])"
     " AS t(id, name, removed) ON CONFLICT (installation_id, repository_id) DO UPDATE SET"
-    " full_name = EXCLUDED.full_name, removed = EXCLUDED.removed, seq = EXCLUDED.seq, written_at = EXCLUDED.written_at, source = EXCLUDED.source"
+    " full_name = EXCLUDED.full_name, removed = EXCLUDED.removed, seq = EXCLUDED.seq,"
+    " written_at = EXCLUDED.written_at, source = EXCLUDED.source"
 )
 """Up to `BATCH` repositories of one installation as held or removed, by the delivery `seq` (`source` `delivery`) or
 by the read (seq null, `source` `read`, `agent_hub.ghinstall.compare`)."""

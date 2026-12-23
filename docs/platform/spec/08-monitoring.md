@@ -419,6 +419,14 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
     An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
     `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
+- Metric: `agent_hub_github_installation_deliveries_total` (the stored deliveries of the events `installation`, `installation_repositories`, `installation_target` and `repository` the job `ghinstall.pass` walked, by event and outcome - `projected`, `unchanged`, `skipped`, `refused` for a delivery that is no App's own webhook's or names another App, `failed`; ADR-2032 S5a) /
+  `agent_hub_github_installation_compared_total` (answers of the hub's read of an installation's repositories compared with the mirror, by outcome - `equal`, `settling`, `differs`, `seeded`, `capped`, `other_app`) /
+  `agent_hub_github_installation_differences_total` (differences of the mirror's repositories of an installation from the read that held through the settling time - two answers at least 120 s apart -, by cause - `missing`, `extra`, `name`, `deleted` -, each counted once while it holds) / `agent_hub_github_installation_differing` (those that hold at the newest comparison of each installation) /
+  `agent_hub_github_installation_failures_total` (failures of the walk and the comparison by stage - `observe`, `apply`, `compare` -, none of which reached the read or a request)
+  - Type: counter, `agent_hub_github_installation_differing` a gauge
+  - Labels: `event`, `outcome`, `cause`, `stage`
+  - Source: the hub process, cumulative since its start, no statement and no table (`agent_hub.ghinstall.figures`); every series of the fixed grid from zero while the switch `github_mirror_refs` is on, none while it is off.
+  - Reading: a clean day is a UTC day on which `sum(increase(agent_hub_github_installation_differences_total[1d]))` is 0 while `sum(increase(agent_hub_github_installation_compared_total{outcome=~"equal|settling|differs"}[1d]))` is above 0; no alert rule reads them yet.
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`

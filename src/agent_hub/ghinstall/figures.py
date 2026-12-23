@@ -5,11 +5,11 @@ with the data; every series of the fixed grid is written from zero while the swi
 while it is off (`switch`, set by the job's pass):
 
 - `agent_hub_github_installation_deliveries_total{event,outcome}`: the walked deliveries by event and outcome
-  (`walk.OUTCOMES`);
+  (`WALK_OUTCOMES`);
 - `agent_hub_github_installation_compared_total{outcome}`: the answers of the installation's read compared, by
-  outcome (`compare.OUTCOMES`);
+  outcome (`COMPARE_OUTCOMES`);
 - `agent_hub_github_installation_differences_total{cause}`: the differences that held through the settling time,
-  each counted once while it holds (`compare.CAUSES`) - the figure of a clean day;
+  each counted once while it holds (`CAUSES`) - the figure of a clean day;
 - `agent_hub_github_installation_differing{cause}`: the differences that hold at the newest comparison of each
   installation, a gauge;
 - `agent_hub_github_installation_failures_total{stage}`: a failed `observe` of the read, a delivery the walk could not

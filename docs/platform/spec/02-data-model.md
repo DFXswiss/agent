@@ -1458,6 +1458,20 @@ audit row.
   - Notes: the running totals the mirror's figures read (ADR-2032 S3a, `agent_hub.ghmirror.totals`, amendment of 2026-12-23): `count` per outcome and name of `gh_count` over every day, `difference` per subject and cause of `gh_compare`, `reason` per kind and cause of the open reasons of `gh_sync_reason`;
     each moved in the same statement as the rows it totals (the projector's and the comparison's `COUNT`, the reasons' `OPEN`, `CLOSE`, `REPAIR`), so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows whatever the counted tables hold;
     an outcome keeps at most `totals.NAMES_MAX` names of events or actions and adds every further one to `other`; `agent-hub ghmirror totals` counts the rows again in one snapshot, page by page by their keys, and names each drift (class `3c`); not exported
+- Table: `gh_owner` **(new, ADR-2032 S5a)**
+  - Columns: `id` bigint PK (GitHub's account ID), `login` (lower case), `kind` (`organization`, `user`, `enterprise`), `seq` NULL, `written_at`, `source` (`delivery`, `import`, `read`; `seq` set exactly for `delivery`)
+  - Notes: a GitHub account an installation of a platform App belongs to, from the `installation` deliveries of the App's own webhook, renamed by `installation_target` (`agent_hub.ghinstall.walk`, `20261223115728_github_mirror_installations`); a later delivery replaces it (class `3c`); not exported
+- Table: `gh_installation` **(new, ADR-2032 S5a)**
+  - Columns: `id` bigint PK (GitHub's installation ID), `app_id`, `account_id` NULL, `account_login` NULL, `target_type` NULL, `repository_selection` NULL (`all`, `selected`), `permissions` text[] (`<permission>:<level>`), `events` text[], `suspended`, `deleted`,
+    `repos_known`, `unknown_reason` NULL (`selection`, `listing`; set exactly while `repos_known` is false), `as_of` (GitHub's `installation.updated_at`), `seq` NULL, `written_at`, `source`
+  - Notes: an installation as the newest delivery of its App's own webhook names it - only an `app` hook of that App speaks for it -, ordered by GitHub's time, a tie the later delivery, `deleted` final;
+    a row the hub's read of the installation's repositories wrote (`source` `read`) names only the App, until a delivery names the rest; the set of repositories is unknown after a change of the selection (cap 19) or a `created` without a list, until the read seeds it (class `3c`); not exported
+- Table: `gh_installation_repo` **(new, ADR-2032 S5a)**
+  - Columns: (`installation_id`, `repository_id`) PK, `full_name` (lower case), `removed`, `seq` NULL, `written_at`, `source`; partial index (`installation_id`, `repository_id`) WHERE NOT `removed` (`gh_installation_repo_held`)
+  - Notes: whether an installation holds a repository, in the order of arrival of `installation` `created`, `installation_repositories` and, for an installation of every repository, its `repository` deliveries, or as the read seeded it; a removal is a flag, no row is deleted (class `3c`); not exported
+- Table: `gh_installation_position` **(new, ADR-2032 S5a)**
+  - Columns: `id` smallint PK (1), `seq` (the walk's position in `github_delivery_raw`), `moved_at` NULL
+  - Notes: the position of the job `ghinstall.pass`, seeded at 0 by the migration (class `cursor`); its one read of the next delivery goes by the partial index `github_delivery_raw_installations` on `github_delivery_raw` (`seq`) WHERE `event` is one of `installation`, `installation_repositories`, `installation_target`, `repository`; not exported
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`,`handoff_skipped`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
@@ -2270,6 +2284,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
+  - Tables (ADR-2032 S5a): `gh_owner`, `gh_installation`, `gh_installation_repo` (from the App's deliveries in the append-only `github_delivery_raw` and the hub's read of each installation's repositories every 300 s; `20261223115728_github_mirror_installations`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
@@ -2284,7 +2299,8 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
-    `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
+    `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`),
+    `gh_installation_position` (the position of the walk of the installations, ADR-2032 S5a; `20261223115728_github_mirror_installations`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)
 - Class: `additive`

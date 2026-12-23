@@ -308,6 +308,17 @@ The job yields to the App's other uses: below 1 000 remaining points of the App'
 - `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
+### 2.6 The installations of the mirror (ADR-2032 S5a, switch `github_mirror_refs`; added 2026-12-23)
+
+While the switch `github_mirror_refs` is on, the job `ghinstall.pass` writes GitHub's own facts of the installations of the platform's Apps (`hub.gh_installation`, `hub.gh_installation_repo`, `hub.gh_owner`) from the stored deliveries of the App's own webhook, and compares each answer of the hub's existing read of an installation's repositories (every 300 seconds, §2.1) with them.
+It adds no request to GitHub and changes nothing anyone reads: the binding of §2.4 and `APP_HOOK_HANDOFF` stay as they are, and nothing reads these tables to decide anything.
+Switching it on for an environment is a one-line change of `src/agent_hub/features.json` in a pull request; GitHub sends `installation` and `installation_repositories` to every App's webhook without a subscription, and `repository` (needed only for an installation of every repository) while the App subscribes to it (table "Permissions per event" of §2.4).
+- What the figures say (08-monitoring.md): `agent_hub_github_installation_compared_total{outcome="seeded"}` rises once per installation that sent no `created` since the hook, whose set the read then writes; afterwards each answer is `equal`, `settling` or `differs`.
+- A clean day is a UTC day on which `agent_hub_github_installation_differences_total` rose by nothing while comparisons ran; a difference counts only when two answers at least 120 seconds apart show it, so a delivery seconds late never counts.
+- A difference by cause: `missing` or `extra` means a delivery of `installation_repositories` (or, for an installation of every repository, of `repository`) did not reach the hub or arrived out of order - check the ledger of §2.5 for that hook; `name` a rename the mirror did not see; `deleted` an installation the mirror holds deleted that the read still reaches.
+- `refused` deliveries of `agent_hub_github_installation_deliveries_total`: a delivery of these events through an `owner` hook, or one naming another App than its hook's; none is expected, so a rising count names a hook to look at.
+- The removal of the installation reads (plan section 8, S5, behind `github_mirror_installations`) comes with a later part, after seven days in production without an unexplained difference.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
