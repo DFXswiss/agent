@@ -72,7 +72,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
 - **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
   which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
   reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
-  and only while the provider is verified (`agent_hub.deliveryledger.sources`).
+  and only while the provider is verified (`agent_hub.deliveryledger.sources`). `hook_redeliver` (S1c) asks GitHub to
+  send one listed attempt again (`POST /app/hook/deliveries/{id}/attempts`) and `hook_address` reads where the
+  webhook posts (`GET /app/hook/config`), sent the same way; `_send` admits each only under the provider's lock while
+  it is verified and no refusal stands (`_admit_verified`), so a source kept across a refusal sends nothing.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -181,15 +184,24 @@ def _folded(query: str) -> str:
 
 class DfxAppError(Exception):
     """A refusal of the provider or a failed call (module docstring): `code`, GitHub's `status` when there was one,
-    `reset_at` (epoch seconds) of a rate limit and GitHub's `message`; never a body, header, key or token."""
+    `reset_at` (epoch seconds) of a rate limit and GitHub's `message`; never a body, header, key or token.
+    `named_at` is the time GitHub's answer itself names (`Retry-After`, or the reset with no points
+    left), None when `reset_at` is the client's own hold of an answer that names none."""
 
     def __init__(
-        self, code: str, status: int | None = None, *, reset_at: float | None = None, message: str | None = None
+        self,
+        code: str,
+        status: int | None = None,
+        *,
+        reset_at: float | None = None,
+        named_at: float | None = None,
+        message: str | None = None,
     ) -> None:
         super().__init__(code if status is None else f"{code} ({status})")
         self.code = code
         self.status = status
         self.reset_at = reset_at
+        self.named_at = named_at
         self.message = message
 
 
@@ -548,12 +560,14 @@ class DfxAppProvider:
         app: bool = False,
         installation: int | None = None,
         ledger: bool = False,
+        verified: bool = False,
     ) -> tuple[int, httpx.Headers, bytes]:
         """One request; `app` marks one with the App's JWT, whose answer the meter takes as the App's own bucket, and
         `installation` the installation whose token it carries when that is not the provider's own (`_meter_of`). A
         request of the ledger (`ledger`, `hook_page`) waits also for the ledger's own hold; its answer goes to the meter
         and to the ledger's own reading of the App's JWT limit (`_ledger_reading`), never to the guard, and a rate limit
-        answer to it holds only the ledger (`_ledger_hold`) (ADR-2032 S1a, the App's budget)."""
+        answer to it holds only the ledger (`_ledger_hold`) (ADR-2032 S1a, the App's budget). A request of `verified`
+        (S1c's `hook_redeliver` and `hook_address`) is admitted last, right before it is sent (`_admit_verified`)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
         self._admitted(resource, app=app, installation=installation)
         if ledger and self._ledger_hold > self._clock():
@@ -561,6 +575,8 @@ class DfxAppProvider:
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
+        if verified:
+            self._admit_verified()
         status, answer_headers, body = self._exchange(
             method, path, headers, json, params, identity=self._meter_of(app, installation)
         )
@@ -578,8 +594,26 @@ class DfxAppProvider:
             else:
                 self.guard.hold(until)
                 self.held(resource, until, now, app=app, installation=installation)
-            raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
+            named = ledger_listing.answered(status, answer_headers, now).retry_at
+            raise DfxAppError("rate_limited", status, reset_at=until, named_at=named, message=_rest_message(body))
         return status, answer_headers, body
+
+    def _admit_verified(self) -> None:
+        """Admit a request of S1c only while the provider is verified and no refusal stands, decided under the
+        lock of `_refuse` and `verify`, so no request is admitted after a refusal; else the refusal's code,
+        `unverified` before any verification.
+        The lock is taken without waiting and released before the request leaves: while another thread holds the
+        provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the
+        provider, such as a kept token's lookup - nothing is admitted (`provider_busy`), so the pass's deadline and
+        its reading of the address are never passed by a wait here.
+        A request admitted before a refusal is sent and runs to its end."""
+        if not self._lock.acquire(blocking=False):
+            raise DfxAppError("provider_busy")
+        try:
+            if self._verified is None or self._refusal is not None:
+                raise DfxAppError(self._refusal or "unverified")
+        finally:
+            self._lock.release()
 
     def _app_get(self, path: str) -> tuple[int, Any]:
         status, _headers, body = self._send("GET", path, f"Bearer {app_jwt(self._app, self._clock())}", app=True)
@@ -865,6 +899,46 @@ class DfxAppProvider:
             ledger=True,
         )
         return status, body, headers.get("link")
+
+    def hook_redeliver(self, attempt_id: int) -> ledger_listing.Answered:
+        """GitHub's answer to the redelivery of the App webhook's attempt `attempt_id` (`POST
+        /app/hook/deliveries/{id}/attempts`, ADR-2032 S1c) with the App's JWT, as `hook_page` sends: a rate limit
+        answer, which `_send` raises after holding the ledger only, is GitHub's status with the time
+        GitHub's answer names (`named_at`), None when it names none, so the ledger holds the hook by
+        its own waits; every other failure raises its `DfxAppError`, also a provider refused or not yet verified
+        before anything leaves (`_admit_verified`)."""
+        try:
+            status, headers, _body = self._send(
+                "POST",
+                ledger_listing.attempts_path(attempt_id),
+                f"Bearer {app_jwt(self._app, self._clock())}",
+                app=True,
+                ledger=True,
+                verified=True,
+            )
+        except DfxAppError as failed:
+            if failed.code == "rate_limited" and failed.status is not None:
+                return ledger_listing.Answered(failed.status, failed.named_at, True)
+            raise
+        return ledger_listing.answered(status, headers, self._clock())
+
+    def hook_address(self) -> str | None:
+        """The URL the App's own webhook posts to (`GET /app/hook/config`, ADR-2032 S1c) with the App's JWT, as
+        `hook_page` sends; None when GitHub's answer names none. A failed request raises its `DfxAppError`, also a
+        provider refused or not yet verified before anything leaves (`_admit_verified`)."""
+        status, _headers, body = self._send(
+            "GET",
+            ledger_listing.CONFIG_PATH,
+            f"Bearer {app_jwt(self._app, self._clock())}",
+            app=True,
+            ledger=True,
+            verified=True,
+        )
+        found = _json(body)
+        if status != 200 or not isinstance(found, dict):
+            raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
+        url = found.get("url")
+        return url if isinstance(url, str) else None
 
     def hook_budget(self, now: float) -> int | None:
         """The points of the App's own JWT limit the ledger's last answer left at `now` (`listing.Source.budget`): 0

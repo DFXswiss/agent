@@ -20,13 +20,12 @@ the lanes of `hub.github_budget_hour` give the share of background work.
   the executors' and the hub's own clients' - `hub_meter`, ADR-1914 section 2a -, which never use `background`), while
   the endpoints, callers and tasks name the executors' requests only.
 
-Every statement reads one identity and resource through the primary key's prefix and ranks in the database
-(`row_number`), so the answer holds at most `top` rows per list and hour (ADR-1191).
+Every statement reads one identity, resource and window and ranks in the database (`row_number`), so the answer holds
+at most `top` rows per list and hour (ADR-1191); the call rows of the window are read once (`CALL_ROWS`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -42,33 +41,31 @@ DEFAULT_TOP = 10
 MAX_TOP = 25
 
 _RANGE = "identity = %(identity)s AND resource = %(resource)s AND hour >= %(start)s AND hour <= %(end)s"
-OUTCOME_ROWS = (
-    f"SELECT hour, outcome, sum(calls) FROM hub.github_call_hour WHERE {_RANGE} GROUP BY hour, outcome ORDER BY hour"
+
+BY_OUTCOME = 3
+"""`GROUPING(hour, outcome, endpoint, kind)` of the set `(hour, outcome)`: the requests per hour and outcome."""
+BY_ENDPOINT = 5
+"""... of the set `(hour, endpoint)`: the endpoints of each hour."""
+BY_CALLER = 6
+"""... of the set `(hour, kind)`: the callers of each hour."""
+ENDPOINT_WINDOW = 13
+"""... of the set `(endpoint)`: the endpoints of the whole window."""
+CALLER_WINDOW = 14
+"""... of the set `(kind)`: the callers of the whole window."""
+CALL_ROWS = (
+    "SELECT grouped, hour, outcome, endpoint, kind, counted, total FROM (SELECT grouped, hour, outcome, endpoint, kind,"
+    " counted, total, row_number() OVER (PARTITION BY grouped, hour ORDER BY counted DESC, total DESC, endpoint, kind)"
+    " AS rank FROM (SELECT GROUPING(hour, outcome, endpoint, kind) AS grouped, hour, outcome, endpoint, kind,"
+    " coalesce(sum(calls) FILTER (WHERE outcome = 'counted'), 0) AS counted, sum(calls) AS total"
+    f" FROM hub.github_call_hour WHERE {_RANGE}"
+    " GROUP BY GROUPING SETS ((hour, outcome), (hour, endpoint), (hour, kind), (endpoint), (kind))) sets) ranked"
+    f" WHERE grouped = {BY_OUTCOME} OR rank <= %(top)s ORDER BY grouped, hour, rank"
 )
-
-
-def _ranked(column: str) -> str:
-    """The `top` largest values of `column` per hour by counted requests (`row_number` in the database)."""
-    return (
-        f"SELECT hour, {column}, counted, total FROM (SELECT hour, {column}, counted, total, row_number() OVER"
-        f" (PARTITION BY hour ORDER BY counted DESC, total DESC, {column}) AS rank FROM (SELECT hour, {column},"
-        " coalesce(sum(calls) FILTER (WHERE outcome = 'counted'), 0) AS counted, sum(calls) AS total"
-        f" FROM hub.github_call_hour WHERE {_RANGE} GROUP BY hour, {column}) grouped) ranked"
-        f" WHERE rank <= %(top)s ORDER BY hour, rank"
-    )
-
-
-def _window(column: str) -> str:
-    """The `top` largest values of `column` over the whole window."""
-    return (
-        f"SELECT {column}, coalesce(sum(calls) FILTER (WHERE outcome = 'counted'), 0) AS counted, sum(calls) AS total"
-        f" FROM hub.github_call_hour WHERE {_RANGE} GROUP BY {column} ORDER BY counted DESC, total DESC, {column}"
-        " LIMIT %(top)s"
-    )
-
-
-ENDPOINT_ROWS, CALLER_ROWS = _ranked("endpoint"), _ranked("kind")
-ENDPOINT_TOTAL, CALLER_TOTAL = _window("endpoint"), _window("kind")
+"""Every figure of `hub.github_call_hour` the breakdown shows, from one read of the window's rows (V63, ADR-1191): the
+requests per hour and outcome, and the `top` endpoints and callers by counted requests per hour and over the whole
+window, ranked in the database. Each set is told by its `GROUPING` (`BY_OUTCOME` to `CALLER_WINDOW`); a set's rows
+come in the order of their hour and rank. Until V63's repair five statements each read the same rows: at 4,320,000
+rows (20 budgets, 300 labels in each of 720 hours) each took 9 ms of a request, and the request 116 ms on CI."""
 TASK_ROWS = (
     "SELECT hour, task_id::text, calls FROM (SELECT hour, task_id, calls, row_number() OVER (PARTITION BY hour ORDER BY"
     f" calls DESC, task_id) AS rank FROM hub.github_task_hour WHERE {_RANGE}) ranked WHERE rank <= %(top)s"
@@ -133,10 +130,6 @@ class Breakdown:
     total: Part
 
 
-def _ranked_rows(rows: Sequence[Any]) -> list[Ranked]:
-    return [Ranked(str(name), int(counted), int(total)) for name, counted, total in rows]
-
-
 def read(connection: Any, identity: str, resource: str, *, now: datetime, hours: int, top: int) -> Breakdown:
     """The breakdown of `identity` and `resource` for the last `hours` hours, the current one included (module
     docstring)."""
@@ -154,13 +147,18 @@ def read(connection: Any, identity: str, resource: str, *, now: datetime, hours:
         return parts.setdefault(hour, Part())
 
     total = Part()
-    for hour, outcome, count in connection.execute(OUTCOME_ROWS, params).fetchall():
-        part(hour).outcomes[str(outcome)] = int(count)
-        total.outcomes[str(outcome)] += int(count)
-    for hour, name, counted, sum_all in connection.execute(ENDPOINT_ROWS, params).fetchall():
-        part(hour).endpoints.append(Ranked(str(name), int(counted), int(sum_all)))
-    for hour, name, counted, sum_all in connection.execute(CALLER_ROWS, params).fetchall():
-        part(hour).callers.append(Ranked(str(name), int(counted), int(sum_all)))
+    for grouped, hour, outcome, endpoint, kind, counted, sum_all in connection.execute(CALL_ROWS, params).fetchall():
+        if grouped == BY_OUTCOME:
+            part(hour).outcomes[str(outcome)] = int(sum_all)
+            total.outcomes[str(outcome)] += int(sum_all)
+        elif grouped == BY_ENDPOINT:
+            part(hour).endpoints.append(Ranked(str(endpoint), int(counted), int(sum_all)))
+        elif grouped == BY_CALLER:
+            part(hour).callers.append(Ranked(str(kind), int(counted), int(sum_all)))
+        elif grouped == ENDPOINT_WINDOW:
+            total.endpoints.append(Ranked(str(endpoint), int(counted), int(sum_all)))
+        else:  # CALLER_WINDOW, the last set
+            total.callers.append(Ranked(str(kind), int(counted), int(sum_all)))
     for hour, task, calls in connection.execute(TASK_ROWS, params).fetchall():
         part(hour).tasks.append((str(task), int(calls)))
     for hour, calls in connection.execute(TASK_SUMS, params).fetchall():
@@ -170,7 +168,5 @@ def read(connection: Any, identity: str, resource: str, *, now: datetime, hours:
         part(hour).counted_lanes, part(hour).background = int(counted), int(background)
         total.counted_lanes += int(counted)
         total.background += int(background)
-    total.endpoints = _ranked_rows(connection.execute(ENDPOINT_TOTAL, params).fetchall())
-    total.callers = _ranked_rows(connection.execute(CALLER_TOTAL, params).fetchall())
     total.tasks = [(str(task), int(calls)) for task, calls in connection.execute(TASK_TOTAL, params).fetchall()]
     return Breakdown(identity, resource, sorted(parts.items(), key=lambda entry: entry[0]), total)

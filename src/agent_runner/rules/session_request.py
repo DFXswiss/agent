@@ -26,7 +26,7 @@ import asyncio
 from typing import Any
 
 from agent_runner.credentials import cache
-from agent_runner.rules import early_stop, moved_target, questions
+from agent_runner.rules import early_stop, moved_target, questions, switches
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents.guest_features import current_guest
@@ -115,6 +115,8 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
 
 AMENDERS = [
     RequestAmender("rules.personal", amend),
+    # pull-request-records.md: the hub's switches the session rules are stated by, also for a resumed session
+    RequestAmender("rules.switches", switches.amend, on_resume=True),
     # ADR-2194: the hub's question rule, also for a resumed session (its guest keeps the newest start's rule)
     RequestAmender("rules.questions", questions.amend, on_resume=True),
     # #2194: the hub's early-stop rule, also for a resumed session (its guest keeps the newest start's rule)

@@ -194,7 +194,6 @@ export const counts = (open_blockers: number, todos_left: number) => ({
   open_blockers,
   todos_left,
   contained_open_todos: 0,
-  agreement: { agreed: 0, differed: 0 },
 });
 
 /** The hub's row of the pull request with what the records add. */
