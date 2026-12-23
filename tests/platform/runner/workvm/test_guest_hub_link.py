@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.relay.grants import TOKEN_RE
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import service
@@ -112,7 +113,7 @@ def test_the_devices_forms_of_the_guest_link_answers_are_the_contracts() -> None
     assert grant["properties"]["hub"]["pattern"] == f"^{service.GUEST_HUB.pattern}$"
     common = json.loads((REPO_ROOT / "contracts" / "common.json").read_text(encoding="utf-8"))["$defs"]
     assert grant["properties"]["code"] == {"$ref": "../common.json#/$defs/b64u_32"}
-    assert common["b64u_32"]["pattern"] == f"^{service.TOKEN_RE.pattern}$"  # the relay grants' form, reused
+    assert common["b64u_32"]["pattern"] == f"^{TOKEN_RE.pattern}$"  # the relay grants' form, reused
     assert entry["properties"]["vm_id"] == {"$ref": "../common.json#/$defs/workvm_id"}
     assert common["workvm_id"]["pattern"] == f"^{service.GUEST_VM_ID.pattern}$"
 

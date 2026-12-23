@@ -1186,7 +1186,7 @@ machine-id at first boot (cloud-init new instance-id).
   An answer of a new link outside its contract is a failed ask for it, so no VM is handed a code or an address of another form.
   A code counts as handed over only when the VM's ask with it answered; a code no waiting ask took, or whose ask failed, is asked for again in the next pass unless the hub names an enrolled link of the VM.
   A health pass that is cancelled cancels its link phase with it, so no link is asked for after its asks are gone.
-  While the switch is on, an ask that could not even run counts as a failed ask: the VM's last own answer no longer spares an ask; with the switch off it is only logged, as before.
+  An ask that could not even run is logged and its VM's last own answer no longer spares an ask, also when the switch is turned on later; while the switch is on it also counts as a failed ask, with the switch off nothing else changes.
   A VM that holds a link and has no answer of an own ask since the runner started, or whose last own ask failed, is asked at once, as no state of the hub spares its ask.
   Only a VM the hub's state could spare, or one that is to carry a code, waits for the link phase's word on it, at most until the phase ends; without a word in time it is asked with `list`.
   So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.

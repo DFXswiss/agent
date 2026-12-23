@@ -685,14 +685,15 @@ def test_a_probe_that_cannot_run_counts_as_a_failed_ask_and_a_later_live_spares_
     assert sum(line.startswith(f"runner.workvm step_failed step=health_pass workvm_id={vm_id}") for line in world.logs)
 
 
-def test_a_probe_that_cannot_run_without_the_guest_links_is_only_logged_as_before(world: World) -> None:
-    """Review 1 of #2336: with the switch `guest_hub_link` off a probe that raised is logged by the pass's step and
-    changes nothing else, as on develop: the VM keeps its last own answer and its silence does not start."""
+def test_a_probe_that_raised_with_the_links_off_starts_no_silence_and_spares_no_later_ask(world: World) -> None:
+    """Review 1 of #2336, passes 1 and 2: with the switch `guest_hub_link` off a probe that raised is logged by the
+    pass's step and its silence does not start, as on develop; it drops the VM's last own answer, so when the switch
+    is turned on before that answer is `own_ask_max_s` old and the hub reads the VM `live`, the VM is asked itself."""
+    states: dict[str, GuestState] = {}
 
-    async def body(vms: WorkVms) -> tuple[str, Any, Any, bool]:
+    async def body(vms: WorkVms) -> tuple[str, bool, bool, bool]:
         vm = await vms.obtain(session(), scope="task", cpus=4)
-        await vms.health_pass()
-        before = vms.asked.get(vm.id)
+        await vms.health_pass()  # links off: asked, it answers
         plain = vms.deps.shell_for
 
         def broken(_vm: WorkVm) -> Any:
@@ -700,15 +701,22 @@ def test_a_probe_that_cannot_run_without_the_guest_links_is_only_logged_as_befor
 
         vms.deps.shell_for = broken
         world.now += timedelta(seconds=30)
-        await vms.health_pass()
+        await vms.health_pass()  # links off: the probe raises
+        forgotten, silent = vm.id not in vms.asked, vm.id in vms.silent
         vms.deps.shell_for = plain
-        return vm.id, before, vms.asked.get(vm.id), vm.id in vms.silent
+        _linking(vms, states)
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
+        world.now += timedelta(seconds=30)
+        world.shell_calls.clear()
+        await vms.health_pass()  # links on, 60 s after the last own answer: not spared on it
+        return vm.id, forgotten, silent, vm.id in vms.asked
 
-    vm_id, before, after, silent = world.run(body)
-    assert before is not None
-    assert after == before
+    vm_id, forgotten, silent, asked_again = world.run(body)
+    assert forgotten
     assert not silent
     assert sum(line.startswith(f"runner.workvm step_failed step=health_pass workvm_id={vm_id}") for line in world.logs)
+    assert _asks(world, vm_id) == ["list"]
+    assert asked_again
 
 
 def test_a_code_whose_ask_failed_is_not_handed_over_and_the_next_pass_asks_for_a_link_again(world: World) -> None:

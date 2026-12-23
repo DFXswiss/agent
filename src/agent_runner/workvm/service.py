@@ -57,6 +57,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.github.app_form import TIME_RE
 from agent_runner.metrics.device import lima_home
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.queries.analysis_api import ENTITY_ID_RES
 from agent_runner.relay.grants import TOKEN_RE
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.moving import moves_of
@@ -225,8 +226,8 @@ GUEST_ENTRY_FIELDS = frozenset({"vm_id", "link", "state", "enrolled"})
 """The fields of an entry of `GET /v1/device/guest-links`: all required, no other (the contract closes the object)."""
 GUEST_LINKS_MAX = 128
 """The entries of `links` the contract allows in one answer (its `maxItems`, the hub's `store.LINKS_MAX`)."""
-GUEST_VM_ID = re.compile(r"wvm-[0-9a-f]{8}")
-"""The form of a work VM's ID (`contracts/common.json#/$defs/workvm_id`), matched whole."""
+GUEST_VM_ID = ENTITY_ID_RES["workvm"]
+"""The form of a work VM's ID (`contracts/common.json#/$defs/workvm_id`), matched whole: the analysis reads' form."""
 GUEST_GRANT_FIELDS = frozenset({"link", "code", "expires_at", "hub"})
 """The fields of an answer of `POST /v1/device/guest-links`: all required, no other (the contract closes the object)."""
 GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")

@@ -4067,9 +4067,10 @@ class WorkVms:
         through the hub, and this pass starts no process for it - until the `own_ask_max_s` of this pass's answer
         (`GuestState.own_ask_max_s`, the hub's figure, rule E-76) after the VM last answered an ask itself, when it is
         asked as before; an answer that names no such figure spares no VM. A failed ask counts as before and the VM is
-        asked at every pass until it answers (`_ask_failed`); while the guest links are on, so does a probe that raised
-        (it is logged in either case). Every other VM is asked as before. A cancelled pass cancels and reaps its link
-        phase before the cancellation goes on.
+        asked at every pass until it answers (`_ask_failed`); while the guest links are on, so does a probe that raised.
+        A probe that raised is logged and drops the VM's last own answer in either case, so no later pass with the links
+        on spares the VM on an answer older than that failure; with the links off nothing else changes. Every other VM
+        is asked as before. A cancelled pass cancels and reaps its link phase before the cancellation goes on.
 
         The link phase (`_link_phase`) runs beside the asks of the VMs and ends after `LINK_PHASE_SECONDS` at most: it
         reads the hub's state of the device's links once (`Deps.guest_states`), then asks the hub for the link of each
@@ -4127,7 +4128,8 @@ class WorkVms:
             try:
                 result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
             except Exception:  # `_step` logs it; with the guest links on it also counts as a failed ask (Review 2)
-                if linking:  # only a hub's `live` spares an ask on the last own answer; off, it stays as it was
+                self.asked.pop(vm.id, None)  # always: no later pass with the links on is spared on an older answer
+                if linking:  # the silence and the hand-over only with the links on; off, nothing else changes
                     await self._ask_failed(vm, stdin)
                 raise
             if result.returncode == 0:
