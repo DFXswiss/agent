@@ -239,7 +239,6 @@ describe('ActionGroup', () => {
       mount(<ActionGroup more={[action('edit', 'Edit')]} />);
       fireEvent.click(screen.getByTestId('calm.actions.more'));
       expect(screen.getByRole('menu')).toHaveAttribute('data-up', 'true');
-      expect(screen.getByRole('menu').className).toContain('bottom-full');
       fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
       expect(screen.queryByRole('menu')).toBeNull();
     } finally {
@@ -247,6 +246,5 @@ describe('ActionGroup', () => {
     }
     fireEvent.click(screen.getByTestId('calm.actions.more'));
     expect(screen.getByRole('menu')).toHaveAttribute('data-up', 'false');
-    expect(screen.getByRole('menu').className).toContain('top-full');
   });
 });

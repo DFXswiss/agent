@@ -76,17 +76,14 @@ export function ActionGroup(props: ActionGroupProps) {
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const [up, setUp] = useState(false);
-  // before the opened menu is painted: above its button where below it would be covered (`opensUp`)
+  // before the opened menu is painted: above its button where below it would be covered (`opensUp`), marked on the
+  // menu itself (`data-up`, which its classes read), so no second render is needed
   useLayoutEffect(() => {
-    if (!open) {
-      setUp(false);
-      return;
-    }
+    if (!open) return;
     const bar = document.querySelector('[data-testid="shell.bottom"]');
-    setUp(
-      opensUp(menu.current!.getBoundingClientRect(), root.current!.getBoundingClientRect(), bar, window.innerHeight),
-    );
+    const box = menu.current!;
+    const up = opensUp(box.getBoundingClientRect(), root.current!.getBoundingClientRect(), bar, window.innerHeight);
+    box.dataset.up = String(up);
   }, [open]);
   // the opened menu takes the focus: its first action that can be used
   useEffect(() => {
@@ -194,10 +191,7 @@ export function ActionGroup(props: ActionGroupProps) {
           role="menu"
           aria-label={props.label ?? t('calm.actions.more')}
           // the design's menu: radius 12, a 1 px line and no shadow, an inset of 8 px around its entries
-          className={`absolute right-0 z-20 flex w-max min-w-[220px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white p-2 ${
-            up ? 'bottom-full mb-2' : 'top-full mt-2'
-          }`}
-          data-up={up}
+          className="absolute right-0 top-full z-20 mt-2 flex w-max min-w-[220px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white p-2 data-[up=true]:bottom-full data-[up=true]:top-auto data-[up=true]:mb-2 data-[up=true]:mt-0"
           onKeyDown={onKey}
           // a browser that does not focus a clicked button must not take the click for the focus leaving the menu
           onMouseDown={(event) => event.preventDefault()}
