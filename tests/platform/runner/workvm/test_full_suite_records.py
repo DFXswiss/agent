@@ -45,7 +45,7 @@ class Hub:
         self.calls.append(f"{method} {target}")
         if isinstance(self.answers, Exception):
             raise self.answers
-        return self.answers[target.split("?")[0].rsplit("/", 1)[1]]
+        return self.answers[target.partition("?")[0].rsplit("/", 1)[1]]
 
 
 @pytest.fixture(autouse=True)
@@ -76,7 +76,7 @@ def unread(why: str) -> str:
     return full_suite.UNREAD.format(repo=REPO, head=HEAD[:12], why=why)
 
 
-SCENES = {
+SCENES: dict[str, Mapping[str, Any] | Exception] = {
     "no record": {HEAD: answer(HEAD)},
     "earlier head": {HEAD: answer(HEAD), NEWER: answer(NEWER, CLEAN)},
     "unreachable": HubTransportError("unreachable"),
@@ -168,7 +168,7 @@ def test_test_run_and_workvm_exec_read_the_hub(world: World, monkeypatch: pytest
     async def body(vms: WorkVms) -> list[str]:
         await bundled(vms, REPO, HEAD)
         await reviewed(vms, REPO, HEAD)
-        found = []
+        found: list[str] = []
         try:
             await op_prechecks.run_check(request(vms, {"kind": "custom", "command": RUN}))
         except CheckFailed as failed:

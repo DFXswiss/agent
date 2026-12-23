@@ -20,6 +20,10 @@ from the hub here instead of reading the comments. The hub decides; the device a
   a record of that head. While the switch is published on or unknown, a device without a hub connection, a hub out of
   reach, any refusal and an answer outside the contract are `Reviews` with `unread` set: no review counts, so the
   place holds and names why (fail closed, visibly) until the hub answers or its device state names the switch off.
+  Outside the contract is every answer whose objects do not have exactly the contract's keys and types, whose facts
+  contradict each other (`clean` other than "counts and no merge blocker", a Review 1 that does not count, a run
+  without a pull request) or that answers another head or another pull request than the asked one (`BROKEN`): never
+  `COMMENTS`, never an exception.
 """
 
 from __future__ import annotations
@@ -37,6 +41,12 @@ TARGET = "/v1/device/core-reviews/{owner}/{name}/{head}"
 NUMBERED = "?number={number}"
 REASONS = frozenset({"switch", "not_core"})
 """The reasons of `records` false (`contracts/api/device-core-reviews.response.json`)."""
+COMMENTS_KEYS = frozenset({"records", "reason"})
+RECORDS_KEYS = frozenset({"records", "head_sha", "pull", "review1", "review2"})
+PULL_KEYS = frozenset({"number", "head_sha"})
+RUN_KEYS = frozenset({"at", "defects", "model", "counts", "clean"})
+"""The exact keys of each object of the answer (the contract's required keys, `additionalProperties` false)."""
+NUMBER_MAX = 2_147_483_647
 SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
@@ -104,38 +114,90 @@ def _unread(why: str) -> Reviews:
     return Reviews(records=True, unread=why)
 
 
-def _run(value: object) -> Run | None:
-    """One run of the answer, or None when it is outside the contract."""
-    if not isinstance(value, Mapping):
+def unread_code(why: str) -> str:
+    """The short code of an `unread` reason, as the runner's link to the CI controller names it (`ci.area`):
+    `unreachable`, `broken`, `no_hub` or `refused`."""
+    codes = {UNREACHABLE: "unreachable", BROKEN: "broken", NO_HUB: "no_hub"}
+    return codes.get(why, "refused")
+
+
+def _exactly(value: object, keys: frozenset[str]) -> Mapping[str, Any] | None:
+    """`value` when it is an object with exactly the keys `keys` (the contract's required keys and no other), else
+    None."""
+    if isinstance(value, Mapping) and set(value) == keys:
+        return value
+    return None
+
+
+def _count(value: object, least: int) -> int | None:
+    """`value` when it is an integer (not a boolean) from `least` to `NUMBER_MAX`, else None."""
+    if isinstance(value, bool) or not isinstance(value, int):
         return None
-    at, defects, model = value.get("at"), value.get("defects"), value.get("model")
-    counts, clean = value.get("counts"), value.get("clean")
-    if not isinstance(at, str) or not TIME_RE.fullmatch(at) or type(defects) is not int or defects < 0:
+    return value if least <= value <= NUMBER_MAX else None
+
+
+def _run(value: object) -> Run | None:
+    """One run of the answer, or None when it is outside the contract or its facts contradict each other: `clean` is
+    exactly "counts and has no merge blocker" (`contracts/api/device-core-reviews.response.json`)."""
+    found = _exactly(value, RUN_KEYS)
+    if found is None:
+        return None
+    at, defects, model = found["at"], _count(found["defects"], 0), found["model"]
+    counts, clean = found["counts"], found["clean"]
+    if not isinstance(at, str) or not TIME_RE.fullmatch(at) or defects is None:
         return None
     if model is not None and (not isinstance(model, str) or not MODEL_RE.fullmatch(model)):
         return None
-    if type(counts) is not bool or type(clean) is not bool:
+    if type(counts) is not bool or type(clean) is not bool or clean != (counts and defects == 0):
         return None
     return Run(at=at, defects=defects, model=model, counts=counts, clean=clean)
 
 
-def _parsed(answer: object, head: str) -> Reviews | None:
-    """The answer as `Reviews`, or None when it is outside the contract."""
-    if not isinstance(answer, Mapping) or answer.get("records") is False:
-        return COMMENTS if isinstance(answer, Mapping) and answer.get("reason") in REASONS else None
-    pull = answer.get("pull")
-    if answer.get("records") is not True or answer.get("head_sha") != head or not isinstance(pull, Mapping | None):
+def _runs(answer: Mapping[str, Any]) -> tuple[Run | None, Run | None] | None:
+    """`review1` and `review2` of the answer (each None without a record), or None when one is outside the contract or
+    a Review 1 does not count (the hub always counts Review 1)."""
+    found: list[Run | None] = []
+    for key in ("review1", "review2"):
+        value = answer[key]
+        run = None if value is None else _run(value)
+        if value is not None and run is None:
+            return None
+        found.append(run)
+    first, second = found
+    return None if first is not None and not first.counts else (first, second)
+
+
+def _pull(value: object, number: int | None) -> tuple[int, str] | None:
+    """The number and the current head of the answer's pull request, or None when it is outside the contract or
+    names another pull request than the asked `number`."""
+    found = _exactly(value, PULL_KEYS)
+    if found is None:
         return None
+    named, current = _count(found["number"], 1), found["head_sha"]
+    if named is None or (number is not None and named != number):
+        return None
+    return (named, current) if isinstance(current, str) and SHA_RE.fullmatch(current) else None
+
+
+def _parsed(answer: object, head: str, number: int | None) -> Reviews | None:
+    """The answer to the read of `head` (of the pull request `number`, when asked) as `Reviews`, or None when it is
+    outside the contract, contradicts itself or answers another request: every key and type checked, no exception."""
+    if isinstance(answer, Mapping) and answer.get("records") is False:
+        found = _exactly(answer, COMMENTS_KEYS)
+        reason = None if found is None else found["reason"]
+        return COMMENTS if isinstance(reason, str) and reason in REASONS else None
+    records = _exactly(answer, RECORDS_KEYS)
+    if records is None or records["records"] is not True or records["head_sha"] != head:
+        return None
+    runs = _runs(records)
+    if runs is None:
+        return None
+    if records["pull"] is None:  # the hub keeps no such pull request: it counts no review (a run would contradict it)
+        return Reviews(records=True, head=head) if runs == (None, None) else None
+    pull = _pull(records["pull"], number)
     if pull is None:
-        return Reviews(records=True, head=head)
-    number, current = pull.get("number"), pull.get("head_sha")
-    runs = [answer.get("review1"), answer.get("review2")]
-    found = [None if value is None else _run(value) for value in runs]
-    valid = all(value is None or run is not None for value, run in zip(runs, found, strict=True))
-    valid = valid and type(number) is int and number >= 1
-    if not valid or not isinstance(current, str) or not SHA_RE.fullmatch(current):
         return None
-    return Reviews(records=True, head=head, pull=number, current=current, review1=found[0], review2=found[1])
+    return Reviews(records=True, head=head, pull=pull[0], current=pull[1], review1=runs[0], review2=runs[1])
 
 
 async def read(context: Any, repo: str, head: str, number: int | None = None) -> Reviews:
@@ -149,7 +211,7 @@ async def read(context: Any, repo: str, head: str, number: int | None = None) ->
     owner, _, name = repo.partition("/")
     if sync is None:
         return COMMENTS if switch is None else _unread(NO_HUB)
-    if not owner or not name or not SHA_RE.fullmatch(head):
+    if not owner or not name or not SHA_RE.fullmatch(head) or (number is not None and _count(number, 1) is None):
         return _unread(BROKEN)
     target = TARGET.format(owner=quote(owner), name=quote(name), head=head)
     if number is not None:
@@ -160,5 +222,5 @@ async def read(context: Any, repo: str, head: str, number: int | None = None) ->
         return _unread(UNREACHABLE)
     except HubRefusal as refused:
         return _unread(REFUSED.format(code=refused.code))
-    found = _parsed(answer, head)
+    found = _parsed(answer, head, number)
     return _unread(BROKEN) if found is None else found

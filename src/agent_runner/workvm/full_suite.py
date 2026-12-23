@@ -55,8 +55,9 @@ from agent_cli.a38_review import ReviewError, parse_review_block
 from agent_runner.github import review_records
 from agent_runner.workvm import a38_command
 
-ReviewFacts = Callable[[str, str], Awaitable[review_records.Reviews]]
-"""Reads the hub's review facts of `(repository, head)` (`review_records.read` with the runner's context)."""
+ReviewFacts = Callable[[str, str, int | None], Awaitable[review_records.Reviews]]
+"""Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context);
+number None where the caller knows no pull request, as the bundled head of a full suite."""
 
 FULL_SUITE = frozenset({"run", "job"})
 """The A38 subcommands that run manifest jobs: the local CI report and a single job."""
@@ -170,7 +171,7 @@ async def refusal(conn: Any, task_id: str, command: str, cwd: str, *, reviews: R
     if not repos or any(repo not in heads for repo in repos):
         return NO_HEAD
     for repo in repos:
-        found = review_records.COMMENTS if reviews is None else await reviews(repo, heads[repo])
+        found = review_records.COMMENTS if reviews is None else await reviews(repo, heads[repo], None)
         if found.records:
             refused = held_by_records(repo, heads[repo], found)
             if refused is not None:

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -46,7 +48,7 @@ class Hub:
         self.calls.append(f"{method} {target}")
         if isinstance(self.answers, Exception):
             raise self.answers
-        head = target.split("?")[0].rsplit("/", 1)[1]
+        head = target.partition("?")[0].rsplit("/", 1)[1]
         return self.answers[head]
 
 
@@ -162,6 +164,84 @@ def test_a_failed_read_counts_no_review_while_the_switch_is_on(
     use(monkeypatch, answers, switch=True)
     found = read()
     assert (found.records, found.unread, found.clean(1), found.clean(2)) == (True, why, False, False)
+
+
+MISSING_MODEL = {key: value for key, value in CLEAN.items() if key != "model"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"records": False, "reason": "switch", "pull": None},  # `reason-with-pull`: no decision for the comments
+        {"records": False, "reason": ["switch"]},  # a reason of another type: no exception
+        {"records": False},
+        {"records": "false", "reason": "switch"},
+        {**NO_RECORD, "review1": MISSING_MODEL},  # a run without its required `model`
+        {**NO_RECORD, "review1": {**CLEAN, "extra": 1}},
+        {**NO_RECORD, "extra": 1},
+        {**NO_RECORD, "pull": {"number": 1, "head_sha": HEAD, "extra": 1}},
+        {**NO_RECORD, "review2": {**CLEAN, "counts": False}},  # clean without counting
+        {**NO_RECORD, "review2": {**CLEAN, "defects": 2}},  # clean with merge blockers
+        {**NO_RECORD, "review2": {**CLEAN, "clean": False}},  # counts and no blocker, yet not clean
+        {**NO_RECORD, "review1": {**CLEAN, "counts": False, "clean": False}},  # the hub always counts Review 1
+        {**NO_RECORD, "review1": {**CLEAN, "defects": True}},
+        {**NO_RECORD, "review1": {**CLEAN, "defects": 2**31}},
+        {**NO_RECORD, "review1": {**CLEAN, "counts": 1}},
+        {**NO_RECORD, "review1": {**CLEAN, "model": 5}},
+        {**NO_RECORD, "pull": {"number": 2, "head_sha": HEAD}},  # another pull request than the asked one
+        {**NO_RECORD, "pull": {"number": True, "head_sha": HEAD}},
+        {**NO_RECORD, "pull": {"number": 1, "head_sha": "aaaa"}},
+        {**NO_RECORD, "pull": None, "review1": CLEAN},  # a run without a pull request
+        {**NO_RECORD, "records": 1},
+        {key: value for key, value in NO_RECORD.items() if key != "review2"},
+        "records",
+        None,
+    ],
+)
+def test_an_answer_outside_the_contract_or_the_request_counts_no_review(
+    monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    """Every key and type of the answer is checked against the contract and the request: an answer that does not
+    hold is `BROKEN` - never the comments, never an exception."""
+    use(monkeypatch, {HEAD: answer}, switch=True)
+    found = read()
+    assert (found.records, found.unread, found.clean(1), found.clean(2)) == (True, review_records.BROKEN, False, False)
+
+
+def test_a_number_out_of_range_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = use(monkeypatch, {HEAD: NO_RECORD}, switch=True)
+    for number in (0, -1, 2**31, True):
+        assert read(number=number).unread == review_records.BROKEN
+    assert hub.calls == []
+
+
+FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "device-core-reviews.response"
+
+
+@pytest.mark.parametrize("path", sorted(FIXTURES.glob("*/*.json")), ids=lambda path: f"{path.parent.name}-{path.stem}")
+def test_the_device_reads_exactly_the_answers_the_contract_admits(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    """The contract's fixtures: a valid answer is read as a decision (the pull request it names asked), an invalid one
+    is `BROKEN`."""
+    answer = json.loads(path.read_text(encoding="utf-8"))
+    use(monkeypatch, {HEAD: answer}, switch=True)
+    pull = answer.get("pull")
+    found = read(number=pull["number"] if isinstance(pull, dict) else None)
+    assert (found.unread is None) is (path.parent.name == "valid")
+    if path.parent.name == "valid" and isinstance(pull, dict):
+        assert read(number=pull["number"] + 1).unread == review_records.BROKEN  # the answer of another pull request
+
+
+@pytest.mark.parametrize(
+    ("why", "code"),
+    [
+        (review_records.UNREACHABLE, "unreachable"),
+        (review_records.BROKEN, "broken"),
+        (review_records.NO_HUB, "no_hub"),
+        (review_records.REFUSED.format(code="not_found"), "refused"),
+    ],
+)
+def test_the_reason_of_a_failed_read_has_a_short_code(why: str, code: str) -> None:
+    assert review_records.unread_code(why) == code
 
 
 def test_a_device_without_a_hub_connection_holds_while_the_switch_is_on(monkeypatch: pytest.MonkeyPatch) -> None:

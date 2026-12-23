@@ -213,6 +213,8 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   Until a device has read its state once after its start it does not know the switch, so it asks the hub as well and the hub's answer decides: records and comments never decide side by side, also not at the start of a device.
   A device that is not enrolled has no hub that could have the switch on for it, so the comments decide there.
   While the switch is on or not yet known, a read that fails (no connection, a refusal, an answer outside the contract) counts no review: the place holds and names why.
+  Outside the contract is every answer whose objects lack or add a key or carry another type, whose facts contradict each other (a clean run that does not count or has merge blockers, a Review 1 that does not count, a run without a pull request), or that names another head or another pull request than the one asked; it never lets the comments decide.
+  Every place that knows the pull request names its number: the merge pre-check, the obligation after a merge, the facts of the label `ci`, the approval gate and the CI controller; only the hold of the full suite knows the head alone.
 - The switch `records_decide` is one line for the hub, like every switch, and acts only on the repositories whose Ready, CI and merge the hub decides, each a listed one marked `hub.core_repo.coordinated` (an entry of `core_repos.json`), the scope of the hub's flow and of the stored decision.
   A repository the hub reads only for the overview keeps deciding by its comments, also with the switch on.
 - The same switch ends the comments; they have no switch of their own and none per repository.
@@ -723,10 +725,11 @@ A place that reads only what people write by hand stays, and its entry says so.
   In a repository whose `.github/pr-guard.json` names `lifecycle.light_workflows`, it reads that key and dispatches those workflows itself after the Review 1 comment (`src/agent_runner/ci/github.py:1084`, `src/agent_runner/ci/controller.py:1516`).
   Replaced by: the Review 1 record of the head, read from the hub; the dispatch is the hub's job `ci_dispatch`.
   Precondition: the switch `records_decide`.
-  Built: the runner's answer of `review` (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of the head with `records` true, and the controller keeps that state per repository (`records_of`, `_review_state` in `src/agent_runner/ci/controller.py`).
-  The controller asks it before every read of a Review 1 comment: `_reviewed` for the held checks of a head it follows, and `_gate` for every head except one it follows while the runner's last answer for the repository said the comments decide, which covers the gate and the light workflows (`_gate_outcome`, `_light`).
-  With `records` true it reads no comment, releases the checks only on the hub's clean Review 1 record and starts neither the gate nor the light workflows, since the hub dispatches them.
-  While the runner does not answer, a repository whose records decided or whose state is not known yet gets nothing read at GitHub, released or started in that poll; the next poll asks again, and with the switch off this only delays while the runner is away.
+  Built: the controller names the pull request in its question `review` (`number`), and the runner's answer (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of that head of that pull request with `records` true, with the code of a failed read in `unread` (`review_records.unread_code`), which the controller logs as `ci.review_unread` while it holds.
+  The controller keeps no earlier answer: it asks the runner afresh before everything a Review 1 comment would read, release or start (`_review_state` in `src/agent_runner/ci/controller.py`).
+  It asks in `_reviewed` for the held checks of a head it follows, in `_confirm` before a queued check of a head whose Review 1 a comment counted starts, and in `_gate` for every head, also one it follows, which covers the gate and the light workflows (`_gate_outcome`, `_light`).
+  With `records` true it reads no comment, takes back every Review 1 a comment counted for a head of the repository (`_revoke`: its queued checks are held again, its running ones go on), releases the checks only on the hub's clean Review 1 record and starts neither the gate nor the light workflows, since the hub dispatches them.
+  While the runner does not answer, nothing that depends on a comment is read at GitHub, released or started in that poll, also with the switch off; the next poll asks again, so with the switch off this only delays while the runner is away.
   So the switch may turn on only once the hub's `ci_dispatch` is carried out.
 
 #### When the comments end
