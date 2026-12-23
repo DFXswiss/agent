@@ -1411,8 +1411,9 @@ def test_a_repeated_login_write_of_the_organization_after_the_way_back_creates_n
 def test_the_way_back_reads_the_last_done_move_by_its_completion_order(desk: Any) -> None:
     """Second review of #2302, finding 6: three moves of one login at one clock value (the hub's clock does not move
     here) - forth, back, forth - share their `updated_at`; their completion order is `done_seq` 1, 2, 3, numbered under
-    both owners' locks. The way back after them reads the last one (forth, from the person) and is admitted; once it is
-    done, a further way back is refused - its last move is a move back."""
+    both owners' locks. The way back after them reads the last one (forth, from the person) and is admitted and
+    numbered 4; once it is done, a further way back is refused (`request_invalid`, `/subscriptions`) - the record is
+    the person's again and its last move, number 4, is a move back."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
@@ -1439,6 +1440,12 @@ def test_the_way_back_reads_the_last_done_move_by_its_completion_order(desk: Any
         last,
         record_id,
     ) == [(4,)]
+    further = {"id": uuid7(), "direction": "to_user", "filter": f"back={last}", "subscriptions": [record_id]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=further)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/subscriptions"]}},
+    )
 
 
 def test_a_later_move_to_another_organization_at_the_same_clock_value_refuses_the_way_back(desk: Any) -> None:
