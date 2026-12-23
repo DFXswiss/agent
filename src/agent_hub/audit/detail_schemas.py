@@ -4483,6 +4483,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict_list",
                         "rerun_pending",
                         "turn_open",
+                        "no_change_yet",
                     ],
                 }
             ],
@@ -4991,6 +4992,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "requested": [{"type": "boolean"}],
         },
         "required": ["vm_id", "device_id", "requested"],
+    },
+    "run_stream.close": {
+        "properties": {
+            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["source_left", "target_left", "flow", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["phase", "reason", "seconds", "bytes"],
+    },
+    "run_stream.connect": {
+        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
+        "required": ["phase"],
     },
     "vnc.close": {
         "properties": {

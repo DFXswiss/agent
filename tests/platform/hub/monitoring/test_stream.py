@@ -3,7 +3,10 @@ freshness, frame size and the stream's filter for `monitoring=1` (03-api.md sect
 
 from __future__ import annotations
 
+import itertools
 import json
+import time
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -69,8 +72,9 @@ def test_frames_carry_fresh_samples_to_the_orgs_that_see_them(watch: Watch, publ
 
 
 def test_a_work_vm_goes_to_the_session_its_newest_sample_names(watch: Watch, published: MemoryPublisher) -> None:
-    """The frames read the newest sample of each entity through `hub.metric_latest` (`stream.FRESH`) and a work VM's
-    audience from the session that sample names (`stream.WORKVM_AUDIENCE`), never from its older raw samples."""
+    """The frames take the key of each entity's newest sample from `hub.metric_latest` (`stream.FRESH_KEYS`), read that
+    sample by its key (`stream.FRESH`) and a work VM's audience from the session that sample names
+    (`stream.WORKVM_AUDIENCE`), never from its older raw samples."""
     _, before = watch.session(watch.own, watch.mine.default_wg)
     _, now = watch.session(watch.own, watch.hidden)
     watch.sample("workvm", "wvm-0a1b2c3d", watch.own, age=20, session=before, net_rx_bytes=100)
@@ -81,6 +85,33 @@ def test_a_work_vm_goes_to_the_session_its_newest_sample_names(watch: Watch, pub
     assert entities(items, watch.mine.id, watch.mine.default_wg) == set()
     [sample] = [sample["sample"] for item in items for sample in item.data["samples"]]
     assert sample["net_rx_rate"] == 20.0  # the newest sample, its rate since the one before it: 300 bytes in 15 s
+
+
+def test_a_run_publishes_in_slices_with_a_pause_after_each(
+    watch: Watch, published: MemoryPublisher, monkeypatch: Any
+) -> None:
+    """The job reads and publishes `SLICE` entities at a time and pauses `YIELD` times a slice's own time after each
+    slice but the last, so the requests of the process keep the core (#2155); the frames carry the same samples as one
+    read of every fresh entity."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    vms = [watch.vm(watch.own, watch.mine.default_wg) for _ in range(4)]
+    for vm in vms:
+        watch.sample("vm", vm, watch.own)
+    watch.sample("session", session, watch.own)
+    context = watch.hub.app.state.hub
+    with context.pool.connection() as connection:
+        whole = {entity_id for _, entity_id, _ in stream.fresh_samples(connection, watch.now())}
+    monkeypatch.setattr(stream, "SLICE", 2)
+    # the job's clock alone (the hub's timing imports its own `time`): every slice measures exactly one second
+    ticks = itertools.count()
+    monkeypatch.setattr(stream, "time", SimpleNamespace(perf_counter=lambda: float(next(ticks)), sleep=time.sleep))
+    pauses: list[float] = []
+    count = publish_metrics(context, pauses.append)
+    # five entities: slices of 2, 2 and 1, after the first two a pause of `YIELD` times the slice's own time
+    assert pauses == [stream.YIELD, stream.YIELD]
+    items = metrics(published)
+    assert count == len(items) == 3  # one frame per slice and audience
+    assert entities(items, watch.mine.id, watch.mine.default_wg) == whole == {*vms, session}
 
 
 def test_a_vm_s_frame_carries_the_cpu_state_of_its_sample(watch: Watch, published: MemoryPublisher) -> None:

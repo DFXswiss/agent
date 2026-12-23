@@ -89,6 +89,10 @@
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM; the runner
   starts such a session without a lifetime (`agent_runner.sessions.lifetime`, change of 2026-12-19).
+  `rest_at_limit: true` on every other main session: the hub's order that the session rests `suspended`, as after the
+  idle suspend, when its unit's `RuntimeMaxSec` (8 h, 05-runner.md section 4.3) ends it between turns, instead of
+  failing `agent_exited` with its subagents and its task's work VM (task 01a29fc0, four cases on 2026-12-22); the runner
+  passes it to the guest in the start's limits (`agent_runner.sessions.lifetime`).
   `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
   finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
   session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
@@ -360,9 +364,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])
     if row[6] == 0:
-        if item["session_id"] in mains.kept:
-            # a suspend keeps its orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM
-            item["orchestrator_kept"] = True
+        # a suspend keeps the orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM; every
+        # other main session has a lifetime and rests at it between turns instead of failing (task 01a29fc0)
+        item.update({"orchestrator_kept": True} if item["session_id"] in mains.kept else {"rest_at_limit": True})
         previous = mains.resumed.get(item["session_id"])
         if previous is not None:
             item["resume_from"] = previous

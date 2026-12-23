@@ -25,6 +25,12 @@ it keeps them.
   refuses the field, so it never gets it (logged as `lifetime_unsupported`): such a hosted orchestrator still ends after
   8 h until its VM runs a golden with the change (the golden switch moves it, ADR-320 section 4).
 
+- `rest_at_limit: true` when the hub orders it for the main session's entry (`rest_at_limit`, every main session with a
+  lifetime, task 01a29fc0) and the guest of its VM has the change `RUNTIME-LIMIT-RESTS` (`RESTS`): when `RuntimeMaxSec`
+  ends the unit while the session rests between turns, the guest ends it `suspended`, as after the idle suspend, not
+  `failed` `agent_exited`. An older guest's contract refuses the field, so it never gets it (logged as
+  `rest_at_limit_unsupported`) and such a session fails as before.
+
 - No pause for elapsed idle time either: the idle suspend (`prompts.deliver.suspend_idle`) leaves a main session the
   hub marks alone (`marked_ids`, read once per pass), also before its pairing; before, only a paired session stayed.
 
@@ -45,6 +51,10 @@ from agent_runner.subagents import guest_features
 LIFETIME = guest_features.Change("ORCHESTRATOR-LIFETIME")
 """The guest change that starts a main session whose limits name `runtime_unbounded` without `RuntimeMaxSec`."""
 UNBOUNDED = "runtime_unbounded"
+RESTS = guest_features.Change("RUNTIME-LIMIT-RESTS")
+"""The guest change that ends a main session whose limits name `rest_at_limit` `suspended` at its unit's
+`RuntimeMaxSec` between turns, not `failed` (task 01a29fc0)."""
+REST = "rest_at_limit"
 
 
 def entry(desired: Mapping[str, Any] | None, session_id: str) -> Mapping[str, Any] | None:
@@ -64,15 +74,11 @@ def kept(found: Mapping[str, Any] | None) -> bool:
     return found is not None and found.get("orchestrator_kept") is True
 
 
-def marked(desired: Mapping[str, Any] | None, session_id: str) -> bool:
-    """`kept` of the session's entry in `desired`: it runs without a lifetime (`limits`)."""
-    return kept(entry(desired, session_id))
-
-
 def marked_ids(desired: Mapping[str, Any] | None) -> frozenset[str]:
-    """The IDs of every session `marked` in `desired`, in one pass over its list (`prompts.deliver.suspend_idle` asks
-    for each of its sessions: one scan per session would make the pass quadratic). The same reading as `entry`: an
-    item that is no object or names no session is skipped, and only the first entry of a session counts."""
+    """The IDs of every session whose entry in `desired` is `kept`, in one pass over its list
+    (`prompts.deliver.suspend_idle` asks for each of its sessions: one scan per session would make the pass quadratic).
+    The same reading as `entry`: an item that is no object or names no session is skipped, and only the first entry of
+    a session counts."""
     found: set[str] = set()
     seen: set[str] = set()
     for item in (desired or {}).get("sessions") or ():
@@ -87,10 +93,23 @@ def marked_ids(desired: Mapping[str, Any] | None) -> frozenset[str]:
     return frozenset(found)
 
 
+def rests_at_limit(found: Mapping[str, Any] | None) -> bool:
+    """The hub orders `rest_at_limit: true` for the entry (`agent_hub.sessions.device_state`, task 01a29fc0)."""
+    return found is not None and found.get(REST) is True
+
+
 async def limits(env: Any, session_id: str, depth: int, vm_id: str | None) -> dict[str, Any]:
     """`limits` of the guest start of a main session (module docstring)."""
     body: dict[str, Any] = dict(harness.MAIN_LIMITS.body())
-    if depth != 0 or not marked(env.desired, session_id):
+    if depth != 0:
+        return body
+    found = entry(env.desired, session_id)
+    if rests_at_limit(found):
+        if await guest_features.current_guest(env.db, vm_id, RESTS):
+            body[REST] = True
+        else:
+            env.line(f"rest_at_limit_unsupported session_id={session_id} vm_id={vm_id}")
+    if not kept(found):
         return body
     if not await guest_features.current_guest(env.db, vm_id, LIFETIME):
         env.line(f"lifetime_unsupported session_id={session_id} vm_id={vm_id}")
