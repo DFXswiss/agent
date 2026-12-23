@@ -966,6 +966,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["scope", "count", "first_scope_seq", "last_scope_seq", "ct_bytes"],
     },
+    "ghmirror.rebuild": {
+        "properties": {
+            "position": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "rebuilding": [{"type": "boolean"}],
+        },
+        "required": ["position", "rebuilding"],
+    },
     "github.default": {
         "properties": {
             "scope": [{"type": "string", "enum": ["org", "wg"]}],

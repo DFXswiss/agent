@@ -71,6 +71,8 @@ OTHER_BRACES = {
     "20261222222426_work_placement": "'/v1/device/launcher/orders/{id}/result'",
     # the quantifiers of the head a pull request's count of changed files was read for (#2149)
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the quantifiers of the mirror's checks (ADR-2032 S3a)
+    "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the closed form of a work VM's ID and the same check widened again for the guest's link (ML-06, first part)
     "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
 }
