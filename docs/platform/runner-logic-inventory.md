@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 141 | 14 | 4 | 159 |
 | medium | 196 | 26 | 13 | 235 |
-| low | 92 | 23 | 88 | 203 |
-| total | 429 | 63 | 105 | 597 |
+| low | 93 | 23 | 89 | 205 |
+| total | 430 | 63 | 106 | 599 |
 
-597 items in 960 modules; 461 modules decide nothing (their line in the module table names why).
+599 items in 970 modules; 468 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
@@ -92,6 +92,9 @@ They were counted again on 2026-12-22 by #2052 after that item MI-44 (low, stays
 They were counted again on 2026-12-22 by #1965 (ADR-1316 P9a, the branch keeper leaves the runner): GA-39 to GA-42, GA-44 and GA-45 became "removed", CT-44 (`contexts/obligations.py`, medium, moves) was added, the module lines of `keeper.py` and `keeper_migrations.py` went and `migration_note.py` came: 597 items, 960 module lines, of which 460 name no item.
 They were counted again on 2026-12-22 by #1939 (WP-29b) after its merge of develop at 0b5b14a, with the module line of `src/agent_runner/github/ready_target.py` (it names the target of a Ready and decides nothing): 597 items, 961 module lines, of which 461 name no item.
 They were counted again on 2026-12-22 by #1939 after its merge of develop at 6edd285, whose #2106 removed the module line of `src/agent_runner/github/checks_rule.py` (it named RG-03, which stays as an item): 597 items, 960 module lines, of which 461 name no item.
+On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub budget floors, `OWN_FLOOR_RECHECK_S`, which #2108 added and the inventory had missed) was added with the verdict "moves" to WP-30; its line numbers refer to a6bc5da, and the module line of `src/agent_runner/github/quota.py` names it.
+The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
+The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3585,6 +3588,16 @@ covers that.
     that a sealed notice is built once per conflict, row and person; that 8 links are read at a time; and that an unreadable link is reported `checking`.
     The short form without files of a notice too long to seal (`_seal`) is gone with ADR-1316 P9a (#1965): the text never holds files.
   - Package: WP-28
+- ID: GB-50
+  - Risk: low
+  - Verdict: moves
+  - Kind: threshold, schedule, fallback
+  - Where: `src/agent_runner/github/quota.py` `OWN_FLOOR_RECHECK_S` (126), `Budget.recheck` (528), `Budget.hold` (546); line numbers of `develop` a6bc5da (#2108 added the name; the inventory had missed it)
+  - Decides: How long a request held below the daemon's own floors of GB-28 waits before the scheduler judges it again (at most 60 s instead of until the reset): the daemon's own floors hold only while no view of the hub does, and the next report may bring a view with lower floors.
+    It is a copy of the hub's `agent_hub.github_budgets.view.VALID_FOR_S`, a policy threshold and a schedule of a fallback, not a physical necessity (ADR-820 section 3).
+  - Why: goes with the scheduler of GB-28: once the central executor holds the one budget of an account, no device holds a request below a floor of its own, and the bound of a hold is the hub's.
+  - Allow-list: `tests/platform/runner_decisions/WP-30.json`, entry `agent_runner.github.quota:OWN_FLOOR_RECHECK_S`, `ceiling` 18 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-30
 - ID: GU-13
   - Risk: low
   - Verdict: moves
@@ -5580,7 +5593,7 @@ covers that.
 - Module: `src/agent_runner/github/push.py`
   - Items: GB-17, GB-26, GB-27
 - Module: `src/agent_runner/github/quota.py`
-  - Items: DW-02, GB-28, GB-29, GB-30
+  - Items: DW-02, GB-28, GB-29, GB-30, GB-50
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
 - Module: `src/agent_runner/github/ready_rule.py`

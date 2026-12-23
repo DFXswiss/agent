@@ -59,9 +59,11 @@ from tests.platform.hub.models.test_program_limits_timing import (
     SEEDED,
     _plan,
     _slowest,
+    _slowest_prepared,
     clone,
     volume,
 )
+from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_subscription_summary import PRIMARY, _record
 from tests.platform.hub.models.test_subscription_summary_program import PROGRAM, _program_record
 from tests.platform.hub.quiet import quiet
@@ -194,6 +196,7 @@ def estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase)
 @pytest.mark.usefixtures("estate")
 def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
     keys: Keys,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     writer = keys.bill.meter.scene.writer
     start = bucket_start(keys.hub.clock())
@@ -237,7 +240,7 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
             nodes = _plan(connection, statement, params)
             print(f"\nPLAN {name}: {json.dumps(_brief(nodes))}")
             assert [node for node in nodes if _scans_credential(node)] == [], nodes
-    figures.update(_pushes(keys))
+    figures.update(_pushes(keys, monkeypatch))
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
     # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
@@ -269,14 +272,17 @@ def _samples(keys: Keys) -> int:
     return int(count)
 
 
-def _pushes(keys: Keys) -> dict[str, list[float]]:
+def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float]]:
     """`POST /v1/device/outbox` with a `quota` item with `family` from the device that polls the writer, `TRIES` times
     each form - windows, and `unavailable` - through the hub's application; each item a newer reading (`fetched_at`
     one millisecond later, all within the last minute). With this change each push also writes the record's sample
-    (`history.record_family_reading`); the base keeps none."""
+    (`history.record_family_reading`); the base keeps none. The polling device is a central executor that takes the
+    measurement, the only device that reports that quota (decision of 2026-12-22, variant B, #2072): its runner
+    announces the measurement before each push, outside the measure (`test_program_quota_timing.py` does the same)."""
     meter = keys.bill.meter
     writer = meter.scene.writer.id
     meter.desk.online(meter.low)
+    as_central(keys, monkeypatch, meter.low)
     start = keys.hub.clock() - timedelta(minutes=1)
     later = format_time(keys.hub.clock() + timedelta(hours=2))
     sent = iter(range(1, 1_000))
@@ -293,10 +299,13 @@ def _pushes(keys: Keys) -> dict[str, list[float]]:
             body["windows"] = [window("five_hour", 40, later)]
         assert meter.status("quota", body, meter.low) == ("ok", None)
 
+    def announced() -> None:
+        announce(keys, meter.low)
+
     made = _samples(keys)
     figures = {
-        "POST /v1/device/outbox (quota with family, windows)": _slowest(lambda: push(False)),
-        "POST /v1/device/outbox (quota with family, unavailable)": _slowest(lambda: push(True)),
+        "POST /v1/device/outbox (quota with family, windows)": _slowest_prepared(announced, lambda: push(False)),
+        "POST /v1/device/outbox (quota with family, unavailable)": _slowest_prepared(announced, lambda: push(True)),
     }
     # the readings of one minute share one bucket: this change keeps one sample of them, the base none
     assert _samples(keys) - made == (0 if BEFORE else 1), _samples(keys) - made

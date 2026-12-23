@@ -45,7 +45,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import CAPACITY_MOVE, announced, outdated_devices
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
-from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, judge
 
 Connection = psycopg.Connection[Any]
@@ -347,10 +347,12 @@ def plan(
     online_seconds: int,
     *,
     read: list[Candidate] | None = None,
+    reads: diskroom.Reads | None = None,
 ) -> Plan:
     """The candidates of the task (`TaskRow`) off `source` that have room before any booking (module docstring), each
     as the placement the scheduler would make there; `read`: the workgroup's candidates the caller read already in
-    this transaction (`load.inputs`)."""
+    this transaction (`load.inputs`); `reads`: the disk reservations the caller read already after the placement lock
+    (`diskroom.Reads`, the work start's judgement), which the plan's order takes instead of reading them again."""
     model = load.task_model(connection, task.id)  # the task's next session runs there
     found = load.elsewhere(
         connection,
@@ -365,7 +367,7 @@ def plan(
     )
     need = need_mib(connection, task.id, now)
     # ADR-1452: the targets in the occupancy order, read without a lock (this plan is made before the row locks)
-    counted = load.refreshed(connection, found.candidates, locked=False)
+    counted = load.refreshed(connection, found.candidates, locked=False, reads=reads)
     ordered = [(item, fit) for item, fit in eligible(counted, now) if has_room(item, need, 0)]
     return Plan(
         str(task.id),

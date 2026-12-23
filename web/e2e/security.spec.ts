@@ -52,5 +52,5 @@ test('is linked from the landing page, not from a footer, and speaks German', as
   await expect(page).toHaveURL('/security');
   await expect(page.locator('footer')).toHaveCount(0);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sicherheit');
-  await expect(page.getByTestId('security.javascript')).toContainText('build hash');
+  await expect(page.getByTestId('security.javascript')).toContainText('Build-Hash');
 });

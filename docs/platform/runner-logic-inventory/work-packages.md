@@ -355,7 +355,7 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-29.json` and its `ceiling` is lowered by the same count
 
 ### WP-30  GitHub request budget and answer cache are held once per account
-- items: GA-12, GA-13, GA-14, GA-15, GB-28, GB-29, GB-30, DW-02, DW-03
+- items: GA-12, GA-13, GA-14, GA-15, GB-28, GB-29, GB-30, GB-50, DW-02, DW-03
 - files: `src/agent_runner/github/client.py`, `src/agent_runner/github/events.py`, `src/agent_runner/github/hints.py`, `src/agent_runner/github/quota.py`, `src/agent_hub/github/budget.py` (new)
 - hub decides: the central executor of ADR-538 P4 is the one client: it holds the budget scheduler of an account's quota, the answer cache and the wait of a step for all sessions; the hub sends the priority of background work and the wait bound as fields of the operation (`operation.wait`: `quota_s`, `priority`) and the endpoints and App IDs are settings of the central executor only
 - depends on: WP-00, WP-29, WP-27, ADR-538 P4, ADR-538 P6 (GA-15)
