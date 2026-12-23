@@ -130,7 +130,7 @@ class LoginError(Exception):
 
 
 class ExchangeFailed(LoginError):
-    """A technical failure of the code exchange, not a refused code, state or grant: the request or a read failed in
+    """A technical failure of the code exchange, not a refused code, state or grant: the request or a read failed
     outright (`_transport_failure`), the token endpoint answered with an error other than a refused grant, gave an
     answer that cannot be read or parsed or is no object, or gave no valid token, no valid expiry or a malformed field
     the full login stores. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6): for
