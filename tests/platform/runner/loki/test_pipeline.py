@@ -34,7 +34,7 @@ def with_kit(dsn: str, body: Callable[[OKit, Answers, list[dict[str, Any]]], Awa
     asyncio.run(main())
 
 
-def test_a_session_on_anthropic_gets_the_result_from_the_hub(store_dsn: str) -> None:
+def test_a_session_on_a_permitted_access_gets_the_result_from_the_hub(store_dsn: str) -> None:
     async def body(kit: OKit, answers: Answers, seen: list[dict[str, Any]]) -> None:
         answers.append((200, {"outcome": "ok", "result": RESULT}))
         sid = await kit.session(model_access="subscription")
@@ -73,7 +73,7 @@ def test_the_hubs_refusal_fails_the_operation(store_dsn: str) -> None:
         ),
     ],
 )
-def test_a_session_off_anthropic_or_a_bad_range_is_rejected_before_the_hub(
+def test_a_session_off_the_permitted_families_or_a_bad_range_is_rejected_before_the_hub(
     store_dsn: str, params: dict[str, Any], pointers: list[str]
 ) -> None:
     async def body(kit: OKit, _answers: Answers, seen: list[dict[str, Any]]) -> None:
@@ -82,7 +82,7 @@ def test_a_session_off_anthropic_or_a_bad_range_is_rejected_before_the_hub(
         op = await kit.run(platform, "loki.query", PARAMS)
         assert op.state == "rejected"
         assert op.answer is not None
-        assert op.answer["error"]["message"] == access.NOT_ANTHROPIC
+        assert op.answer["error"]["message"] == access.NOT_PERMITTED
         own = await kit.session(2, model_access="subscription")
         kit.hub.decisions.append({"state": "rejected", "error_code": "params_invalid"})
         bad = await kit.run(own, "loki.query", params)

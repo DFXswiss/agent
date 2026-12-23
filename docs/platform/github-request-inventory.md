@@ -9,7 +9,7 @@ The parts with one line per call site:
 - [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-96).
 - [runner-operations.md](github-request-inventory/runner-operations.md): the runner's client and the session operations `github.*` (rows R-001 to R-139).
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-096).
-- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-238).
+- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-241).
 - [webhook-facts.md](github-request-inventory/webhook-facts.md): which delivery carries which fact, checked against GitHub's documentation and schemas, with every cap and omission.
 
 ## 0. The baseline
@@ -849,6 +849,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 
 - Changes: the conflict watch, the moved-target check, the outcomes and the obligations take their state from the hub, as P3, P8 and P9b plan (the keeper is gone since P9a, #1965); this package removes what those leave: the batches, the device's cache events and the device feed.
 - Status of P8 on 2026-12-23: its first slice (#2178) compares the hub's own outcome of every covered link with the booked one (switch `pr_outcomes_compare`); the device's reads B-032 and B-033 stay until a later slice books from the hub's state.
+- Status of 2026-12-23 (#2262, switch `rounds_from_hub`): the outcome round takes a covered link's merge, or a recent open state, from the `pull` the hub serves the conflict watch (`ended_at` with `served_until`, only from a reader's row at most `FRESH_S` = 120 s old) instead of B-032.
+  A close is read at GitHub as before, and B-033 to B-035 and every uncovered link stay as they are.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.

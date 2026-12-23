@@ -201,7 +201,7 @@ Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) 
   as acting user (while that person still writes in the workgroup, else none) instead of the user of the session's
   turn; the hub takes it as the registration's `triggered_by`, as for every operation.
   That pipeline is the hub's checks, the releases of `dfx.debug` and
-  `loki.query`, their limits per minute and per day, the Anthropic rule of `loki.query` and the audit.
+  `loki.query`, their limits per minute and per day, the rule of the permitted provider families of `loki.query` (ADR-775 section 3 as amended on 2026-12-23) and the audit.
   A run gets
   exactly what the session would get.
   Any other type is refused on the socket (`rights_denied`) before it becomes an

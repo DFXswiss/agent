@@ -2,12 +2,13 @@
 // subscriptions that served the session (`GET /v1/sessions/{id}` `subscriptions`) with their figures and the one in use
 // now; a session on no subscription says so with its access; an older hub and a malformed block say "not reported"
 // while the rest of the detail stays.
-import { screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { addresses } from './addresses-world';
 import { MAIN, mount, TASK } from './chat-world';
 
 const SUB = '0190f000-0000-7000-8000-000000000801';
@@ -37,6 +38,8 @@ async function page(subscriptions: unknown): Promise<TaskWorld> {
     session: sessionRow(t, { session_id: MAIN, state: 'working' }),
     ...(subscriptions === undefined ? {} : { subscriptions }),
   }));
+  // the owner of the shared subscription sealed its address for the organization's members
+  addresses(t.store, t.org, { [SUB]: ['team-801@example.com', OWNER] });
   mount(t, [{ path: '/o/:org/s/:session', element: <SessionScreen /> }], `/o/${t.org}/s/${MAIN}`);
   return t;
 }
@@ -73,17 +76,33 @@ describe('the subscriptions of a session', () => {
       '(in use now): 100 tokens (100%; input 70, output 10, cache read 15, cache write 5)',
     );
     expect(line).toHaveTextContent('requests: 2');
-    // another owner's further subscription: by its ID, never by its owner (ADR-703)
-    expect(line).toHaveTextContent(`Shared subscription (ID: ${SUB}) (in use now)`);
+    // another owner's subscription: by the address its owner sealed for the members, never by its owner
+    await waitFor(() => expect(line).toHaveTextContent('team-801@example.com (in use now)'));
     expect(line).not.toHaveTextContent('Subscription of');
   });
 
-  it('names another person’s own subscription by them', async () => {
+  it('names another person’s own subscription by its address, or says who stores a missing one', async () => {
     const own = { ...served, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
     const line = await screen.findByTestId('session.subscriptions');
-    await waitFor(() => expect(line).toHaveTextContent('Subscription of'));
-    expect(line).not.toHaveTextContent(SUB);
+    // the owner sealed it where its row is visible (decision of 2026-12-23)
+    await waitFor(() => expect(line).toHaveTextContent('team-801@example.com'));
+    cleanup();
+    const PRIVATE = '0190f000-0000-7000-8000-000000000802';
+    await page({
+      access: 'subscription',
+      current: null,
+      served: [{ ...own, subscription_id: PRIVATE }],
+      unattributed_tokens: 0,
+    });
+    const unstored = await screen.findByTestId('session.subscriptions');
+    await waitFor(() =>
+      expect(unstored).toHaveTextContent(
+        `Address not stored yet (subscription ${PRIVATE}) – the person who owns the subscription opens`,
+      ),
+    );
+    expect(unstored).not.toHaveTextContent('Subscription of');
+    expect(unstored).not.toHaveTextContent('Name not known yet');
   });
 
   it('says that a session on an API key runs on no subscription', async () => {
