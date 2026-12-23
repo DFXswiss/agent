@@ -685,6 +685,32 @@ def test_a_probe_that_cannot_run_counts_as_a_failed_ask_and_a_later_live_spares_
     assert sum(line.startswith(f"runner.workvm step_failed step=health_pass workvm_id={vm_id}") for line in world.logs)
 
 
+def test_a_probe_that_cannot_run_without_the_guest_links_is_only_logged_as_before(world: World) -> None:
+    """Review 1 of #2336: with the switch `guest_hub_link` off a probe that raised is logged by the pass's step and
+    changes nothing else, as on develop: the VM keeps its last own answer and its silence does not start."""
+
+    async def body(vms: WorkVms) -> tuple[str, Any, Any, bool]:
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        await vms.health_pass()
+        before = vms.asked.get(vm.id)
+        plain = vms.deps.shell_for
+
+        def broken(_vm: WorkVm) -> Any:
+            raise OSError("the shell cannot be started")
+
+        vms.deps.shell_for = broken
+        world.now += timedelta(seconds=30)
+        await vms.health_pass()
+        vms.deps.shell_for = plain
+        return vm.id, before, vms.asked.get(vm.id), vm.id in vms.silent
+
+    vm_id, before, after, silent = world.run(body)
+    assert before is not None
+    assert after == before
+    assert not silent
+    assert sum(line.startswith(f"runner.workvm step_failed step=health_pass workvm_id={vm_id}") for line in world.logs)
+
+
 def test_a_code_whose_ask_failed_is_not_handed_over_and_the_next_pass_asks_for_a_link_again(world: World) -> None:
     """Review 2 of #2235 at 94bde651: the ask that carries the hub's code fails, so the code counts as not handed over;
     the next pass asks the hub for a link again (the hub names no enrolled link of the VM) and hands that code."""
@@ -755,7 +781,7 @@ def test_a_cancelled_pass_cancels_its_link_phase_during_issuance_and_hands_over_
     events: list[str] = []
     asked: list[str] = []
 
-    async def body(vms: WorkVms) -> tuple[str, str, bool]:
+    async def body(vms: WorkVms) -> tuple[str, str, bool, float]:
         entered = asyncio.Event()
 
         async def hanging(_vm: WorkVm) -> bytes | None:
@@ -773,19 +799,24 @@ def test_a_cancelled_pass_cancels_its_link_phase_during_issuance_and_hands_over_
         first = await vms.obtain(session(), scope="task", cpus=4)
         second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
         world.shell_calls.clear()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
         running = asyncio.create_task(vms.health_pass())
         await entered.wait()
         running.cancel()
         with pytest.raises(asyncio.CancelledError):
             await running
         events.append("pass ended")
+        took = loop.time() - started
         held = bool(vms.linked)
         _linking(vms, {}, asked)  # the next pass, with a hub that answers
         await vms.health_pass()
-        return first.id, second.id, held
+        return first.id, second.id, held, took
 
-    first, second, held = world.run(body)
+    first, second, held, took = world.run(body)
     assert events == ["link", "link cancelled", "pass ended"]  # one link asked for, none after the cancellation
+    assert took < manager.LINK_PHASE_SECONDS / 2  # cancelled with the pass, not ended by its own deadline
+    assert not any("runner.workvm guest_link_phase_ended" in line for line in world.logs)
     assert not held
     assert sorted(asked) == sorted([first, second])
     assert sorted(vm for vm, _code in world.guest_codes) == sorted([first, second])

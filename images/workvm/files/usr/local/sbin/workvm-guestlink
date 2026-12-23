@@ -218,9 +218,9 @@ def _taken(answer: bytes) -> bytes | None:
     if (
         not isinstance(link, dict)
         or not isinstance(link.get("hub"), str)
-        or not HUB_RE.match(link["hub"])
+        or not HUB_RE.fullmatch(link["hub"])
         or not isinstance(link.get("link"), str)
-        or not LINK_RE.match(link["link"])
+        or not LINK_RE.fullmatch(link["link"])
         or not _hubs_period(link.get("report_s"))
     ):
         raise RuntimeError("sign_in_answer")
@@ -284,7 +284,8 @@ def enroll(granted: dict, deadline: Deadline) -> bytes | None:
     """The one sign-in with the code (module docstring), each step bounded by the time `deadline` leaves; the link to
     keep (`link.json`), or None for a VM that holds a link and signs in no more. It writes no link itself."""
     hub, code = granted.get("hub"), granted.get("code")
-    if not isinstance(hub, str) or not HUB_RE.match(hub) or not isinstance(code, str) or not CODE_RE.match(code):
+    hub_ok = isinstance(hub, str) and HUB_RE.fullmatch(hub) is not None
+    if not hub_ok or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise RuntimeError("stdin")
     if os.path.exists(LINK):
         return None
@@ -310,7 +311,8 @@ def enroll(granted: dict, deadline: Deadline) -> bytes | None:
                 raise
             time.sleep(wait)
     link, period = found.get("link"), found.get("report_s")
-    if set(found) != ENROLL_FIELDS or not isinstance(link, str) or not LINK_RE.match(link) or not _hubs_period(period):
+    link_ok = isinstance(link, str) and LINK_RE.fullmatch(link) is not None
+    if set(found) != ENROLL_FIELDS or not link_ok or not _hubs_period(period):
         raise RuntimeError("enroll_answer")  # outside the contract: the sign-in fails visibly, nothing is kept
     return json.dumps({"hub": hub, "link": link, "report_s": REPORT_S}).encode("utf-8")
 

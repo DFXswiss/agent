@@ -4,8 +4,8 @@
 -- `20261223113814_guest_link` read the live links of one VM of a device by `guest_link_vm`, which held every link that
 -- had not ended, also each code that lapsed unused: a code is never written again once its `enroll_expires_at` passed,
 -- so such rows stayed in that index, and a sign-in or an end of the VM read and locked every one of them. The store
--- (`agent_hub.guestlink.store`, `_LIVE_OF_VM`) now reads the live links by two partial indexes instead: the enrolled link
--- that has not ended by `guest_link_vm_enrolled` (at most one per VM), and the codes that may still sign in by
+-- (`agent_hub.guestlink.store`, `_LIVE_OF_VM`) now reads the live links by two partial indexes instead: the enrolled
+-- link that has not ended by `guest_link_vm_enrolled` (at most one per VM), and the codes that may still sign in by
 -- `guest_link_vm_pending`, from the time they end on, so a lapsed code is never read and never written.
 --
 -- `hub.guest_link` is read only while the switch `guest_hub_link` is on and holds few rows, so the indexes are built

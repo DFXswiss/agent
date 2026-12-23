@@ -110,6 +110,11 @@ def test_the_devices_forms_of_the_guest_link_answers_are_the_contracts() -> None
     assert grant["additionalProperties"] is False
     assert grant["properties"]["hub"]["maxLength"] == service.GUEST_HUB_LENGTH
     assert grant["properties"]["hub"]["pattern"] == f"^{service.GUEST_HUB.pattern}$"
+    common = json.loads((REPO_ROOT / "contracts" / "common.json").read_text(encoding="utf-8"))["$defs"]
+    assert grant["properties"]["code"] == {"$ref": "../common.json#/$defs/b64u_32"}
+    assert common["b64u_32"]["pattern"] == f"^{service.TOKEN_RE.pattern}$"  # the relay grants' form, reused
+    assert entry["properties"]["vm_id"] == {"$ref": "../common.json#/$defs/workvm_id"}
+    assert common["workvm_id"]["pattern"] == f"^{service.GUEST_VM_ID.pattern}$"
 
 
 def test_a_link_is_asked_for_with_the_vm_and_answered_as_the_stdin_of_the_ask() -> None:
@@ -144,6 +149,8 @@ def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() ->
         {"hub": "ftp://agent.example.org"},
         {"hub": "https://agent.example.org/path"},
         {"hub": "https://" + "a" * 249},
+        {"code": CODE + "\n"},
+        {"hub": "https://agent.example.org\n"},
     ],
     ids=[
         "no-code",
@@ -159,6 +166,8 @@ def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() ->
         "hub-other-scheme",
         "hub-with-path",
         "hub-too-long",
+        "code-with-a-trailing-newline",
+        "hub-with-a-trailing-newline",
     ],
 )
 def test_a_link_answer_outside_its_form_raises_and_hands_the_vm_nothing(change: dict[str, object]) -> None:
@@ -207,6 +216,8 @@ ENTRY = {"vm_id": "wvm-2c3d4e5f", "link": LINK_C, "state": "silent", "enrolled":
         {"vm_id": "wvm-2C3D4E5F"},
         {"vm_id": "vm-2c3d4e5f"},
         {"link": "c"},
+        {"link": LINK_C + "\n"},
+        {"vm_id": "wvm-2c3d4e5f\n"},
         {"link": "0193f3a4-0000-4000-8000-00000000000c"},
         {"link": 7},
         {"state": 3},
@@ -224,6 +235,8 @@ ENTRY = {"vm_id": "wvm-2c3d4e5f", "link": LINK_C, "state": "silent", "enrolled":
         "vm-id-upper-case",
         "vm-id-of-another-kind",
         "link-no-uuid",
+        "link-with-a-trailing-newline",
+        "vm-id-with-a-trailing-newline",
         "link-no-uuid7",
         "link-no-text",
         "state-no-text",

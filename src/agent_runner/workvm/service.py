@@ -57,6 +57,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.github.app_form import TIME_RE
 from agent_runner.metrics.device import lima_home
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.relay.grants import TOKEN_RE
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
@@ -228,13 +229,11 @@ GUEST_VM_ID = re.compile(r"wvm-[0-9a-f]{8}")
 """The form of a work VM's ID (`contracts/common.json#/$defs/workvm_id`), matched whole."""
 GUEST_GRANT_FIELDS = frozenset({"link", "code", "expires_at", "hub"})
 """The fields of an answer of `POST /v1/device/guest-links`: all required, no other (the contract closes the object)."""
-GUEST_CODE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
-"""The form of the single-use code: b64u of 32 bytes (`contracts/common.json#/$defs/b64u_32`), matched whole."""
 GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 """The form of the hub's origin of the answer (its `pattern`, matched whole; `GUEST_HUB_LENGTH` its `maxLength`)."""
 GUEST_HUB_LENGTH = 256
 """The most characters of the hub's origin the contract allows (`maxLength`)."""
-IMPOSSIBLE ="impossible"
+IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
 """The message of `IMPOSSIBLE` when the hub's answer names none."""
@@ -303,7 +302,7 @@ def guest_grant_valid(answer: object) -> bool:
         and set(answer) == GUEST_GRANT_FIELDS
         and is_uuid7(answer["link"])
         and all(isinstance(answer[name], str) for name in ("code", "expires_at", "hub"))
-        and GUEST_CODE.fullmatch(answer["code"]) is not None
+        and TOKEN_RE.fullmatch(answer["code"]) is not None  # b64u of 32 bytes, `common.json#/$defs/b64u_32`
         and TIME_RE.fullmatch(answer["expires_at"]) is not None
         and len(answer["hub"]) <= GUEST_HUB_LENGTH
         and GUEST_HUB.fullmatch(answer["hub"]) is not None

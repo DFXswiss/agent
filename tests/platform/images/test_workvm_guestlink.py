@@ -234,6 +234,7 @@ def test_the_ask_signs_in_with_a_real_key_starts_the_unit_and_answers_like_the_h
         {"link": LINK, "report_s": 45.0},
         {"link": "x", "report_s": 30},
         {"link": LINK.upper(), "report_s": 30},
+        {"link": LINK + "\n", "report_s": 30},
         {"report_s": 30},
         {"link": LINK, "report_s": 30, "more": 1},
         refusal(404, "not_found"),
@@ -248,6 +249,7 @@ def test_the_ask_signs_in_with_a_real_key_starts_the_unit_and_answers_like_the_h
         "float-period-outside-the-contract",
         "link-no-uuid",
         "link-upper-case",
+        "link-with-a-trailing-newline",
         "no-link",
         "extra-field",
         "refused",
@@ -290,8 +292,22 @@ def test_the_guests_forms_of_the_hubs_answers_are_the_contracts(guest: Guest) ->
 
 @pytest.mark.parametrize(
     "stdin",
-    [b'{"hub": "https://agent.example.org/path", "code": "x"}', b"not json", b"", b"[]"],
-    ids=["hub-with-path", "no-json", "empty", "no-object"],
+    [
+        b'{"hub": "https://agent.example.org/path", "code": "x"}',
+        json.dumps({"hub": HUB + "\n", "code": CODE}).encode(),
+        json.dumps({"hub": HUB, "code": CODE + "\n"}).encode(),
+        b"not json",
+        b"",
+        b"[]",
+    ],
+    ids=[
+        "hub-with-path",
+        "hub-with-a-trailing-newline",
+        "code-with-a-trailing-newline",
+        "no-json",
+        "empty",
+        "no-object",
+    ],
 )
 def test_an_ask_without_a_valid_grant_signs_in_nothing(guest: Guest, stdin: bytes) -> None:
     guest.ask(stdin)
@@ -783,6 +799,8 @@ def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
         b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": \\"x\\", \\"report_s\\": \\"30\\"}"}',
         json.dumps({"kept": json.dumps({"hub": HUB, "link": "x", "report_s": 30})}).encode(),
         json.dumps({"kept": json.dumps({"hub": HUB, "link": LINK, "report_s": 45})}).encode(),
+        json.dumps({"kept": json.dumps({"hub": HUB, "link": LINK + "\n", "report_s": 30})}).encode(),
+        json.dumps({"kept": json.dumps({"hub": HUB + "\n", "link": LINK, "report_s": 30})}).encode(),
         b'{"kept": "' + b"a" * 70_000 + b'"}',
         b"",
     ],
@@ -797,6 +815,8 @@ def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
         "period-no-number",
         "link-no-uuid",
         "period-outside-the-contract",
+        "link-with-a-trailing-newline",
+        "hub-with-a-trailing-newline",
         "over-64-kib",
         "empty",
     ],

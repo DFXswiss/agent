@@ -4066,9 +4066,10 @@ class WorkVms:
         `live` (its guest reported within the hub's bound and its job helper answered, `Deps.guest_states`) answered
         through the hub, and this pass starts no process for it - until the `own_ask_max_s` of this pass's answer
         (`GuestState.own_ask_max_s`, the hub's figure, rule E-76) after the VM last answered an ask itself, when it is
-        asked as before; an answer that names no such figure spares no VM. A failed ask - also a probe that raised -
-        counts as before and the VM is asked at every pass until it answers (`_ask_failed`). Every other VM is asked as
-        before. A cancelled pass cancels and reaps its link phase before the cancellation goes on.
+        asked as before; an answer that names no such figure spares no VM. A failed ask counts as before and the VM is
+        asked at every pass until it answers (`_ask_failed`); while the guest links are on, so does a probe that raised
+        (it is logged in either case). Every other VM is asked as before. A cancelled pass cancels and reaps its link
+        phase before the cancellation goes on.
 
         The link phase (`_link_phase`) runs beside the asks of the VMs and ends after `LINK_PHASE_SECONDS` at most: it
         reads the hub's state of the device's links once (`Deps.guest_states`), then asks the hub for the link of each
@@ -4125,8 +4126,9 @@ class WorkVms:
             argv = jobs.list_argv() if stdin is None else jobs.link_argv()
             try:
                 result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
-            except Exception:  # a probe that could not even run counts as a failed ask; `_step` logs it (Review 2)
-                await self._ask_failed(vm, stdin)
+            except Exception:  # `_step` logs it; with the guest links on it also counts as a failed ask (Review 2)
+                if linking:  # only a hub's `live` spares an ask on the last own answer; off, it stays as it was
+                    await self._ask_failed(vm, stdin)
                 raise
             if result.returncode == 0:
                 self.asked[vm.id] = self.deps.now()
@@ -4146,9 +4148,10 @@ class WorkVms:
             await phase  # ends within `LINK_PHASE_SECONDS`; it never raises
 
     async def _ask_failed(self, vm: WorkVm, stdin: bytes | None) -> None:
-        """An ask of the pass failed (no answer, or the probe could not run): the VM's last own answer no longer spares
-        an ask (`asked`), its silence goes on (`unheard`), and a code it was to get counts as not handed over, so the
-        next pass asks the hub for its link again unless the hub names an enrolled one (Review 2 of #2235)."""
+        """An ask of the pass failed (no answer, or, with the guest links on, the probe could not run): the VM's last
+        own answer no longer spares an ask (`asked`), its silence goes on (`unheard`), and a code it was to get counts
+        as not handed over, so the next pass asks the hub for its link again unless the hub names an enrolled one
+        (Review 2 of #2235)."""
         self.asked.pop(vm.id, None)
         if stdin is not None:
             self.linked.discard(vm.id)
