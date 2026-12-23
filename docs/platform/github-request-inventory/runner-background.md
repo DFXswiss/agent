@@ -344,7 +344,8 @@ Per tick of `github_pr_watch`, in this order:
    - A link the hub's reader covers is read nowhere: its state is the hub's (ADR-1316 P3), and GitHub is read only for its title and text while the hub asks (`watch._hub_text`).
    - For the other links it sends one `BackgroundPulls` query per repository, cache key and 50 pulls (B-001), and up to two more while `mergeable` is unknown (B-002).
    - With the batch answered, a clean link costs no `core` request.
-   - A base whose tip moved costs up to 4 `contents` reads per base and key (the listing of `.github` and up to 3 paths, B-019), and a pull whose text key changed costs its files (B-020).
+   - A base whose tip moved costs up to 4 `contents` reads per base and key (B-019), and a pull whose text key changed costs its files (B-020).
+     - The 4 are the listing of `.github` and up to 3 paths of `CONTRIBUTING.md`.
    - A link GitHub reports as conflicting costs its base tip (B-004), from the batch when it answered; no merge and no compare.
 2. Until ADR-1316 P9b the moved-target check read `GET {r}/pulls/{n}` with REST, 1 to 3 times per pull, only for sessions with a detected case that was not final (B-021); the hub decides it now.
 
@@ -367,7 +368,7 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 | B-002 | up to 2 x R x K per tick with unknown `mergeable` |
 | B-003, B-004 | 0 while the batch answers, else T x P x (1 to 3) and T x (conflicting uncovered links) x 1 |
 | B-005 to B-018 | 0 since ADR-1316 P9a (the keeper's compare, merge, migration reads and writes) |
-| B-019, B-020 | M x up to 4 per base and key (the listing and up to 3 paths), plus 1 per pull whose text key changed |
+| B-019, B-020 | M x up to 4 per base and key, plus 1 per pull whose text key changed |
 | B-021 | T x (1 to 3) x open pulls of sessions with a non-final case |
 | B-022, B-028, B-029 | per attempt row without outcome or order of the hub, no timer |
 | B-030, B-031 | 0 since WP-29b (#1939) (the device's Ready read and write) |
