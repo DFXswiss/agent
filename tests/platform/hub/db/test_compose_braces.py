@@ -79,7 +79,7 @@ OTHER_BRACES = {
     # the quantifiers of the commits of the mirror's check runs, statuses, workflow runs and reasons (ADR-2032 S4)
     "20261223164829_github_mirror_checks": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifier of the owner a row of the mirror is bound to and of the owner mapping (ADR-2032 S3b)
-    "20261223170743_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
+    "20261223192339_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

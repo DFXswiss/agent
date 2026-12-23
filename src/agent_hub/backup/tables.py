@@ -762,7 +762,7 @@ EXCLUDED: Mapping[str, str] = {
         " starts its own record anew; the hub's backup of its database holds them"
     ),
     # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
-    # GitHub owner, none to an organization (S3b, 20261223170743_github_mirror_owner; O-2 decided yes on
+    # GitHub owner, none to an organization (S3b, 20261223192339_github_mirror_owner; O-2 decided yes on
     # 2026-12-23), all of it rebuilt from github_delivery_raw
     "gh_repo": _MIRROR_EXCLUDED,
     "gh_pull": _MIRROR_EXCLUDED,

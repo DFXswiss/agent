@@ -1,4 +1,4 @@
--- 20261223170743_github_mirror_owner: the mirror's rows bound to the owner whose hook speaks for them, and the owner mapping (ADR-2032 S3b)
+-- 20261223192339_github_mirror_owner: the mirror's rows bound to the owner whose hook speaks for them, and the owner mapping (ADR-2032 S3b)
 -- requires: 20261222201947_github_mirror
 -- requires: 20261222181539_github_hook_kind
 -- requires: 20261223164829_github_mirror_checks

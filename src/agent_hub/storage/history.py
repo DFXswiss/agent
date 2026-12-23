@@ -599,7 +599,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
-        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223170743_github_mirror_owner): a
+        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223192339_github_mirror_owner): a
         # confirmation or an end overwrites its row once
         "gh_owner_map": (Kept(ORG, ("id",)),),
         # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
