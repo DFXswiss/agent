@@ -892,6 +892,60 @@ What the packages add before anything is removed:
 - So until S7 the installation carries up to about 500 `core` requests an hour more than today, in the lane that yields first; if the comparison of S6 cannot keep up under those floors, S7 and S8 are released before S6's comparison of the device's consumers, because they free the hub's reads after deliveries.
 - S9 to S11 change the runner; none raises the hub's minimum runner version, because a runner that still reads GitHub itself stays correct (ADR-1932).
 
+### The critical path to S10 and S11 (2026-12-23)
+
+The owner's order of 2026-12-23: the rebuild has top priority, and S3b to S12 are built in parallel behind their switches.
+Under the owner's rule of the same day every seven-day comparison overlaps the others: each starts in production at the earliest release that carries it, and seven days without an unexplained difference stay the condition before a reader moves.
+This section replaces the order of "Order and dependencies" above for the calendar; the dependencies of each package stay as named there.
+
+What each package needs before its comparison starts in production, and what its switch needs:
+
+- S1c (#2187): merged, released, its switch's activation released; the redelivery of the App's webhook needs no permission, that of the owners' webhooks the permission "Webhooks" of O-3 (runbook section 2.4, step 8).
+  It moves no reader; the ledger's activation beyond the development hub follows it (section 8, S1).
+- S3a (#2110): its comparison starts with the release of the activation of `github_mirror` (#2247); its seven clean days are those of `gh_compare` for `pull` and `review`.
+- S3b (#2243): merged and released behind `github_mirror`; review threads arrive only through the organization webhooks of the runbook's steps 4 and 6, because the App is not subscribed to `pull_request_review_thread`; each owner mapping is created by its organization's administrator.
+  Its seven clean days are those of its own comparison of reviews and issues; it makes rows servable, and no reader moves before S7.
+- S3c: merged and released; its import of the listed repositories must have ended (`gh_table_scope`) before any list is compared, since a miss in an incomplete table is `not_held`.
+- S4: merged, released, the activation of `github_mirror_checks_model` released; `workflow_job` arrives only through the organization webhooks until the App is subscribed to it.
+  Its seven clean days are those of its comparison with `hub.core_check` and with `filter=latest` and `filter=all`.
+- S5: merged, released, the activation of `github_mirror_refs` released; `create` and `delete` arrive only through the organization webhooks.
+  Its installation facts come from its own hourly read until the App's webhook moves to the `app` hook (runbook section 2.4, step 5), which waits for S5 itself, so S5 compares the installations without their deliveries.
+  The removal behind `github_mirror_installations` ends reads on every device and ships with the device rollout D1 below.
+- S6 (#2250): merged, released, the activation of `github_mirror_reads` released; the merge bases of its kept reads take S5's refs, which it compares alongside.
+- S7: its switch `github_mirror_reader` needs seven clean days of the comparisons of S3a, S3b, S3c and S4, because the reads it ends follow `pull_request`, `issue_comment`, the review events, `check_suite` and `issues`.
+- S8: merged and released; its comparison per rule module starts with it and needs the tables of S3 to S6; seven clean days per consumer switch.
+- S9: the device rollout D1 and the hub's device routes; the hub compares the answers the devices report; seven clean days.
+- S10: the device rollout D1, including the CI controller's device; it needs S4's checks, S3b's comments, `gh_command`, S5's refs and S6's file facts in comparison; seven clean days of its decisions.
+- S11: the device rollout D1; it needs P3, P8 slice two (#2242) and P9b live on the hub and S5's commit lists; seven clean days of its comparison.
+- P8 slice two (#2242): merged and released; seven clean days of `pr_outcomes_compare`.
+- S12: not parallel by its nature: its proof is the anchor's answer for the mirror's routes after S7 writes `hub.core_*` from the mirror, so its seven clean days start when S7's switch is on.
+
+The device rollouts:
+
+- D1 carries the runner code of S9, S10 and S11 and the device side of S5's removal, all comparing and reporting only.
+  Decided here: the switches of these packages are hub switches, and the hub decides from them which answer counts, because no runner holds a feature file (`src/agent_runner` reads none) and E-88 keeps the decision on the hub; so turning a switch on needs no second rollout.
+- D2 removes the old reads one release after each switch; it is a clean-up and not on the path.
+
+The assumptions, each stated so it can be checked:
+
+- Build and review: the hub packages S3b, S3c, S4, S5, S6 and P8 slice two are merged by 2026-12-26; the runner packages S9, S10 and S11 by 2026-12-28; Review 2 can be started for each without waiting.
+- Release cadence: a merge into `develop` reaches production within one calendar day through `develop` → `staging` → `main` (two releases into `main` closed on 2026-12-23, #2199 and #2224); the days of 24 to 26 December may slow it.
+- D1 is rolled out to the devices within one day of the release that carries it, so by 2026-12-30.
+- The owner's steps at GitHub of the runbook's part to do now (steps 3, 3a, 4 and 6) are done by 2026-12-24.
+- Each activation pull request is merged with or right after its package and released with it.
+- Settling: one day after a comparison starts, its first differences are explained or fixed, so its seven clean days count from the next day; an unexplained difference restarts them.
+- The import of S3c ends within one day of its release.
+- P3 (#1968) and P9b (#1970) are live on the hub by D1; their state was not read for this section.
+
+The chain and the dates:
+
+- The hub packages are released by 2026-12-27, the import ends by 2026-12-28, their comparisons settle by 2026-12-29 and are clean from 2026-12-29 to 2027-01-04.
+- D1 is out by 2026-12-30; the comparisons of S9, S10 and S11 settle by 2026-12-31 and are clean from 2026-12-31 to 2027-01-06, after their inputs of S3 to S6 and P8, which are clean by 2027-01-04.
+- The earliest date of S10 and of S11, each with its switch on in production: 2027-01-07, the release of their activations after the seventh clean day.
+- S7's switch can follow on 2027-01-05, and S12 not before 2027-01-13, seven clean days of the anchor's comparison after S7.
+- What moves the date: every unexplained difference in S9, S10 or S11 or in an input they need restarts that count, and a later D1 moves it one for one.
+  So do slower releases over the holidays, a later owner's step at GitHub (no review thread, `workflow_job`, `create` or `delete` before it), an import that the budget holds back, and P3 or P9b not being live.
+
 ## 9. Limits kept
 
 - The webhook route keeps its 10 statements and its 55 to 70 ms; no package adds work to it.
