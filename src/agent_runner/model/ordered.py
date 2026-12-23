@@ -450,7 +450,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     start or resume publishes it as installed once its guest confirmed the delivery
     (`sessions.start.Starter._provision`) and drops it on every other outcome, and the stamp of a former guest session
     no longer says what this one holds - until then the holder the session's row keeps decides (`access.held`). A
-    provisioning is a new one: a withdrawal of the session's former access (`model.gateways`) no longer applies to it."""
+    provisioning is a new one: a withdrawal of the session's former access (`model.gateways`) no longer applies to
+    it."""
     if order.until is not None and desired.depth == 0:
         found = replace(found, wait=Wait(until=order.until, choice=order.choice))
     context = env.context
