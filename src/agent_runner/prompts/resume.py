@@ -460,6 +460,7 @@ class Resumer:
                     await self._record_gone(session.id)
                 if await self._withdrawn(session.id):
                     # nothing is delivered: the new guest session is stopped, and the cause the withdrawal set stays
+                    access.provisions(env.context).proposed.pop(session.id, None)
                     with contextlib.suppress(Exception):
                         await stop_guest(env, session.id, row.id)
                     raise Withdrawn
@@ -473,8 +474,9 @@ class Resumer:
         """The record the resume's provisioning was opened from is still the one this device caches
         (`access.record_present`, read under the session's lock): a purge of it between its opening and here may have
         found the session without that stamp and left it alone (`model.gateways.on_purge`), so the resume checks it
-        itself before it delivers anything."""
-        stamp = access.provisions(self.env.context).stamps.get(session_id)
+        itself before it delivers anything. The stamp is the one the resume proposed (`access.Provisions.proposed`),
+        not yet installed."""
+        stamp = access.provisions(self.env.context).proposed.get(session_id)
         return await access.record_present(self.env, stamp, getattr(desired, "agent_program", None))
 
     async def _record_gone(self, session_id: str) -> None:
@@ -485,6 +487,7 @@ class Resumer:
         env = self.env
         found = access.provisions(env.context)
         found.stamps.pop(session_id, None)
+        found.proposed.pop(session_id, None)
         found.withdrawn.add(session_id)
         async with env.transaction() as conn:
             await fail(conn, env.outbox, session_id, access.UNAVAILABLE, at=env.at())

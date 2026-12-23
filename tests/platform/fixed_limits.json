@@ -2766,6 +2766,9 @@
    "NAME_MAX": "size",
    "REPO_MAX": "size",
    "STARTS_MAX": "answer"
+  },
+  "src/agent_hub/subscriptions/shared.py": {
+   "ADMIN_PRIVATE_LIMIT": "rate"
   }
  },
  "slices": {
@@ -3143,10 +3146,6 @@
   },
   "contracts/api/device-operations.request.json": {
    "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting",
-   "/oneOf/0/properties/review_once/properties/defects/anyOf/0/maximum": "integer",
-   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/comment_id/maximum": "integer",
-   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/defects/anyOf/0/maximum": "integer",
-   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/maxItems": "answer",
    "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
    "/oneOf/0/properties/merge_target/properties/number/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/actor/properties/id/maximum": "integer",
@@ -3155,7 +3154,17 @@
    "/oneOf/0/properties/review_record/properties/models/maxItems": "answer",
    "/oneOf/0/properties/review_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/review_record/properties/passes/maximum": "integer",
-   "/oneOf/0/properties/task_todo/properties/after/maximum": "integer"
+   "/oneOf/0/properties/task_todo/properties/after/maximum": "integer",
+   "/$defs/review_once_count/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_once_count/properties/merge_blockers/anyOf/0/maximum": "integer",
+   "/$defs/review_once_count/properties/posted/anyOf/0/maxItems": "answer",
+   "/$defs/review_once_flag/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_once_flag/properties/posted/anyOf/0/maxItems": "answer",
+   "/$defs/review_posted_count/properties/comment_id/maximum": "integer",
+   "/$defs/review_posted_count/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_posted_count/properties/merge_blockers/anyOf/0/maximum": "integer",
+   "/$defs/review_posted_flag/properties/comment_id/maximum": "integer",
+   "/$defs/review_posted_flag/properties/defects/anyOf/0/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",

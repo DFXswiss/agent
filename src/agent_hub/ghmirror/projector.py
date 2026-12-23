@@ -48,7 +48,7 @@ from typing import Any
 import psycopg
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
+from agent_hub.features import FINDING_CLASSES, GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
 from agent_hub.ghmirror import checks, facts, rebuild, store, totals
 
 LOG = logging.getLogger("agent_hub.ghmirror")
@@ -190,7 +190,7 @@ class Stored:
 
 
 def _project(
-    connection: Any, stored: Stored, now: datetime, *, record: bool, checks_on: bool = False
+    connection: Any, stored: Stored, now: datetime, *, record: bool, checks_on: bool = False, classes: bool = False
 ) -> tuple[str, str]:
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
     (a rebuild's replay) it writes the rows and the event and counts nothing (`agent_hub.ghmirror.rebuild`); a delivery
@@ -212,7 +212,7 @@ def _project(
     delivery = store.Delivery(seq, stored.received_at, owner)
     try:
         with connection.transaction():
-            found = checks.read_all(event, payload, enabled=checks_on)
+            found = checks.read_all(event, payload, enabled=checks_on, **({"classes": True} if classes else {}))
             applied = store.apply(connection, found, delivery, now, record=record)
     except facts.Missing as missing:
         head = checks.head_of(event, payload) if checks_on else None  # S4: the commit the failed delivery names
@@ -237,11 +237,12 @@ def _project(
     return "projected", event
 
 
-def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> Step | None:
+def project_one(connection: Any, now: datetime, *, checks_on: bool = False, classes: bool = False) -> Step | None:
     """Take the next step in the caller's transaction: a rebuild's start or a batch of its clearing
     (`agent_hub.ghmirror.rebuild`), else the next stored delivery; None when none waits or another projector runs.
     `checks_on` (the switch `github_mirror_checks_model`) projects the events of S4 as well
-    (`agent_hub.ghmirror.checks`); off, they are skipped as S3a skips them."""
+    (`agent_hub.ghmirror.checks`); off, they are skipped as S3a skips them. `classes` (the switch `finding_classes`,
+    ADR-2294) reads a comment's review as the hub's reader of pull requests reads it (`facts._review`)."""
     if not connection.execute(LOCK).fetchone()[0]:
         return None
     position, replay_until, clearing, requested, table, after = connection.execute(STATE).fetchone()  # seeded
@@ -256,7 +257,8 @@ def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> S
     stored = Stored(int(row[0]), str(row[1]), bytes(row[2]), row[3], None if row[4] is None else str(row[4]))
     seq = stored.seq
     replaying = replay_until is not None and seq <= replay_until
-    outcome, name = _project(connection, stored, now, record=not replaying, checks_on=checks_on)
+    named = {"classes": True} if classes else {}
+    outcome, name = _project(connection, stored, now, record=not replaying, checks_on=checks_on, **named)
     if not replaying:
         count(connection, outcome, name, now)
     if checks_on:
@@ -270,10 +272,12 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
     """One pass (module docstring): the deliveries it projected."""
     now_of = clock or context.clock
     checks_on = context.config.features.enabled(GITHUB_MIRROR_CHECKS_MODEL)
+    # ADR-2294: the comments' reviews read as the hub's reader of pull requests reads them (`facts._review`)
+    named = {"classes": True} if context.config.features.enabled(FINDING_CLASSES) else {}
     projected = 0
     while projected < limit:
         with transaction(context.pool) as connection:
-            step = project_one(connection, now_of(), checks_on=checks_on)
+            step = project_one(connection, now_of(), checks_on=checks_on, **named)
         if step is None:
             break
         projected += 1

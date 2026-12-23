@@ -285,10 +285,11 @@ def head_of(event: str, payload: Mapping[str, Any]) -> str | None:
     return _sha(_obj(payload.get(OBJECTS[event])).get("head_sha")) if event in OBJECTS else None
 
 
-def read_all(event: str, payload: Mapping[str, Any], *, enabled: bool) -> Facts:
-    """The facts of one delivery (module docstring); `Missing` for a payload of S4 without a field the mirror needs."""
+def read_all(event: str, payload: Mapping[str, Any], *, enabled: bool, classes: bool = False) -> Facts:
+    """The facts of one delivery (module docstring); `Missing` for a payload of S4 without a field the mirror needs;
+    `classes`: the switch `finding_classes` (ADR-2294), with which S3a reads a comment's review."""
     if not enabled or event not in EVENTS:
-        return facts_read(event, payload)
+        return facts_read(event, payload, **({"classes": True} if classes else {}))
     action = payload.get("action")
     repo = repository(payload)
     if not known(event, action):
