@@ -293,6 +293,8 @@ The details this concept left open, decided in its sense when the list was built
   Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
   The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
   The same field answers the to-do as it stands now when its work was done (also when the to-do was opened again since), else the refusal the facts give now; when they hold now, the work was refused for facts that changed since, and the answer is `params_invalid` with `first_refused`: the to-do stays open, and a new operation does it.
+  A repeated add whose work was refused answers `first_refused` when no to-do of its ID exists and the limit holds no more: no to-do was added, and a new add adds it.
+  The runner's sentence for `first_refused` therefore names no to-do state: none of the first work was done; repeat it with a new operation.
 - The list of a task and its writes are for members of the organization: support under a workgroup release finds no list (not found), and the read leaves no first access.
 
 ### What a review does with the list

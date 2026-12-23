@@ -7018,7 +7018,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     A repeated field that does not fit its type ⇒ `400 params_invalid` with the pointer `/task_todo`; a different or missing field ⇒ `409 id_conflict`; registrations accepted before the digest existed keep the check by the facts.
     The work runs before that row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
     An unchanged `task.todo_done` whose work was done answers the to-do as it stands now; else the refusal the facts give now, or `todo_state`; one whose work was refused for facts that hold now ⇒ `params_invalid` reason `first_refused` (the to-do stays open).
-    An unchanged `task.todo_add` whose work was refused never answers a to-do of its ID: a to-do with that ID ⇒ `params_invalid` `todo_exists`, the task at its limit of open to-dos ⇒ `limit_exceeded` `open_todos_limit`, else `params_invalid` `first_refused`.
+    An unchanged `task.todo_add` whose work was refused never answers a to-do of its ID: a to-do with that ID ⇒ `params_invalid` `todo_exists`, the task at its limit of open to-dos ⇒ `limit_exceeded` `open_todos_limit`, else `params_invalid` `first_refused` (no to-do was added; a new `task.todo_add` adds it).
+    The runner's message for `first_refused` names no to-do state and holds for both types: none of the first work was done; repeat it with a new operation.
 - Type: `task.todo_done` / `task.todo_drop` (pull-request-records.md; feature `task_todos`)
   - Params: `{todo_id, repo, number, head_sha}` / `{todo_id}`
   - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, `head_sha` a full SHA; class `write`; the registration carries `task_todo` with the same fields

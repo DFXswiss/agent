@@ -79,6 +79,26 @@ def test_a_refused_work_fails_with_its_error_and_sentence(rig: Rig, reason: str)
     run(rig, body)
 
 
+def test_a_refused_add_names_no_open_todo_to_its_caller(rig: Rig) -> None:
+    """A repeated `task.todo_add` whose first work was refused answers `first_refused` once the limit holds no more: no
+    to-do was added, so the caller's sentence never calls one open and asks for the work again, a new add."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sid = await kit_.session()
+        refused = {"error": "params_invalid", "reason": "first_refused"}
+        kit_.hub.decisions.append({"state": "accepted", "todo": refused})
+        op = await kit_.run(sid, "task.todo_add", {"text": "Add the missing test"})
+        assert (op.state, op.error_code) == ("failed", "params_invalid")
+        message = str((op.answer or {}).get("error", {}).get("message"))
+        assert message == TODO_MESSAGES["first_refused"]
+        assert "still open" not in message
+        assert "mark it done" not in message
+        assert message.endswith("none of that work was done; repeat it with a new operation.")
+
+    run(rig, body)
+
+
 def test_an_accepted_answer_without_the_work_fails_upstream_error(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env, executors=EXECUTORS)
