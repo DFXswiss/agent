@@ -823,6 +823,26 @@
       "owner": "CTR-01"
     },
     {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/devices/{device}/operator-root",
+      "name": "org-device-operator-root",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "device": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-device-operator-root.request.json",
+      "response": "api/org-device-operator-root.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-820-DECISIONS"
+    },
+    {
       "method": "POST",
       "path": "/v1/tasks",
       "name": "tasks-create",
@@ -5025,6 +5045,23 @@
       "owner": "VM-PACKAGES"
     },
     {
+      "method": "PUT",
+      "path": "/v1/platform/decisions",
+      "name": "platform-decision",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-decision.request.json",
+      "response": "api/platform-decision.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-820-DECISIONS"
+    },
+    {
       "method": "POST",
       "path": "/v1/platform/devices/{device}/retire",
       "name": "platform-device-retire",
@@ -5216,6 +5253,40 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/work-placements/report",
+      "name": "device-work-placements-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-work-placements-report.request.json",
+      "response": "api/device-work-placements-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/work-placements/cancel",
+      "name": "device-work-placements-cancel",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-work-placements-cancel.request.json",
+      "response": "api/device-work-placements-cancel.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-18"
     },
     {
       "method": "GET",

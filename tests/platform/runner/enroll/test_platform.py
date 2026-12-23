@@ -137,6 +137,8 @@ def test_successful_enrollment_writes_the_identity_last(config: Config) -> None:
     assert body["pub"] == {"kem": identity.keys.kem_public, "sig": identity.keys.sig_public}
     assert (body["os"], body["arch"], body["agent_version"]) == ("darwin", "arm64", "0.1.0")
     assert body["capacity"]["vm_memory_budget_mib"] == 65536 - host_reserve_mib(config.memory_reserve_mib)
+    # no slots in a size of the device's own before the hub named `vm_size` (ADR-820): the hub counts them
+    assert (body["capacity"]["vm_slots_total"], body["capacity"]["vm_slots_free"]) == (0, 0)
     assert [r.target for r in hub.requests] == ["/v1/config", "/v1/device/enroll"]
     assert hub.violations == []
     with pytest.raises(RunnerError, match="already_enrolled"):

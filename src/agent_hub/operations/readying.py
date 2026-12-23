@@ -14,10 +14,16 @@ other
 
 The check is gated on that feature, so the hub and the runners may be released in any order (ADR-1932: a hub release
 never needs a runner release; `compat.FACTS` `GATED`): the registration of a runner that did not announce it and names
-no `ready_target` - every release without the raise file `ADR-1939.json` of this change, which still decides Ready
-with its own rule on the device, the state before this change - is decided as before, never refused for it. For a
-runner that announced it, the hub decides from its own facts (`decide`, in this order; ADR-1191: indexed statements
-of one pull request, no GitHub call in the request path):
+no `ready_target` - every release without the raise file `ADR-1939.json`, which still decides Ready with its own rule
+on the device - passes when its runner is of version `policy.GATE_WORK_MINIMUM` (7) or later, whose own Ready rule takes
+the hub's Review 2 model (`review2_models`, ADR-1882). From a runner below that version, or of an unknown version, it is
+`rejected` with `RUNNER_OUTDATED` (`refuses_below_gate_work`, ADR-1932 amendment of 2026-12-22 "The gates are
+central", point 3): such a runner's own Ready rule would judge Review 2 with the base's `review2_model`, and its
+parameter `draft` is sealed, so every `github.update_pull_request` of its sessions is refused, a change of a title or a
+text too; the device must be updated (`agent_hub.device.runner_version.MINIMUM` stays 6, so its VM work goes on). The
+version comes with the features of the registration's one read of the device (`features.features_and_version`), no
+statement of its own. For a runner that announced `READY_HUB`, the hub decides from its own facts (`decide`, in this
+order; ADR-1191: indexed statements of one pull request, no GitHub call in the request path):
 
 - registered without `ready_target`: `MISSING` (`params_invalid`, the check's own code, as for `review_once`), fail
   closed - such a runner writes no Ready, and none could be decided;
@@ -64,7 +70,7 @@ from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.automerge import hubfacts
-from agent_hub.automerge.rules import draft_hold
+from agent_hub.automerge.rules import draft_hold, policy
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import READY_HUB
 from agent_hub.merging.executor import LEASE_SECONDS
@@ -78,6 +84,10 @@ CODE = "rights_denied"
 MISSING = "params_invalid"
 """The refusal of a registration without `ready_target` from a device that announced `READY_HUB` (a broken runner of
 this release, not an outdated one: the check's own code, as `review_once` of H3b, `agent_hub.compat`)."""
+RUNNER_OUTDATED = "runner_outdated"
+"""The refusal of a registration without `ready_target` from a runner below `policy.GATE_WORK_MINIMUM` or of an unknown
+version (`refuses_below_gate_work`, module docstring): `agent_hub.compat.CODE`, which a device that does not know it
+reads as `compat.fallback_for` of the type."""
 FEATURE = READY_HUB
 FIELD = "ready_target"
 MODE = "hub"
@@ -605,6 +615,13 @@ def seen_ready(
     return seen is not None and bool(seen[0])
 
 
+def refuses_below_gate_work(version: int | None) -> bool:
+    """Check H3e refuses a registration without `ready_target` from a runner of `version` (module docstring): True for
+    an unknown version (None) and for one below `policy.GATE_WORK_MINIMUM`, read at the call (ADR-1932, amendment of
+    2026-12-22 point 3)."""
+    return version is None or version < policy.GATE_WORK_MINIMUM
+
+
 def writes_for(org: UUID) -> bool:
     """The hub can write Ready for `org` now (module docstring): the organization has an available writer of the
     coordinator role (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759 section 7: `pull.lifecycle`), from memory
@@ -612,7 +629,7 @@ def writes_for(org: UUID) -> bool:
     return live.WRITER[0].writer_of(org) is not None
 
 
-def decide(
+def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusal of gate work read in place)
     connection: Connection,
     operation_type: str,
     facts: ReadyFacts | None,
@@ -621,14 +638,21 @@ def decide(
     wg_id: UUID,
     task_id: UUID,
     announced: Callable[[], bool] = lambda: False,
+    version: Callable[[], int | None] = lambda: None,
 ) -> Decision | None:
     """The decision of check H3e (module docstring), None for every other type, for a registration that wants no Ready
-    and for one without `ready_target` from a device that did not announce `READY_HUB` (`announced`, read only then)."""
+    and for one without `ready_target` from a device that did not announce `READY_HUB` (`announced`, read only then)
+    whose runner is of version `policy.GATE_WORK_MINIMUM` or later (`version`, read only then; None: unknown)."""
     if operation_type != TYPE or (facts is not None and not facts.wanted):
         return None
     if facts is None or not facts.complete():
-        # a runner without the feature still decides Ready on the device, as before WP-29b: never refused here
-        return Decision(code=MISSING) if announced() else None
+        if announced():
+            return Decision(code=MISSING)
+        if refuses_below_gate_work(version()):
+            # its own Ready rule would judge Review 2 with the base's `review2_model`: no gate work for it (ADR-1932)
+            return Decision(code=RUNNER_OUTDATED)
+        # a runner from version 7 without the feature still decides Ready on the device with the hub's Review 2 model
+        return None
     del wg_id  # the pull request is the task's own by the hub's records, under whatever epoch it was linked
     repo, number, head_sha = cast(tuple[str, int, str], (facts.repo, facts.number, facts.head_sha))
     owned = connection.execute(OWN, {"org": org, "repo": repo, "number": number, "task": task_id}).fetchone()

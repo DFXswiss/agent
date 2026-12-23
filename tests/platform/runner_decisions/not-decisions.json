@@ -536,6 +536,11 @@
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
+    "agent_runner.workvm.remote": {
+      "ATTEMPTS": "transport",
+      "MARGIN": "transport",
+      "TIMEOUT_MAX": "transport"
+    },
     "agent_runner.workvm.sshagent": {
       "READY_SECONDS": "transport"
     },
@@ -574,5 +579,7 @@
       "TICK_SECONDS": "transport"
     }
   },
-  "settings": {}
+  "settings": {
+    "CONTEXT_CACHE_MIB": "bound"
+  }
 }

@@ -7,15 +7,15 @@ never meet in one line (git merges by line). Every reader of the inventory reads
 parses its files.
 
 - An entry file is `# <ID>`, a blank line and its text, which has at least one list item and the lines its kind
-  requires (`entry_problems`). Its name is the ID: a kind of `KINDS` and a number without a leading zero, so one ID has
-  one file and a second file of the same ID cannot exist.
+  requires (`entry_problems`). Its name is the ID, so one ID has one file and a second file of the same ID cannot
+  exist: a kind of `KINDS` and the number of the pull request that adds it (`M-PR2142`; a further entry of the same
+  kind of that pull request `M-PR2142-b`, `-c`, ...), so two pull requests never add the same file. The entries
+  numbered before that rule (`V23`, `M3`, ...) keep their IDs (`NUMBERED`); a new numbered ID is refused.
 - A route file is the table header, the separator and the route's one row (`ROW`), named by `route_file` of its method
-  and path; its state names an entry as a link to the entry's file (`../V22.md`).
-- The next free ID of a kind is one above the highest number of that kind among the files and the IDs the entries,
-  the index and `HISTORY` name (`Inventory.next_free`), so a removed entry's ID is never given again.
+  and path; its state names an entry as a link to the entry's file (`../V22.md`, `../M-PR2142.md`).
 - The index holds no entry heading and no table row (`index_problems`): those belong in their files.
 - The coverage counts are computed from the route files (`counts`), never written by hand:
-  `python3 -m tests.platform.hub_call_inventory` prints them with the next free ID of every kind.
+  `python3 -m tests.platform.hub_call_inventory` prints them.
 """
 
 from __future__ import annotations
@@ -41,7 +41,21 @@ KINDS = {
     "C": "Candidates the owner must decide",
 }
 """The kinds of entries by the letter of their IDs, with the section of the index that describes each."""
-ENTRY_FILE = re.compile(r"^([VMPFAC])([1-9]\d*)\.md$")
+ID = r"[VMPFAC](?:[1-9]\d*|-PR[1-9]\d*(?:-[b-z])?)"
+"""An entry's ID: its kind and either a number of the entries before the rule (`V23`) or its pull request's number
+(`M-PR2142`), with `-b`, `-c`, ... for a further entry of the same kind of the same pull request."""
+ENTRY_FILE = re.compile(rf"^({ID})\.md$")
+NUMBERED = {
+    "V": frozenset({*range(1, 13), 14, *range(16, 68)}),
+    "M": frozenset({4, 5, 9, 10, 23, 34, 37, 40, 42, 46, 47, 48, 49, *range(52, 56), *range(57, 74)}),
+    "P": frozenset({2, 5, 8, 9}),
+    "F": frozenset(range(1, 5)),
+    "A": frozenset(range(1, 13)),
+    "C": frozenset(range(1, 5)),
+}
+"""The numbered entries of every kind when new entries began to be named after their pull request (develop 7a42103):
+they keep their IDs, and a numbered ID outside this set is refused, so no two pull requests take the same next
+number. Frozen: nothing is added here."""
 ROW = re.compile(r"^\| (\S+) \| `([^`]+)` \| (\S+) \| (\S+) \| (.+) \|$")
 HEADER = "| Method | Path | Auth | Kind | State |"
 SEPARATOR = "|---|---|---|---|---|"
@@ -65,10 +79,7 @@ SOURCE = re.compile(r"^- (Measured|Volume and measurement)\b", re.MULTILINE)
 measurement: as V1 (...)`)."""
 FIGURE = re.compile(r"\b\d[\d,.]* m?s\b|\b\d+ of \d+\b")
 """A measured figure: a duration (`121.77 ms`, `0.47 s`) or a count of requests (`19 of 20`)."""
-MENTION = re.compile(r"\b[VMPFAC][1-9]\d*\b")
-"""An ID named in a text (`M26`, `V60`): one that is or was an entry's, or that an open pull request named; a word of
-that shape that is no ID only raises the next free number."""
-INDEX_ENTRY = re.compile(r"^### [VMPFAC]\d+$")
+INDEX_ENTRY = re.compile(r"^### [VMPFAC](?:\d+|-PR\d+(?:-[a-z])?)$")
 INDEX_ROW = re.compile(r"^\| ")
 """An entry heading or a table row in the index: what a move-over left behind (entries and routes are files)."""
 
@@ -97,15 +108,6 @@ class Inventory:
         """`METHOD path` -> state."""
         return {f"{method} {path}": state for (method, path, _auth, _kind), state in self.routes.items()}
 
-    mentioned: frozenset[str] = frozenset()
-    """Every ID the texts of the inventory name (`MENTION`): the entries, the index and `HISTORY`."""
-
-    def next_free(self, kind: str) -> str:
-        """The next free ID of `kind`: one above the highest number of that kind among the files and every ID of that
-        kind the texts name, so the ID of a removed entry, or one an earlier name took, is never given again."""
-        numbers = [int(ident[1:]) for ident in (*self.entries, *self.mentioned) if ident[0] == kind]
-        return f"{kind}{max(numbers, default=0) + 1}"
-
 
 def route_file(method: str, path: str) -> str:
     """The file name of a route: its method, `_`, and its path without the leading `/`, each further `/` as `_`, the
@@ -117,10 +119,19 @@ def route_file(method: str, path: str) -> str:
 
 
 def read_entry(path: Path) -> tuple[str, str]:
-    """The ID and text of an entry file; a name that is no ID, or a file that does not open with its ID, fails."""
+    """The ID and text of an entry file; a name that is no ID, a new numbered ID (`NUMBERED`), or a file that does not
+    open with its ID, fails."""
     if not ENTRY_FILE.match(path.name):
-        raise InventoryError(f"{path.name}: no entry file name (<kind><number>.md, kinds {''.join(KINDS)}, no 0 first)")
+        raise InventoryError(
+            f"{path.name}: no entry file name (<kind>-PR<pull request>.md or <kind>-PR<pull request>-b.md, kinds"
+            f" {''.join(KINDS)}, no 0 first; or an entry numbered before that rule)"
+        )
     ident = path.name.removesuffix(".md")
+    if "-" not in ident and int(ident[1:]) not in NUMBERED[ident[0]]:
+        raise InventoryError(
+            f"{path.name}: a new entry is named after its pull request ({ident[0]}-PR<number>.md), not by the next"
+            " number"
+        )
     lines = path.read_text(encoding="utf-8").split("\n")
     if lines[:2] != [f"# {ident}", ""]:
         raise InventoryError(f"{path.name}: does not open with the line '# {ident}' and a blank line")
@@ -163,12 +174,7 @@ def load(directory: Path = DIRECTORY) -> Inventory:
             raise InventoryError(f"{ROUTES}/{path.name}: listed twice: {key[0]} {key[1]}")
         listed.add(key[:2])
         routes[key] = state
-    texts = [*entries.values()]
-    for path in (directory / HISTORY, directory.with_name(f"{directory.name}.md")):  # the frozen counts, the index
-        if path.is_file():
-            texts.append(path.read_text(encoding="utf-8"))
-    mentioned = frozenset(ident for text in texts for ident in MENTION.findall(text))
-    return Inventory(entries, routes, mentioned)
+    return Inventory(entries, routes)
 
 
 def index_problems(text: str) -> list[str]:
@@ -217,12 +223,9 @@ def counts(inventory: Inventory) -> dict[str, int]:
 
 
 def main() -> int:
-    """Print the coverage counts and the next free ID of every kind."""
-    found = load()
-    for name, number in counts(found).items():
+    """Print the coverage counts."""
+    for name, number in counts(load()).items():
         print(f"{name}: {number}")
-    for kind in KINDS:
-        print(f"next free {kind}: {found.next_free(kind)}")
     return 0
 
 

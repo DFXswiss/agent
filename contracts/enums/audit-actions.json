@@ -362,6 +362,10 @@
       "group": "device"
     },
     {
+      "action": "device.decision",
+      "group": "device"
+    },
+    {
       "action": "device.launcher_order",
       "group": "device"
     },
