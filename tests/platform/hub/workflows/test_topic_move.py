@@ -684,6 +684,36 @@ def test_the_tasks_a_step_passed_over_are_taken_a_batch_at_a_time(desk: Desk, mo
     assert sorted(row[2] for row in rows) == sorted(tasks)
 
 
+def test_tasks_still_held_go_behind_the_others_a_step_passed_over(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task of the batch that is still held goes to the end of the remembered tasks (`skipped`), behind those not tried
+    yet: a batch of tasks a long transaction holds never keeps the next step from the others, which it takes first."""
+    monkeypatch.setattr(moves, "BATCH", 5)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    subject, tasks, _new, own = _changed(desk, count=10)
+    ordered = sorted(UUID(task) for task in tasks)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = ANY(%s::uuid[]) FOR UPDATE", (ordered,))
+        assert [moves.run(_context(desk)), moves.run(_context(desk))] == [0, 0]
+    assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [(ordered,)]
+    counts: list[int] = []
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        # the first five stay held across two steps: the second takes the five behind them
+        holder.execute("SELECT 1 FROM hub.task WHERE id = ANY(%s::uuid[]) FOR UPDATE", (ordered[:5],))
+        counts.append(moves.run(_context(desk)))
+        assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [
+            ([*ordered[5:], *ordered[:5]],)
+        ]
+        desk.hub.clock.advance(moves.BUSY_SECONDS)
+        counts.append(moves.run(_context(desk)))
+    assert counts == [0, 5]
+    assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [(ordered[:5],)]
+    assert _held(desk, [str(task) for task in ordered[5:]]) == [own[0]] * 5
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 10
+    assert _row(desk, subject)[0] == "done"
+
+
 def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
