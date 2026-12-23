@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-07); known limit resolved by
 [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08); amended by
 [ADR-796](796-calm-pages.md) (2026-12-08): §3 and §9 - the ID of a shared subscription is handed out by a copy control
-beside its name instead of standing on a second line
+beside its name instead of standing on a second line; amended by
+[ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6b (2026-12-23): the web titles every shared
+subscription with its e-mail address sealed for the organization's members, no longer with its owner's member name;
+the grouping by organization and the `owner_id` of the list stay
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no

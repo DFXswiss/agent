@@ -191,7 +191,9 @@
       "/o/:org/settings/resolutions/all",
       "/offers",
       "/github/:owner/:repo/pull/:number",
-      "/github/:owner/:repo/pull/:number/all"
+      "/github/:owner/:repo/pull/:number/all",
+      "/deploy/:target/:request",
+      "/deploy/:target/:request/keys"
     ]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],
