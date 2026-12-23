@@ -78,7 +78,8 @@
     ["task_rank_assign", "O", ["row", "before", "insert", "update"], "task_rank_assign"],
     ["task_tree_sprint", "A", ["row", "before", "update"], "task_tree_sprint"],
     ["task_reopen_sprint", "A", ["row", "update"], "task_reopen_sprint"],
-    ["task_core_pull_claims", "O", ["row", "update"], "core_pull_claimed"]
+    ["task_core_pull_claims", "O", ["row", "update"], "core_pull_claimed"],
+    ["task_core_pull_titles", "O", ["row", "insert"], "core_pull_claimed"]
   ],
   "notes": {
     "columns": [
@@ -142,7 +143,10 @@
       "and a task reopened in a closed sprint taken out of it after the update, for every writer (the same migration)",
       "and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a",
       "link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;",
-      "4 = insert, 16 = update)"
+      "4 = insert, 16 = update)",
+      "and the stored responsible task of a core pull request: before an update of its title, after the insert",
+      "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
+      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)"
     ]
   }
 }
