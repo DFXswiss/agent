@@ -1,7 +1,8 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 section 6), ADR-1892: the routes of an organization's
 subscriptions answer within 100 ms for each call at the most an organization holds - 200 subscriptions
 (`MAX_SUBSCRIPTIONS`), a transfer job of 200 items and 20 jobs -, and the attention count of an admin, which reads the
-cases of the organization's subscriptions, stays within it too. Each call is measured through the hub's application,
+cases of the organization's subscriptions, stays within it too, as does the run of the job behind
+`GET /v1/health/subscriptions`, which reads the same records. Each call is measured through the hub's application,
 from the request to the last byte of its answer (`slowest`, every single call). The volume is the bound of the
 records, not a reading of production.
 
@@ -20,10 +21,13 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.health import subscriptions as health_subscriptions
+from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict
 from agent_hub.vnc import routes as vnc_routes
 from tests.platform.hub.central.test_central import root_public
-from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
+from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
+from tests.platform.hub.credentials.login_timing import slowest as job_slowest
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE, HubTime
 from tests.platform.hub.subscriptions.test_org_owned import (
@@ -112,6 +116,14 @@ def _mirrors(studio: Studio, rid: str, owner: str) -> None:
         )
 
 
+def _health(studio: Studio) -> None:
+    """One run of the job `health.subscription_state` over the organization's records (`agent_hub.health.jobs`): its
+    read transaction with the verified platform state; the route itself reads only the stored state."""
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        platform = platform_state(connection, root_public())
+        health_subscriptions.compute(connection, UUID(studio.org), studio.hub.clock(), platform)
+
+
 def _header_text(record: dict[str, Any]) -> str:
     return canonical(record["header"]).decode("ascii")
 
@@ -179,6 +191,8 @@ def test_the_routes_of_an_organizations_subscriptions_answer_within_100_ms(
         ),
         "GET /v1/me/attention/summary": slowest(lambda: status(admin.browser.get("/v1/me/attention/summary"), 200)),
         "GET /v1/subscriptions/{id}": slowest(lambda: status(admin.browser.get(f"/v1/subscriptions/{ids[0]}"), 200)),
+        # a job makes no request of the hub: its run is measured in the hub's process, every single run
+        "job health.subscription_state (the organization's own records)": job_slowest(lambda: _health(studio)),
     }
     # one item each: the write of a record under its new owner (the records start under the organization here, so the
     # job's items are moved to the organization again with the next version)

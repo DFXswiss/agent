@@ -5180,9 +5180,11 @@ Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-hold
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
 not the mint of an App token), background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
-even part of the window (a session's own reads; neither background work for it nor its writes are counted); a held request
+even part of the window (a session's own reads; neither background work for it nor its writes are counted) - while the
+hub's view names the floor of the fair share (`floors.fair`, ADR-1051 addendum of 2026-12-23), only below that floor,
+above which the reads' own demand until the reset is covered; a held request
 is a retryable `rate_limited` failure until its next check, never past the reset - for the fair share until the budget
-is on pace again, below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
+is on pace again (below the hub's `fair` floor at most until the view that named it runs out), below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
 most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`, ADR-1051 addenda of 2026-12-21 and 2026-12-22), when the
 scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
 The repository and the checks of a commit named by its SHA are answered from
@@ -5194,6 +5196,7 @@ of the kept answers is the token's digest, for a GitHub App's installation token
 repository and the permission set every token of that key shares (ADR-809 section 1) - for the reads of every
 operation type the one permission set of the read token, so they share one key per installation and repository
 (ADR-1052 section 1).
+Since 2026-12-23 (#2272) a write of content (`quota.CONTENT_WRITES`) leaves the repository's own answer kept, every other write of the daemon to the repository still ends it, and the answer of an empty repository (`size` no int above 0) is never answered from the kept answer, a GitHub App's neither.
 The conflict watch's rounds (`github_pr_watch`) read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
@@ -5207,6 +5210,7 @@ waits for the checks of its commit; while the feed names a hook of the repositor
 event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
 10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
 event starts the next tick of `github_pr_watch` (every `events.TICK_S`, 120 s) early (at least 15 s after the last).
+Since 2026-12-23 (#2272) a `push` ends every kept answer of the repository except its own answer (`GET /repos/{r}`), which an event about the repository's settings (`events.SETTINGS_EVENTS`) ends.
 `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
