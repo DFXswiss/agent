@@ -22,7 +22,7 @@ import pytest
 from psycopg import Cursor, sql
 
 from agent_hub.outbox import handlers_metrics
-from agent_hub.outbox.handlers_metrics import COLUMNS
+from agent_hub.outbox.handlers_metrics import COLUMNS, LATEST_VALUES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.outbox.support import Outbox, item, new_vm, sample
@@ -32,11 +32,15 @@ SAMPLE_ROW = (
     f"INSERT INTO ref_sample ({', '.join([*KEYS, *COLUMNS])}) VALUES ({', '.join(['%s'] * (5 + len(COLUMNS)))})"
     " ON CONFLICT DO NOTHING"
 )
+_LATEST = ("entity_kind", "entity_id", "ts", "device_id", "session_id", "state", *LATEST_VALUES)
 LATEST_ROW = (
-    "INSERT INTO ref_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
-    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
-    " device_id = EXCLUDED.device_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE l.ts < EXCLUDED.ts"
+    f"INSERT INTO ref_latest AS l ({', '.join(_LATEST)}) VALUES ({', '.join(['%s'] * len(_LATEST))})"
+    " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET "
+    + ", ".join(f"{name} = EXCLUDED.{name}" for name in _LATEST[2:])
+    + " WHERE l.ts < EXCLUDED.ts"
 )
+"""The reference of the newest row: develop 6d9ffc6's statement per entity, with the figures of the newest sample that
+`hub.metric_latest` keeps since migration `20261223013000_metric_latest_values` (`LATEST_VALUES`)."""
 COPIES = (
     "DROP TABLE IF EXISTS ref_sample, ref_latest",
     "CREATE TEMP TABLE ref_sample (LIKE hub.metric_sample INCLUDING ALL) ON COMMIT DROP",

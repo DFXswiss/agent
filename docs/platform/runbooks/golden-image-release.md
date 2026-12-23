@@ -26,6 +26,9 @@ build by hand on a platform device makes that device's record wrong: remove the 
    `agent-runner doctor` must be
    green except `golden` (Lima ≥ 2.3, `vz`, store, hub).
 2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses).
+   The golden has the session-VM pool's size, the hub's `decisions.vm_size` (ADR-820), which the daemon keeps in the
+   home after its first device state; on a device that has not received one yet the build refuses with
+   `decision_missing decisions` before anything starts.
    The
    build creates `golden-build-<hex>`, provisions it, computes `exec-paths.json`, records `build.json`
    (`claude_version`, `guest_version`, `landlock_abi`, `exec_paths_sha256`, `built_at`, TUI start time), runs the

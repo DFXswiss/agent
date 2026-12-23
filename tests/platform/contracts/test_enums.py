@@ -69,7 +69,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-1027 (contracts/changes/ADR-1027.md): a model outside the combination a task is pinned to
     " combination_fixed"
     # ADR-1027 section 8: a combination of another program named while the switch `multi_agent` is off
-    " combination_unavailable",
+    " combination_unavailable"
+    # ADR-820 (contracts/changes/ADR-820-DECISIONS.md): a decision that runners below version 19 would ignore
+    " decision_ignored",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -78,7 +80,10 @@ SPEC_ERRORS: dict[int, str] = {
     " backup_unhealthy",
 }
 SPEC_SIZE_EXCEEDED = [400, 413]  # listed under 400 and 413 in 03-api.md section 11
-SPEC_CLIENT_ONLY = "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
+SPEC_CLIENT_ONLY = (
+    "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
+    " decision_missing"  # ADR-820, WP-00 (contracts/changes/ADR-820-DECISIONS.md)
+)
 # 04-crypto.md section 8, complete (every code must be in error-codes.json).
 SPEC_CRYPTO = (
     "non_ascii header_invalid signature_invalid decrypt_failed prf_length prf_missing recovery_code_length hpke_short"
@@ -325,6 +330,9 @@ WM07_AUDIT = "sprint.put sprint.start sprint.complete sprint.archive sprint.unar
 # ADR-906 section 9 (contracts/changes/WM-09.md): the job dates.due recorded that a task's due day was reached; the read
 # of the timeline comes from INDEX.json.
 WM09_AUDIT = "task.due"
+# ADR-906 section 8 (contracts/changes/WM-14.md): an admin saved or archived a rule, a rule's action offered to start
+# an agent on a task, a person answered the offer; the reads come from INDEX.json.
+WM14_AUDIT = "rule.put rule.archive task.offer task.offer_answer"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -448,6 +456,8 @@ SPEC_EVENT_MATRIX = [
     ("topic.key", "org", "user", "org_admin"),
     # ADR-906 section 3 (contracts/changes/WM-05.md)
     ("board.profile", "org", "user", "org_admin"),
+    # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saves a rule (D-906-2)
+    ("rule.profile", "org", "user", "org_admin"),
     # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
     ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
@@ -524,6 +534,7 @@ SPEC_EVENT_KINDS = (
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
+    " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
 )
 
 
@@ -589,6 +600,7 @@ def test_outbox_audit_actions() -> None:
 
 DEVICE_RETIRE_AUDIT = "device.retire"
 DEVICE_CLASS_AUDIT = "device.vm_class"
+DEVICE_DECISION_AUDIT = "device.decision"  # ADR-820, WP-00 (contracts/changes/ADR-820-DECISIONS.md)
 """The device classes of the owner decision of 2026-12-14 (contracts/changes/VM-PACKAGES.md): a platform operator
 set the class of a device."""
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
@@ -666,6 +678,8 @@ contracts/changes/ADR-1914.md)."""
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
+FOLLOW_RETRY_AUDIT = "task.follow_retry"
+"""A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""

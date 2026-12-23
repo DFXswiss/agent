@@ -14,5 +14,15 @@
     "entry_hash"
   ],
   "writer": ["SELECT", "INSERT"],
-  "append_only": true
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "seq": 0,
+    "entry_text": "{}",
+    "entry_hash": "h",
+    "type": "genesis",
+    "by_id": {"uuid": "new"},
+    "subject_id": null,
+    "received_at": {"time": "now"}
+  }
 }

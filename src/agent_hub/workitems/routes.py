@@ -10,6 +10,8 @@ belongs to the feature `work_management`: while it is off in the hub's environme
 - `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (`org:member`): the task a key names, for a caller who reads it.
 - `GET /v1/tasks/{task}/follow` (`task:read`): the state of the sub-tasks that follow the task to another topic after
   the request (`agent_hub.workitems.follow`, inventory V39).
+- `POST /v1/tasks/{task}/follow/retry` (`task:write`): a failed follow of the task taken up again for the job
+  (`agent_hub.workitems.follow.retry`), answered as the read above.
 
 A task's type, parent and colour are written by `PUT /v1/tasks/{task}/fields` (`agent_hub.workitems.task_fields`),
 never here. The writes and reads live in `agent_hub.workitems.store`; a write runs in one transaction. Unknown,
@@ -243,3 +245,10 @@ async def resolve_key(
 )
 async def get_follow(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
     return await asyncio.to_thread(_read, context, follow.read, _user(principal), path_id(task))
+
+
+@router.post("/v1/tasks/{task}/follow/retry", auth="browser", right="task:write", feature=WORK_MANAGEMENT)
+async def retry_follow(context: Context, principal: CurrentPrincipal, task: str, body: EmptyRequest) -> dict[str, Any]:
+    # `TREE_LOCK` (`store.LOCK_ORDER`, step 1): a deadlock beside the previous hub code is `409 conflict`
+    with store.concurrent():
+        return await asyncio.to_thread(_write, context, follow.retry, _user(principal), path_id(task))

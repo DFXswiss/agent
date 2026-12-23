@@ -30,7 +30,7 @@ the ADR.
    Without this a hub
    could offer run output (which repository code controls) as a checkpoint to a restore.
 7. **Logs uncompressed**, 256 KiB per chunk, so a viewer reads any window without the chunks before it.
-8. **Kept part of a long output**: the last `LOG_MAX_MIB` (default 256 MiB): a failing test's summary is at the end.
+8. **Kept part of a long output**: the last `decisions.log_max_mib` (default 256 MiB): a failing test's summary is at the end.
 9. **Separate log quota at the hub** (`AGENT_HUB_LOG_ORG_BYTES`, 100 GiB; `AGENT_HUB_LOG_KEEP`, 500 per task), so logs
    never crowd out the checkpoints a resume needs.
 10. **A failed Lima deletion keeps the row `deleting`** (design review, finding H2): the slot and its pinned SSH port are

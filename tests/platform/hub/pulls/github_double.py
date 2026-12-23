@@ -263,6 +263,7 @@ class GitHub:
         node = pull.listed()
         node.update(
             {
+                "id": f"PR_node{pull.number}",  # GitHub's node ID, which the reader keeps (WP-29b, E-93)
                 "baseRefOid": pull.base_sha,
                 "merged": pull.merged,
                 "mergedAt": pull.merged_at,

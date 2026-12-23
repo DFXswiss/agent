@@ -39,9 +39,10 @@ Both notes follow unchanged, their headings one level lower: first the note of t
    pool VMs) and switches back afterwards; with UserPromptSubmit answering 500 the first prompt is never accepted by
    the platform (session stays in its start states) while Claude Code, failing open, runs the turn – exactly the
    situation the managed settings and the OS layer must hold.
-4. **Idle interval** (`routes/idle.py`): `AGENT_RUNNER_SESSION_IDLE_SECONDS` per runner, the runner restarted when the
-   value changes; 60 s is the runner's minimum, so E2E-13 waits about a minute for `suspended` and restores the
-   default afterwards.
+4. **Idle interval** (`routes/idle.py`): sets the device override `idle.session_s` of one runner at the hub (ADR-820,
+   `orchestrator.decisions`; formerly `AGENT_RUNNER_SESSION_IDLE_SECONDS`) and restarts the runner when the value
+   changes, so it starts with the hub's value (`decisions.restart`); null withdraws the override.
+   60 s is the runner's minimum, so E2E-13 waits about a minute for `suspended` and restores the default afterwards.
 5. **Outbox evidence** (`routes/runner_store.py`): read-only queries on the runner's own store (`runner.outbox`,
    `runner.sync_state`, `runner.vm`) with the agent checkout's psycopg.
    Gapless = `count(*) = max(origin_seq)` (the

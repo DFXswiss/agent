@@ -25,7 +25,7 @@ Two things are not fully verified here.
 | REST, paged | `github/client.py`, `GitHubClient.items` | file lists, comments, open pulls, check runs |
 | GraphQL read | `github/client.py`, `GitHubClient.graphql_try` (calls `graphql_read`) | `pullbatch.Batch._ask`, `ci/github.open_pulls_query` |
 | GraphQL read | `github/client.py`, `GitHubClient.graphql_read` | `approval_gate.GateApi.request` |
-| GraphQL write | `github/client.py`, `GitHubClient.graphql` | `automerge.ready` (mutation `TO_READY`) |
+| GraphQL write | `github/client.py`, `GitHubClient.graphql` | none in the background since WP-29b (#1939): `automerge.ready` and the mutation `TO_READY` name no call site (B-031) |
 | Tarball | `github/client.py`, `GitHubClient.download` | `archives.plain`, `AppGitHub.archive`, `AppReads.tarball` |
 | Web form | `github/client.py`, `GitHubClient.web_form` | `device_flow` only, started by a person |
 | App token | `github/app.py`, `mint` and `AppTokens.installation`, `_granted`, `first`, `grant` | every App identity |
@@ -89,7 +89,7 @@ Shared helpers in session-operation modules that my loops reach; the rows name t
 
 - `github/pulls.py` (`read_pull`), `github/merge_base.py`, `github/commit.py` (`upload_tree`), `github/push.py` (`workflows_between`)
 - `github/pull_text.py`, `github/migration_numbers.py`, `github/merge.py`, `github/review_rule.py`
-- `github/ready_rule.py`, `github/pull_update.py` (`TO_READY`)
+- `github/ready_rule.py`, `github/pull_update.py`: `ready_rule.check` and `TO_READY` name no call site since WP-29b (#1939), the hub decides and writes Ready (B-030, B-031)
 
 Session operations, the subject of the sibling document:
 
@@ -170,8 +170,8 @@ The identity of a row is named by a letter.
 | B-027 | src/agent_runner/github/automerge.py | none | - | removed from the code by WP-29a (RG-04): the device sends no merge and reads nothing for one | - | - | - | - | - |
 | B-028 | src/agent_runner/github/automerge.py | `dispatch` | REST | `GET {r}/pulls/{n}` | hub's answer orders `dispatch` | once per order | background, `auto_merge`, core, M | the head is still the ordered one | current head |
 | B-029 | src/agent_runner/github/automerge.py | `dispatch` | REST | `POST {r}/actions/workflows/{workflow}/dispatches` WRITE | as B-028 | once per order | write method under `auto_merge`, core, M | starts the CI gate of the head | not applicable |
-| B-030 | src/agent_runner/github/automerge.py | `ready` | REST | `GET {r}/pulls/{n}` and `ready_rule.check` (note 9) | hub's answer orders `ready` | once per order | background, `auto_merge`, core, M | still a draft at the ordered head, and the Ready rule | current head |
-| B-031 | src/agent_runner/github/automerge.py | `ready` | GraphQL | mutation `pull_update.TO_READY` WRITE | as B-030 | once per order | write, graphql, M | marks the draft ready for review | not applicable |
+| B-030 | src/agent_runner/github/automerge.py | none | - | `automerge.ready` and `ready_rule.check` name no call site since WP-29b (#1939); the hub writes Ready | - | - | - | - | - |
+| B-031 | src/agent_runner/github/automerge.py | none | - | `pull_update.TO_READY` names no call site since WP-29b (#1939); the hub's `prflow.ready` writes Ready (H-73) | - | - | - | - | - |
 | B-032 | src/agent_runner/contexts/outcomes.py | `_read` | REST | `GET {r}/pulls/{n}` | `contexts` task, `ROUND_S` 300 s | at most `READS_PER_ROUND` 20 per round, a pull every `RECHECK` 15 min | background, `outcomes`, core, T | merged or closed, so the hub books the task completed | 15 minutes by the code's own rule |
 | B-033 | src/agent_runner/contexts/obligations.py | `facts_of` | REST | `GET {r}/pulls/{n}` | outcomes round, hub answered `read_reviews` | once per merged pull the hub asks for | background, `outcomes`, core, T | merged head and base of the obligation | immutable after the merge |
 | B-034 | src/agent_runner/github/approval_gate.py | `rule_of` | REST | `GET {r}` and `GET {r}/contents/{override}?ref={default}` | B-033 and each `judge_repo` of the gate | 2 per call | as the caller, core, T or G | whether the base asks A38 reviews | per default-branch tip |
@@ -251,7 +251,7 @@ Notes:
 8. The device carries out no auto-merge attempt at this commit (WP-29a, RG-04).
    `github/automerge.py` has no merge call and no read for one, and its docstring says that the module merges nothing, so rows B-023 to B-027 name no call site.
    Their IDs stay so that no other row is renumbered.
-9. `ready_rule.check` reads `GET {r}` (the default branch), `GET {r}/issues/{n}/timeline` and the review facts of note 6.
+9. `ready_rule.check`, which read `GET {r}` (the default branch), `GET {r}/issues/{n}/timeline` and the review facts of note 6, names no call site since WP-29b (#1939): the hub decides Ready from its own facts, so rows B-030 and B-031 name no call site; their IDs stay so that no other row is renumbered.
 10. `moved_target.run_once` runs after `pullbatch.running` has ended, so its reads never use the batch.
 11. `approval_gate.py` sets no `quota.CALLER`, so its requests count as type `other` in the read lane.
 12. Only `watch.run_once` builds a `pullbatch.Batch` since ADR-1316 P9a; until then `keeper.run_once` built a second one, so a pull in both was asked twice per tick.
@@ -371,7 +371,8 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 | B-005 to B-018 | 0 since ADR-1316 P9a (the keeper's compare, merge, migration reads and writes) |
 | B-019, B-020 | M x up to 3 per base and key, plus 1 per pull whose text key changed |
 | B-021 | T x (1 to 3) x open pulls of sessions with a non-final case |
-| B-022, B-028 to B-031 | per attempt row without outcome or order of the hub, no timer |
+| B-022, B-028, B-029 | per attempt row without outcome or order of the hub, no timer |
+| B-030, B-031 | 0 since WP-29b (#1939) (the device's Ready read and write) |
 | B-032 | at most 12 rounds x 20 = 240, and each open pull at most 4 |
 | B-033 to B-035 | per merged pull the hub asks facts for |
 | B-036 to B-048 | 0 while the gate is switched off (note 4) |
@@ -492,7 +493,7 @@ P4 (notices) sends no GitHub request.
 | B-016 | `POST {r}/git/commits`, the signed merge commit | the keeper's merge, removed with ADR-1316 P9a |
 | B-017 | `PATCH {r}/git/refs/heads/{branch}` | the keeper's merge, removed with ADR-1316 P9a |
 | B-029 | `POST {r}/actions/workflows/{w}/dispatches` | the device's auto-merge, gate dispatch |
-| B-031 | GraphQL mutation `TO_READY` | the device's auto-merge, Ready |
+| B-031 | GraphQL mutation `TO_READY` | the device's auto-merge, Ready; names no call site since WP-29b (#1939), the hub writes Ready |
 | B-046 | `POST {r}/check-runs` (`agent/approval`) | the approval gate, while its switch is on |
 | B-048 | `POST {r}/actions/runs/{id}/approve` | the approval gate, while its switch is on |
 | B-050, B-082, B-084 | `POST /app/installations/{id}/access_tokens` | token mints with an App JWT |

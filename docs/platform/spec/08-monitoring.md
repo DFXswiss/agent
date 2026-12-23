@@ -363,6 +363,16 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_github_echo_writes_total` (the hub's own writes at GitHub by the outcome of the webhook delivery that echoes them: `echoed` within 60 s, `late` within 300 s, `missing`, `unhooked` when the owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, `none` for a write that expects no echo) /
+  `agent_hub_github_echo_seconds` (seconds from a write to its echo) / `agent_hub_github_echo_overdue` (open writes whose echo is overdue by more than 60 s at the relay's last pass, signal 4 of ADR-2032) / `agent_hub_github_echo_open` /
+  `agent_hub_github_echo_dropped_total` (writes not matched beyond 10 000 open ones) / `agent_hub_github_echo_failures_total` (failures of the echo, none of which reached a request or the relay);
+  kept in the hub process while the switch `github_write_echo` is on, written by the hub textfile only then, every series from zero (each exit with each family and its outcomes, each family's histogram, each stage), in comparison only and without an alarm (ADR-2032 S1b, `agent_hub.github_echo`)
+  - Matching: a write and a delivery match by what both name (a comment's ID from GitHub's answer, a label's name without its case, a status's or check run's ID, a dispatch's workflow and branch for a run of `workflow_dispatch`); a comment whose answer names no ID falls back to its issue's number
+  - Sender: a delivery settles a write only when its `sender` is the exit's actor, learned from `GET /app` (the App's bot) and from a comment's `user` or a status's `creator` in a write's answer;
+    not compared for an exit that answered none of these since the start (today the merge writer's merges and queue mutations), for a delivery without a `sender` and for a cancel of a run, whose echo may name the run's starter
+  - Limits: the owners counted as hooked are those this process relayed a delivery of since its start, so a hooked owner silent since the start or for more than a day counts `unhooked`; with a second hub process on the database, the writes before a delivery this process did not relay, or before a relay position past its last one, count `unseen`
+  - Type: counter / histogram / gauge / gauge / counter / counter
+  - Labels: `exit`, `family`, `outcome` / `family`, `le` / `family` / – / – / `stage` (`sent`, `read`, `arrival`, `switch`, `arrived`, `judge`)
 - Metric: `agent_hub_starts` (starts of the hub process in the window, this one included) / `agent_hub_unclean_starts` (starts of the window whose process before ended without its orderly stop) / `agent_hub_memory_events_total` (the container's cgroup v2 `memory.events` since its cgroup was created;
   counted from the memory of the hub process, no statement; hub textfile, `agent_hub.health.restarts`, §3.1; Grafana rule `agent-hub-restarts-unclean`)
   - Type: gauge / gauge / counter
@@ -370,13 +380,18 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
-- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
+- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
+  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation.
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
 - Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
   `hub.github_delivery_count` outcome `handoff_failed`, hub migration `20261214184152_handoff_failed_count`; hub textfile, ADR-1137 section 3; Grafana rule `agent-hub-github-handoff-failed`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_github_handoff_skipped_total` (relayed GitHub webhook deliveries the relay did not hand to the pull reader on purpose, by reason; since 2026-12-22 the one reason `app_hook`, a delivery that came through an `app` hook, until ADR-2032 S5 lifts `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`;
+  a line per reason of `agent_hub.webhooks.store.SKIP_REASONS`, a closed set, 0 without a skip; `hub.github_delivery_count` outcome `handoff_skipped`, hub migration `20261222181539_github_hook_kind`; hub textfile; no alert, it is the expected count of the stored `app` deliveries)
+  - Type: counter
+  - Labels: `reason`
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports),
@@ -456,6 +471,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: –
   - Unanswered: a case whose task has a mode with the hub's turn rule `answer_turn_end` false (the coordinator mode, ADR-1417 addendum of 2026-12-21) is counted and reported the same way, logged as `runner.github moved_target unanswered`, and not answered.
+  - A coordinator task that keeps a hand-back while the machine drives no open pull request of it gets no turn rules (ADR-1417, "The hand-back"), so its case is answered.
 - Metric: `agent_runner_github_identity_foreign_total` (GitHub steps of sessions refused because they chose another person's own GitHub account than the task owner's; log line `runner.alert github_identity_foreign` names the operation, task, session and the source of the choice; Grafana rule `agent-runner-github-identity-foreign`; ADR-628)
   - Type: counter
   - Labels: –
@@ -747,6 +763,7 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
 
 - The hub's central admission of work starts (`POST /v1/device/work-start`, `contracts/changes/WORK-DISK.md`) holds tickets without a grant; `GET /v1/platform/fleet` gives every device `work_starts`: how many wait, since when and how long the oldest waits by the hub's clock, and how many wait for each reason, or null when none waits.
   The reasons are `turn`, `busy`, `disk`, `moving`, `refused`, `ineligible` and `new`; `ineligible` is a placed test run that no device of its workgroup may take now (ADR-1776).
+  Placed test runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Each start counts once, for the device that asked; it is never part of the device's own queue (`capacity.vms_queued`, §4.2), which the runner reports.
 - These waits are scheduling, not device monitoring (§1.2): they never set a device's notice, badge, bar, state, "needs attention", order or filter, and never add to the device's capacity figures.
 - The display (`06-web.md` §7.6, `web/src/ui/screens/platform-fleet/WorkStarts.tsx`): a section "Scheduling: central work starts waiting" of its own on the platform overview, after the devices, its sub-page `/platform/fleet/work-starts`, and a block of its own on the page of one device, after its host values.

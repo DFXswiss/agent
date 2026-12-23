@@ -254,6 +254,7 @@ const ON_DARK = 'light text on a surface that stays dark (toasts, tooltips, the 
  */
 export const SAME: Readonly<Record<string, string>> = {
   'bg-blue-700': SOLID,
+  'bg-blue-800': SOLID,
   'bg-red-600': SOLID,
   'bg-red-700': SOLID,
   'bg-red-800': SOLID,

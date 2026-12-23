@@ -289,18 +289,19 @@ function laneDatabase(target: string): string {
 export const sql = (target: string, statement: string): string => psql(laneDatabase(target), statement);
 
 /** The release pull request staging -> main of dfxswiss/agent as the hub's reader keeps it, open, with its merge facts
- *  (in the lane of the deploy target `target`). */
+ *  (in the lane of the deploy target `target`). Both rows take a UUIDv7 as the hub gives its rows (`new_id`): the
+ *  open-pull sweep audits the pull request's row as `pr.unattended` with its ID as `pull_id`, which must be one. */
 export function releasePull(target: string, org: string, head: string, tree: string = TREE): void {
   sql(
     target,
-    `INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds) SELECT gen_random_uuid(), ` +
+    `INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds) SELECT ${q(uuid7())}::uuid, ` +
       `${q(org)}, 'dfxswiss/agent', now(), 'ok', 60 WHERE NOT EXISTS (SELECT 1 FROM hub.core_repo WHERE org_id = ` +
       `${q(org)} AND full_name = 'dfxswiss/agent')`,
   );
   sql(
     target,
     `INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, ` +
-      `created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT gen_random_uuid(), ` +
+      `created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT ${q(uuid7())}::uuid, ` +
       `${q(org)}, r.id, ${PULL}, 'Release: staging -> main', 'github-actions', false, 'open', 'main', 'staging', ` +
       `${q(head)}, now(), now(), 'release', true, false, true, now(), 'reconcile' FROM hub.core_repo r WHERE ` +
       `r.org_id = ${q(org)} AND r.full_name = 'dfxswiss/agent' ON CONFLICT (repo_id, number) DO UPDATE SET ` +

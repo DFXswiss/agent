@@ -13,10 +13,13 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.pulls import sync, tasks
+from agent_hub.pulls.core_repos import CoreRepo
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
 
@@ -29,14 +32,22 @@ def seed(desk: Desk) -> Seed:
     return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
 
 
-def pull_row(seed: Seed, repo: str, number: int) -> Write:
+def pull_row(seed: Seed, repo: str, number: int, title: str = "Pull") -> Write:
     def write(connection: Connection) -> None:
         connection.execute(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
             " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%(id)s,"
-            " %(org)s, %(repo)s, %(number)s, 'Pull', 'someone', false, 'open', 'develop', 'feature', %(sha)s, %(now)s,"
-            " %(now)s, 'waiting', true, false, false, %(now)s, 'reconcile')",
-            {"id": seed.id(), "org": seed.org, "repo": repo, "number": number, "sha": SHA_A, "now": seed.now},
+            " %(org)s, %(repo)s, %(number)s, %(title)s, 'someone', false, 'open', 'develop', 'feature', %(sha)s,"
+            " %(now)s, %(now)s, 'waiting', true, false, false, %(now)s, 'reconcile')",
+            {
+                "id": seed.id(),
+                "org": seed.org,
+                "repo": repo,
+                "number": number,
+                "title": title,
+                "sha": SHA_A,
+                "now": seed.now,
+            },
         )
 
     return write
@@ -211,8 +222,10 @@ def test_a_working_link_of_another_task_written_while_a_worker_closes_keeps_the_
 
 def test_writes_of_another_repository_or_task_never_wait(desk: Desk, seed: Seed) -> None:
     """The locks are per repository and per task: a pull request of another repository, a link of another one and the
-    close of a task without working rows pass at once while a working row is not committed; a `created` link takes no
-    lock of its task, so the close of its task passes too."""
+    close of a task without working rows pass at once while a working row is not committed. Since the stored responsible
+    task (migration `20261222190503_core_pull_responsible_task`) a `created` link takes its task's lock shared like a
+    working row - the rule `created` depends on the task's state -, so the close of its own task waits for it, and the
+    stored task is the rule's after both."""
     scene = desk.scene
     repo, elsewhere = seed.repo("dfxswiss/races"), seed.repo("dfxswiss/elsewhere")
     task, other, idle, creator = (seed.task(scene.wg, scene.writer.id) for _ in range(4))
@@ -221,5 +234,173 @@ def test_writes_of_another_repository_or_task_never_wait(desk: Desk, seed: Seed)
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), pull_row(seed, elsewhere, 2))
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), link_row(seed, elsewhere, 1, other, "pushed"))
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), close_task(idle))
-    assert not race(desk, link_row(seed, repo, 1, creator, "created"), close_task(creator))
+    assert race(desk, link_row(seed, repo, 1, creator, "created"), close_task(creator))
     assert [claimed(desk, *pull) for pull in ((repo, 1), (elsewhere, 1), (elsewhere, 2))] == [True, True, False]
+    # the close saw the committed `created` link: repo#1's working row is of an open task, which takes it (`working`)
+    with desk.hub.pool.connection() as connection:
+        row = connection.execute(
+            "SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s AND number = 1", (repo,)
+        ).fetchone()
+    assert row is not None
+    assert str(row[0]) == str(task)
+
+
+def titled_pull(seed: Seed, repo: str, number: int, title: str) -> Write:
+    """A new pull request with `title` as the hub's writers write it: the claim locks with the title first
+    (`tasks.lock_claims`), then the row."""
+
+    def write(connection: Connection) -> None:
+        tasks.lock_claims(connection, UUID(repo), org_id=UUID(seed.org), title=title)
+        pull_row(seed, repo, number, title)(connection)
+
+    return write
+
+
+def retitle(seed: Seed, repo: str, number: int, title: str) -> Write:
+    """A changed title, written by the trigger's locks alone (no `tasks.lock_claims`)."""
+
+    def write(connection: Connection) -> None:
+        connection.execute(
+            "UPDATE hub.core_pull SET title = %s WHERE repo_id = %s AND number = %s", (title, repo, number)
+        )
+
+    return write
+
+
+def new_task(desk: Desk, seed: Seed, task: str) -> Write:
+    def write(connection: Connection) -> None:
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%(id)s, %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s)",
+            {"id": task, "org": seed.org, "wg": desk.scene.wg, "owner": desk.scene.writer.id, "now": seed.now},
+        )
+
+    return write
+
+
+def stored(desk: Desk, repo: str, number: int) -> str | None:
+    rows = desk.fleet.rows(
+        "SELECT responsible_task, hub.core_pull_responsible_now(repo_id, number, org_id, title) FROM hub.core_pull"
+        " WHERE repo_id = %s AND number = %s",
+        repo,
+        number,
+    )
+    found, rule = rows[0]
+    assert found == rule  # the stored task is the rule's at this moment
+    return None if found is None else str(found)
+
+
+def test_a_task_created_while_a_title_of_its_prefix_is_not_committed_takes_the_pull_request(
+    desk: Desk, seed: Seed
+) -> None:
+    """Migration `20261222190503_core_pull_responsible_task`, the lock of the organization and prefix: the title is
+    written first and not committed, the task of its prefix is created meanwhile; the task waits for the title, then
+    finds the pull request by its committed title. Without the lock the task's probe misses the title and the title's
+    writer misses the task: the stored task stays null."""
+    repo, task = seed.repo("dfxswiss/titles"), "cafe0003-0000-7000-8000-000000000001"
+    seed.pull(repo, 1)
+    waited = race(desk, retitle(seed, repo, 1, "cafe0003 - later"), new_task(desk, seed, task))
+    assert stored(desk, repo, 1) == task
+    assert waited
+
+
+def test_a_pull_request_of_a_prefix_written_while_its_task_is_not_committed_takes_the_task(
+    desk: Desk, seed: Seed
+) -> None:
+    """The other order: the task is created first and not committed, a pull request whose title has its prefix is
+    written meanwhile (as the hub's writers do, `tasks.lock_claims` with the title); it waits for the task, then names
+    it."""
+    repo, task = seed.repo("dfxswiss/titles"), "cafe0004-0000-7000-8000-000000000001"
+    waited = race(desk, new_task(desk, seed, task), titled_pull(seed, repo, 1, "cafe0004 - early"))
+    assert stored(desk, repo, 1) == task
+    assert waited
+    # the same by the trigger's lock alone: a title changed to another prefix while that prefix's task is not committed
+    other = "cafe0005-0000-7000-8000-000000000001"
+    waited = race(desk, new_task(desk, seed, other), retitle(seed, repo, 1, "cafe0005 - moved"))
+    assert stored(desk, repo, 1) == other
+    assert waited
+
+
+def test_a_title_of_another_prefix_never_waits_for_a_new_task(desk: Desk, seed: Seed) -> None:
+    """The lock is per organization and prefix: a title without a prefix or with another one passes at once while a
+    task is created."""
+    repo = seed.repo("dfxswiss/titles")
+    seed.pull(repo, 1)
+    task = "cafe0006-0000-7000-8000-000000000001"
+    assert not race(desk, new_task(desk, seed, task), retitle(seed, repo, 1, "beef0006 - another"))
+    assert not race(desk, new_task(desk, seed, "cafe0007-0000-7000-8000-000000000001"), retitle(seed, repo, 1, "None"))
+
+
+def claim_key(desk: Desk, repo: str) -> int:
+    rows = desk.fleet.rows("SELECT pg_catalog.hashtextextended('core_pull_claimed:' || %s::uuid, 0)", repo)
+    return int(rows[0][0])
+
+
+def holds(connection: Connection, pid: int, key: int) -> bool:
+    """Whether the backend `pid` holds the advisory lock of the bigint `key` (pg_locks splits it in two halves)."""
+    row = connection.execute(
+        "SELECT count(*) FROM pg_catalog.pg_locks WHERE pid = %s AND locktype = 'advisory' AND granted"
+        " AND objsubid = 1 AND classid::bigint = (%s::bigint >> 32) & 4294967295"
+        " AND objid::bigint = %s::bigint & 4294967295",
+        (pid, key, key),
+    ).fetchone()
+    connection.commit()
+    return bool(row and row[0])
+
+
+def test_the_sync_takes_the_claim_locks_of_its_repositories_in_key_order_before_it_changes_coordinated(
+    desk: Desk, seed: Seed
+) -> None:
+    """Migration `20261222190503_core_pull_responsible_task`: a change of `coordinated` takes the repository's claim
+    lock (branch 5), and a close takes the locks of its repositories in the order of their keys. The sync that changes
+    two repositories listed in the other order takes both locks in key order before its first change: while a close
+    holds the lower one, the sync waits for it and holds nothing of the higher one, so the close can take that one too
+    (in the list's order the sync held the higher one and both waited for each other: `deadlock detected`)."""
+    scene = desk.scene
+    one, two = seed.repo("dfxswiss/sync-one", coordinated=False), seed.repo("dfxswiss/sync-two", coordinated=False)
+    low, high = sorted((one, two), key=lambda repo: claim_key(desk, repo))
+    names = {one: "dfxswiss/sync-one", two: "dfxswiss/sync-two"}
+    task = seed.task(scene.wg, scene.writer.id)
+    for repo in (one, two):
+        seed.pull(repo, 1)
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            link_row(seed, repo, 1, task, "created")(connection)
+    entries = [CoreRepo(names[high], None, (), ()), CoreRepo(names[low], None, (), ())]  # the list: higher key first
+    pool = desk.hub.pool
+    workers = ThreadPoolExecutor(max_workers=1)
+    try:
+        with pool.connection() as closing, pool.connection() as syncing, pool.connection() as watch:
+            pid = syncing.info.backend_pid
+
+            def run() -> None:
+                with syncing.transaction():
+                    sync.write_list(syncing, seed.org, entries, {}, seed.now)
+
+            with closing.transaction():
+                # the close of the task as far as its first repository: the audit lock, the task, the lower key
+                hold_audit(closing)
+                closing.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (claim_key(desk, low),))
+                worker = workers.submit(run)
+                deadline = time.monotonic() + 10
+                waited = False
+                while not worker.done() and time.monotonic() < deadline:
+                    row = watch.execute(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s", (pid,)
+                    ).fetchone()
+                    watch.commit()
+                    if row is not None and row[0] == "Lock":
+                        waited = True
+                        break
+                    time.sleep(0.01)
+                assert waited
+                assert not holds(watch, pid, claim_key(desk, high))
+                # the close goes on to the higher key and closes the task, while the sync waits
+                closing.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (claim_key(desk, high),))
+                close_task(task)(closing)
+            settle(worker, workers, syncing.cancel)
+    finally:
+        workers.shutdown(wait=False, cancel_futures=True)
+    rows = desk.fleet.rows("SELECT coordinated FROM hub.core_repo WHERE id IN (%s, %s)", one, two)
+    assert [bool(row[0]) for row in rows] == [True, True]
+    for repo in (one, two):
+        assert stored(desk, repo, 1) == str(task)  # `created_closed`

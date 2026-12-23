@@ -184,6 +184,14 @@ off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work sta
 refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
 device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
 the cap is that of `work_vm_one_core` alone. No route is behind it."""
+CI_CHECK_ANYWHERE = "ci_check_anywhere"
+"""A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
+room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`). It gates only new
+placements: the routes `room` and `place` of `agent_hub.ciplace.routes` and the placing of the job `ciplace.place`. Off,
+those two routes do not exist and every new check waits on its controller's device as before, while the open
+placements still end: the job ends every `requested` one `gone` `unplaced` at once (its source runs it), and `poll`,
+`cancel`, `report` and the field `ci_placements` of a device with open placements stay served, so a placed or running
+check finishes, is reported and leaves its target's occupancy. The table stays."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
 eleven routes of `agent_hub.merging.routes` that name it and the filter `target` of `GET /v1/orgs/{org}/audit`
@@ -237,9 +245,9 @@ check by then on the host's clock, bounds the collection of its output and delet
 names it null and the runner works as before. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
-addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
-`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
-back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
+names `warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and
+gives back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
 without the field (an older hub) counts as off. No route is behind it."""
 ORG_SUBSCRIPTIONS = "org_subscriptions"
 """Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
@@ -300,9 +308,38 @@ device that announced `run.placed` (`agent_hub.runplace.device_state`), `POST /v
 `run`, the routes `POST /v1/device/run-placements/report` and `/cancel` exist and the device socket admits the frames
 of a run's stream. Off, nothing of the placement runs and the behaviour is develop's before it: no section, so every
 runner keeps its own test runs on its own path; a work start of the kind `run` is `request_invalid` (only a close of a
-ticket from before the switch went off is answered); no route (`404`); no stream end admitted. The physical acceptance
+ticket from before the switch went off is answered); no route (`404`); no stream end admitted; the job
+`runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
+can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
 V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
+WORK_VM_ANYWHERE = "work_vm_anywhere"
+"""A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
+second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
+work starts (`POST /v1/device/work-start`) places a start of the kind `work` of a caller that announced `work.placed`
+on the first eligible device with room by the occupancy order, the caller's own device one candidate among the
+others, without moving the session or its task; the target lists it in `work_placements` of its desired state and
+reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST /v1/device/work-placements/cancel`).
+Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
+also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
+a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
+poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
+switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
+devices (the stream of #1776, the runner's wiring)."""
+GITHUB_HOOK_KINDS = "github_hook_kinds"
+"""The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
+route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
+platform has bound (`hub.github_app.installation_id`; an unverified choice until ADR-2032 S5, until then such
+deliveries are stored and fed, never handed to the pull reader, `relay.APP_HOOK_HANDOFF`) instead of checking one
+owner, and an operator may create an `app` hook (`POST /v1/platform/github-hooks` with `kind` `app` and `app_id`). Off,
+every hook is checked against its own owner as before and an `app` hook cannot be created; a stored `app` hook stays
+stored. No route is behind it."""
+GITHUB_WRITE_ECHO = "github_write_echo"
+"""The echo of the hub's own writes at GitHub, measured in comparison only (ADR-2032 S1b, `agent_hub.github_echo`): on,
+every write the hub sends through the clients of its exits is matched in memory to the webhook delivery the job
+`webhooks.relay` hands on after it, and the textfile shows how long each family's echo takes and how often it is late
+or missing. Off, nothing is recorded and no line is written. It switches no read off and feeds no decision; no route
+and no statement is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -353,6 +390,10 @@ FEATURES = (
     COORDINATOR_DEFAULT,
     VM_LAUNCHER,
     PLACED_TEST_RUNS,
+    CI_CHECK_ANYWHERE,
+    WORK_VM_ANYWHERE,
+    GITHUB_HOOK_KINDS,
+    GITHUB_WRITE_ECHO,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -368,6 +409,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
+        "rule.profile": WORK_MANAGEMENT,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

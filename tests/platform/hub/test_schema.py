@@ -196,6 +196,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
+            # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
+            ("core_pull_responsible_now",),
+            ("core_pull_title_lock",),
+            ("core_pull_title_task",),
             ("device_presence_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
@@ -237,11 +241,15 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
+            # a person's write of a follow is a person's, also the previous hub code's (WM-14, migration
+            # 20261222223457_task_follow_requester)
+            ("task_follow_requester_kind",),
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
+            ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
             *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
         ]
     )
@@ -432,7 +440,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
     # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
     # SELECT, INSERT, UPDATE:
-    # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
+    # a hook is retired, never deleted; the daily counters and each hook's kept figures only grow (E-66, ADR-798 A1.2,
+    # V-PR2114 of docs/platform/hub-call-inventory.md)
     # SELECT, INSERT, UPDATE:
     # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
     # migration 20261214072649_boards);
@@ -542,6 +551,9 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_retired_final",
         "core_pull_claimed",
         "core_pull_claimed_now",
+        "core_pull_responsible_now",
+        "core_pull_title_lock",
+        "core_pull_title_task",
         "core_pull_changed",
         "core_pull_changed_by",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
@@ -569,6 +581,8 @@ def test_a_role_without_grants_cannot_read(migrated_db: HubDatabase) -> None:
 # --- the table files (`schema_tables`) ----------------------------------------------------------------------------
 
 GOOD = {"columns": [["id", "uuid"]], "writer": ["SELECT", "INSERT"]}
+AO = {**GOOD, "append_only": True}
+"""An [AO] table, which also needs its `append_only_sample`."""
 
 
 def _write(directory: Path, name: str, data: object) -> Path:
@@ -625,6 +639,29 @@ def test_every_table_has_one_file_and_every_file_reads() -> None:
         ("event.json", {**GOOD, "keep": True}, "a kept or owner-written table is only read"),
         ("event.json", {**GOOD, "append_only": True, "owner_written": True}, "a kept or owner-written table"),
         ("event.json", {**GOOD, "writer": ["SELECT", "INSERT", "UPDATE"], "append_only": True}, "reads and appends"),
+        # the one valid row of an [AO] table (`append_only_sample`, tests/platform/hub/db/test_append_only.py)
+        ("event.json", {**GOOD, "append_only": True}, "append_only_sample: exactly an [AO] table holds one"),
+        ("event.json", {**GOOD, "append_only_sample": {"id": {"uuid": "new"}}}, "exactly an [AO] table holds one"),
+        ("event.json", {**AO, "append_only_sample": {}}, "empty"),
+        ("event.json", {**AO, "append_only_sample": "id"}, "append_only_sample: an object of the table's columns"),
+        ("event.json", {**AO, "append_only_sample": {"idd": 1}}, "columns the table does not have ['idd']"),
+        ("event.json", {**AO, "append_only_sample": {"id": {"uuid": "old"}}}, "append_only_sample id: an object is"),
+        ("event.json", {**AO, "append_only_sample": {"id": {"bytes": "0g"}}}, "append_only_sample id: an object is"),
+        ("event.json", {**AO, "append_only_sample": {"id": {"time": "now", "date": "today"}}}, "an object is one of"),
+        # the triggers beside those the flags and the row history derive (`triggers`)
+        ("event.json", {**GOOD, "triggers": []}, "empty"),
+        ("event.json", {**GOOD, "triggers": [["other_kept", "O", ["row", "insert"], "f"]]}, "triggers: a list of"),
+        ("event.json", {**GOOD, "triggers": [["event_kept", "X", ["row", "insert"], "f"]]}, "triggers: a list of"),
+        ("event.json", {**GOOD, "triggers": [["event_kept", "O", ["row", "insert"], ""]]}, "triggers: a list of"),
+        ("event.json", {**GOOD, "triggers": [["event_kept", "O", "row insert", "f"]]}, "triggers: a list of"),
+        ("event.json", {**GOOD, "triggers": [["event_kept", "O", ["insert", "row"], "f"]]}, "in that order"),
+        ("event.json", {**GOOD, "triggers": [["event_kept", "O", ["row", "inserts"], "f"]]}, "in that order"),
+        ("event.json", {**GOOD, "triggers": [["event_kept", "O", ["row", "before"], "f"]]}, "an event among them"),
+        (
+            "event.json",
+            {**GOOD, "triggers": [["event_kept", "O", ["row", "insert"], "f"], ["event_kept", "A", ["delete"], "g"]]},
+            "a trigger twice",
+        ),
     ],
 )
 def test_a_table_file_out_of_form_is_refused(tmp_path: Path, name: str, data: object, message: str) -> None:
@@ -647,17 +684,50 @@ def test_a_good_table_file_reads_with_every_aspect(tmp_path: Path) -> None:
         "plaintext_allowed": ["id"],
         "handed": ["id"],
         "append_only": True,
-        "notes": {"columns": ["why"]},
+        "append_only_sample": {
+            "id": {"uuid": "new"},
+            "at": {"time": "now"},
+            "day": {"date": "today"},
+            "sig": {"bytes": "00ff"},
+            "detail": {"jsonb": {"a": [1]}},
+            "seq": 1,
+            "reason": None,
+        },
+        "triggers": [["event_kept", "A", ["row", "before", "delete", "update"], "keep_event"]],
+        "notes": {"columns": ["why"], "triggers": ["why the trigger"]},
     }
+    data["columns"] = [
+        ["id", "uuid"],
+        ["at", "timestamp with time zone"],
+        ["day", "date"],
+        ["sig", "bytea"],
+        ["detail", "jsonb"],
+        ["seq", "bigint"],
+        ["reason", "text"],
+    ]
     found = schema_tables.read_table(_write(tmp_path, "event.json", data))
-    assert found.columns == [("id", "uuid")]
+    assert found.columns[0] == ("id", "uuid")
     assert found.writer == {"SELECT", "INSERT"}
     assert (found.primary_key, found.unique, found.indexes) == (("id", "seq"), ("id",), ("(id)",))
     assert found.checks == (("event_kind", "CHECK (true)"),)
     assert found.closed == (("kind", ("a", "b")),)
     assert found.defaults == (("kind", "'a'::text"),)
     assert (found.plaintext_allowed, found.handed, found.flags) == (("id",), ("id",), frozenset({"append_only"}))
-    assert found.notes == {"columns": ("why",)}
+    assert found.notes == {"columns": ("why",), "triggers": ("why the trigger",)}
+    assert found.sample == data["append_only_sample"]
+    assert list(found.sample) == ["id", "at", "day", "sig", "detail", "seq", "reason"]  # the file's order
+    assert found.triggers == (
+        schema_tables.Trigger("event_kept", "A", ("row", "before", "delete", "update"), "keep_event"),
+    )
+    assert found.triggers[0].tgtype == 1 | 2 | 8 | 16
+
+
+def test_every_append_only_table_has_its_sample_row() -> None:
+    """`tests/platform/hub/db/test_append_only.py` inserts `SAMPLES[table]` into every [AO] table, and the trigger test
+    expects every trigger of `TRIGGERS` on the table whose file names it."""
+    assert sorted(schema_tables.SAMPLES) == sorted(APPEND_ONLY)
+    names = [trigger.name for _table, trigger in schema_tables.TRIGGERS]
+    assert len(names) == len(set(names))
 
 
 def test_a_derived_archive_or_another_file_in_the_directory_is_refused(tmp_path: Path) -> None:

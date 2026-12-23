@@ -126,15 +126,17 @@ def test_a_live_merge_request_and_a_changed_pull_request_are_built_before_facts_
     )
     now = scene.desk.hub.clock()
     # the requested pull request was built a minute ago and changed since (a Review 2 comment); the candidate has none
+    # a build keeps its head, base and facts with whether the checks were read (`core_pull_facts_check`)
     scene.desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, built_at, source_read_at)"
-        " VALUES (%s, %s, %s, %s, '{}'::jsonb, %s, %s)",
-        str(scene.repo.id),
-        other,
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, %s, %s, p.base, '{}'::jsonb, true, %s, %s FROM hub.core_pull p"
+        " WHERE p.repo_id = %s AND p.number = %s",
         scene.desk.org,
         HEAD,
         now - timedelta(minutes=1),
         now - timedelta(minutes=1),
+        str(scene.repo.id),
+        other,
     )
     scene.desk.execute(
         "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s", now, str(scene.repo.id), other
@@ -213,13 +215,14 @@ def _kept(
     failure: str | None = None,
 ) -> None:
     """Kept facts of `number`, built at `built` for its current head, read before (`changed`) or after the reader's
-    newest change of its row; a `failure` is a build of another head that failed after that change."""
+    newest change of its row; a `failure` is a build of another head that failed after that change. Facts keep the
+    head, the base and whether the checks were read together (`core_pull_facts_check`)."""
     with scene.desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
-            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, failure, built_at,"
-            " source_read_at) SELECT p.repo_id, p.number, p.org_id,"
-            " CASE WHEN %(failure)s::text IS NULL THEN p.head_sha ELSE repeat('d', 40) END, %(facts)s::jsonb,"
-            " %(failure)s, CASE WHEN %(failure)s::text IS NULL THEN %(built)s"
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
+            " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id,"
+            " CASE WHEN %(failure)s::text IS NULL THEN p.head_sha ELSE repeat('d', 40) END, p.base, %(facts)s::jsonb,"
+            " true, %(failure)s, CASE WHEN %(failure)s::text IS NULL THEN %(built)s"
             " ELSE GREATEST(p.read_at, p.changed_at, %(built)s) + interval '1 second' END,"
             " p.changed_at + CASE WHEN %(changed)s THEN interval '-1 second' ELSE interval '1 second' END"
             " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s",

@@ -74,6 +74,54 @@ def test_the_newest_sample_of_each_entity_is_kept(outbox: Outbox) -> None:
     assert latest(outbox)[1][2] > newest
 
 
+FIGURES = (
+    "SELECT entity_id, mem_used_bytes, guest_mem_available_bytes, mem_reserve_bytes, load1, mem_psi_some_avg60,"
+    " mem_psi_full_avg60 FROM hub.metric_latest WHERE entity_kind = 'workvm' ORDER BY entity_id"
+)
+
+
+def test_the_newest_sample_keeps_its_figures(outbox: Outbox) -> None:
+    """`hub.metric_latest` keeps the figures of the newest sample with its key (`handlers_metrics.LATEST_VALUES`, read
+    by the density order of the device state): the newest of an item whatever its place, an older sample and one sent
+    twice change no figure, a newer one replaces every figure, also with none (NULL), and a sample without the memory
+    inside keeps NULL."""
+    _task, session = outbox.session()
+    first = {**MEMORY, "mem_used_bytes": 300 * 2**20, "load1": 1.5}
+    newest = {**MEMORY, "mem_used_bytes": 500 * 2**20, "load1": 2.5, "mem_psi_full_avg60": 0.5}
+    newest["mem_psi_some_avg60"] = 1.0
+    samples = [
+        sample("workvm", WVM, outbox.now(-15), session_id=session, **first),
+        sample("workvm", WVM, outbox.now(), session_id=session, **{**newest, "guest_mem_available_bytes": 3 * 2**30}),
+        sample("workvm", WVM, outbox.now(-5), session_id=session, **first),  # older, later in the item
+        sample("workvm", "wvm-0a1b2c3e", outbox.now(), session_id=session),  # without the memory inside
+    ]
+    assert outbox.statuses(item(1, "metrics", {"samples": samples})) == [(1, "ok", None)]
+    kept = [
+        (WVM, 500 * 2**20, 3 * 2**30, 820 * 2**20, 2.5, 1.0, 0.5),
+        ("wvm-0a1b2c3e", 1024, None, None, None, None, None),
+    ]
+    assert outbox.desk.rows(FIGURES) == kept
+    # the stored newest sample's figures are the kept ones
+    assert outbox.desk.rows(
+        "SELECT l.mem_used_bytes = m.mem_used_bytes AND l.guest_mem_available_bytes = m.guest_mem_available_bytes"
+        " AND l.load1 = m.load1 FROM hub.metric_latest l JOIN hub.metric_sample m USING (entity_kind, entity_id, ts)"
+        " WHERE l.entity_id = %s",
+        WVM,
+    ) == [(True,)]
+    # an older item, and the newest sample sent twice with other figures, change nothing
+    old = sample("workvm", WVM, outbox.now(-30), session_id=session, **{**first, "load1": 9.0})
+    twice = sample("workvm", WVM, samples[1]["ts"], session_id=session, **{**first, "load1": 7.0})
+    assert outbox.statuses(item(2, "metrics", {"samples": [old]}), item(3, "metrics", {"samples": [twice]})) == [
+        (2, "ok", None),
+        (3, "ok", None),
+    ]
+    assert outbox.desk.rows(FIGURES) == kept
+    # a newer sample without the memory inside replaces every figure, its missing ones with NULL
+    later = sample("workvm", WVM, outbox.now(15), session_id=session, mem_used_bytes=2048)
+    assert outbox.statuses(item(4, "metrics", {"samples": [later]})) == [(4, "ok", None)]
+    assert outbox.desk.rows(FIGURES)[0] == (WVM, 2048, None, None, None, None, None)
+
+
 def test_work_vm_sample_rights(outbox: Outbox) -> None:
     other, scene = outbox.scene.other_device, outbox.scene
     _task, mine = outbox.session()

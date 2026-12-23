@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/deploy/{target}/{request}` | anon | plain | holds [M74](../M74.md) |
+| GET | `/deploy/{target}/{request}` | anon | plain | holds [M-PR1924](../M-PR1924.md) |

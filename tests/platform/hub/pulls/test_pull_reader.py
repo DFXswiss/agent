@@ -516,6 +516,24 @@ def test_an_unknown_merge_state_keeps_the_last_answer_for_its_head(scene: Scene)
     assert scene.pull(11, "state, mergeable_pending_since") == ("closed", None)
 
 
+def test_a_merge_state_a_base_push_cleared_stays_unknown_until_github_answers(scene: Scene) -> None:
+    """ADR-1417 addendum of 2026-12-23 (Round 1 of #2159): the hand-off of a push to the base clears `mergeable_current`
+    (`handoff._push`), while GitHub's recorded base of the pull request (`baseRefOid`) does not follow the base's tip.
+    A read in which GitHub answers `UNKNOWN` therefore keeps the cleared answer not current, although its head and
+    recorded base are the stored ones; GitHub's fresh answer, still on the old recorded base, makes it current."""
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[11]
+    recorded = scene.pull(11, "mergeable_base_sha")[0]
+    with scene.writer.transaction():  # the base push's hand-off (`test_core_handoff`)
+        scene.writer.execute("UPDATE hub.core_pull SET mergeable_current = false WHERE number = 11")
+    pull.mergeable, pull.updated = "UNKNOWN", "2026-11-21T12:01:00Z"
+    scene.run(60)
+    assert scene.pull(11, "mergeable, mergeable_current, mergeable_base_sha") == ("clean", False, recorded)
+    pull.mergeable, pull.updated = "CONFLICTING", "2026-11-21T12:02:00Z"
+    scene.run(60)
+    assert scene.pull(11, "mergeable, mergeable_current, mergeable_base_sha") == ("conflict", True, recorded)
+
+
 def test_a_pending_merge_state_whose_retry_was_lost_is_read_once_github_answers(scene: Scene) -> None:
     scene.run()
     pull = scene.github.repos[NAME].pulls[11]
@@ -1232,3 +1250,12 @@ def test_a_pull_request_with_more_comments_than_one_page_is_stored(scene: Scene)
     ]
     assert asked == [(True, True), (True, False)]
     assert scene.pull(11, "comments, review1_count, comment_id, ci_counts") == (101, 1, 1100, {"success": 2})
+
+
+def test_the_reader_keeps_the_node_id_of_every_pull_request_it_read(scene: Scene) -> None:
+    """WP-29b (E-93, Review 1 of #1939): the hub's Ready write takes the node ID from the reader's row; the reader
+    keeps it with every read of a pull request."""
+    scene.run()
+    rows = scene.writer.execute("SELECT number, node_id FROM hub.core_pull ORDER BY number").fetchall()
+    assert rows
+    assert all(node == f"PR_node{number}" for number, node in rows)

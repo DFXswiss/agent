@@ -301,10 +301,17 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's open pull
     # requests; and the full lists of a task's watchers and work logs (WM-17, #1838) and the topics of work management
     # with their full list and one open topic (ADR-906 section 10, WM-18), routes of work management as well; and the
-    # approval page of a production deploy request (ADR-849 section 7)
-    assert len(SPA_ROUTES) == 111
+    # organization's issue types and resolutions with their full lists (WM-19a), routes of work management too; and the
+    # approval page of a production deploy request and its sub-page of every approval key (ADR-849 section 7)
+    assert len(SPA_ROUTES) == 115
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/settings/issue-types",
+        "/o/{org}/settings/issue-types/all",
+        "/o/{org}/settings/resolutions",
+        "/o/{org}/settings/resolutions/all",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
     assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
@@ -512,7 +519,7 @@ DEPLOY_PAGES = (
 def test_the_pages_of_a_deploy_request_answer_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
     to the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests of each path first, then `CALLS`
-    measured ones; the figures are printed for the inventory (M74)."""
+    measured ones; the figures are printed for the inventory (M-PR1924)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for path in DEPLOY_PAGES:

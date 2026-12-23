@@ -329,6 +329,21 @@ def hub_links(r: R10, *numbers: int, api: int = 4) -> Links:
     return links
 
 
+def hub_readies(r: R10) -> None:
+    """A hub of `limits.api` 9 that accepts every Ready a registration names (`ready_target` wanted, check H3e of
+    WP-29b, ADR-1939): it answers `ready_target` `{accepted: true}` and its own writer marks the draft ready, so the
+    device writes nothing; every other registration is accepted as before."""
+
+    def decide(body: Mapping[str, Any]) -> dict[str, Any] | None:
+        wanted = body.get("ready_target")
+        if isinstance(wanted, Mapping) and wanted.get("wanted") is True:
+            return {"state": "accepted", "ready_target": {"accepted": True}}
+        return None
+
+    r.ok.hub.decider = decide
+    r.ok.pipeline.env.desired = {"limits": {"api": 9}}
+
+
 def tags_of(body: Mapping[str, Any], *numbers: int) -> dict[str, Any]:
     """`dispatch_pull` the registration `body` names for the pull requests `numbers` of `REPO`."""
     epoch = body[dispatch_facts.DATA]["epoch"]

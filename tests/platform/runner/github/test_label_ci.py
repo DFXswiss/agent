@@ -366,7 +366,11 @@ def test_other_labels_removals_and_reads_are_not_named() -> None:
         ("POST", f"/repos/{REPO}/statuses/{HEAD}", {"context": "ci"}),
         ("GET", f"/repos/{REPO}/issues/5", None),
         ("POST", "/graphql", {"query": "query { repository { labels { nodes { name } } } }"}),
-        ("POST", "/graphql", {"query": pull_update.TO_READY}),
+        (
+            "POST",
+            "/graphql",
+            {"query": "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { a } }"},
+        ),
         ("POST", "/graphql", {"query": pull_update.TO_DRAFT}),
     ]
     for method, path, body in passing:

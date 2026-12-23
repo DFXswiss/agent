@@ -21,7 +21,9 @@ import {
   heldByNumber,
   numberQuery,
   optionsForm,
+  overviewQueryPath,
   overviewSearchPath,
+  queryMarked,
   SEARCH_MAX,
 } from '../../../src/core/work/search';
 import { taskRow, taskWorld } from '../tasks/world';
@@ -45,6 +47,51 @@ describe('the header search', () => {
     expect(classifySearch('#0', true)).toEqual({ kind: 'title', text: '#0' });
     expect(classifySearch('Fix the login', true)).toEqual({ kind: 'title', text: 'Fix the login' });
     expect(classifySearch('x'.repeat(SEARCH_MAX + 5), true)).toEqual({ kind: 'title', text: 'x'.repeat(SEARCH_MAX) });
+  });
+
+  it('tells a query from a title: what the parser takes, or a refused text with an operator or a keyword (WM-11b)', () => {
+    const query = classifySearch(' status = todo AND assignee = currentUser() ', true);
+    expect(query).toMatchObject({ kind: 'query', text: 'status = todo AND assignee = currentUser()' });
+    expect(query.kind === 'query' && 'where' in query.parsed).toBe(true);
+    expect(classifySearch('ORDER BY created DESC', true)).toMatchObject({ kind: 'query' });
+    // a key inside a query is the query's, never the key search
+    expect(classifySearch('key = PAY-12', true)).toMatchObject({ kind: 'query', text: 'key = PAY-12' });
+    // refused, but meant as a query: an operator, or a keyword written in capitals as a word of its own
+    for (const text of ['status = ', 'status != "open', 'title ~', 'urgency IN (high', 'label IS', 'a b ORDER']) {
+      const found = classifySearch(text, true);
+      expect(found, text).toMatchObject({ kind: 'query', text: text.trim() });
+      expect(found.kind === 'query' && 'code' in found.parsed, text).toBe(true);
+    }
+    // a character no query holds: the text is read word by word
+    expect(classifySearch('status = todo ;', true)).toMatchObject({ kind: 'query', parsed: { code: 'character' } });
+    expect(classifySearch('Pay ; OR not', true)).toMatchObject({ kind: 'query', parsed: { code: 'character' } });
+    // the same words in lower case, a field name alone, or a character of no query without a mark: a title
+    for (const text of ['login is broken and slow', 'status page', 'status', 'fix: login; again', 'Café "Ost']) {
+      expect(classifySearch(text, true), text).toEqual({ kind: 'title', text });
+    }
+  });
+
+  it('marks a query by an operator or a keyword in capitals; a lower-case query the parser takes is unmarked', () => {
+    // the parser takes these, but they hold no operator and no keyword in capitals: they may as well be titles
+    for (const text of ['urgency is empty', 'order by urgency', 'topic in (Payments)', 'this is empty']) {
+      const found = classifySearch(text, true);
+      expect(found, text).toMatchObject({ kind: 'query', text, marked: false });
+      expect(found.kind === 'query' && 'where' in found.parsed, text).toBe(true);
+    }
+    // the same query with an operator, or with a keyword in capitals, is marked
+    expect(classifySearch('urgency = high', true)).toMatchObject({ kind: 'query', marked: true });
+    expect(classifySearch('urgency IS EMPTY', true)).toMatchObject({ kind: 'query', marked: true });
+    // a refused text is a query only when it is marked
+    expect(classifySearch('status = ', true)).toMatchObject({ kind: 'query', marked: true, parsed: { code: 'end' } });
+  });
+
+  it('leads a query to the query field of the task overview, in the fragment (WM-11b)', () => {
+    expect(overviewQueryPath('org 1', ' status = "In progress" ')).toBe(
+      '/o/org%201/tasks#query=status+%3D+%22In+progress%22',
+    );
+    expect(overviewQueryPath('o', 'z'.repeat(SEARCH_MAX + 1))).toBe(`/o/o/tasks#query=${'z'.repeat(SEARCH_MAX)}`);
+    expect(queryMarked('a = b')).toBe(true);
+    expect(queryMarked('a and b')).toBe(false);
   });
 
   it('leads a title to the title search of the task overview, in the fragment', () => {
@@ -171,6 +218,12 @@ describe('type and parent of a capture', () => {
       type_id: OWN_TYPE,
       parent_id: TASK,
     });
+    // WM-22: the start and the due date the form names, in the same write
+    expect(captureFields(TASK_TYPE, null, { start: '2027-01-04', due: null })).toEqual({ start_date: '2027-01-04' });
+    expect(
+      captureFields({ issue_type: 'epic', type_id: null }, null, { start: '2027-01-04', due: '2027-01-31' }),
+    ).toEqual({ issue_type: 'epic', start_date: '2027-01-04', due_date: '2027-01-31' });
+    expect(captureFields(TASK_TYPE, null, { start: null, due: null })).toEqual({});
   });
 
   it('asks for the tasks one level above without a task to leave out', () => {

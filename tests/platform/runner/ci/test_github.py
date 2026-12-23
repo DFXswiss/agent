@@ -359,6 +359,20 @@ def test_the_head_archive_goes_into_the_spool_without_the_token_at_codeload(tmp_
     assert ("GET", f"/codeload/{REPO}/legacy.tar.gz/{SHA}") in double.journal
 
 
+def test_the_archive_link_is_the_tarball_redirect_not_followed_and_without_the_token() -> None:
+    """ML-20: the link a check placed on another device downloads from is the tarball's redirect at GitHub's archive
+    host; the controller does not follow it (nothing downloaded here) and the installation token is not in it."""
+    double = _github()
+    app = _app(double)
+    url = asyncio.run(app.archive_url(config().repositories[0], SHA))
+    assert url.endswith(f"/codeload/{REPO}/legacy.tar.gz/{SHA}") or f"/{REPO}/legacy.tar.gz/{SHA}" in url
+    assert ("GET", f"/repos/{REPO}/tarball/{SHA}") in double.journal
+    assert ("GET", f"/codeload/{REPO}/legacy.tar.gz/{SHA}") not in double.journal
+    assert "t11" not in url
+    with pytest.raises(GitHubUnavailable, match="not_found"):
+        asyncio.run(app.archive_url(config().repositories[0], "c" * 40))
+
+
 def test_a_failed_archive_leaves_no_file(tmp_path: Path) -> None:
     app = _app(_github())
     target = tmp_path / "head.tar.gz"
