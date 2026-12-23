@@ -19,6 +19,7 @@ import importlib.util
 import io
 import json
 import shutil
+import subprocess
 import urllib.error
 from collections.abc import Callable
 from email.message import Message
@@ -256,6 +257,100 @@ def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
     assert "report_failed error=JSONDecodeError" in errors
     assert "report_failed status=401" in errors
     assert errors.strip().endswith("workvm-guestlink: link_ended")
+
+
+class Unreadable(io.BytesIO):
+    """The body of a refusal that cannot be read (the connection broke)."""
+
+    def read(self, size: int | None = -1) -> bytes:
+        raise OSError("connection reset")
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "body",
+    [io.BytesIO(b"not json"), io.BytesIO(b"[]"), io.BytesIO(b'{"error": 5}'), io.BytesIO(b""), Unreadable()],
+    ids=["no-json", "no-object", "no-code", "empty", "unreadable"],
+)
+def test_only_a_readable_key_revoked_stops_the_reports(
+    guest: Guest, capsys: pytest.CaptureFixture[str], body: io.BytesIO
+) -> None:
+    """Fix 5 of Review 2, second pass: a `401` whose body is malformed, names no code or cannot be read is one failed
+    report like any other; only a readable `key_revoked` ends the loop."""
+    guest.ask(GRANT)
+    guest.transport.answers["/v1/guest/health"] = [
+        urllib.error.HTTPError(HUB, 401, "refused", Message(), body),
+        refusal(401, "key_revoked"),
+    ]
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.cmd_report()
+    assert len(guest.transport.bodies("/v1/guest/health")) == 2
+    assert slept == [30]
+    errors = capsys.readouterr().err
+    assert "report_failed status=401" in errors
+    assert errors.strip().endswith("workvm-guestlink: link_ended")
+
+
+def _corrupt_key(guest: Guest) -> None:
+    guest.state.mkdir()
+    (guest.state / "key.pem").write_text("not a key\n", encoding="ascii")
+
+
+def _no_key_directory(guest: Guest) -> None:
+    guest.monkeypatch.setattr(guest.program, "KEY", str(guest.state / "missing" / "key.pem"))
+
+
+def _ed448_key(guest: Guest) -> None:
+    assert OPENSSL is not None
+    guest.state.mkdir()
+    made = subprocess.run(
+        [OPENSSL, "genpkey", "-algorithm", "ed448", "-out", str(guest.state / "key.pem")],
+        capture_output=True,
+        check=False,
+    )
+    assert made.returncode == 0, made.stderr
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    ("prepare", "step"),
+    [(_corrupt_key, "public_key"), (_no_key_directory, "genpkey"), (_ed448_key, "sign")],
+    ids=["public-key-unreadable", "key-not-made", "sign-fails"],
+)
+def test_a_sign_in_whose_key_fails_still_answers_the_ask(
+    guest: Guest, capsys: pytest.CaptureFixture[str], prepare: Callable[[Guest], None], step: str
+) -> None:
+    """Fix 5 of Review 2, second pass: the real `openssl` fails at each step of the sign-in - the public key cannot be
+    read from a key file that is no key, the key cannot be made (its directory is missing), the signature is no
+    Ed25519 signature (an Ed448 key) - and the device's ask is still answered by the job helper, no request sent."""
+    prepare(guest)
+    guest.ask(GRANT)
+    assert guest.transport.requests == []
+    assert not (guest.state / "link.json").exists()
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert f"link_failed error=RuntimeError {step}" in capsys.readouterr().err
+
+
+@needs_openssl
+def test_a_sign_in_the_hub_holds_back_is_sent_again_a_few_times(guest: Guest) -> None:
+    """Fix 4 of Review 2, second pass: a `429` (the VM's link lock is held) is sent again after `ENROLL_BACKOFF_S`,
+    `ENROLL_TRIES` times at most; then the sign-in fails and the ask is still answered."""
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    held = refusal(429, "rate_limited")
+    guest.transport.answers["/v1/guest/enroll"] = [held, held, {"link": LINK, "report_s": 30}]
+    guest.ask(GRANT)
+    assert len(guest.transport.bodies("/v1/guest/enroll")) == 3
+    assert slept == [1, 1]
+    assert (guest.state / "link.json").exists()
+    (guest.state / "link.json").unlink()
+    guest.transport.answers["/v1/guest/enroll"] = [held, held, held, {"link": LINK, "report_s": 30}]
+    guest.ask(GRANT)
+    assert len(guest.transport.bodies("/v1/guest/enroll")) == 6  # three more, then it gives up
+    assert not (guest.state / "link.json").exists()
+    assert guest.executed == [[str(guest.helper), "list"]] * 2
 
 
 @needs_openssl

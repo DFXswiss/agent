@@ -94,9 +94,7 @@ def test_the_guest_link_section_adds_no_statement_and_the_key_lookup_stays_withi
     _vms(owner, desk, elsewhere=False)
     _checkpoints(owner, desk)
     # the measured device is a platform device, so the section yields `guest_links` (its sessions and VMs stay)
-    owner.execute(
-        "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", (desk.scene.device.id,)
-    )
+    owner.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", (desk.scene.device.id,))
     quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES)))
     # one request before both runs: what a first read of the device's state writes once (its read log row) falls into
     # neither run, so the two runs compare the same requests
@@ -117,10 +115,8 @@ def test_the_guest_link_section_adds_no_statement_and_the_key_lookup_stays_withi
             f" cold {seconds[0] * 1000:.1f} ms, every request ms {[round(value * 1000, 1) for value in seconds]},"
             f" {sum(ran.values())} statements in {1 + TRIES} requests"
         )
-    pool = desk.hub.pool
-
     def connect() -> psycopg.Connection[Any]:
-        return psycopg.connect(pool.conninfo, **(pool.kwargs or {}))
+        return psycopg.connect(migrated_db.writer_url)
 
     lookups = {
         f"{text} {kind}": launcher_timing.statement_figures(connect, statement, (device,))

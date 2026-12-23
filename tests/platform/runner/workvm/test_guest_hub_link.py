@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,29 +16,54 @@ import pytest
 
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import service
+from agent_runner.workvm import manager, service
 from agent_runner.workvm.manager import GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import World, session
 
-VM = SimpleNamespace(id="wvm-0a1b2c3d")
+START = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+TASK = "0192f3a4-0000-7000-8000-000000000001"
+VM = WorkVm(
+    id="wvm-0a1b2c3d",
+    lima_name="agent-wvm-0a1b2c3d",
+    slot=0,
+    scope="task",
+    task_id=TASK,
+    session_id=None,
+    requested_by=TASK,
+    implicit=False,
+    org_id="0192f3a4-0000-7000-8000-000000000002",
+    wg_id="0192f3a4-0000-7000-8000-000000000003",
+    owner_id=None,
+    size=None,
+    cpus=4,
+    memory_mib=8192,
+    disk_gib=50,
+    image="img",
+    state="running",
+    created_at=START,
+    last_used_at=START,
+    stopped_at=None,
+)
+"""A running work VM as the runner's store holds it; the hub calls read only its ID."""
 
 
 class Hub:
     """The device's signed hub client at its `request`: records each request and answers from `answers` per method
     and target - an object, or an exception raised."""
 
-    def __init__(self, **answers: Any) -> None:
+    def __init__(self, **answers: object) -> None:
         self.answers = answers
-        self.requests: list[tuple[str, str, Any]] = []
+        self.requests: list[tuple[str, str, object | None]] = []
 
     async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
         self.requests.append((method, target, body))
         found = self.answers[f"{method} {target}"]
         if isinstance(found, BaseException):
             raise found
-        return found
+        assert isinstance(found, dict)
+        return {str(key): value for key, value in found.items()}
 
 
 def _link(hub: Hub) -> service.HubLink:
@@ -147,3 +173,30 @@ def test_a_failed_end_is_logged_and_the_deletion_stands(world: World) -> None:
     vm_id, deleted = world.run(body)
     assert deleted is True
     assert any(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)
+
+
+@pytest.mark.parametrize("busy", [1, 2], ids=["once", "twice"])
+def test_an_end_the_hub_refuses_while_a_sign_in_holds_the_vm_is_sent_once_more(
+    world: World, monkeypatch: pytest.MonkeyPatch, busy: int
+) -> None:
+    """Fix 4 of Review 2, second pass: the hub answers `429` while a sign-in of the VM holds the VM's link lock; the
+    runner sends the end once more after `GUEST_END_RETRY_SECONDS`, and logs it only when that is refused too."""
+    monkeypatch.setattr(manager, "GUEST_END_RETRY_SECONDS", 0.0)
+    sent: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_end(vm: WorkVm) -> None:
+            sent.append(vm.id)
+            if len(sent) <= busy:
+                raise HubRefusal(429, "rate_limited")
+
+        vms.deps.guest_links = lambda: True
+        vms.deps.guest_end = guest_end
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        await vms.delete(vm, reason="released")
+        return vm.id
+
+    vm_id = world.run(body)
+    assert sent == [vm_id, vm_id]
+    unsent = sum(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)
+    assert unsent == busy - 1

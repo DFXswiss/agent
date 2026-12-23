@@ -1174,15 +1174,19 @@ machine-id at first boot (cloud-init new instance-id).
 - The guest's own link to the hub (ML-06, first part; [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-7 and D-2020-9; switch `guest_hub_link`; `contracts/changes/ML-06.md`): the device calls the hub's guest link routes only while the hub's device state names `guest_links`.
   Absent (the switch off, an organization's own device, an older hub), nothing below happens and every VM is asked as above.
   The first ask of a running work VM then asks the hub for the link of its guest (`POST /v1/device/guest-links`), unless the hub names an enrolled link of the VM - it holds one, also after a restart of the runner.
-  The links of one pass are asked for one after the other, as the hub makes a device's links in turn, in a link phase beside the pass's asks.
-  The link phase ends at the first ask the hub refused or did not answer (a `429` while another link is made), and after 5 s at most (`LINK_PHASE_SECONDS`).
+  Every pass has one link phase beside its asks, which ends after 5 s at most (`LINK_PHASE_SECONDS`).
+  The link phase first reads the hub's state of the device's links once (`GET /v1/device/guest-links`).
+  Then it asks for the links of the pass one after the other, as the hub makes a device's links in turn.
+  The link phase ends at the first ask the hub refused or did not answer (a `429` while another link is made).
   What the link phase did not reach is asked for in the next pass, once per pass.
-  A pass whose read of the hub's state failed asks for no link.
-  A VM that needs no link is asked at once; only a VM that is to carry a code waits for its own link, at most until the phase ends, and is otherwise asked with `list` and gets its link in a later pass.
+  A pass whose read of the hub's state failed or did not answer within the link phase asks for no link, and every VM is asked as above in that pass.
+  A VM that holds a link and was not asked itself within the last 10 minutes is asked at once.
+  Only a VM the hub's state could spare, or one that is to carry a code, waits for the link phase's word on it, at most until the phase ends; without a word in time it is asked with `list`.
   So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.
   With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
+  A sign-in the hub answers `429` (another sign-in or the end of the VM holds the VM's link lock) is sent again after a second, 3 times at most.
   The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.
-  Every pass reads the hub's state of the device's links once (`GET /v1/device/guest-links`): a VM the hub reads `live` answered through the hub, and the pass starts no process for it until 10 minutes after the VM last answered an ask of the device itself (`LIVE_ASK_SECONDS`).
+  A VM the hub reads `live` in a state read in time answered through the hub, and the pass starts no process for it until 10 minutes after the VM last answered an ask of the device itself (`LIVE_ASK_SECONDS`).
   Then the VM is asked as above; a failed ask counts as before, and the VM is asked at every pass until it answers.
   So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay of 2 minutes.
   Every other VM is asked as above, so the alarm stays as it is.

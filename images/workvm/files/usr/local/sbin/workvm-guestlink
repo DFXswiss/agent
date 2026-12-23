@@ -11,8 +11,9 @@ key (`openssl genpkey`) in `STATE` (root, `0700`), signs in at the hub with the 
 (`POST /v1/guest/enroll`, a signature over the code and the key proves that it holds the key) and keeps the link, the
 hub's address and the period the hub named (`link.json`); the key never leaves the VM, and the code is kept nowhere.
 Then it starts the unit, and answers like `workvm-job list`, so the device's ask is answered as before whatever the
-link did: a failed sign-in is one line on stderr, never the answer of the ask. A VM that signed in once keeps its link:
-a second `link` signs in no more.
+link did: a failed sign-in is one line on stderr, never the answer of the ask. A sign-in the hub answers `429` (the
+VM's link lock is held) is sent again after a second, `ENROLL_TRIES` times at most. A VM that signed in once keeps its
+link: a second `link` signs in no more.
 
 `_report` reports every `report_s` seconds (the hub's figure); when the hub answers that the link ended (`401
 key_revoked`: the device deleted the VM, a newer link superseded it, or it is older than the hub allows) it stops and
@@ -55,6 +56,10 @@ STDIN_LIMIT = 4096
 CALL_SECONDS = 10
 """The bound of one request to the hub and of one call of a program here, so no step hangs the ask or a report."""
 HELPER_SECONDS = 20
+ENROLL_TRIES = 3
+"""How often the sign-in is sent at most when the hub answers `429` (another sign-in or the end of this VM holds the
+VM's link lock): the hub's `Retry-After: 1` between two, so the ask stays within the device's bound."""
+ENROLL_BACKOFF_S = 1
 
 
 def note(line: str) -> None:
@@ -130,7 +135,15 @@ def enroll(granted: dict) -> None:
             raise RuntimeError("genpkey")
     key = b64u(public_key())
     proof = b64u(sign(f"{ENROLL_CONTEXT}\n{code}\n{key}".encode("ascii")))
-    found = post(hub, "/v1/guest/enroll", {"schema": "guest-enroll/v1", "code": code, "public_key": key, "proof": proof})
+    body = {"schema": "guest-enroll/v1", "code": code, "public_key": key, "proof": proof}
+    for attempt in range(1, ENROLL_TRIES + 1):
+        try:
+            found = post(hub, "/v1/guest/enroll", body)
+            break
+        except urllib.error.HTTPError as error:  # only a held link lock of the VM is asked again, a few times
+            if error.code != 429 or attempt == ENROLL_TRIES:
+                raise
+            time.sleep(ENROLL_BACKOFF_S)
     link, period = found.get("link"), found.get("report_s")
     if not isinstance(link, str) or not isinstance(period, int) or period < 1:
         raise RuntimeError("enroll_answer")

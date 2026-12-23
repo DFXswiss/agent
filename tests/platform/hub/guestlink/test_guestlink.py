@@ -38,6 +38,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, VM, Bench, Guest, b64u
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.scheduler.test_runner_version_timing import V7
 
 INVALID = {"contract": False}
 END = LINKS + "/end"
@@ -229,9 +230,8 @@ def test_a_deleted_vm_ends_its_links_and_a_copied_key_reports_no_more(bench: Ben
     copied = Guest(code=guest.code, key=guest.key, link=guest.link, seq=guest.seq)  # the key, copied out of the VM
     refused = bench.guest_client.post(HEALTH, json=copied.health_body(bench.hub))
     assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
-    assert bench.rows(
-        "SELECT seen_at, seq, end_reason FROM hub.guest_link WHERE id = %s::uuid", guest.link
-    ) == [(seen, 1, "deleted")]
+    ended = bench.rows("SELECT seen_at, seq, end_reason FROM hub.guest_link WHERE id = %s::uuid", guest.link)
+    assert ended == [(seen, 1, "deleted")]
     assert bench.states() == {}  # an ended link is no VM's answer
     assert bench.client.post(END, json={"vm_id": VM}).json() == {"ended": 0}  # a repeat ends nothing more
     assert bench.other_client.post(END, json={"vm_id": VM}).json() == {"ended": 0}  # another device's VM of the name
@@ -292,6 +292,27 @@ def test_two_issuances_at_the_bound_make_one_link(bench: Bench, monkeypatch: pyt
     assert bench.rows("SELECT count(*) FROM hub.guest_link WHERE device_id = %s::uuid", bench.device.id) == [(3,)]
 
 
+def test_two_codes_of_one_vm_signed_in_at_once_leave_one_identity_and_nobody_waits(bench: Bench) -> None:
+    """Fix 4 of Review 2, second pass: two sign-ins of one VM with different codes (and the VM's end) change the VM's
+    rows under the VM's link lock, never waited for. While the first holds it, the second sign-in and the end are
+    answered `429` with `Retry-After: 1` at once; asked again after the first, the second code finds its link
+    superseded (`404`), and exactly one identity of the VM reports."""
+    first, second = bench.linked(), bench.linked()
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        answer = store.enroll(connection, EnrollRequest.model_validate(first.enroll_body()), now=bench.hub.clock())
+        first.link = answer["link"]
+        busy = bench.guest_client.post(ENROLL, json=second.enroll_body())
+        assert (busy.status_code, busy.json()["error"], busy.headers["Retry-After"]) == (429, "rate_limited", "1")
+        gone = bench.client.post(END, json={"vm_id": VM})
+        assert (gone.status_code, gone.json()["error"], gone.headers["Retry-After"]) == (429, "rate_limited", "1")
+    again = bench.guest_client.post(ENROLL, json=second.enroll_body())
+    assert (again.status_code, again.json()["error"]) == (404, "not_found")
+    assert bench.guest_client.post(HEALTH, json=first.health_body(bench.hub)).status_code == 200
+    live = bench.rows("SELECT count(*) FROM hub.guest_link WHERE vm_id = %s AND enrolled_at IS NOT NULL", VM)
+    assert live == [(1,)]
+    assert bench.client.get(LINKS).json()["links"][0]["link"] == first.link
+
+
 # --- one link per VM before the limit (Review 2, fix 3) -----------------------------------------------------------
 
 
@@ -305,7 +326,7 @@ def test_more_than_the_limit_of_recent_rows_never_hide_a_vms_enrolled_link(bench
     with bench.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, created_at,"
-            " seen_at) SELECT gen_random_uuid(), %s::uuid, 'work', CASE WHEN n <= 140 THEN %s"
+            f" seen_at) SELECT {V7}, %s::uuid, 'work', CASE WHEN n <= 140 THEN %s"
             " ELSE 'wvm-e' || lpad(to_hex(n), 7, '0') END, sha256(int8send(n::bigint)), %s, %s + n * interval '1 ms',"
             " %s + n * interval '1 ms' FROM generate_series(1, 150) n",
             (bench.device.id, VM, now + timedelta(minutes=10), now, now),

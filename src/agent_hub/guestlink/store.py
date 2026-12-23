@@ -13,7 +13,9 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    once with the code and its public key (`enroll`, `POST /v1/guest/enroll`), proving that it holds the key with a
    signature over `enroll_text`. The code signs in only once and only before it ends; a wrong, used or ended code is
    `404 not_found`, so the answer tells nobody which of the three it was. The answer names the link and how often the
-   guest reports (`REPORT_S`, the hub's figure, E-76).
+   guest reports (`REPORT_S`, the hub's figure, E-76). Two sign-ins of one VM with different codes, and a sign-in and
+   the VM's end, change the VM's rows one after the other under the VM's link lock (`_VM_LOCK`), never waited for: the
+   one that finds it held is `429` with `Retry-After: 1`, and the guest asks again after it.
 3. **Health.** The guest reports every `REPORT_S` seconds (`health`, `POST /v1/guest/health`): whether its job helper
    answers, how many of its jobs run and its uptime, signed with its key over `health_text` and numbered by `seq`.
    The hub takes a report only with a valid signature (`signature_invalid`), a time within `TIME_WINDOW` of its own
@@ -32,11 +34,11 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    link older than `LINK_AGE_MAX` counts as ended. A report of an ended link is `401 key_revoked` and refreshes nothing;
    `states` names it no more. The row stays (E-66).
 
-Each request is one short transaction of at most three statements, each one probe of an index (the primary key,
-`guest_link_enroll`, `guest_link_made` or `guest_link_seen`); no statement waits for the global audit lock, and the
-write log's rows of the four `POST` routes take the way of `agent_hub.audit.readwait.GUEST_LINK_ROUTES`. The hub
-stores no content of a VM (rule E-67): no log, no command, no output, only the figures of the report. No row is ever
-deleted (E-66).
+Each request is one short transaction of at most four statements, each a lock taken with `try` or one probe of an index
+(the primary key, `guest_link_enroll`, `guest_link_made`, `guest_link_seen` or `guest_link_vm`); no statement waits
+for the global audit lock, and the write log's rows of the four `POST` routes take the way of
+`agent_hub.audit.readwait.GUEST_LINK_ROUTES`. The hub stores no content of a VM (rule E-67): no log, no command, no
+output, only the figures of the report. No row is ever deleted (E-66).
 """
 
 from __future__ import annotations
@@ -94,6 +96,12 @@ the insert of `issue` hold together; a request that finds it held is answered `4
 _RECENT_COUNT = (
     "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND created_at > %s LIMIT %s) AS recent"
 )
+_CODE = "SELECT device_id, vm_id FROM hub.guest_link WHERE enroll_hash = %s"
+"""The device and the VM of a code (unique index `guest_link_enroll`), read before the VM's lock is taken."""
+_VM_LOCK = "SELECT pg_try_advisory_xact_lock(hashtextextended('guest_vm:' || %s::text || ':' || %s, 0))"
+"""The VM's link lock, taken with `try` by `enroll` and `end` before either changes a row of the VM: two enrollments
+of one VM (or an enrollment and the VM's end) change its rows one after the other, so neither waits for a row the other
+holds (no deadlock); a request that finds it held is answered `429` with `Retry-After: 1` at once and never waits."""
 _ENROLL = (
     "UPDATE hub.guest_link SET public_key = %(key)s, enrolled_at = %(now)s, seen_at = %(now)s"
     " WHERE enroll_hash = %(hash)s AND enrolled_at IS NULL AND enroll_expires_at > %(now)s AND ended_at IS NULL"
@@ -182,6 +190,10 @@ def enroll(connection: Connection, body: EnrollRequest, *, now: datetime) -> dic
     if not _verified(public_key, body.proof, enroll_text(body.code, body.public_key)):
         raise HubError("signature_invalid")
     code_hash = hashlib.sha256(b64u_decode(body.code, CODE_BYTES)).digest()
+    found = connection.execute(_CODE, (code_hash,)).fetchone()
+    if found is None:
+        raise HubError("not_found")
+    _lock_vm(connection, found[0], found[1])
     row = connection.execute(_ENROLL, {"key": public_key, "now": now, "hash": code_hash}).fetchone()
     if row is None:
         raise HubError("not_found")
@@ -189,10 +201,19 @@ def enroll(connection: Connection, body: EnrollRequest, *, now: datetime) -> dic
     return {"link": str(row[0]), "report_s": REPORT_S}
 
 
+def _lock_vm(connection: Connection, device: UUID, vm_id: str) -> None:
+    """The VM's link lock (`_VM_LOCK`), never waited for: held by another transaction, the request is `429` with
+    `Retry-After: 1` (the guest asks again after it, the device sends its end once more after it)."""
+    locked = connection.execute(_VM_LOCK, (device, vm_id)).fetchone()
+    if locked is None or not locked[0]:
+        raise HubError("rate_limited", headers={"Retry-After": "1"})
+
+
 def end(connection: Connection, device: UUID, vm_id: str, *, now: datetime) -> dict[str, Any]:
     """The device deleted the work VM `vm_id`: every live link of it ends (`deleted`), so a key copied out of the VM
     reports no more (D-2020-9: the key ends with the VM); the rows stay. Answers how many ended (0 for a VM without a
-    live link, also on a repeat)."""
+    live link, also on a repeat). It changes the VM's rows under the VM's link lock (`_lock_vm`)."""
+    _lock_vm(connection, device, vm_id)
     rows = connection.execute(_END, {"now": now, "device": device, "vm": vm_id}).fetchall()
     return {"ended": len(rows)}
 

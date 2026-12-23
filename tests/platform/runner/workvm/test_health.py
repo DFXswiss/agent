@@ -318,14 +318,14 @@ def test_without_the_hubs_state_every_vm_is_asked_as_before_and_no_link_is_asked
 def test_a_refused_link_is_asked_for_again_in_the_next_pass(world: World) -> None:
     """Fix 1 of Review 1, fourth pass: a `429` while the hub makes another link of the device (or any other refusal
     or failure) leaves the VM unlinked, and the next pass asks again - once per pass - and then hands the code."""
-    answers: list[Any] = [HubRefusal(429, "rate_limited"), HubTransportError("hub_unreachable"), GRANT]
+    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited"), HubTransportError("hub_unreachable"), GRANT]
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> str:
         async def guest_link(vm: WorkVm) -> bytes | None:
             asked.append(vm.id)
             answer = answers.pop(0)
-            if isinstance(answer, BaseException):
+            if isinstance(answer, Exception):
                 raise answer
             return answer
 
@@ -435,6 +435,52 @@ def test_a_hanging_hub_holds_up_no_vm_and_the_alarm_of_a_silent_vm_still_fires(
     assert world.guest_codes == []
 
 
+def test_a_state_read_that_never_returns_holds_up_no_vm_and_the_alarm_of_a_silent_vm_still_fires(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 3 of Review 2, second pass: the hub never answers the read of its state. The read runs inside the link
+    phase, so every VM is asked the ordinary way within the pass's usual time - also a live VM asked lately, which a
+    state read in time would spare - no link is asked for, and a VM that stops answering raises its alarm as before."""
+    monkeypatch.setattr(manager, "LINK_PHASE_SECONDS", 0.2)
+    reads: list[str] = []
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str, float, list[int]]:
+        async def hanging() -> dict[str, GuestState]:
+            reads.append("read")
+            await asyncio.sleep(3600)  # the hub never answers
+            return {}
+
+        _linking(vms, {}, asked)
+        vms.deps.guest_states = hanging
+        first = await vms.obtain(session(), scope="task", cpus=4)
+        second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        vms.linked.add(second.id)  # it holds a link and answered an own ask lately: only a state read could spare it
+        vms.asked[second.id] = world.now
+        world.shell_calls.clear()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await vms.health_pass()
+        took = loop.time() - started
+        world.helper_fail["list"] = ShellResult(124, b"", False)
+        found = []
+        for _ in range(5):  # silent for 0, 30, ..., 120 seconds
+            await vms.health_pass()
+            found.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        return first.id, second.id, took, found
+
+    first, second, took, found = world.run(body)
+    assert took < 5  # the phase's deadline, not the hub, ended the pass
+    assert _asks(world, first) == ["list"] * 6
+    assert _asks(world, second) == ["list"] * 6
+    assert asked == []  # no link in a pass without the hub's state
+    assert len(reads) == 6
+    assert found == [0, 0, 0, 0, 2]
+    assert sum(line.startswith(f"runner.alert workvm_unresponsive workvm_id={first}") for line in world.logs) == 1
+    assert sum("runner.workvm guest_link_phase_ended" in line for line in world.logs) == 6
+
+
 def test_a_link_that_misses_the_phases_deadline_is_asked_for_again_in_the_next_pass(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -468,14 +514,14 @@ def test_a_link_that_misses_the_phases_deadline_is_asked_for_again_in_the_next_p
 def test_the_link_phase_stops_at_the_first_refusal(world: World) -> None:
     """Fix 1 of Review 1, fifth pass: a refusal (here the `429` of a link the hub is still making) ends the link phase
     of the pass; the other new VM waits for the next pass, and both are asked the ordinary way meanwhile."""
-    answers: list[Any] = [HubRefusal(429, "rate_limited"), GRANT, GRANT]
+    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited"), GRANT, GRANT]
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> tuple[str, str, list[int]]:
         async def guest_link(vm: WorkVm) -> bytes | None:
             asked.append(vm.id)
             answer = answers.pop(0)
-            if isinstance(answer, BaseException):
+            if isinstance(answer, Exception):
                 raise answer
             return answer
 
