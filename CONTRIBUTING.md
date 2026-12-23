@@ -490,7 +490,8 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 - Only the owner exempts a call; until the owner decides, the calls ADR-1191 section 5 lists by name are open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
   Being listed there is no exemption.
 - A call over the bound is a bug, documented and not rebuilt right away; owner rule of 2026-12-23, verbatim: „die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“.
-  A task that measures it records it with its figures in the inventory below (in the pull request of its own job when that pull request is in this repository, otherwise in its answer) and reports it; it does not rebuild the call.
+  A task that measures it on a call its job does not add or change records it with its figures in the inventory below (in the pull request of its own job when that pull request is in this repository, otherwise in its answer) and reports it; it does not rebuild the call.
+  A call or statement a pull request adds or changes holds the bound in that pull request; its violation is a defect of that pull request, not a side finding (ADR-1191 section 6).
   Its repair starts only when a person or the orchestrator orders it as a job of its own, and is then a pull request of its own with the figures before and after, never behind a feature switch (ADR-1191 section 6).
 - Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; the ordered repair moves longer work out of the request path and the Agent API shows its status ("Priority 1 owner rules" above).
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
@@ -862,8 +863,9 @@ Do not squash the feature branch.
 A task opens only the pull requests of its job; side findings are recorded and reported, not built.
 An answer of the orchestrator is not an owner decision and is never named one.
 Owner rule of 2026-12-23, verbatim: „die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“.
-A side finding is recorded where this repository keeps it (a 100 ms violation in [hub-call-inventory.md](docs/platform/hub-call-inventory.md)) in the pull request of the task's job when that pull request is in this repository, otherwise only in the task's answer.
+A side finding is recorded where this repository keeps it (a 100 ms violation in [hub-call-inventory.md](docs/platform/hub-call-inventory.md)) in the pull request of the task's job when that pull request is in this repository, otherwise in the task's answer; a bug is also reported on the task's pull request, as rule 5 of the pull request quality rules of [docs/a38.md](docs/a38.md) asks.
 Its repair starts only when a person or the orchestrator orders that repair as a job of its own; an answer to a task's question is no such order.
+This does not narrow the job's own work: a call the pull request adds or changes holds the 100 ms rule in that pull request, and a bug a review finds in code the pull request touches is fixed in it or deferred as the reviewer decides in writing on it (A38 rules 4 and 5); only a deferred finding is a side finding.
 
 ## Work of other sessions
 

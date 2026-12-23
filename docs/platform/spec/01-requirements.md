@@ -1803,7 +1803,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 - ID: E-87
   - Ref: [E-87](../KONZEPT.md#e-87)
-  - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
+  - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug: found beside a task's job it is documented and reported, not rebuilt right away, and once its repair is ordered as a job it is fixed in its own pull request (owner rule of 2026-12-23); a call a pull request adds or changes holds the bound in that pull request.
   - Status: offen
   - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions at the snapshot of ADR-1191 section 6 in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-88

@@ -8,7 +8,7 @@ Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.
 - Summary: No API call of the hub may take longer than 100 ms, for every single request of every route.
   The measure runs from the moment the hub's server hands the request (request line and headers) to the application to the moment the hub hands the last byte of the answer to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
   Work that needs longer is rebuilt so that the call still answers within 100 ms; nothing raises the bound and nobody but the owner exempts a call.
-  A call over the bound is a bug: it is documented with its figures and reported, not rebuilt right away, and its repair, once ordered as a job, is a pull request of its own with figures before and after.
+  A call over the bound is a bug: found beside a task's job it is documented with its figures and reported, not rebuilt right away, and its repair, once ordered as a job, is a pull request of its own with figures before and after; a call a pull request adds or changes holds the bound in that pull request.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -139,7 +139,8 @@ A pull request that adds a call of one of these kinds does not list it here eith
 
 A call or a statement over the bound is a bug.
 Owner rule of 2026-12-23, verbatim: „die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“.
-A violation is documented, not rebuilt right away: the task that measures it records it with its figures in the inventory of section 7 (in the pull request of its own job when that pull request is in this repository, otherwise in its answer) and reports it.
+A violation that a task finds beside its job is documented, not rebuilt right away: the task that measures it records it with its figures in the inventory of section 7 (in the pull request of its own job when that pull request is in this repository, otherwise in its answer) and reports it.
+A call or statement that a pull request itself adds or changes keeps the full duty below: its violation is a defect of that pull request, not a side finding.
 Its repair starts only when a person or the orchestrator orders it as a job of its own; an answer to a task's question is no such order.
 The ordered repair is a bug fix in a pull request of its own, with the figures before and after, measured as section 2 says.
 It is never repaired behind a feature switch, and once ordered the repair never waits for another feature.

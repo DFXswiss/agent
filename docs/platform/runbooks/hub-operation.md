@@ -433,7 +433,7 @@ The hub writes its lines on the logger `agent_hub.timing`, on its standard error
 - `agent-hub-statement-over-budget`: a statement of a request ran over 100 ms in the last 15 minutes.
   The labels name the `owner` (the request), the `statement` hash and the start of its text (`sql`); B and E as above.
 - One alert per route or statement: it stays firing while the route or statement keeps breaking the bound and clears 15 minutes after the last time.
-  Each is a bug of rule E-87, repaired in its own pull request with figures before and after (ADR-1191 section 6); the known ones are listed with their repairs where ADR-1191 section 7 keeps them.
+  Each is a bug of rule E-87: it is documented with its figures and reported, not rebuilt right away, and once its repair is ordered as a job it is repaired in its own pull request with figures before and after (ADR-1191 section 6); the known ones are listed with their figures, and with their repairs once ordered, where ADR-1191 section 7 keeps them.
 - The statements of jobs and other work of the hub raise no alarm (they are no calls, ADR-1191 section 3); the dashboard shows them.
 
 **The view.**
