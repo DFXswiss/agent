@@ -57,14 +57,10 @@ failed move leaves its tasks where they are; a new change of the topic takes it 
 (`retry`, `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`), under a new `generation` and the admin who
 retries.
 
-**No wait for the disk** (ADR-1191 section 4, as the nonce of `agent_hub.http.nonces`). A step commits with
-`synchronous_commit` off for its own transaction: it is visible to every other transaction at once, but its commit
-does not wait for PostgreSQL's flush of the write-ahead log - a stall of the disk put single `COMMIT`s of a step at 75
-ms and two steps of 1,601 over 100 ms at 100,000 tasks (inventory M-PR2190). A crash of the database within the span
-of the log writer (at most three times `wal_writer_delay`, 600 ms by default) forgets the last steps whole - their
-tasks, their audit rows and the move's row in one transaction -, and the job does them again: a step is idempotent.
-The frames of such a step went out already; the step done again sends them again. Requests, the retry included,
-commit synchronously as before.
+**Durability.** A step commits as every commit of the hub does, waiting for PostgreSQL's flush of the write-ahead log.
+Whether a commit may skip that flush is the owner's decision still open for the read log (ADR-063 section 3), which
+this job does not take ahead of it; a stall of the disk at a step's `COMMIT` counts in the step's time (inventory
+M-PR2190 names the figures).
 
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
 tasks, so it holds the organization's lock of the configuration and the task rows for the time of `BATCH` rows; the job
@@ -275,17 +271,10 @@ def due_moves(connection: Connection, now: datetime, limit: int) -> list[Move]:
     return [Move(*row) for row in connection.execute(DUE_SQL, (now, limit)).fetchall()]
 
 
-def _lock_org(connection: Connection, org: UUID, *, step: bool = False) -> None:
-    """The organization's lock of the configuration; for a step of the job (`step`) in the same statement
-    `synchronous_commit` off for the step's transaction (module docstring, "No wait for the disk")."""
+def _lock_org(connection: Connection, org: UUID) -> None:
+    """The organization's lock of the configuration."""
     from agent_hub.workflows.store import CONFIG_LOCK  # noqa: PLC0415 - the store imports this module
 
-    if step:
-        connection.execute(
-            "SELECT pg_advisory_xact_lock(%s, hashtext(%s)), pg_catalog.set_config('synchronous_commit', 'off', true)",
-            (CONFIG_LOCK, str(org)),
-        )
-        return
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (CONFIG_LOCK, str(org)))
 
 
@@ -379,7 +368,7 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
     before, which stay until the table is vacuumed. A task never comes to hold a status that went (the trigger
     `task_workflow_status`), so no task of it below the cursor is left; a cursor of another status than the first of the
     list is not used (a change may have put a status before it)."""
-    _lock_org(connection, move.org_id, step=True)
+    _lock_org(connection, move.org_id)
     held = connection.execute(
         "SELECT statuses, cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s AND state = 'running'"
         " AND next_at <= %s FOR UPDATE",
