@@ -50,6 +50,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
+from agent_hub.records import store as records_store
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -364,6 +365,9 @@ class Context:
 
     heavy: frozenset[str]
     one_review_authors: tuple[str, ...]
+    records: bool = False
+    """The switch `pull_records`: a review comment new to the hub is compared with the review record of its run and
+    head (`agent_hub.records.store.compare_with_record`)."""
     records_decide: bool = False
     """The switch `records_decide` for a coordinated repository (the reader sets it only for an entry of
     `core_repos.json`; docs/platform/pull-request-records.md, "The record decides"): the review columns
@@ -474,10 +478,14 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
     return last[0], last[1], last[2], current, pending
 
 
-def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
+def _write_reviews(
+    connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime, *, records: bool = False
+) -> bool:
     """The A38 review comments of `pull` (`hub.core_review`), each with whether it blocks the merge
     (`blocks_merge_of`, written in the same upsert, so a record that reads as Review 1 or invalid now clears its flag
-    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7)."""
+    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7). With
+    `records` (the switch `pull_records`) a comment new to the hub is compared with the review record of its run and
+    head (`agent_hub.records.store.compare_with_record`)."""
     rows = connection.execute(
         "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
         " WHERE repo_id = %s AND number = %s",
@@ -514,6 +522,12 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
         )
         found = (review.run, review.head, review.result, review.defects, review.model)
         changed = changed or stored.get(comment.comment_id) != found
+        if records and comment.comment_id not in stored:
+            # pull request records: compared where the second of comment and record arrives, once per comment
+            facts = (review.result, review.defects, review.model)
+            records_store.compare_with_record(
+                connection, repo.id, pull.number, review.head, run=review.run, comment=facts
+            )
     # a row of a comment GitHub no longer lists was read too: the pull request is read once for the model, never again
     connection.execute(
         "UPDATE hub.core_review SET model_read = true WHERE repo_id = %s AND number = %s AND NOT model_read",
@@ -758,7 +772,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
     reviews = False
     if not context.records_decide:
-        reviews = _write_reviews(connection, repo, pull, reviewed, now)
+        reviews = _write_reviews(connection, repo, pull, reviewed, now, records=context.records)
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))

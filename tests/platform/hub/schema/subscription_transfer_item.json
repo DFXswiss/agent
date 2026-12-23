@@ -13,7 +13,8 @@
   "indexes": [
     "(credential_id)",
     "(to_owner) WHERE (state = 'pending'::text)",
-    "(to_owner) WHERE ((state = 'pending'::text) AND further)"
+    "(to_owner) WHERE ((state = 'pending'::text) AND further)",
+    "(credential_id) WHERE (state = 'pending'::text)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
@@ -29,7 +30,9 @@
     ],
     "indexes": [
       "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the pending items of further",
-      "subscriptions towards an owner, the bound of a start"
+      "subscriptions towards an owner, the bound of a start; and, migration",
+      "20261223194021_subscription_transfer_item_one_pending, unique: at most one pending item per record (the second",
+      "review of #2311), which bounds the work of a deletion"
     ],
     "triggers": [
       "the mark of a further subscription on insert, for every writer (ADR-1882 amendment, migration",

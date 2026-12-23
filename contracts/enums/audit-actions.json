@@ -2050,6 +2050,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_records",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_record_findings",
+      "group": "read"
+    },
+    {
       "action": "org.pull_overview",
       "group": "org"
     },
