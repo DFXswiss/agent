@@ -3,9 +3,10 @@
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
 // in the shared windowed list (a window, "Load more" only on request), or the empty state. Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
-// D-796-4), so a link leads to the same view. The shell searches, filters
-// and orders the items it is given; the caller renders one row. A sub-page whose full list is not one flat list (the
-// three levels of "My subscriptions") gives its own body instead of the rows (`FullListBodyProps`): the shell, the
+// D-796-4), so a link leads to the same view; a page with `localSearch` keeps its search text in its own state
+// only, never in the address, because the text may be an e-mail address (the subscription pages). The shell
+// searches, filters and orders the items it is given; the caller renders one row. A sub-page whose full list is not
+// one flat list (the three levels of "My subscriptions") gives its own body instead of the rows (`FullListBodyProps`): the shell, the
 // marker and the address state are the same, the body gets the chosen view.
 // A sub-page with filters that are no single choice passes their controls, their chips and their part in "Reset"
 // through the shell (`custom`): the shell's one filter bar holds them, so the body needs no filter bar, no "More
@@ -79,7 +80,8 @@ interface ShellProps {
 
 /** The view a person chose in the address, as a sub-page with a body of its own gets it. */
 export interface ListView {
-  /** The search text ('' without a search or without a text). */
+  /** The search text ('' without a search or without a text): from the address, or from the page's state with
+   *  `localSearch`. */
   readonly query: string;
   /** The id of the chosen order, the first one by default; null without orders. */
   readonly sort: string | null;
@@ -89,8 +91,8 @@ export interface ListView {
 
 /** A sub-page whose full list is not one flat list of rows (levels that open, groups with their own sums): the shell
  *  keeps the way back, the heading, the marker of a full-list sub-page, the search, the filters and the order, all in
- *  the address as on every sub-page, and the caller renders the body for the chosen view – and searches, filters and
- *  orders what it shows itself. */
+ *  the address as on every sub-page (the search text in the page's state with `localSearch`), and the caller renders
+ *  the body for the chosen view – and searches, filters and orders what it shows itself. */
 export interface FullListBodyProps extends ShellProps {
   /** Whether the page has a search field. */
   readonly search?: boolean;
@@ -180,7 +182,8 @@ function useListBar(
     (key: string, value: string) => (local && key === SEARCH_KEY ? setTyped(value) : setAddressed(key, value)),
     [local, setAddressed],
   );
-  const query = searched ? (values[SEARCH_KEY] ?? '') : '';
+  // with a search, `values` always holds its key: the typed text, or the address's text ('' without one)
+  const query = searched ? values[SEARCH_KEY]! : '';
   const bar: FilterBarProps = {
     ...(searched && {
       search: {

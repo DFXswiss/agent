@@ -299,6 +299,8 @@ closed values or IDs stand in the query.
 On the way through the sign-in the fragment of the page is carried as the
 fragment of the login address (`/login?next=<path and query>#q=…`), never inside `next`, and put back after the
 sign-in.
+The subscription pages are the exception: their names are e-mail addresses, which must stay out of the whole URL, so
+they keep the search text in the state of the page only (`localSearch`), and it does not survive a reload there.
 See open decision D-796-4.
 
 ### 3. The building blocks
@@ -311,7 +313,7 @@ extends the building block, it does not copy it (REVIEW.md "Use what already exi
   - What it does: the summary figures (at most six) and an overview list of at most ten rows with the link "Show all {n}"
   - Criteria: C3, C14
 - Building block: Sub-page shell
-  - What it does: heading, back link, search, sort and the filter bar around the shared `WindowedList` – or around a body of the page's own where the full list is not one flat list of rows –; reads and writes its state in the address
+  - What it does: heading, back link, search, sort and the filter bar around the shared `WindowedList` – or around a body of the page's own where the full list is not one flat list of rows –; reads and writes its state in the address, the search text of a page with `localSearch` (the subscription pages) in its own state only
   - Criteria: C4
 - Building block: Filter bar
   - What it does: at most three visible controls, "More filters" with its count, chips of the active filters, "Reset"
@@ -630,6 +632,9 @@ The workgroup pages `/o/:org/w/:wg/pulls` and their sub-pages lead there, so no 
   text stands in the fragment (`#q=`), everything else in the query.
   Alternatives: the search text only in the page's
   state (lost on reload, as the task table does today), or in the query for lists whose names the hub knows anyway.
+  Applied as well, for the subscription pages since 2026-12-23: the search text only in the page's state
+  (`localSearch` of `FullListPage`), because their names are e-mail addresses, which must stay out of the whole URL,
+  the fragment included (second review of #2260).
 - **D-796-5 – Controls for what is a command today (C11).**
   Registering a company GitHub account, adding an own
   device and comparing the delivered build are commands today.
