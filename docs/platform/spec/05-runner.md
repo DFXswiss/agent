@@ -3559,8 +3559,8 @@ Otherwise the runner provisions the direct form:
   of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
-  `program login --org`, ADR-1882 as amended on 2026-12-21), which the hub sends only to a central executor that holds
-  the organization's credential key ([KONZEPT E-95](../KONZEPT.md#e-95)), as the organization's record under that key
+  `program login --org`, ADR-1882 as amended on 2026-12-21 and 2026-12-23), which the hub sends to a device that holds
+  the organization's credential key (like the organization's `claude.login`), as the organization's record under that key
   (`PUT /v1/device/credentials/{org}/openai_subscription`) -, never in the central
   store; any other body fails
   `upstream_error`.

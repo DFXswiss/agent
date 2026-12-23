@@ -89,9 +89,9 @@ PURPOSES = frozenset({REQUEST, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
 ORG_KEY_PURPOSES = frozenset({SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN, PROGRAM_LOGIN})
 """The purposes of a login or mailbox check of an organization's subscription (ADR-1892), the second program's login
 of the organization's record included (`program_login`, `agent-platform program login --org`, ADR-1882 amendment of
-2026-12-21): with `org` an active admin of that organization gets its devices that hold its credential key
-(`agent_hub.credentials.eligibility.org_key_holders`), for `program_login` only the valid central executors among them
-(KONZEPT E-95), not the devices of the admin's own `CK`."""
+2026-12-21 and 2026-12-23): with `org` an active admin of that organization gets its devices that hold its credential
+key (`agent_hub.credentials.eligibility.org_key_holders`), for every one of these purposes alike, not the devices of the
+admin's own `CK`."""
 CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES})
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
 WAYS = "github.ways"

@@ -175,9 +175,10 @@ def _access(
     rule of a used-up subscription (`review2_fallback.quota_used_up`, only with `now`) - and else the owner's API key of
     the family, which is never used up. `credential` when neither the organization nor the owner holds a record of the
     family, `quota` when every subscription of it is used up and the owner holds no API key. A record the session
-    cannot open now (the organization's without a relay that serves it, `access.org_relayed`) is the access decision's
-    to judge when the reviewer starts: a reviewer that gets no access before it works fails (`model_quota_exhausted`,
-    ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls back with `start_failed`."""
+    cannot open now (the organization's on a device that does not hold its credential key, `access.org_released`) is
+    the access decision's to judge when the reviewer starts: a reviewer that gets no access before it works fails
+    (`model_quota_exhausted`, ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls back with
+    `start_failed`."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
 
     family = FAMILY_OF[program]
