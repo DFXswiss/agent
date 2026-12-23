@@ -488,7 +488,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   Precondition: the switch `records_decide`.
 - `src/agent_runner/contexts/obligations.py:134`, with `src/agent_runner/github/review_rule.py:344` and `src/agent_runner/github/review_rule.py:224`: after a merge a device reads the review comments at the merged head and sends their facts with `POST /v1/device/pr-outcomes`.
   The hub opens an obligation of the task from those facts (`src/agent_hub/tasks/obligations.py`, [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
-  The text the session then gets asks it to post the missing reviews as review comments on the merged pull request (`src/agent_runner/contexts/obligations.py:61` to `src/agent_runner/contexts/obligations.py:64`).
+  The text the session then gets asks it to post the missing reviews as review comments on the merged pull request (`src/agent_runner/contexts/obligations.py:61` to `src/agent_runner/contexts/obligations.py:66`).
   Replaced by: the review records of the merged head, read from the hub, and a text that asks for `review.verdict`.
   Precondition: the switch `records_decide`.
 - `src/agent_runner/github/approval_gate.py:361` and `src/agent_runner/github/approval_gate.py:458`: the approval gate reads the review and report comments for its review rule and its inline assessment of the guard.
@@ -558,16 +558,17 @@ A place that reads only what people write by hand stays, and its entry says so.
   At `contracts/ops/objects.json:428`, `contracts/ops/objects.json:2419`, `contracts/events/objects.json:4729`, `contracts/api/task-glance.response.json:273`, `contracts/api/objects.json:8292`, `contracts/api/pull.request.json:5` and `contracts/api/pull.response.json:5`.
   At `contracts/api/device-operations.request.json:108`, `contracts/api/device-operations.request.json:218`, `contracts/api/device-operations.request.json:348`, `contracts/api/device-state.response.json:1406` and `contracts/audit/pr.auto_merge.json:278`.
   At `web/src/core/i18n/errors.en.json:369`, `web/src/core/repos/openAll.ts:66`, `web/src/core/pulls/instruction.ts:29` and `web/scripts/error-texts.json:2021`, with their tests `web/tests/core/pulls/address.test.ts:66`, `web/tests/ui/one-place.test.tsx:177`, `web/tests/ui/one-place.test.tsx:513` and `e2e/platform/specs/e2e-65-fix-conflicts.spec.ts:109`.
-  Texts below `src/` that sessions, members or operators get name the comment as the rule as well, counted per file as the lines of their strings that match.
-  Refusals and texts of a device: `src/agent_runner/operations/failures.py` (3: `:81` `label_forbidden`, `:83` `review_duplicate` and `:112`), `src/agent_runner/github/label_ci.py` (7), `src/agent_runner/github/review_rule.py` (3) and `src/agent_runner/github/dispatch_facts.py` (1: `:64` `LIGHT_REFUSED`).
-  More of a device: `src/agent_runner/github/ready_rule.py` (1: `:30`, and `:38` names the Review 1 and Review 2 comment), `src/agent_runner/github/text_rules.py` (2), `src/agent_runner/github/a38.py` (1), `src/agent_runner/github/review_once.py` (1) and `src/agent_runner/github/approval_gate.py` (1).
+  Texts below `src/` that sessions, members or operators get name the comment as the rule as well, counted per file as the lines of their strings that match, a match across a line break or two joined strings at its first line.
+  Refusals and texts of a device: `src/agent_runner/github/fix_instruction.py` (1: `:38` to `:39`, the instruction to fix merge conflicts), `src/agent_runner/operations/failures.py` (3: `:81` `label_forbidden`, `:83` `review_duplicate` and `:112`), `src/agent_runner/github/label_ci.py` (7) and `src/agent_runner/github/review_rule.py` (3).
+  More of a device: `src/agent_runner/github/dispatch_facts.py` (1: `:64` `LIGHT_REFUSED`), `src/agent_runner/github/ready_rule.py` (1: `:30`, and `:37` names the Review 1 and Review 2 comment), `src/agent_runner/github/text_rules.py` (2), `src/agent_runner/github/a38.py` (1), `src/agent_runner/github/review_once.py` (1) and `src/agent_runner/github/approval_gate.py` (1).
   More of a device: `src/agent_runner/workvm/full_suite.py` (2), `src/agent_runner/contexts/obligations.py` (1: `:64`) and the commit status of held checks `src/agent_runner/ci/aggregate.py` (1).
-  Of the hub: `src/agent_hub/automerge/rules/light.py` (1: `:34` `light_missing`), `src/agent_hub/automerge/rules/review.py` (3), `src/agent_hub/automerge/rules/text.py` (2), `src/agent_hub/automerge/rules/guard_copy.py` (1) and the prompts of `src/agent_hub/coordinator/texts.py` (11).
+  Of the hub: `src/agent_hub/autofix/instruction.py` (1: `:34` to `:35`, the instruction to fix merge conflicts), `src/agent_hub/automerge/rules/light.py` (1: `:34` `light_missing`), `src/agent_hub/automerge/rules/review.py` (3), `src/agent_hub/automerge/rules/text.py` (2), `src/agent_hub/automerge/rules/guard_copy.py` (1) and the prompts of `src/agent_hub/coordinator/texts.py` (11).
   For operators: the metric texts of `src/agent_runner/ci/controller.py` (2) and the table bounds of `src/agent_hub/storage/bounds.py` (3).
   Of the command line: `src/agent_cli/a38_guard.py` (2), `src/agent_cli/a38_review.py` (4), `src/agent_cli/pr_lifecycle.py` (2) and `src/agent_cli/a38_visual_record.py` (1).
   Of the script-owned coordinator of the command line: `src/agent_cli/coordinator_a38.py` (17), `src/agent_cli/coordinator_checks.py` (2) and `src/agent_cli/coordinator_github.py` (1).
   Each text changes in the pull request that changes its rule, or ends with its code.
-  The other matching lines below `src/` are code comments, docstrings, migrations and the contract change record `src/agent_guest/contract_changes/ADR-1145.json:2`, which no session, member or operator gets as a rule.
+  The other matching lines below `src/` are the two documents named in the list of documents above (`src/agent_cli/skills/pr-review/SKILL.md` and `src/agent_platform/guide.md`), code comments, docstrings, migrations and the contract change record `src/agent_guest/contract_changes/ADR-1145.json:2`.
+  No session, member or operator gets the comments, docstrings, migrations or the change record as a rule.
   The comments and docstrings change with the code they describe; the migrations and the change record stay, as migrations on the base branch and the records below `contracts/changes/` do.
   `docs/platform/agents.md:469` and `web/public/agents.md:469` are former copies of `src/agent_platform/guide.md` with other line breaks ([ADR-492](adr/492-one-source-for-the-agent-guide.md)); the build serves `/agents.md` from the guide, and the copies stay until a person removes them.
   `REVIEW.md:72` names the line of the auto-merge class in the review comment, which the rule does not match.
@@ -586,7 +587,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   Precondition: the start of the kind `closing`, after the end of the comments of the repository.
 - `src/agent_cli/a38.py:2436`, `src/agent_cli/local_ci.py:422`, `src/agent_runner/github/a38_report.py:110` and `src/agent_cli/a38_guard.py:684`: `agent a38 run` writes the local CI report, `github.comment` posts it after the guard's report gate, and the guard chooses the author's report among the comments.
   DFXswiss/agent needs none, because its guard configuration sets `public_ci_on_github` (`.github/pr-guard.json:3`).
-  Auto-merge's copy of the guard tells a report from a review by the marker `DFX-LOCAL-CI:v1`, at `src/agent_hub/automerge/rules/guard_copy.py:177` and `src/agent_hub/automerge/rules/text.py:92`.
+  Auto-merge knows the marker `DFX-LOCAL-CI:v1` of a report (`src/agent_hub/automerge/rules/text.py:92`), and its copy of the guard uses it to spot a comment that is both a report and a review (`src/agent_hub/automerge/rules/guard_copy.py:177`).
   Replaced by: the `local_ci` record.
   Precondition: the start of the kind `local_ci`.
 - `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.
