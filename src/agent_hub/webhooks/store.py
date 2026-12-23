@@ -29,7 +29,8 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`), and a relayed one
   the relay did not hand to the pull reader on purpose (`HANDOFF_SKIPPED`) per UTC day and reason (`SKIP_REASONS`,
   migration `20261222181539_github_hook_kind`).
-- `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads the row.
+- `next_step`, `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads
+  the row, and its own position in it as well, also when no row waits (ADR-2032 S1b).
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret), its figures read by key (`LISTED_HOOKS`), with each hook's
   kind and an `app` hook's App.
