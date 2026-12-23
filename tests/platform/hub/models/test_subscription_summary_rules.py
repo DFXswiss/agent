@@ -811,11 +811,14 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
         records.setdefault(record, []).append(sample)
     per_org = [history.operator_grouped(found, query.span.until) for found in files]
     course = Course(records, summary._file_samples(per_org, summary.ms_of(query.span.since), step * 1000))
-    from_rows = summary.compute(summary.Inputs(rows, database, files), query, now)
-    charts = summary.course_charts(course, rows, summary.lines_of(rows, NOW), query.span, NOW)
-    assert (from_rows["general"]["history"], from_rows["fable"]["history"]) == (charts[False], charts[True])
-    assert any(value is not None for value in from_rows["general"]["history"]["lines"][0]["values"])
-    # without the rows of a course: none, as without a span
+    # the samples from the database's rows as the job that prepares the course builds them (`course_of`)
+    lines = summary.lines_of(rows, NOW)
+    built = summary.course_of(summary.Inputs(rows, database, files), query.span)
+    from_rows = summary.course_charts(built, rows, lines, query.span, NOW)
+    charts = summary.course_charts(course, rows, lines, query.span, NOW)
+    assert (from_rows[False], from_rows[True]) == (charts[False], charts[True])
+    assert any(value is not None for value in from_rows[False]["lines"][0]["values"])
+    # without a prepared course (`Inputs.prepared`) the request computes none, as without a span
     assert summary.compute(summary.Inputs(rows), query, now)["general"]["history"] is None
 
 
@@ -832,10 +835,14 @@ def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_ta
             database.append((item.key, summary.EPOCH + timedelta(milliseconds=at), reading, state, state))
     now = summary.EPOCH + timedelta(milliseconds=NOW)
     query = summary.checked({"since": summary.when(since) or "", "step": str(step), "ahead": str(90 * 86_400)}, now)
+    assert query.span is not None
+    # the computation of the job that prepares the course from the rows (`agent_hub.subscriptions.prepared`): the
+    # samples (`course_of`) and every row's part of every step (`series_steps`), then the lines (`course_values`)
     started = time.perf_counter()
-    found = summary.compute(summary.Inputs(rows, database, []), query, now)
+    built = summary.course_of(summary.Inputs(rows, database, []), query.span)
+    found = summary.course_charts(built, rows, summary.lines_of(rows, summary.ms_of(now)), query.span, NOW)
     elapsed = time.perf_counter() - started
-    assert len(found["general"]["history"]["x"]) == 361
+    assert len(found[False]["x"]) == 361
     assert elapsed < 2.5
 
 

@@ -1738,7 +1738,7 @@ board).
   - Columns: `device_id` PK, `at`, `snapshot` jsonb (array), `received_at`
   - Notes: the newest `operator_quota` snapshot of a platform device (file names, states, windows; never a token)
 - Table: `subscription_sample`
-  - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`)
+  - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb, `stored_at` (hub migration 20261222130258_subscription_course); indexes (`owner_id`, `bucket`), (`bucket`), (`stored_at`, `credential_id`, `bucket`) (20261223001407_subscription_course_indexes)
   - Notes: the course of the readings of every Claude subscription record, primary and further (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
     read for 90 days (job `subscriptions.prune_history`, which since E-66 keeps the older samples in `row_history`, §2.10; the newest sample of each record stays whatever its age); the hub computes the chart "net free" of `GET /v1/me/subscriptions/summary` from it (ADR-091 §3e)
   - Notes: also the samples of an owner's own `openai_subscription` login and of an organization's (ADR-1882 as amended on 2026-12-21; its owner the organization), under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
@@ -1755,7 +1755,7 @@ board).
   - Notes: the position of the job `subscriptions.prepare_courses`; with `stored_at` of `subscription_sample` and `operator_sample` (the existing rows `-infinity`) a pass reads only the samples stored since;
     `filled_at` is the time of a course none of whose rows has a series; while it is null every value of a course is null
 - Table: `operator_sample`
-  - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
+  - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb, `stored_at` (hub migration 20261222130258_subscription_course); indexes (`bucket`), (`stored_at`, `device_id`, `label`, `bucket`) (20261223001407_subscription_course_indexes)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);
     read for 90 days, older ones kept in `row_history` (§2.10), the newest sample of each file a device lists now whatever its age
 - Table: `dfx_issuer`

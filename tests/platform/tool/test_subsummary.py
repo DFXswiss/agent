@@ -707,6 +707,13 @@ def test_a_course_the_hub_has_not_prepared_yet(tool: Tool, hub: HubFake, account
     code, found = tool.run("subscriptions", "history", "--range", "1h")
     assert code == 0, found
     assert (found["prepared_at"], "course" in found) == ("2026-11-21T12:00:00.123Z", False)
+    # an older hub's course: values, no `prepared_at` - its lines, without a time of preparation
+    older = {key: value for key, value in course.items() if key != "prepared_at"}
+    assert any(value is not None for line in older["lines"] for value in line["values"])
+    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": older}}
+    code, found = tool.run("subscriptions", "history", "--range", "1h")
+    assert code == 0, found
+    assert (len(found["lines"]), "prepared_at" in found, "course" in found) == (len(older["lines"]), False, False)
 
 
 def test_a_share_as_the_page_writes_it() -> None:

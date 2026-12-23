@@ -59,7 +59,7 @@ def _computed(keys: Keys, user: str, query: dict[str, str], names: dict[str, str
         found = summary.course_rows(connection, UUID(user), summary.Query(names or {}, None), platform, now)
         own = history.own_rows(connection, UUID(user), span)
         files = [history.operator_rows(connection, org, span) for org in found.orgs]
-    course = summary.course_of(summary.Inputs(found.rows, own, files), span) or summary.Course({}, {})
+    course = summary.course_of(summary.Inputs(found.rows, own, files), span)
     at = summary.ms_of(now)
     countable = [row for row in found.rows if not summary.unverifiable(row)]
     return summary.course_charts(course, countable, summary.lines_of(found.rows, at), span, at)
@@ -276,7 +276,7 @@ def test_samples_of_another_owner_never_enter_the_callers_course(keys: Keys) -> 
         platform = platform_state(connection, keys.hub.config.platform_root_key)
         found = summary.course_rows(connection, UUID(user), summary.Query({}, None), platform, now)
         every = history.shared_rows(connection, [UUID(record) for record in records], span)
-    course = summary.course_of(summary.Inputs(found.rows, every, []), span) or summary.Course({}, {})
+    course = summary.course_of(summary.Inputs(found.rows, every, []), span)
     at = summary.ms_of(now)
     counted = summary.course_charts(course, found.rows, summary.lines_of(found.rows, at), span, at)
     assert counted[False] != expected[False]
@@ -571,9 +571,10 @@ def test_a_reading_reported_again_unchanged_fills_nothing(keys: Keys) -> None:
     _same_course(keys, writer.id, query)
 
 
-def test_a_late_sample_of_one_token_file_fills_only_that_file(keys: Keys) -> None:
-    """A sample of seat-b stored late for a bucket ten days back: the next pass computes seat-b's series again from
-    that step (a fill of each step), and Seat-A's only advances; the course equals the computed one."""
+def test_a_late_sample_of_one_token_file_fills_only_that_file(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Samples of seat-b stored late for buckets ten and eleven days back: the next pass reads them in pages of one
+    row (`DIRTY_FILES`) and computes seat-b's series again from the earlier step (a fill of each step), and Seat-A's
+    only advances; the course equals the computed one."""
     writer = keys.bill.meter.scene.writer
     query = fixed_scene(keys)
     _operator(keys, writer.id)
@@ -581,9 +582,56 @@ def test_a_late_sample_of_one_token_file_fills_only_that_file(keys: Keys) -> Non
     _settled(keys)
     assert {row[0] for row in keys.rows("SELECT DISTINCT label FROM hub.operator_sample")} >= {"Seat-A", "seat-b"}
     _old_file_sample(keys, "seat-b", 10)
+    _old_file_sample(keys, "seat-b", 11)
+    pages: list[int] = []
+    read = prepared._page
+
+    def counted(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
+        found = read(context, statement, params)
+        if statement == prepared.DIRTY_FILES:
+            pages.append(len(found))
+        return found
+
+    monkeypatch.setattr(prepared, "DIRTY_PAGE", 1)
+    monkeypatch.setattr(prepared, "_page", counted)
     keys.hub.clock.advance(300)
     again = run_pass(keys.hub)
+    assert pages == [1, 1, 0]  # both samples, a page each
     assert (again.filled, again.left) == (len(courses.STEPS), 0)  # seat-b of every step, Seat-A not
+    _same_course(keys, writer.id, query)
+
+
+def test_a_refill_left_over_the_budget_is_done_by_a_later_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A late sample of seat-b ten days back asks for a refill of seat-b, and the pass after it runs out of its budget:
+    the refill is left, the pass keeps the position of the one before (`seen_at`), so a pass long after it - when the
+    sample is far older than `LATE_SECONDS` - still reads it and does the refill; only then is the pass row
+    `discovered`, and the course equals the computed one."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    run_pass(keys.hub)
+    _settled(keys)  # the scene's samples an hour before the first pass
+    bucket = _old_file_sample(keys, "seat-b", 10)[2]
+    # the late sample half an hour ago, the first pass's position 45 minutes ago: the next pass reads it as stored since
+    keys.execute(
+        "UPDATE hub.operator_sample SET stored_at = now() - interval '30 minutes'"
+        " WHERE label = 'seat-b' AND bucket = %s",
+        bucket,
+    )
+    keys.execute("UPDATE hub.subscription_course_pass SET seen_at = now() - interval '45 minutes'")
+    position = keys.rows("SELECT seen_at FROM hub.subscription_course_pass")
+    monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)
+    keys.hub.clock.advance(300)
+    over = run_pass(keys.hub)
+    assert over.filled == 0
+    assert over.left == len(courses.STEPS)  # seat-b of every step
+    assert keys.rows("SELECT discovered FROM hub.subscription_course_pass") == [(False,)]
+    assert keys.rows("SELECT seen_at FROM hub.subscription_course_pass") == position
+    monkeypatch.undo()
+    keys.hub.clock.advance(300)
+    later = run_pass(keys.hub)
+    assert (later.filled, later.left) == (len(courses.STEPS), 0)
+    assert keys.rows("SELECT discovered FROM hub.subscription_course_pass") == [(True,)]
     _same_course(keys, writer.id, query)
 
 

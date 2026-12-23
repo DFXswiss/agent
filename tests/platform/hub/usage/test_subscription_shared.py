@@ -561,7 +561,7 @@ def _course_before(meter: Meter, user: str, query: dict[str, str]) -> dict[bool,
         if found.usable:
             records += history.shared_rows(connection, [shared.id for shared in found.usable], span)
         files = [history.operator_rows(connection, org, span) for org in found.orgs]
-    course = summary.course_of(summary.Inputs(found.rows, records, files), span) or summary.Course({}, {})
+    course = summary.course_of(summary.Inputs(found.rows, records, files), span)
     at = summary.ms_of(now)
     countable = [row for row in found.rows if not summary.unverifiable(row)]
     return summary.course_charts(course, countable, summary.lines_of(found.rows, at), span, at)

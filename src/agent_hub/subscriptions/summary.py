@@ -1093,9 +1093,7 @@ class _Figures:
         self.kept: dict[tuple[int, bool], tuple[int, int, float | None]] = {}
         self.marks: dict[int, list[int]] = {}
 
-    def at(self, index: int, sample: Sample | None, at: int, fable: bool) -> float | None:
-        if sample is None:
-            return None
+    def at(self, index: int, sample: Sample, at: int, fable: bool) -> float | None:
         marks = self.marks.get(id(sample))
         if marks is None:
             marks = self.marks[id(sample)] = thresholds(sample)
@@ -1810,12 +1808,11 @@ def org_requests(connection: Connection, user: UUID, platform: PlatformState | N
     return sum(len(org_owner_keys(connection, org, platform, now)) for org in orgowned.admin_orgs(connection, user))
 
 
-def course_of(inputs: Inputs, span: history.Query) -> Course | None:
-    """The samples of the course, built from the database's rows (`Inputs`); None without them."""
-    if inputs.own is None:
-        return None
+def course_of(inputs: Inputs, span: history.Query) -> Course:
+    """The samples of the course, built from the database's rows (`Inputs.own` and `Inputs.files`, the reads of a piece
+    of the job that prepares the course, `agent_hub.subscriptions.prepared`; no rows, no samples)."""
     per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
-    return Course(_record_rows(inputs.own), _file_samples(per_org, ms_of(span.since), span.step * 1000))
+    return Course(_record_rows(inputs.own or ()), _file_samples(per_org, ms_of(span.since), span.step * 1000))
 
 
 @dataclass(frozen=True)

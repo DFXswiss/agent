@@ -7,7 +7,9 @@ sample.
 sample was stored since the last pass for an earlier step (`stored_at` of `hub.subscription_sample` and
 `hub.operator_sample`, read back `LATE_SECONDS` further than the last pass, so a transaction that committed late is not
 missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however long the passes failed before): the
-steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
+steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days. A pass that
+left fills over its budget keeps the position of the pass before it (`seen_at`), so the next pass reads the late
+samples that asked for them again and does them.
 
 **Scope.** A record's series reads only the samples stored under the record's owner (`history.record_rows`, as the
 request read the caller's own samples before); a shared record (`OWNERS`) has a second series of every sample of the
@@ -232,7 +234,7 @@ def _record_steps(
     for piece in pieces(span.since, span.until, span.step):
         with transaction(context.pool) as connection:
             read = history.record_rows(connection, by_id, piece, origin, every=every)
-        course = summary.course_of(summary.Inputs(rows, read, []), piece) or summary.Course({}, {})
+        course = summary.course_of(summary.Inputs(rows, read, []), piece)
         for record, columns in zip(ids, summary.series_steps(course, rows, piece, now), strict=True):
             found[record].add(columns)
     return found
@@ -260,7 +262,7 @@ def _file_steps(
                 with transaction(context.pool) as connection:
                     scope.reads[key] = history.operator_label_rows(connection, org, labels, piece)
             per_org.append(scope.reads[key])
-        course = summary.course_of(summary.Inputs(rows, [], per_org), piece) or summary.Course({}, {})
+        course = summary.course_of(summary.Inputs(rows, [], per_org), piece)
         for label, columns in zip(
             labels, summary.series_steps(course, rows, piece, summary.ms_of(scope.now)), strict=True
         ):
@@ -519,10 +521,12 @@ def prepare_courses(context: Any) -> Pass:
         _advance_records(context, scope, {unit: dirty.get(unit[0]) for unit in units}, owners, window)
         for user, rows in files.items():
             _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
+    # a pass that left fills keeps the position of the last pass: a sample stored since then that asks for one of the
+    # fills left (a late one, which no later sample marks) is read again by the next pass, until every fill is done
+    began_at = seen[0] if seen is not None else now
+    position = last if done.left and last is not None else began_at
     with transaction(context.pool) as connection:
-        connection.execute(
-            PASSED, {"at": now, "seen": seen[0] if seen is not None else now, "discovered": done.left == 0}
-        )
+        connection.execute(PASSED, {"at": now, "seen": position, "discovered": done.left == 0})
     done.seconds = time.monotonic() - began
     LOG.info(
         "subscriptions.prepare_courses advanced=%d filled=%d left=%d seconds=%.1f",
