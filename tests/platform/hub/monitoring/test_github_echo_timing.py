@@ -52,7 +52,9 @@ WRITES = 200
 
 def deliver(watch: Watch, hook: dict[str, Any], numbers: range) -> None:
     for number in numbers:
-        delivery = gh.deliver("issue_comment", gh.issue_comment(repo(), number, "created", 0), secret_of(hook))
+        delivery = gh.deliver(
+            "issue_comment", gh.issue_comment(repo(), number, "created", 0, comment_id=number), secret_of(hook)
+        )
         answer = watch.hub.anon.post(PATH, content=delivery.body, headers=delivery.headers)
         assert answer.status_code == 200, answer.text
 
@@ -100,7 +102,7 @@ def test_the_relay_keeps_its_statements_and_the_echo_holds_its_bound(
     github_echo.ECHO.clock = watch.hub.clock
     sent_at = watch.hub.clock()
     for number in range(github_echo.MAX_OPEN):
-        github_echo.ECHO.record("dfx_app", Write(COMMENT, "dfx-org/agent", f"#{number + 1}"), sent_at)
+        github_echo.ECHO.record("dfx_app", Write(COMMENT, "dfx-org/agent", (f"id:{number + 1}",)), sent_at)
     assert github_echo.ECHO.open_count() == github_echo.MAX_OPEN
     spent: dict[str, list[float]] = {}
     for name in ("arrived", "judge", "sent"):

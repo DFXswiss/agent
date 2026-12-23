@@ -18,6 +18,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull
 from agent_hub import github_calls, github_echo
 from agent_hub.db.pool import transaction
+from agent_hub.pulls import handoff
 from agent_hub.storage import textfile
 from agent_hub.webhooks import relay, store
 from tests.platform.hub.monitoring.support import Watch
@@ -120,6 +121,86 @@ def test_a_relay_that_finds_another_at_work_decides_nothing(watch: Watch) -> Non
         assert github_echo.ECHO.writes() == {}  # another relay may still hand the echo on
     relayed(watch)
     assert github_echo.ECHO.writes() == {("dfx_app", "comment", "missing"): 1}
+
+
+READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
+
+
+@pytest.mark.parametrize(("answer", "recorded"), [(b'{"errors":[{"message":"no"}]}', 0), (b'{"data":{}}', 1)])
+def test_a_streamed_answer_counts_once_its_caller_read_it_and_reaches_the_caller_unchanged(
+    watch: Watch, answer: bytes, recorded: int
+) -> None:
+    """A client that streams its answer (as `DfxAppProvider._exchange` and the reader App do): the write waits until
+    the caller read the body and hands it over; a mutation GitHub refused with `errors` changed nothing."""
+    switched_on(watch)
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, stream=httpx.ByteStream(answer)))
+    with (
+        github_calls.counted(
+            httpx.Client(base_url=API, transport=transport), github_calls.DFX_APP, calls=github_calls.Calls()
+        ) as writer,
+        writer.stream("POST", "/graphql", json={"query": READY, "variables": {"id": "PR_1200"}}) as streamed,
+    ):
+        assert github_echo.ECHO.open_count() == 0  # nothing read, nothing known
+        read = streamed.read()
+        github_echo.ECHO.read(streamed, read)
+    assert read == answer
+    assert github_echo.ECHO.open_count() == recorded
+
+
+def test_another_relay_s_deliveries_make_the_writes_before_them_unseen(watch: Watch) -> None:
+    """A second hub process relays a delivery this one never sees: the next `seq` this one relays does not follow its
+    last, so a write sent before it is `unseen`, not `missing` (the echo may have been the delivery it missed)."""
+    hook = switched_on(watch)
+    pushed(watch, hook)
+    with client() as writer:
+        writer.post("/repos/DFX-Org/Agent/issues/12/comments", json={"body": "x"})
+    comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
+    assert post(watch, comment).status_code == 200
+    with transaction(watch.hub.pool) as other:  # the other process's relay hands it on; this echo sees nothing
+        assert relay.relay_one(other, watch.hub.clock()) not in (None, relay.BUSY)
+    watch.hub.clock.advance(2)
+    pushed(watch, hook)
+    assert github_echo.ECHO.writes() == {("dfx_app", "comment", "unseen"): 1}
+
+
+def failing(stage: str) -> Any:
+    def call(*_args: Any) -> Any:
+        raise RuntimeError(stage)
+
+    return call
+
+
+@pytest.mark.parametrize("stage", ["switch", "arrived", "judge"])
+def test_a_failure_of_the_echo_never_holds_the_relay(watch: Watch, monkeypatch: pytest.MonkeyPatch, stage: str) -> None:
+    hook = switched_on(watch)
+    done: list[str] = []
+    enqueue = handoff.enqueue
+
+    def enqueued(reads: Any) -> None:
+        done.append("enqueue")
+        enqueue(reads)
+
+    monkeypatch.setattr(handoff, "enqueue", enqueued)
+    monkeypatch.setattr(github_echo.ECHO, stage, failing(stage))
+    comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
+    assert send(watch, comment).status_code == 200  # relayed, the position moved and the reads went to the queue
+    assert done == ["enqueue"]
+    assert relayed(watch) == 0
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(1,)]
+    # each pass failed once at its switch and its end, the one delivery once at its hand-over
+    failures = {"switch": 2, "arrived": 1, "judge": 2}[stage]
+    assert f'agent_hub_github_echo_failures_total{{stage="{stage}"}} {failures}' in github_echo.ECHO.lines()
+
+
+def test_a_failure_building_the_arrival_is_counted_and_the_step_goes_on(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hook = switched_on(watch)
+    monkeypatch.setattr(github_echo, "arrival_of", failing("arrival"))
+    comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
+    assert send(watch, comment).status_code == 200
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(1,)]
+    assert 'agent_hub_github_echo_failures_total{stage="arrival"} 1' in github_echo.ECHO.lines()
 
 
 def test_off_the_relay_hands_nothing_to_the_echo(watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:

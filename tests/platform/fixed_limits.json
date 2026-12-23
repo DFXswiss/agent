@@ -89,7 +89,8 @@
    "MAX_AGE_SECONDS": "time",
    "MAX_EARLY": "answer",
    "MAX_OPEN": "answer",
-   "MAX_OWNERS": "answer"
+   "MAX_OWNERS": "answer",
+   "MAX_SEEN": "answer"
   },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
