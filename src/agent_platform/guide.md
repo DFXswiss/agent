@@ -1709,6 +1709,9 @@ agent-platform program login           # the second agent program's subscription
                                        # user opens the address and enters the code; the device stores the login
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
                                              # the organization's key on a central executor that holds it, for every session
+agent-platform review consent show --org <org_id>    # review_isolated on: your consent that isolated Review 2 tasks run
+agent-platform review consent give --org <org_id>    # on your own record of the family (needs one); only you give it
+agent-platform review consent revoke --org <org_id>  # no new isolated review task starts on your record
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code

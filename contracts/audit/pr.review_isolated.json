@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.review_isolated.json",
+  "title": "audit detail pr.review_isolated",
+  "description": "detail of audit rows with action pr.review_isolated (ADR-1882 as amended on 2026-12-23, agent_hub.reviewisolated): the hub ordered an isolated review of a pull request's head for a task that could not start the reviewer of the base's preferred Review 2 model itself (ordered, with the reason logs_read, credential_missing or no_device), started its isolated review task (started, on the task's row, with the access org, owner or consent), found no path for now (refused, with the reason credential_missing or no_device) or ended it (ended, with the outcome); the row's ID in hub.review_isolated, the pull request's number and the model; with the hub as actor. Metadata only (02-data-model.md section 2.9); every value is flat.",
+  "type": "object",
+  "properties": {
+    "review_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "step": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "started",
+        "refused",
+        "ended"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "logs_read",
+        "credential_missing",
+        "no_device"
+      ]
+    },
+    "access": {
+      "type": "string",
+      "enum": [
+        "org",
+        "owner",
+        "consent"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "posted",
+        "head_moved",
+        "session_ended",
+        "pull_closed"
+      ]
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "model": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
+    }
+  },
+  "required": [
+    "review_id",
+    "step",
+    "number",
+    "model"
+  ],
+  "additionalProperties": false
+}

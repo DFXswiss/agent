@@ -25,7 +25,8 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator.store import handed_back
 from agent_hub.errors import HubError
-from agent_hub.features import OPEN_PULL_GUARD, Switches
+from agent_hub.features import OPEN_PULL_GUARD, REVIEW_ISOLATED, Switches
+from agent_hub.reviewisolated import notices as isolated
 
 KIND = "pull"
 AUDIT = "pr.unattended"
@@ -122,9 +123,16 @@ def text(kind: str, repo: str, number: int, head_sha: str, review2_model: str | 
 
 def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> list[dict[str, Any]]:
     """At most `limit` notices the device is to hand now (module docstring), the oldest first; none while the switch
-    is off or for a `limit` below one."""
-    if limit < 1 or not switches.enabled(OPEN_PULL_GUARD):
-        return []
+    is off or for a `limit` below one. While the switch `review_isolated` is on, the notices of the isolated review
+    tasks follow in the room left (`agent_hub.reviewisolated.notices`, the same kind)."""
+    found = _orders(connection, device, limit) if limit >= 1 and switches.enabled(OPEN_PULL_GUARD) else []
+    if switches.enabled(REVIEW_ISOLATED):
+        found += isolated.listed(connection, device, limit - len(found))
+    return found
+
+
+def _orders(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
+    """The guard's orders of the device (`_OPEN`), as notices."""
     rows = connection.execute(_OPEN, (device, limit)).fetchall()
     return [
         {
@@ -152,9 +160,12 @@ def _delivered(connection: Any, statement: str, key: UUID, session: UUID, device
 def outcome(
     connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
 ) -> dict[str, Any]:
-    """The device's outcome of the order `key` handed to `session` (module docstring)."""
+    """The device's outcome of the order `key` handed to `session` (module docstring); a notice of an isolated review
+    task takes its outcome there (`agent_hub.reviewisolated.notices`)."""
     if covers != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
+    if isolated.is_ours(connection, key, session):
+        return isolated.outcome(connection, device, key, outcome, session=session, covers=covers, now=now)
     if _delivered(connection, _HANDED, key, session, device):
         unchanged()  # a repeated report of a delivered order
         return {"state": "delivered"}

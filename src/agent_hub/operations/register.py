@@ -204,7 +204,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, Switches
+from agent_hub.features import OFF, REVIEW_ISOLATED, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -242,6 +242,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
+from agent_hub.reviewisolated import store as isolated
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -794,6 +795,8 @@ def _refusal(
         not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task))
         # ADR-1882: a review child of the second program registers only its review scope
         or review_child.out_of_scope(connection, request.session_id, request.type)
+        # ADR-1882 as amended on 2026-12-23: a session of an isolated review task registers only its narrow scope
+        or isolated.out_of_scope(connection, request.session_id, request)
     ):
         return "denied", "rights_denied"
     refused_type = _type_refusal(connection, request, parent.device_id, features)
@@ -975,6 +978,36 @@ def _review_child(
     return found if isinstance(found, combinations.Combination) else None
 
 
+def _isolated_review(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    parent: Parent,
+    decision: tuple[str, str | None],
+    *,
+    now: datetime,
+    switches: Switches,
+) -> None:
+    """ADR-1882 as amended on 2026-12-23 (`agent_hub.reviewisolated.store.order`): a `subagent.request` for the
+    reviewer of a base's preferred Review 2 model that H4b refused (the task read production logs, or no record of the
+    family serves it) or that found no device (`CHILD_MODEL_REFUSAL` of the child's placement) orders the isolated
+    review of every open pull request of the task that needs it. The decision written stays as it is; nothing of the
+    request's sealed parameters is read. Only while the switch `review_isolated` is on; one kept decision, no read, for
+    every other registration."""
+    if request.type != SUBAGENT_REQUEST or request.child_model is None or not switches.enabled(REVIEW_ISOLATED):
+        return
+    kept = _REVIEWED.get()
+    reviewed = None if kept is None else kept.get(request.operation_id)
+    state, error_code = decision
+    if isinstance(reviewed, review_child.Refused):
+        reason = isolated.LOGS if reviewed.detail == review_child.LOGS else isolated.CREDENTIAL_MISSING
+    elif isinstance(reviewed, combinations.Combination) and state == "denied" and error_code == CHILD_MODEL_REFUSAL:
+        reason = isolated.NO_DEVICE
+    else:
+        return
+    isolated.order(connection, task=task, session=parent.id, model=str(request.child_model), reason=reason, now=now)
+
+
 def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
     """H4c (module docstring, `agent_hub.operations.dispatch.decide`, computed once per registration): a
     `github.workflow_dispatch` whose branch is the head of no open pull request of the task, or whose workflow file
@@ -1046,11 +1079,28 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
+    switches: Switches = OFF,
 ) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
     would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
-    other decision unchanged, without a device."""
+    other decision unchanged, without a device. A reviewer of a preferred Review 2 model refused here or by H4b orders
+    the isolated review (`_isolated_review`)."""
+    found = _placed_child(connection, request, task, parent, decision, now=now)
+    _isolated_review(connection, request, task, parent, found[:2], now=now, switches=switches)
+    return found
+
+
+def _placed_child(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    parent: Parent,
+    decision: tuple[str, str | None],
+    *,
+    now: datetime,
+) -> tuple[str, str | None, UUID | None]:
+    """`_child_placement` without the isolated review."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -1373,7 +1423,7 @@ def register(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
     state, error_code, device_of_child = _child_placement(
-        connection, request, task, parent, (state, error_code), now=now
+        connection, request, task, parent, (state, error_code), now=now, switches=switches
     )
     state, error_code, executor = _write_decision(
         connection,

@@ -9,8 +9,10 @@
       "type": "string",
       "enum": [
         "browser",
-        "device"
-      ]
+        "device",
+        "hub"
+      ],
+      "description": "hub: an isolated review task the hub captured (ADR-1882 as amended on 2026-12-23)"
     },
     "analysis": {
       "type": "string",

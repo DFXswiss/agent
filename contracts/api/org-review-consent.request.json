@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-review-consent.request.json",
+  "title": "GET /v1/orgs/{org}/review-consent request",
+  "description": "query parameters (ADR-1882 as amended on 2026-12-23)",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

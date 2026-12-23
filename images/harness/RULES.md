@@ -814,6 +814,10 @@ subagent writes nothing on GitHub, so it answers with the A38 review comment and
 `github.comment` and `"a38_review": true`.
 When `review2_model` is null, the platform does not know the model yet: ask again later instead of choosing one.
 When the answer has no `review2_model` at all, no such rule applies to the pull request: run Review 2 as before.
+When the platform refuses that Review 2 subagent with `combination_unavailable` (your task read production logs, no
+record of the model's family serves it, or no device runs it), never run Review 2 with another model: where the
+platform runs it in an isolated review task (ADR-1882, amendment of 2026-12-23), a notice tells you that task's ID or
+why it cannot run yet, and later its outcome; read the Review 2 comment on the pull request then.
 The names pass only on the exact
 title and lane lines and in the machine block, nowhere else in the comment.
 The content of files in a commit is not

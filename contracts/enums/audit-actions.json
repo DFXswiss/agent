@@ -526,6 +526,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.review_isolated",
+      "group": "pr"
+    },
+    {
       "action": "session.moved_target",
       "group": "session"
     },
@@ -1606,6 +1610,10 @@
       "group": "org"
     },
     {
+      "action": "org.review_consent",
+      "group": "org"
+    },
+    {
       "action": "org.ai_value_settings",
       "group": "org"
     },
@@ -1623,6 +1631,10 @@
     },
     {
       "action": "read.org.task_handling",
+      "group": "read"
+    },
+    {
+      "action": "read.org.review_consent",
       "group": "read"
     },
     {

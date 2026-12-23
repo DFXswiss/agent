@@ -5,6 +5,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 Amended again by ADR-1932 (2026-12-21, WP-29c): the merge pre-check no longer reads it, and a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), fails closed.
 Amended on 2026-12-21 by the owner's decision on the subscription of the second program (section "Amendment of 2026-12-21: the organization's subscription"): decision 4 takes the organization's subscription of the family first, the task owner's own record after it.
 Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no subagent's model; the hub's check H4b alone does.
+Amended on 2026-12-23 (section "Amendment of 2026-12-23: the isolated review task"): a task that may not start the reviewer itself gets its Review 2 of the preferred model from an isolated review task of the hub; ADR-775 section 3 stays intact.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
@@ -235,3 +236,73 @@ This follows the owner's decision of 2026-12-21 that Review 2 of pull requests i
 - It takes effect because the Ready rule has left the runner (#1939) and the refusals are wired into their real paths.
   `tests/platform/hub/automerge/rules/test_review2_gates_central.py`, a test of the light check `platform-pr-check`, pins the base's model while `GATE_WORK_MINIMUM` is below 7 and holds the strict half with it at 7: it fails when a runner module decides Ready again or a refusal is no longer wired into its real path.
 - The test of the path tested end to end still forces `policy.gates_take_decision` True, the release's own value, so the path does not depend on it.
+
+## Amendment of 2026-12-23: the isolated review task
+
+### Defect
+
+The hub decides the Review 2 model per base (decision 2), but whether a task may start that reviewer per task (decision 4).
+Whenever the second says no, the task can never produce a Review 2 the merge accepts: a task that read production logs, a task whose organization and owner hold no record of the family, and a task for which no device takes the reviewer.
+On 2026-12-23, after the release that made `gpt-6.3-astra` effective for `develop`, 12 tasks were refused this way (9 for the record, 3 for production logs; DFXswiss/intern#787).
+The only way out was handwork: a person with a record of the family started the reviewer in a separate task with the pull request only.
+
+### Owner's order (from the task's instruction)
+
+Review 2 must work with `gpt-6.3-astra` for every task.
+Never fall back to `claude-fable-5-2`, never weaken a merge gate: the merge rule binds the Review 2 to the head and the model, not to the task.
+
+### Decision
+
+Decision 9 holds unchanged: nothing selects the base's other model.
+Decision 4 gains a second path, run by the hub itself (`agent_hub.reviewisolated`, behind the feature switch `review_isolated`):
+
+1. **Order.**
+   When the hub refuses a reviewer of a base's preferred model by decision 4 (`logs_read`, `credential_missing`), or finds no device for it (`no_device`), it orders one isolated review per open pull request of a core repository linked to the task in a working role or by its title whose base decides exactly that model now and whose head has no counted Review 2 of it.
+   The order is a row of `hub.review_isolated` (migration `20261223113000_review_isolated`), once per pull request, head and model.
+   Its facts come from the hub's own rows of the pull request (ADR-1137): repository, number, head, base and the model.
+   Nothing of the registration's sealed parameters and nothing of the parent task is read or kept.
+   The refusal of the registration itself stays as it is.
+2. **Access.**
+   The isolated review runs on the organization's subscription record of the family (`access.org_record`) where it holds one.
+   Else it runs on the parent owner's own record of the family for the owner's own task, as decision 4 takes it (a task refused for its production logs or for no device).
+   Else it runs on the own record of a member of the organization who consented, by a recorded, revocable consent (`hub.review_consent`; `PUT /v1/orgs/{org}/review-consent`, 03-api.md §4.15b; `agent-platform review consent give|revoke|show`; audit `org.review_consent`).
+   A person's record never serves other people's tasks without that person's recorded consent.
+   Without either the row is refused `credential_missing`, the parent's session is told the next step, and every later pass decides it again.
+3. **Placement.**
+   Any device the scheduler offers for the workgroup that runs the program (`load.decide` with the isolated task's pin), never bound to the parent's device; for a consent only where that person's records open.
+   None: refused `no_device`, decided again by every later pass.
+4. **The isolated task.**
+   A new task of the parent's workgroup and owner, so its GitHub writes act with the same identity as the parent's and the merge counts its Review 2 exactly as it would count the parent's.
+   It is untitled, pinned to the program, its family and the access kind with the model as its chosen model, and its main session is placed by the scheduler.
+   With a consent its sessions run as the consenting person (`hub.session.owner_id`), so the access decision, the quota keys and the record opened on the device are that person's; the task stays the parent owner's.
+   Its sessions register only a narrow scope: the review reads of the review child (decision 4), one review subagent of exactly the model with the profile `review`, `github.comment` only as the A38 Review 2 of exactly the head with the model, and `task.complete`.
+   No production data, mailbox, chat, vault, web request, laptop or other subagent.
+5. **Prompt.**
+   The hub writes every word of the isolated session's prompt from the row: the pull request, the head, the base, the model and the fixed review prompt of run 2 (`agent_hub.coordinator.texts.run_prompt`).
+   It travels as a notice of the kind `pull`, which every runner of ADR-1316 P4 hands as a platform prompt, so no runner change is needed.
+   The session starts the reviewer, posts its A38 record unchanged and books the task as done; the A38 guard, the platform's model check (KONZEPT E-80) and the merge rule judge it like every other Review 2.
+6. **The parent is told.**
+   The parent's session gets a notice of the same kind with the isolated task's ID (or the refusal with its reason and next step) and, at the end, the outcome: `posted`, `head_moved`, `pull_closed` or `session_ended`.
+   The notices name only the pull request, the isolated task, the model and reason codes; no person is needed.
+7. **Audit.**
+   Every step is audited `pr.review_isolated {review_id, step, reason|access|outcome, number, model}` with the hub as actor; the isolated task's creation `task.create {origin: hub, captured: true}`.
+
+### ADR-775 section 3 stays intact
+
+ADR-775 section 3 keeps every session of a task that read production logs with Anthropic, also as a reviewer, because such a session may carry production data in its context.
+The isolated task is another task: it never read production logs (it is new), its scope refuses `loki.query` and `dfx.debug`, and it receives no word of the parent's context.
+The parent's sessions stay with their provider; nothing of the parent reaches a session of another provider, and nothing of the isolated session reaches the parent but the notice of its ID and outcome.
+So the rule's reason - no production data in a session of another provider - holds, and no exception to it is made.
+
+### What stays as strict as before
+
+- The merge rule, the A38 guard and the Ready rule are unchanged: a Review 2 counts for exactly its head and model and only as the pull request author's comment.
+- Decision 9: no refusal, failure or missing record ever selects the base's other model.
+- The parent's own review subagent is refused exactly as before.
+
+### Limits
+
+- The isolated task's sessions run as the consenting person only for the main session and its reviewer; a successor the hub's recovery creates for a failed main session runs as the task's owner and fails on the missing record, so the row ends `session_ended` and a new request orders a new one.
+- A parent session that ended before its notice is listed never gets it; the row and its audit stay (KONZEPT E-66).
+- The switch `review_isolated` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of `src/agent_hub/features.json`.
+- `tests/platform/hub/models/test_review_isolated.py` fails when, for a base whose preferred model is in effect, a task in any of the three cases gets no isolated review that the platform starts, or gets one without an organization record, a consent and a device, or one of another model.

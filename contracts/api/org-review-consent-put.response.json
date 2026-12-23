@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-review-consent-put.response.json",
+  "title": "PUT /v1/orgs/{org}/review-consent response",
+  "description": "The answer of GET /v1/orgs/{org}/review-consent after the change (ADR-1882 as amended on 2026-12-23).",
+  "$ref": "org-review-consent.response.json"
+}

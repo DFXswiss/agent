@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-review-consent-put.request.json",
+  "title": "PUT /v1/orgs/{org}/review-consent request",
+  "description": "Give (given true) or revoke (given false) the caller's own consent that the isolated review tasks of the organization run on the caller's own record of the family (ADR-1882 as amended on 2026-12-23; org:member; feature review_isolated). Giving it without a primary record of the family is 409 conflict with detail.reason no_record; a repetition changes nothing.",
+  "type": "object",
+  "properties": {
+    "family": {
+      "type": "string",
+      "enum": [
+        "openai"
+      ]
+    },
+    "given": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "family",
+    "given"
+  ],
+  "additionalProperties": false
+}

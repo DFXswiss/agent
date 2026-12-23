@@ -253,6 +253,7 @@ The hub is operated as exactly one process
     `coordinator_base_merge` is the switch of the prepared base merge in the working mode `coordinator` (ADR-1469); no route of the hub is behind it.
     `coordinator_light_on_push` is the switch of the light checks on push in the working mode `coordinator` (ADR-1478); no route of the hub is behind it.
     `pull_supervision` is the switch of the hub's supervision of unfinished pull request work (ADR-1490): while it is off the job `supervision.sweep` reads and writes nothing; the notices of the kind `supervision` it ordered before are still listed.
+    `review_isolated` is the switch of the isolated review task of Review 2 (ADR-1882 as amended on 2026-12-23, §4.15b): while it is off no isolated review is ordered, the job `reviewisolated.sweep` decides nothing, no notice of an isolated review is listed and the routes of §4.15b do not exist.
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**
@@ -4076,6 +4077,24 @@ runs only `claude-code`, like a captured task: `POST /v1/tasks` with `orchestrat
 combination_unavailable` with `detail.reason: "profile"` (`session` and `todo` take any program); (c) a role model and
 the executor model are stored only where the task's combination allows the model (`model_allowed` of §4.6.8), else
 none - a task pinned to `codex-app-server`, or to `openrouter`/`platform`, gets no Claude role model.
+
+### 4.15b Consent to isolated review tasks **(new, ADR-1882 as amended on 2026-12-23; feature switch `review_isolated`)**
+
+A task that may not start the reviewer of its base's preferred Review 2 model itself gets that Review 2 from an isolated review task of the hub (`agent_hub.reviewisolated`).
+It runs on the organization's record of the family, else on the own record of a member who consented here.
+Only the person gives and revokes the own consent; nobody consents for another person.
+
+- Method and path: `GET /v1/orgs/{org}/review-consent`
+  - Auth, right: browser, `org:member`
+  - Answer: `{consents: [{family, given_at, holds_record}], consenting}` (read resource `org.review_consent`): the caller's own standing consent per family (`given_at` null without one), whether the caller holds a primary record of the family, and the number of standing consents of the organization.
+    Feature route
+- Method and path: `PUT /v1/orgs/{org}/review-consent`
+  - Auth, right: browser, `org:member`
+  - Answer: body `{family, given}` → the answer of `GET`; `given` true without a primary record of the family `409 conflict` with `detail.reason: "no_record"`; a repetition writes nothing; audit `org.review_consent {family, step}` (`given`, `revoked`) by the person on the organization.
+    A revocation starts no new isolated task on the record; one that runs goes on.
+    Feature route
+
+`GET /v1/config` names the switch in `features.review_isolated`.
 
 ### 4.16 Platform key **(new, ADR-470, rule E-50)**
 

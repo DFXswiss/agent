@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-review-consent.response.json",
+  "title": "GET /v1/orgs/{org}/review-consent response",
+  "description": "The caller's own consent that the isolated review tasks of the organization run on the caller's own record of a family (ADR-1882 as amended on 2026-12-23; org:member; feature review_isolated), per family, and how many members of the organization consent now.",
+  "type": "object",
+  "properties": {
+    "consents": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "string",
+            "enum": [
+              "openai"
+            ]
+          },
+          "given_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the caller gave the standing consent, null without one"
+          },
+          "holds_record": {
+            "type": "boolean",
+            "description": "the caller holds a primary record of the family (subscription or API key); a consent serves only while one exists"
+          }
+        },
+        "required": [
+          "family",
+          "given_at",
+          "holds_record"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "consenting": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the standing consents of the organization, of every family"
+    }
+  },
+  "required": [
+    "consents",
+    "consenting"
+  ],
+  "additionalProperties": false
+}

@@ -209,6 +209,14 @@
         "local": true
       }
     },
+    "review_isolated": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "pull_supervision": {
       "environments": {
         "dev": false,
