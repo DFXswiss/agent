@@ -21,11 +21,11 @@ agent tool's twins of the web client's `web/src/core/deploy/targets.ts`, `deploy
   `GET /v1/deploy-targets/{id}/entries`, opened with the reader key, the device's Ed25519 SSHSIG checked in
   `dfx-deploy-proposal`, the text parsed strictly as `dfx-agent-release-v1`), and the hub's state of its approval
   request (`GET /v1/workgroups/{wg}/release-approvals`) as answered. Without a proposal for the pull request the answer
-  says why (`reason`: `no_entries` - the device has stored nothing in the target's mailbox, its gate does not run
-  against the hub; `no_proposal` - only statuses or entries that do not open or verify; `other_text` - the newest
-  proposal is no release text, for example the post-merge `dfx-deploy-approval-v1` after a merge outside the release
-  path; `other_pull` - the newest release text names another pull request, `pull`), and `device` names how many entries
-  the target's mailbox holds and when the newest arrived, so a gate that never ran is told apart from one that did.
+  says why (`reason`: `no_entries` - the mailbox holds no entry, the device never stored one; `no_proposal` - only
+  statuses or proposals that do not open with the reader key or carry another device signature; `other_text` - the
+  newest proposal is no release text, for example the post-merge `dfx-deploy-approval-v1`; `other_pull` - the newest
+  release text names another pull request, `pull`), and `device` names how many entries were read, when the newest of
+  them arrived and whether the read stopped before the newest entries (`cut`, then all three describe older entries).
   Giving an approval is not here: it is the person's gesture with an approval passkey (ADR-849 section 5, ADR-1528
   section 3), as is registering one (`release keys`).
 """
@@ -803,7 +803,8 @@ def release_request(account: Account, wg: str, pull: int, now: datetime | None =
         return {"target": None, "proposal": {"kind": "no_target"}, "approval": None, "device": None}
     target, reader = candidates[0]
     entries, cut, received = _entries(account, str(target.shown["id"]))
-    device = {"entries": len(entries), "last_received": received}
+    # `cut`: the read stopped before the newest entries; `entries`, `last_received` and the reason describe older ones
+    device = {"entries": len(entries), "last_received": received, "cut": cut}
     proposal = _proposal(target, reader, entries, pull, now or datetime.now(UTC))
     if cut:
         proposal = {**proposal, "cut": True}

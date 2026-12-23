@@ -1,67 +1,48 @@
-# Runbook: production release of the hub without SSH (ADR-1821)
+# Runbook: production release of the hub without SSH
 
-Scope: how a person releases the production hub (`agent.dfx.swiss`, device `agent-core/agent-hub`) after a release pull request `staging` -> `main` of DFXswiss/agent, with nothing but the web client, and what must be in place for that ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md), [ADR-849](../adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md)).
-The manual release by an operator with SSH stays as [platform-release.md §0](platform-release.md#0-the-hubs-release-step-by-step) says until the device side below is switched on.
+Scope: how a person releases the production hub (`agent.dfx.swiss`, device `agent-core`, gate target `agent-core/agent-hub`) after a merged release pull request `staging` -> `main` of DFXswiss/agent, with nothing but the web client and an approval key, and with no session or agent in the path ([ADR-849](../adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md)).
+The manual release by an operator with SSH stays as [platform-release.md §0](platform-release.md#0-the-hubs-release-step-by-step) says until the device side of section 5 is switched on.
+The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) (two approvals before the merge, the hub merges) is a separate path; this runbook does not switch it on.
 
 ## 1. The path
 
-1. The release automation opens the release pull request `staging` -> `main` (`.github/workflows/auto-release-pr.yaml`).
-2. The gate on the production device proposes the release, never the hub: its timer runs `deploy_hub.py` every two minutes (DFXServer/server `infrastructure/deploy-gate/`).
-   It reads `main` and `staging` into its mirror, computes the merge tree, reads the number of the one open pull request `staging` -> `main` with that head read-only from GitHub, signs the text `dfx-agent-release-v1` with its device key (namespace `dfx-deploy-proposal`), seals it for the target's reader key and stores it as a proposal entry of the target's mailbox.
-3. A person with a live release grant of `DFXswiss/agent` into `main` opens the release pull request on agent.dfx.swiss (`https://agent.dfx.swiss/github/DFXswiss/agent/pull/<n>`).
-   The page opens the proposal with the reader key, checks the device's signature, shows every line and offers the approval: 0/2, 1/2, 2/2.
-   Each approval is one gesture with one of the person's approval keys; the page stores its signature in the device's mailbox and gives it to the hub, which checks it against the device's allowlist (the trusted configuration of [release-gate-trust.md](release-gate-trust.md)).
-4. The second approval with a second, distinct key is the merge order: the hub's merge executor merges exactly that pull request with a merge commit `M`.
-   GitHub's ruleset of `main` still requires one approving review of a person with write access on the head; without it nothing is written.
-5. The gate's next run reads both signature entries, verifies them itself against its own allowlist, fetches `main`, takes only `M` with the parents `[base, head]` and the approved tree, and starts its hook of the target with `DFX_GATE_KIND=release-merge` (DFXServer/dfxstuff `agent-hub/bin/deploy-gate-hook.sh`, which runs the stack's `auto-release.sh` for `M` with backup).
-6. The release is done when `GET https://agent.dfx.swiss/v1/health` answers `commit` = `M` (platform-release.md §0.1).
+1. A person merges the release pull request `staging` -> `main` on GitHub as today.
+2. The gate on the device (DFXServer/server `infrastructure/deploy-gate/`, its timer every two minutes) reads `main` into its own mirror and, when the head is not deployed, proposes it: a text `dfx-deploy-approval-v1` naming the commit and the deployed `base`, valid for 24 hours, signed with the device key (namespace `dfx-deploy-proposal`) and sealed for the target's reader key into the target's mailbox on the hub.
+3. The request appears on the platform by itself: the workgroup's settings show, at the deploy target, "The device proposes a deploy that waits for approval" and the link "Review and approve" to the approval page `/deploy/<target>/<request ID>`.
+4. The approval page opens the proposal, checks the device's signature, parses the text with the gate's rules and shows every line; the person approves with one of their approval keys (a passkey, also on a security key such as a YubiKey).
+   The page stores the signature, sealed for the device, in the mailbox.
+5. The gate's next run takes the signature, verifies it itself against its own allowlist (namespace `dfx-deploy-prd`), and once as many distinct allowlisted keys signed as its `REQUIRED_KEYS` names - one on `agent-core`, owner decision of 2026-12-21 ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)) - it starts its hook for exactly that commit.
+6. The hook on the device (DFXServer/dfxstuff `agent-hub/bin/deploy-gate-hook.sh`, mode `approved-commit`) runs the stack's `auto-release.sh` with backup; a commit that does not contain the running one is refused (`release-blocked`), each request ID runs once.
+7. The release is done when `GET https://agent.dfx.swiss/v1/health` answers `commit` = the approved commit (platform-release.md §0.1); the device's signed status on the approval page names it deployed.
 
-The approvals come before the merge.
-A release pull request merged on GitHub by hand never takes this path: the gate then proposes the ordinary post-merge text `dfx-deploy-approval-v1` for the head of `main`, which the release page does not show and which the production hook refuses (a commit approval is never a merge approval).
-Such a merge is released by the operator's manual path.
+Nothing in the path is a session or an agent: the merge and the approval are a person's, the proposal and the release the device's.
+The hub only carries sealed entries and never decides a release.
 
-## 2. Why a release pull request has no proposal
+## 2. What an approver needs, in order
 
-`agent-platform release request --wg <wg> --pull <n>` reads the target's mailbox like the page and says why it finds nothing:
-
-- `proposal.reason`: `no_entries`
-  - Meaning: the mailbox holds no entry at all
-  - Cause: the gate on the device does not run against the hub (timer off, not installed, its keys or `hub-targets` missing)
-- `proposal.reason`: `no_proposal`
-  - Meaning: only statuses, or entries that do not open with the reader key or carry another device signature
-  - Cause: the gate runs, but its `hub-targets` names another reader key, or its device key is not the target's
-- `proposal.reason`: `other_text`
-  - Meaning: the newest proposal is no release text
-  - Cause: `AGENT_RELEASE_TARGET` is not set in the gate's `gate.conf`, or the release pull request was merged outside this path (section 1)
-- `proposal.reason`: `other_pull`
-  - Meaning: the newest release text names another pull request (`proposal.pull`)
-  - Cause: a newer release pull request replaced it
-
-`device.entries` and `device.last_received` tell a gate that never wrote apart from one that stopped.
-
-Measured on 2026-12-23 for the target `01a298e6-292c-7574-aa6f-e8189590b2b0` ("DFX Agent PRD", created 2026-12-21): the workgroup's audit holds its `deploy.target` row and no `deploy.entry` and no `deploy.auth_refused` row since, so the gate never wrote to the hub and never tried; the release pull requests #2112 and #2199 had no proposal for that reason, and #2199 was merged by hand 70 seconds after it was opened.
-
-## 3. What an approver needs, in order
-
-1. A live release grant of `DFXswiss/agent` into `main` in the workgroup: `agent-platform merge grants --wg <wg>` shows it.
-   A merge manager of the organization gives it: `agent-platform merge grant-set --wg <wg> --person <user_id> --repo DFXswiss/agent --base main --release`; an admin makes a person a merge manager with `agent-platform merge manager-set --org <org> --person <user_id>` (ADR-1660).
-   Without it the page shows no release action and the hub refuses an approval (`no_grant`).
-2. Two approval keys: on the workgroup's pull request page (`https://agent.dfx.swiss/o/<org>/w/<wg>/pulls`) the card of the production release opens the dialog of the approval keys; each key asks for a fresh sign-in passkey assertion and then the new key's own gesture.
-   One person on one device may hold both keys; they must be two distinct keys.
-   `agent-platform release keys` shows `registered` and each key's fingerprint and allowed-signers line.
-3. Both keys on the device's allowlist: an operator compares each fingerprint with the person outside the platform and adds the two allowed-signers lines (`sk-ecdsa-sha2-nistp256@openssh.com`, application `agent.dfx.swiss`, `namespaces="dfx-deploy-prd"`) to the gate's `allowed_signers` on the device, the same file the hub reads as `allowed_signers` of its trusted configuration.
-   The list lives only on the device, never in a repository, so no pull request can make anyone an approver; registering a key never allowlists it.
+1. Membership with read access in the workgroup that holds the deploy target: the hub stores a signature only from a member who reads the workgroup, and the page opens the target with the workgroup key.
+2. An approval key: on the approval page, a person without one sets it up inline (a fresh sign-in passkey assertion, then the new key's own gesture); for a person with a release grant of DFXswiss/agent into `main`, the dialog of the production release card on the workgroup's pull request page does the same.
+   `agent-platform release keys` shows each registered key's fingerprint and allowed-signers line.
+3. The key on the device's allowlist: an operator compares the fingerprint with the person outside the platform and adds the key's line (`<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com ...`, application `agent.dfx.swiss`) to the gate's `allowed_signers` on the device.
+   The list lives only on the device, never in a repository, so no pull request makes anyone an approver; registering a key never allowlists it.
 4. Optional: be one of the people the target asks: `agent-platform deploy target-ask --wg <wg> --id <target> --ask <user_id> [--ask <user_id>]...` replaces the list at the version read; every member with write access to the workgroup may run it.
-   The list does not decide who may approve: the grant and the allowlist do.
-5. The approving GitHub review of a person with write access on the release pull request's head (section 1, step 4).
+   The list decides nobody's right to approve: the allowlist on the device does.
 
-## 4. Two approvals, not one
+The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey, or a passkey); the web page signs with approval passkeys only.
 
-The hub (`agent_hub.release.gate.REQUIRED`), the gate (`deploy_gate.py` `REQUIRED_KEYS`) and the web client count two distinct keys for this path.
-The owner's correction of 2026-12-21 lowered the manual release to one approval and kept two for this design ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)); one person with two keys on one device meets it.
-One approval for this path is a new owner decision and changes the hub, the gate and the web client together.
+## 3. Reading what the device did
+
+- The deploy target in the workgroup's settings: "No deploy waits for approval" or the link; "could not be read" with the hub's code.
+- The approval page: the device's newest signed status (deployed commit, what its last run said about the request, the keys it counted).
+- The device uploads a status only when it changed, so the mailbox grows by a few entries per release; the page and the agent tool read it from its first entry and stop after 40 pages of 50 (`cut`), and then refuse to decide.
+- `agent-platform release request --wg <wg> --pull <n>` reads the same mailbox for the release texts of ADR-1821; for this path its answer is `none` with the reason `other_text` once the device proposed, and `no_entries` while the device never wrote.
+
+## 4. Known limits
+
+- The approval page counts "signatures on the platform" against two; the device counts against its own `REQUIRED_KEYS` and says in its status what it counted.
+- Signing with an SSH key (for example a YubiKey's PIV key) needs the agent tool's signing command of ADR-849, which does not exist yet; until then an SSH key approves through the operator's manual path.
 
 ## 5. The device side, once
 
-The operator's steps on the production device - the gate installed with its device keys, `gate.conf` with `AGENT_RELEASE_TARGET=agent-core/agent-hub`, `hub-targets` with the target and its reader key, the hook and `release-gated`, the trusted configuration of the hub, the allowlist and then the timer - stand in the order to run them in the stack's README of the infrastructure repository (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+The operator's steps on the production device - the gate with its keys and its mirror, its configuration with `REQUIRED_KEYS=1`, the target and reader key, the allowlist, the hook and `release-gated` with `mode approved-commit`, then the timer - stand in the order to run them in the stack's README of the infrastructure repository (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
 Each is a change of a running system with its own go of the owner.

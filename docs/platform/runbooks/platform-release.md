@@ -21,8 +21,8 @@ From 2026-12-14 to 2026-12-21 two valid approvals were required; the owner will 
 A merge into `main` is not the release of production.
 The release timer of the production host is off; an operator
 releases a commit of `main` by hand with the steps of §0, and only after the approval of that commit.
-The release without SSH, two approvals in the web client before the merge and the device's gate deploying the merge
-commit, is built on the hub and not yet switched on on the device:
+The release without SSH, one approval of the merged commit on the approval page and the device's gate deploying it,
+is not yet switched on on the device:
 [production-release-without-ssh.md](production-release-without-ssh.md).
 
 A commit reaches `staging` and `main` only through

@@ -138,7 +138,7 @@ def test_the_newest_proposal_and_the_hubs_state_as_answered(tool: Tool, hub: Hub
     gate = Gate(tool, hub, account)
     silent = request(tool, gate)
     assert silent["proposal"] == {"kind": "none", "reason": "no_entries"}
-    assert silent["device"] == {"entries": 0, "last_received": None}
+    assert silent["device"] == {"entries": 0, "last_received": None, "cut": False}
     text = release_text()
     gate.propose(text)
     answer = request(tool, gate)
@@ -241,8 +241,10 @@ def test_reads_the_entries_page_by_page_and_marks_a_cut(
     assert request(tool, gate)["proposal"]["seq"] == 3
     assert [query["after"] for name, query in state_of(hub).queries if name == "entries"] == ["0", "1", "2"]
     monkeypatch.setattr(deploy, "ENTRY_PAGES", 2)
-    proposal = request(tool, gate)["proposal"]
+    answer = request(tool, gate)
+    proposal = answer["proposal"]
     assert (proposal["seq"], proposal["cut"]) == (2, True)
+    assert (answer["device"]["entries"], answer["device"]["cut"]) == (2, True)
 
 
 @pytest.mark.parametrize(
