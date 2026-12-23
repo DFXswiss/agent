@@ -90,7 +90,11 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   `read_pass` → `read_repo` sends `POST /graphql` with the `state` and `updatedAt` of at most 50 named pull requests of one repository (`linked.query`), at most 5 such queries per 60 s pass and only while the reader client's guard is `ok`.
   A pull request is due again after `RECHECK_OPEN_S` (600 s), a closed one after `RECHECK_CLOSED_S` (6 h), a merged one never; about 300 points per hour at most.
   A `pull_request` delivery writes the same state at once (`linked.from_delivery`), so the read is the reconciliation behind the deliveries.
-- Amended on 2026-12-23: #2319 adds one caller to E2, the job `pulls.page_link` (`agent_hub.pulls.page_link.TextWriter`), behind the switch `pull_page_link`: the role `coordinator` with the operation `pull.text` reads one pull request (`GET /repos/{o}/{r}/pulls/{n}`) right before it writes its text with the page line first (`PATCH /repos/{o}/{r}/pulls/{n}` with exactly the field `body`, `provider.TEXT_ONLY`); a delivery `pull_request` `opened` or `edited` whose text does not have the line first triggers it, at most one read and one write per judgement and at most `RETRY_MAX` 16 judgements; no new exit (the hub call inventory F-PR2319).
+- Amended on 2026-12-23: #2319 adds one caller to E2, the job `pulls.page_link` (`agent_hub.pulls.page_link.TextWriter`), behind the switch `pull_page_link`.
+  With the role `coordinator` and the operation `pull.text` it reads one pull request (`GET /repos/{o}/{r}/pulls/{n}`) right before it writes its text with the page line first.
+  The write is `PATCH /repos/{o}/{r}/pulls/{n}` with exactly the field `body` (`provider.TEXT_ONLY`).
+  A delivery `pull_request` `opened` or `edited` whose text does not have the line first triggers it: at most one read and one write per judgement and at most `RETRY_MAX` 16 judgements.
+  No new exit (the hub call inventory F-PR2319).
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
 - **E5:** job `release.facts` → `collect` → `read_facts`.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.

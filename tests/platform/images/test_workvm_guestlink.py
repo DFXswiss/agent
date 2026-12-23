@@ -1,0 +1,778 @@
+"""U-IMG-guestlink (ML-06, first part): the guest's own link to the hub in the work image
+(`images/workvm/files/usr/local/sbin/workvm-guestlink`) signs exactly what the hub checks, answers the device's ask like
+`workvm-job list` whatever its sign-in did, signs in once, reports in a loop that survives failures and ends when the
+hub ended the link, and the image installs it with a unit that starts only in a VM that holds a link.
+
+The program is imported from its path and runs its real code: its key is made and used by the real `openssl`
+(`genpkey`, `pkey`, `pkeyutl -rawin`), every program runs through its real `run`, the job helper is a real script, and
+the requests are built and parsed by its real `post` with `urllib`. Only the outer boundary is replaced (Review 2 of
+#2235, fix 7): the HTTP transport (`urllib.request.urlopen`, `Transport`), `systemctl`, the process replacement of
+`os.execv` and the sleep of the report loop; the signatures are checked with the hub's own texts and an Ed25519
+verification of the public key the program sent.
+"""
+
+from __future__ import annotations
+
+import base64
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import time
+import urllib.error
+from collections.abc import Callable
+from email.message import Message
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from agent_hub.guestlink import store
+from agent_hub.guestlink.models import EnrollRequest, HealthRequest
+
+WORKVM = Path(__file__).resolve().parents[3] / "images" / "workvm"
+PROGRAM = WORKVM / "files" / "usr" / "local" / "sbin" / "workvm-guestlink"
+UNIT = WORKVM / "files" / "etc" / "systemd" / "system" / "workvm-guestlink.service"
+CODE = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+LINK = "01930028-0000-7000-8000-0000000000e1"
+HUB = "https://agent.example.org"
+OPENSSL = shutil.which("openssl")
+needs_openssl = pytest.mark.skipif(OPENSSL is None, reason="the work image's openssl is not installed here")
+
+
+def _b64u_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def load() -> Any:
+    loader = importlib.machinery.SourceFileLoader("workvm_guestlink", str(PROGRAM))
+    spec = importlib.util.spec_from_loader("workvm_guestlink", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class Answer:
+    """One answer of the transport: its body, read as `urlopen`'s answer is."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __enter__(self) -> Answer:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def read(self, limit: int = -1) -> bytes:
+        return self.body if limit < 0 else self.body[:limit]
+
+
+class Transport:
+    """`urllib.request.urlopen` at the outer boundary: records every request and answers from `answers` per path - a
+    dict as JSON, bytes as they are, an exception raised. The record is a file (`log`), so the requests the sign-in's
+    child process makes are seen by the test's process too."""
+
+    def __init__(self, log: Path) -> None:
+        self.log = log
+        self.answers: dict[str, list[Any]] = {}
+        self.on_request: Callable[[float], None] | None = None
+        """Called with each request's timeout before it is answered (a fake clock the request moves on)."""
+
+    def _records(self) -> list[dict[str, Any]]:
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    @property
+    def requests(self) -> list[tuple[str, str, dict[str, str], bytes]]:
+        return [
+            (item["method"], item["url"], item["headers"], item["data"].encode("utf-8")) for item in self._records()
+        ]
+
+    @property
+    def timeouts(self) -> list[float]:
+        return [item["timeout"] for item in self._records()]
+
+    @property
+    def pids(self) -> list[int]:
+        """The process of each request: the sign-in's child, or the test's process for a report."""
+        return [item["pid"] for item in self._records()]
+
+    def __call__(self, request: Any, timeout: float) -> Answer:
+        assert 0 < timeout <= 10  # every request has its bound (`CALL_SECONDS`, or the time a deadline leaves)
+        record = {
+            "method": request.get_method(),
+            "url": request.full_url,
+            "headers": dict(request.header_items()),
+            "data": request.data.decode("utf-8"),
+            "timeout": timeout,
+            "pid": os.getpid(),
+        }
+        with self.log.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
+        if self.on_request is not None:
+            self.on_request(timeout)
+        path = request.full_url.removeprefix(HUB)
+        answer = self.answers[path].pop(0) if len(self.answers[path]) > 1 else self.answers[path][0]
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, Answer):
+            return answer
+        return Answer(answer if isinstance(answer, bytes) else json.dumps(answer).encode("utf-8"))
+
+    def bodies(self, path: str) -> list[dict[str, Any]]:
+        return [json.loads(data) for _method, url, _headers, data in self.requests if url == HUB + path]
+
+
+def refusal(status: int, code: str, retry_after: int | None = None) -> urllib.error.HTTPError:
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+    return urllib.error.HTTPError(HUB, status, code, headers, io.BytesIO(json.dumps({"error": code}).encode()))
+
+
+class Guest:
+    """The program with its state in a temporary directory, a real job helper script and the replaced boundary."""
+
+    def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch, helper: str = "[]") -> None:
+        program = load()
+        state = tmp / "state"
+        for name, value in (
+            ("STATE", str(state)),
+            ("KEY", str(state / "key.pem")),
+            ("LINK", str(state / "link.json")),
+            ("SEQ", str(state / "seq")),
+        ):
+            monkeypatch.setattr(program, name, value)
+        self.helper = tmp / "workvm-job"
+        self.set_helper(helper)
+        monkeypatch.setattr(program, "HELPER", str(self.helper))
+        self.transport = Transport(tmp / "requests.jsonl")
+        self.transport.answers = {
+            "/v1/guest/enroll": [{"link": LINK, "report_s": 30}],
+            "/v1/guest/health": [{"report_s": 30}],
+        }
+        monkeypatch.setattr(program.urllib.request, "urlopen", self.transport)
+        self.started: list[list[str]] = []
+        self.signer: Callable[[list[str], tuple[int, ...]], Any] | None = None
+        """A stand-in of `openssl pkeyutl` (the signing step), run with the descriptors the program hands it."""
+        real_run: Callable[..., Any] = program.run
+
+        def run(
+            argv: list[str], data: bytes | None = None, seconds: float = program.CALL_SECONDS, fds: tuple[int, ...] = ()
+        ) -> Any:
+            if argv[0] == "systemctl":  # systemd at the outer boundary
+                self.started.append(argv)
+                return program.subprocess.CompletedProcess(argv, 0, b"", b"")
+            if self.signer is not None and "pkeyutl" in argv:
+                return self.signer(argv, fds)
+            return real_run(argv, data, seconds, fds)
+
+        monkeypatch.setattr(program, "run", run)
+        self.executed: list[list[str]] = []
+        monkeypatch.setattr(program.os, "execv", lambda _path, argv: self.executed.append(argv))
+        self.program, self.state, self.monkeypatch = program, state, monkeypatch
+
+    def set_helper(self, script: str, code: int = 0) -> None:
+        """The job helper as a real program: prints `script` and ends with `code`."""
+        self.helper.write_text(f"#!/bin/sh\nprintf '%s' '{script}'\nexit {code}\n", encoding="ascii")
+        self.helper.chmod(0o755)
+
+    def ask(self, stdin: bytes) -> None:
+        """The device's one ask `workvm-guestlink link` with `stdin`."""
+        self.monkeypatch.setattr(self.program.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin)))
+        self.program.cmd_link()
+
+    def public_key(self) -> Ed25519PublicKey:
+        [body] = self.transport.bodies("/v1/guest/enroll")
+        return Ed25519PublicKey.from_public_bytes(_b64u_decode(body["public_key"]))
+
+
+@pytest.fixture
+def guest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Guest:
+    return Guest(tmp_path, monkeypatch)
+
+
+GRANT = json.dumps({"hub": HUB, "code": CODE}).encode()
+
+
+@needs_openssl
+def test_the_ask_signs_in_with_a_real_key_starts_the_unit_and_answers_like_the_helper(guest: Guest) -> None:
+    guest.ask(GRANT)
+    [(method, url, headers, data)] = guest.transport.requests
+    assert (method, url, headers["Content-type"]) == ("POST", HUB + "/v1/guest/enroll", "application/json")
+    assert b" " not in data  # compact JSON, as the hub's contract shows it
+    request = EnrollRequest.model_validate(json.loads(data))
+    guest.public_key().verify(_b64u_decode(request.proof), store.enroll_text(request.code, request.public_key))
+    kept = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    assert kept == {"hub": HUB, "link": LINK, "report_s": 30}
+    assert (guest.state / "key.pem").stat().st_mode & 0o077 == 0  # the key is the VM's root's alone
+    assert guest.started == [["systemctl", "start", "--no-block", "workvm-guestlink.service"]]
+    assert guest.executed == [[str(guest.helper), "list"]]
+    guest.ask(GRANT)  # a VM that holds a link signs in no more
+    assert len(guest.transport.requests) == 1
+    assert guest.executed == [[str(guest.helper), "list"]] * 2
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"[]",
+        b"not json",
+        {"link": LINK},
+        {"link": LINK, "report_s": 0},
+        {"link": LINK, "report_s": True},
+        refusal(404, "not_found"),
+    ],
+    ids=["no-object", "no-json", "no-period", "zero-period", "boolean-period", "refused"],
+)
+def test_a_sign_in_the_hub_does_not_answer_right_still_answers_the_ask(guest: Guest, answer: Any) -> None:
+    guest.transport.answers["/v1/guest/enroll"] = [answer]
+    guest.ask(GRANT)
+    assert not (guest.state / "link.json").exists()
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@pytest.mark.parametrize(
+    "stdin",
+    [b'{"hub": "https://agent.example.org/path", "code": "x"}', b"not json", b"", b"[]"],
+    ids=["hub-with-path", "no-json", "empty", "no-object"],
+)
+def test_an_ask_without_a_valid_grant_signs_in_nothing(guest: Guest, stdin: bytes) -> None:
+    guest.ask(stdin)
+    assert guest.transport.requests == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@needs_openssl
+def test_a_report_is_signed_over_the_hubs_text_and_numbered_across_restarts(guest: Guest) -> None:
+    guest.set_helper('[{"state":"running"},{"state":"exited"},{"state":"running"}]')
+    guest.ask(GRANT)
+    link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    assert guest.program.report(link) == 30
+    restarted = load()  # a new process of the unit reads the number kept in the state
+    for name in ("STATE", "KEY", "LINK", "SEQ", "HELPER", "run", "sign", "public_key"):
+        guest.monkeypatch.setattr(restarted, name, getattr(guest.program, name))
+    guest.monkeypatch.setattr(restarted.urllib.request, "urlopen", guest.transport)
+    guest.transport.answers["/v1/guest/health"] = [{"report_s": 45}]
+    assert restarted.report(link) == 45  # the hub's period
+    reports = guest.transport.bodies("/v1/guest/health")
+    assert [body["seq"] for body in reports] == [1, 2]
+    for body in reports:
+        request = HealthRequest.model_validate(body)
+        guest.public_key().verify(_b64u_decode(request.sig), store.health_text(request))
+        assert (request.helper_ok, request.jobs_running) == (True, 2)
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "answer",
+    [{}, {"report_s": 0}, {"report_s": True}, {"report_s": "45"}, {"report_s": 45.0}],
+    ids=["missing", "zero", "boolean", "text", "float"],
+)
+def test_a_report_answer_without_a_valid_period_keeps_the_hubs_figure_and_says_so(
+    guest: Guest, capsys: pytest.CaptureFixture[str], answer: dict[str, object]
+) -> None:
+    """Review 2 of #2235 at fb6ceffa (E-76, ADR-820 §4 and §5): the contract requires `report_s`; an answer without a
+    valid one keeps the figure the hub named before (kept with the link), and the guest says so as `decision_missing`
+    instead of taking it silently."""
+    guest.ask(GRANT)
+    link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    capsys.readouterr()
+    guest.transport.answers["/v1/guest/health"] = [answer]
+    assert guest.program.report(link) == 30
+    assert "workvm-guestlink: report_s_unreadable cause=decision_missing" in capsys.readouterr().err
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    ("script", "code"),
+    [("[]", 1), ("not json", 0), ('{"state":"running"}', 0)],
+    ids=["helper-fails", "helper-no-json", "helper-no-list"],
+)
+def test_a_helper_that_does_not_answer_is_reported_so(guest: Guest, script: str, code: int) -> None:
+    guest.ask(GRANT)
+    guest.set_helper(script, code)
+    link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    guest.program.report(link)
+    [body] = guest.transport.bodies("/v1/guest/health")
+    assert (body["helper_ok"], body["jobs_running"]) == (False, 0)
+
+
+@needs_openssl
+def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
+    guest: Guest, capsys: pytest.CaptureFixture[str]
+) -> None:
+    guest.ask(GRANT)
+    guest.transport.answers["/v1/guest/health"] = [
+        urllib.error.URLError("unreachable"),
+        refusal(503, "unavailable"),
+        b"not json",
+        {"report_s": 20},
+        refusal(401, "signature_invalid"),
+        refusal(401, "key_revoked"),
+    ]
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.cmd_report()  # returns: the hub ended the link
+    assert len(guest.transport.bodies("/v1/guest/health")) == 6
+    assert slept == [30, 30, 30, 20, 20]  # the period the hub named last, also after a failure
+    errors = capsys.readouterr().err
+    assert "report_failed error=URLError" in errors
+    assert "report_failed status=503" in errors
+    assert "report_failed error=JSONDecodeError" in errors
+    assert "report_failed status=401" in errors
+    assert errors.strip().endswith("workvm-guestlink: link_ended")
+
+
+class Unreadable(io.BytesIO):
+    """The body of a refusal that cannot be read (the connection broke)."""
+
+    def read(self, size: int | None = -1) -> bytes:
+        raise OSError("connection reset")
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "body",
+    [io.BytesIO(b"not json"), io.BytesIO(b"[]"), io.BytesIO(b'{"error": 5}'), io.BytesIO(b""), Unreadable()],
+    ids=["no-json", "no-object", "no-code", "empty", "unreadable"],
+)
+def test_only_a_readable_key_revoked_stops_the_reports(
+    guest: Guest, capsys: pytest.CaptureFixture[str], body: io.BytesIO
+) -> None:
+    """Fix 5 of Review 2, second pass: a `401` whose body is malformed, names no code or cannot be read is one failed
+    report like any other; only a readable `key_revoked` ends the loop."""
+    guest.ask(GRANT)
+    guest.transport.answers["/v1/guest/health"] = [
+        urllib.error.HTTPError(HUB, 401, "refused", Message(), body),
+        refusal(401, "key_revoked"),
+    ]
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.cmd_report()
+    assert len(guest.transport.bodies("/v1/guest/health")) == 2
+    assert slept == [30]
+    errors = capsys.readouterr().err
+    assert "report_failed status=401" in errors
+    assert errors.strip().endswith("workvm-guestlink: link_ended")
+
+
+def _corrupt_key(guest: Guest) -> None:
+    guest.state.mkdir()
+    (guest.state / "key.pem").write_text("not a key\n", encoding="ascii")
+
+
+def _no_key_directory(guest: Guest) -> None:
+    guest.monkeypatch.setattr(guest.program, "KEY", str(guest.state / "missing" / "key.pem"))
+
+
+def _ed448_key(guest: Guest) -> None:
+    assert OPENSSL is not None
+    guest.state.mkdir()
+    made = subprocess.run(
+        [OPENSSL, "genpkey", "-algorithm", "ed448", "-out", str(guest.state / "key.pem")],
+        capture_output=True,
+        check=False,
+    )
+    assert made.returncode == 0, made.stderr
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    ("prepare", "step"),
+    [(_corrupt_key, "public_key"), (_no_key_directory, "genpkey"), (_ed448_key, "sign")],
+    ids=["public-key-unreadable", "key-not-made", "sign-fails"],
+)
+def test_a_sign_in_whose_key_fails_still_answers_the_ask(
+    guest: Guest, capsys: pytest.CaptureFixture[str], prepare: Callable[[Guest], None], step: str
+) -> None:
+    """Fix 5 of Review 2, second pass: the real `openssl` fails at each step of the sign-in - the public key cannot be
+    read from a key file that is no key, the key cannot be made (its directory is missing), the signature is no
+    Ed25519 signature (an Ed448 key) - and the device's ask is still answered by the job helper, no request sent."""
+    prepare(guest)
+    guest.ask(GRANT)
+    assert guest.transport.requests == []
+    assert not (guest.state / "link.json").exists()
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert f"link_failed error=RuntimeError {step}" in capsys.readouterr().err
+
+
+class Clock:
+    """A fake monotonic clock of the deadline the sign-in's steps count with: the requests and the waits move it on.
+    It is kept in a file, so what the sign-in's child process did with it is seen by the test's process too; the
+    supervision of the child keeps the real clock."""
+
+    def __init__(self, guest: Guest) -> None:
+        self.path = guest.state.parent / "clock.json"
+        self._save(0.0, [])
+        guest.monkeypatch.setattr(guest.program, "clock", lambda: self.now)
+        guest.monkeypatch.setattr(guest.program.time, "sleep", self.sleep)
+
+    def _save(self, now: float, slept: list[float]) -> None:
+        self.path.write_text(json.dumps({"now": now, "slept": slept}), encoding="utf-8")
+
+    def _load(self) -> dict[str, Any]:
+        found: dict[str, Any] = json.loads(self.path.read_text(encoding="utf-8"))
+        return found
+
+    @property
+    def now(self) -> float:
+        return float(self._load()["now"])
+
+    @now.setter
+    def now(self, value: float) -> None:
+        self._save(value, self.slept)
+
+    @property
+    def slept(self) -> list[float]:
+        return [float(value) for value in self._load()["slept"]]
+
+    def sleep(self, seconds: float) -> None:
+        self._save(self.now + seconds, [*self.slept, seconds])
+
+
+@needs_openssl
+def test_a_sign_in_held_back_is_sent_again_after_the_hubs_delay_within_the_deadline(guest: Guest) -> None:
+    """Fix 2 of Review 2, third pass: a `429` is sent again after exactly the wait its `Retry-After` names, each
+    request bounded by the time the sign-in's one deadline leaves."""
+    clock = Clock(guest)
+    guest.transport.on_request = lambda _timeout: None  # the hub answers at once
+    held = refusal(429, "rate_limited", retry_after=2)
+    guest.transport.answers["/v1/guest/enroll"] = [held, held, {"link": LINK, "report_s": 30}]
+    guest.ask(GRANT)
+    assert clock.slept == [2, 2]
+    assert guest.transport.timeouts == [8.0, 6.0, 4.0]
+    assert (guest.state / "link.json").exists()
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@needs_openssl
+def test_delayed_refusals_and_then_a_slow_hub_end_the_sign_in_at_its_deadline(
+    guest: Guest, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fix 2 of Review 2, third pass: two refusals with a delay, then a hub that does not answer within the time left;
+    the sign-in ends at its deadline (`ENROLL_DEADLINE_S`) and the job helper answers the ask, well within the
+    device's 20 s."""
+    clock = Clock(guest)
+
+    def answered(timeout: float) -> None:
+        clock.now += timeout if len(guest.transport.requests) == 3 else 0.5  # the third waits out its time
+
+    guest.transport.on_request = answered
+    held = refusal(429, "rate_limited", retry_after=3)
+    guest.transport.answers["/v1/guest/enroll"] = [held, held, urllib.error.URLError("timed out")]
+    guest.ask(GRANT)
+    assert clock.slept == [3, 3]
+    assert guest.transport.timeouts == [8.0, 4.5, 1.0]
+    assert clock.now == guest.program.ENROLL_DEADLINE_S < 20
+    assert not (guest.state / "link.json").exists()
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert "link_failed error=URLError" in capsys.readouterr().err
+
+
+class Trickle(Answer):
+    """An answer whose body comes one byte every 200 ms: each read of the socket makes progress, so no timeout of a
+    single read would end it, and the whole body takes far longer than the sign-in's deadline."""
+
+    def read(self, limit: int = -1) -> bytes:
+        found = b""
+        for byte in self.body[: limit if limit >= 0 else None]:
+            time.sleep(0.2)
+            found += bytes((byte,))
+        return found
+
+
+def _ed25519_key(guest: Guest) -> None:
+    assert OPENSSL is not None
+    guest.state.mkdir()
+    made = subprocess.run(
+        [OPENSSL, "genpkey", "-algorithm", "ed25519", "-out", str(guest.state / "key.pem")],
+        capture_output=True,
+        check=False,
+    )
+    assert made.returncode == 0, made.stderr
+
+
+DEADLINE_S = 3.0
+"""The sign-in's deadline in the real-time tests: room for the real `openssl` on a busy runner."""
+MARGIN_S = 5.0
+"""What a busy runner may add to the deadline and the program's grace to end the child (`END_GRACE_S`)."""
+
+
+def _gone(pid: int) -> bool:
+    """Whether process `pid` no longer runs: no entry in `/proc`, or a zombie only its new parent has to reap."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    except FileNotFoundError:
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def _supervised_ask(guest: Guest, capsys: pytest.CaptureFixture[str]) -> float:
+    """The ask with the real-time deadline, the time it took, and what every ended sign-in leaves: no link, no
+    temporary file, the helper answering, the failure noted as the deadline's."""
+    guest.monkeypatch.setattr(guest.program, "ENROLL_DEADLINE_S", DEADLINE_S)
+    started = time.monotonic()
+    guest.ask(GRANT)
+    took = time.monotonic() - started
+    assert DEADLINE_S <= took < DEADLINE_S + guest.program.END_GRACE_S + MARGIN_S
+    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert "link_failed error=Expired deadline" in capsys.readouterr().err
+    return took
+
+
+@needs_openssl
+@pytest.mark.parametrize("where", ["slow-answer", "mid-request"])
+def test_a_sign_in_that_outlives_its_deadline_is_ended_and_the_helper_still_answers(
+    guest: Guest, capsys: pytest.CaptureFixture[str], where: str
+) -> None:
+    """Fix 1 of Review 2, fourth and fifth pass: the deadline bounds the elapsed time of the whole sign-in, which runs
+    in a child process. A hub whose answer makes slow progress, and a request that hangs before its answer, both
+    outlive the deadline: the child is ended and reaped, and the ask is answered as always."""
+    _ed25519_key(guest)  # the key is there: the deadline is spent on the request
+    body = json.dumps({"link": LINK, "report_s": 30}).encode()
+    if where == "slow-answer":
+        guest.transport.answers["/v1/guest/enroll"] = [Trickle(body)]
+    else:
+        guest.transport.on_request = lambda _timeout: time.sleep(600)
+    _supervised_ask(guest, capsys)
+    [child] = guest.transport.pids
+    assert child != os.getpid()  # the request ran in the sign-in's child
+    assert not Path(f"/proc/{child}").exists()  # ended and reaped by the program
+
+
+@needs_openssl
+def test_a_child_blocked_outside_the_interpreter_and_its_own_child_are_ended_at_the_deadline(
+    guest: Guest, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Fix 1 of Review 2, fifth pass: the sign-in blocks in a C-level read of a pipe that never gets data, after
+    starting a program of its own - nothing returns to the interpreter, so only the supervision can end it. At the
+    deadline the child and the program it started are ended, the child is reaped, nothing is kept and the helper
+    answers within the device's bound."""
+    _ed25519_key(guest)
+    never, held_open = os.pipe()  # this process keeps the writing end: the read never ends by itself
+
+    def blocked(_seconds: float = 10) -> bytes:
+        (tmp_path / "child.pid").write_text(str(os.getpid()), encoding="ascii")
+        program = subprocess.Popen(["sleep", "600"])
+        (tmp_path / "grandchild.pid").write_text(str(program.pid), encoding="ascii")
+        os.read(never, 1)
+        return b""
+
+    guest.monkeypatch.setattr(guest.program, "public_key", blocked)
+    try:
+        took = _supervised_ask(guest, capsys)
+    finally:
+        os.close(never)
+        os.close(held_open)
+    child = int((tmp_path / "child.pid").read_text(encoding="ascii"))
+    grandchild = int((tmp_path / "grandchild.pid").read_text(encoding="ascii"))
+    assert child != os.getpid()
+    assert not Path(f"/proc/{child}").exists()  # ended and reaped by the program
+    until = time.monotonic() + MARGIN_S
+    while not _gone(grandchild) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert _gone(grandchild)  # the program the child started went with its group
+    assert took < 20  # the device's bound of the ask (`HEALTH_TIMEOUT`)
+    assert guest.transport.requests == []
+
+
+def _holding_the_code(root: Path) -> list[str]:
+    """The files under `root` whose content holds the enrollment code."""
+    return [str(path) for path in root.rglob("*") if path.is_file() and CODE.encode() in path.read_bytes()]
+
+
+@needs_openssl
+def test_the_code_is_in_no_file_when_the_sign_in_is_ended_while_it_signs(
+    guest: Guest, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Fix 1 of Review 2, sixth pass: the signing step has read the whole message, the code included, and then blocks;
+    the sign-in is ended at its deadline in that state. The message went to the signing step as an anonymous memory
+    file, so no file under the program's state holds the code afterwards."""
+    _ed25519_key(guest)
+    read = tmp_path / "message.read"
+
+    def signer(argv: list[str], fds: tuple[int, ...]) -> Any:
+        source = argv[argv.index("-in") + 1]
+        script = 'cat "$0" > "$1" && exec sleep 600'
+        return subprocess.run(["sh", "-c", script, source, str(read)], pass_fds=fds, check=False)
+
+    guest.signer = signer
+    _supervised_ask(guest, capsys)
+    assert CODE.encode() in read.read_bytes()  # the signing step had the message when the sign-in was ended
+    read.unlink()
+    assert _holding_the_code(guest.state) == []
+
+
+@needs_openssl
+def test_a_leftover_file_of_an_earlier_sign_in_is_removed_after_every_sign_in(guest: Guest) -> None:
+    """Fix 1 of Review 2, sixth pass, the second safeguard: a temporary file of the sign-in's prefix that an earlier
+    version left in the state (with the code) is removed after the sign-in, whatever its end; the program's own
+    temporary files take another prefix."""
+    _ed25519_key(guest)
+    (guest.state / "tmpk2ab9x").write_bytes(CODE.encode())
+    guest.transport.answers["/v1/guest/enroll"] = [refusal(404, "not_found")]
+    guest.ask(GRANT)
+    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@needs_openssl
+def test_a_child_that_ignores_sigterm_is_killed_after_the_grace_with_its_group(
+    guest: Guest, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Fix 2 of Review 2, sixth pass: the sign-in's child ignores `SIGTERM`, and so does the program it started (an
+    ignored signal stays ignored across `exec`). After the grace the group gets `SIGKILL`, the child is reaped and
+    nothing of its group stays."""
+    guest.monkeypatch.setattr(guest.program, "END_GRACE_S", 0.5)
+    _ed25519_key(guest)
+    never, held_open = os.pipe()
+
+    def stubborn(_seconds: float = 10) -> bytes:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        (tmp_path / "child.pid").write_text(str(os.getpid()), encoding="ascii")
+        program = subprocess.Popen(["sleep", "600"])
+        (tmp_path / "grandchild.pid").write_text(str(program.pid), encoding="ascii")
+        os.read(never, 1)
+        return b""
+
+    guest.monkeypatch.setattr(guest.program, "public_key", stubborn)
+    try:
+        took = _supervised_ask(guest, capsys)
+    finally:
+        os.close(never)
+        os.close(held_open)
+    assert took >= DEADLINE_S + 0.5  # it outlived the grace: only `SIGKILL` ended it
+    child = int((tmp_path / "child.pid").read_text(encoding="ascii"))
+    grandchild = int((tmp_path / "grandchild.pid").read_text(encoding="ascii"))
+    assert not Path(f"/proc/{child}").exists()
+    until = time.monotonic() + MARGIN_S
+    while not _gone(grandchild) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert _gone(grandchild)
+
+
+def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
+    """A sign-in child that hands back exactly `raw` and exits, in place of the program's `_child`."""
+
+    def child(reader: int, writer: int, _work: Any) -> None:
+        try:  # never back into the test: a write the program stopped reading fails, and the process ends here
+            os.close(reader)
+            data = raw
+            while data:
+                data = data[os.write(writer, data) :]
+        finally:
+            os._exit(0)
+
+    return child
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"not json",
+        b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"li',
+        b'{"other": 1}',
+        b"[]",
+        b'{"kept": 5}',
+        b'{"kept": "{\\"hub\\": 5, \\"link\\": \\"x\\", \\"report_s\\": 30}"}',
+        b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": 7, \\"report_s\\": 30}"}',
+        b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": \\"x\\", \\"report_s\\": \\"30\\"}"}',
+        b'{"kept": "' + b"a" * 70_000 + b'"}',
+        b"",
+    ],
+    ids=[
+        "no-json",
+        "truncated",
+        "no-fields",
+        "no-object",
+        "kept-no-text",
+        "hub-no-text",
+        "link-no-text",
+        "period-no-number",
+        "over-64-kib",
+        "empty",
+    ],
+)
+def test_an_answer_of_the_child_the_program_cannot_take_keeps_no_link(
+    guest: Guest, capsys: pytest.CaptureFixture[str], raw: bytes
+) -> None:
+    """Fix 2 of Review 2, sixth pass: the program checks what the sign-in's child hands back. An answer that is no
+    JSON, truncated, an object without the expected fields, of wrong types, longer than `ANSWER_LIMIT`, or empty from
+    a child that exited is refused (`sign_in_answer`): no link, no temporary file, and the helper answers the ask."""
+    _ed25519_key(guest)
+    guest.monkeypatch.setattr(guest.program, "_child", _answering(raw))
+    guest.ask(GRANT)
+    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert "link_failed error=RuntimeError sign_in_answer" in capsys.readouterr().err
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "held",
+    [refusal(429, "rate_limited"), refusal(429, "rate_limited", retry_after=30), refusal(503, "unavailable", 1)],
+    ids=["no-delay", "delay-past-the-deadline", "not-held"],
+)
+def test_a_refusal_without_a_delay_that_fits_is_not_sent_again(guest: Guest, held: urllib.error.HTTPError) -> None:
+    """Fix 2 of Review 2, third pass: the hub decides the wait; a `429` without a `Retry-After`, one whose wait does
+    not fit into the deadline, and any other refusal end the sign-in for this ask at once."""
+    clock = Clock(guest)
+    guest.transport.answers["/v1/guest/enroll"] = [held, {"link": LINK, "report_s": 30}]
+    guest.ask(GRANT)
+    assert len(guest.transport.requests) == 1
+    assert clock.slept == []
+    assert not (guest.state / "link.json").exists()
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@needs_openssl
+def test_a_signing_failure_is_one_failed_report(guest: Guest) -> None:
+    """Without a key (`openssl` refuses), `sign` fails and the report is not sent."""
+    guest.state.mkdir()
+    link = {"hub": HUB, "link": LINK, "report_s": 30}
+    with pytest.raises(RuntimeError, match="sign"):
+        guest.program.report(link)
+    assert guest.transport.requests == []
+
+
+def test_the_commands_are_dispatched_and_an_unknown_one_refused(guest: Guest, monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+    monkeypatch.setattr(guest.program, "cmd_link", lambda: called.append("link"))
+    monkeypatch.setattr(guest.program, "cmd_report", lambda: called.append("_report"))
+    guest.program.main(["link"])
+    guest.program.main(["_report"])
+    assert called == ["link", "_report"]
+    for argv in ([], ["report"], ["link", "x"]):
+        with pytest.raises(SystemExit) as ended:
+            guest.program.main(argv)
+        assert ended.value.code == 2
+
+
+def test_the_image_installs_the_program_and_a_unit_that_starts_only_with_a_link() -> None:
+    provision = (WORKVM / "provision.sh").read_text(encoding="utf-8")
+    assert 'install -m 0755 "$FILES/usr/local/sbin/workvm-guestlink" /usr/local/sbin/workvm-guestlink' in provision
+    assert "install -d -m 0700 /var/lib/workvm-guestlink" in provision
+    assert "systemctl enable workvm-guestlink.service" in provision
+    unit = UNIT.read_text(encoding="utf-8")
+    assert "ConditionPathExists=/var/lib/workvm-guestlink/link.json" in unit
+    assert "Slice=workvm-control.slice" in unit
+    assert "ExecStart=/usr/local/sbin/workvm-guestlink _report" in unit
+    assert "Restart=on-failure" in unit  # bounded: while it is down the device asks the VM itself
+    assert "RestartSec=30" in unit
+    assert PROGRAM.stat().st_mode & 0o111

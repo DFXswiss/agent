@@ -14,7 +14,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.model import access, orders
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile.engine import Run
-from agent_runner.sessions import records
+from agent_runner.sessions import records, start
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.service import ATTRIBUTE, SessionService
 from agent_runner.sessions.start import Starter, StartFailed
@@ -295,6 +295,33 @@ def test_a_start_set_up_again_that_fails_its_skills_ends_with_that_reason(rig: R
         await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
         assert (await found.transitions())[-1] == ("failed", "skills_unavailable")
         assert f"runner.session start_restart_failed session_id={sid} code=skills_unavailable" in found.lines
+
+    run(rig, body)
+
+
+def test_a_start_set_up_again_on_a_golden_that_does_not_know_its_model_ends_visibly(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """decisions/CLI-355.md decision 9, amendment: a required model the new VM's golden does not know
+    (`start.known_model`) ends the start set up again with `agent_start_failed` and the detail `model_guest_change`
+    in its `session.status` event - never `capacity_exhausted`, which would have the hub place another attempt."""
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        sid = session_id()
+
+        async def unknown(_env: Any, _desired: Any, _choice: Any, _vm_id: str | None) -> Any:
+            raise start._unknown_model("claude-opus-5-6", "CLI-355-default-models")
+
+        monkeypatch.setattr(start, "known_model", unknown)
+        await reconcile._start_again(env.context, service, await found.stored(sid))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert (await found.transitions())[-1] == ("failed", "agent_start_failed")
+        assert f"runner.session start_restart_failed session_id={sid} code=agent_start_failed" in found.lines
+        statuses = [item for header, item in await found.pushed_events() if header["kind"] == "session.status"]
+        assert statuses[-1]["reason"] == "agent_start_failed"
+        assert statuses[-1]["details"]["model_guest_change"] == "CLI-355-default-models"
+        assert statuses[-1]["details"]["step"] == "model"
 
     run(rig, body)
 

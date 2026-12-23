@@ -17,6 +17,7 @@ from agent_platform import (
     billing,
     boards,
     browser,
+    cistart,
     community,
     connector,
     consumption,
@@ -133,6 +134,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     automerge.register,
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,
     prname.register,  # after `pulls`: `pr name` joins its group

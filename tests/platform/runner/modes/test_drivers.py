@@ -345,6 +345,7 @@ class Env:
     def __init__(self, pool: AsyncConnectionPool[Any]) -> None:
         self.pool = pool
         self.prompts: list[tuple[str, str, str]] = []
+        self.speakers: list[str | None] = []  # the sender line of each prompt the guest took, beside `prompts`
         self.failure: Exception | None = None
         self.lines: list[str] = []
 
@@ -372,6 +373,7 @@ class Env:
                 if env.failure is not None:
                     raise env.failure
                 env.prompts.append((session_id, prompt_id, text))
+                env.speakers.append(line)
 
         return Guest()
 

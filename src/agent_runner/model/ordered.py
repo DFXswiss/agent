@@ -167,7 +167,8 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version)
+    # the record it opened from: another record of the owner at the same version is a new provisioning
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.record)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 
@@ -199,9 +200,10 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
         raise Refused(orders.UNREADABLE)
     found = access.Opened(secret, version, account_id)
     body = access.own_body(env, desired, "subscription", found, family)
-    # the stamp names the organization as the owner: a move between the owner's own record and the organization's is
-    # a new provisioning, whatever their versions
-    stamp = Stamp(access="subscription", owner_id=str(org), version=version)
+    # the stamp names the organization as the owner and the record: a move between the owner's own record and the
+    # organization's is a new provisioning, whatever their versions, and so is another record of the organization at
+    # the same version (a login moved back and another one moved in before this device renewed)
+    stamp = Stamp(access="subscription", owner_id=str(org), version=version, record=str(record))
     return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
 
 

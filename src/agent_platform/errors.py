@@ -608,6 +608,20 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "request still merges as before (`agent-platform pr show <pull>` shows its auto-merge), and run the command "
         "again once they are switched on."
     ),
+    ("hub_refused", "ci_start_action_off"): (
+        "Starting heavy checks as a platform action is switched off on this hub, or the hub does not have it yet; "
+        "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
+        "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
+        "run the command again once it is switched on."
+    ),
+    ("hub_refused", "ci_start_not_kept"): (
+        "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "
+        "Check the reference (`agent-platform pr show <pull>`), or name the workgroup with `--wg`."
+    ),
+    ("hub_refused", "ci_start_no_task"): (
+        "The hub links the pull request to no task, so it cannot tell the workgroup; nothing was sent. Name the "
+        "workgroup with `--wg`."
+    ),
     ("hub_refused", "auto_fix_conflicts_off"): (
         "The auto-fix of merge conflicts is switched off on this hub, or the hub does not have it yet; nothing was "
         "changed. It is switched per environment by the platform, not by a setting of yours: send the fix by hand with "

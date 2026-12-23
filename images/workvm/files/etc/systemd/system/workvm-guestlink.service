@@ -1,0 +1,19 @@
+# The guest's own link to the hub (ML-06, `/usr/local/sbin/workvm-guestlink`): the signed health reports of a work VM
+# that holds a link. Started by the device's one `workvm-guestlink link` and at every boot of a VM that holds a link,
+# so a resumed VM reports again; a VM without a link (the image and every clone before its link) starts nothing. In the
+# control slice, beside the job helper whose answer it reports (HOT-45). A unit that fails starts again after 30 s;
+# while it is down the hub reads the link silent and the device asks the VM itself as before.
+[Unit]
+Description=Work VM guest link to the hub (health reports)
+ConditionPathExists=/var/lib/workvm-guestlink/link.json
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Slice=workvm-control.slice
+ExecStart=/usr/local/sbin/workvm-guestlink _report
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -8,10 +8,14 @@ never reaches it - in one transaction per case (`decide`, the job `earlystop.dec
 (`hub.early_stop_event`, the unique index `early_stop_event_decided`). The case is bound to the `idle` transition of
 exactly the turn end it reports: the report names that transition's device time (`at`, the runner enqueues the
 transition first in the same transaction), and a report whose turn end the hub does not hold among the session's
-newest transitions is stored as no case. A turn end has one case at most (the unique index `early_stop_event_turn`),
-so a report sent again stores nothing; the rule's version must be one the hub wrote (`agent_hub.earlystop.rule`,
-`agent_hub.earlystop.outbox`). Every comparison of turns is by that transition's `seq` (Review 2 at 60f3a92: a delayed
-or repeated report bound to the newest turn end attached to a later, correctly finished turn).
+newest transitions, or whose time two of them share, is stored as no case (#2310: the time is unique only to the
+device's millisecond, so an ambiguous match fails closed). The case keeps the runner's number of the reported turn
+(`turn`, `Report.turn`), which its continuation carries back: the device hands it only while that turn is still the
+session's newest (`agent_hub.notices.early_stop`). A turn end has one case at most (the unique index
+`early_stop_event_turn`), so a report sent again stores nothing; the rule's version must be one the hub wrote
+(`agent_hub.earlystop.rule`, `agent_hub.earlystop.outbox`). Every comparison of turns is by that transition's `seq`
+(Review 2 at 60f3a92: a delayed or repeated report bound to the newest turn end attached to a later, correctly finished
+turn).
 
 1. **Still the session's turn end, of a session that works a task through**: the task is open, the session is its newest
    main session, rests at the end of its turn (`idle`) and has no `working` transition after the reported turn's end;
@@ -154,6 +158,10 @@ class Report:
     cause: str
     device_id: UUID
     turn_at: datetime
+    turn: int | None = None
+    """The number of the reported turn in the runner's count of the session's turns (#2310), None from a runner before
+    it: kept with the case and listed with its continuation, so the device hands it only while that turn is still the
+    session's newest (`agent_hub.notices.early_stop`)."""
 
 
 _CASE_COLUMNS = (
@@ -174,8 +182,9 @@ FIRST: tuple[datetime, UUID] = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
 """The cursor before every case."""
 _INSERT = (
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
-    " turn_seq, reason, answers, device_id, at) VALUES (%(id)s, %(case)s, %(org)s, %(wg)s, %(task)s, %(session)s,"
-    " %(event)s, %(rule)s, %(cause)s, %(turn_at)s, %(turn_seq)s, %(reason)s, %(answers)s, %(device)s, %(at)s)"
+    " turn_seq, turn, reason, answers, device_id, at) VALUES (%(id)s, %(case)s, %(org)s, %(wg)s, %(task)s,"
+    " %(session)s, %(event)s, %(rule)s, %(cause)s, %(turn_at)s, %(turn_seq)s, %(turn)s, %(reason)s, %(answers)s,"
+    " %(device)s, %(at)s)"
 )
 _DECISION = _INSERT + " ON CONFLICT (case_id) WHERE event IN ('final', 'ordered') DO NOTHING RETURNING id"
 _FOUND = _INSERT + " ON CONFLICT (session_id, turn_seq) WHERE event = 'found' DO NOTHING RETURNING id"
@@ -188,10 +197,13 @@ and it is stored as no case."""
 _TURN_END = (
     "SELECT t.seq, t.at FROM (SELECT seq, state, at FROM hub.session_transition WHERE session_id = %s"
     " ORDER BY seq DESC LIMIT %s) t WHERE t.state = 'idle'"
-    " AND date_trunc('milliseconds', t.at) = date_trunc('milliseconds', %s::timestamptz) ORDER BY t.seq DESC LIMIT 1"
+    " AND date_trunc('milliseconds', t.at) = date_trunc('milliseconds', %s::timestamptz) ORDER BY t.seq DESC LIMIT 2"
 )
-"""The reported turn end: the session's `idle` transition of exactly the report's `turn_at` (the contract's
-millisecond time), among its newest `TURN_SCAN_LIMIT` transitions, read backwards by the primary key."""
+"""The reported turn end: the session's `idle` transitions of exactly the report's `turn_at` (the contract's
+millisecond time), among its newest `TURN_SCAN_LIMIT` transitions, read backwards by the primary key - at most two,
+for `record` binds the report only to a transition the time names alone. The runner stamps a page of journal records
+in one pass, so a fast turn's `idle` can share its device millisecond with the one before (#2310, Review 2 of #2194
+finding 3): the time then names no transition, and the report stores no case (fail closed)."""
 SESSION_LOCK = 742182194
 """The class of the transaction lock of one session's decisions (`pg_advisory_xact_lock(SESSION_LOCK,
 hashtext(session_id))`, `decide`): two deciders of cases of the same session never count its continuations at once, so
@@ -258,11 +270,13 @@ history (`tests/platform/hub/earlystop/test_earlystop_timing.py`)."""
 
 def record(connection: Connection, report: Report, now: datetime) -> str | None:
     """Store the report of a session's guest as a `found` case bound to the `idle` transition of exactly its turn end
-    (`_TURN_END`, module docstring); its ID, None when the hub holds no such turn end among the session's newest
-    transitions, or when that turn end has its case already (a replay or a duplicate): nothing is stored."""
-    end = connection.execute(_TURN_END, (report.session_id, TURN_SCAN_LIMIT, report.turn_at)).fetchone()
-    if end is None:
-        return None
+    (`_TURN_END`, module docstring), with the runner's number of that turn (`Report.turn`); its ID, None when the hub
+    holds no such turn end among the session's newest transitions, when two of them carry its time (ambiguous: no
+    case), or when that turn end has its case already (a replay or a duplicate): nothing is stored."""
+    ends = connection.execute(_TURN_END, (report.session_id, TURN_SCAN_LIMIT, report.turn_at)).fetchall()
+    if len(ends) != 1:
+        return None  # no such turn end, or two that share the time: the report names none of them alone
+    end = ends[0]
     case_id = uuid7()
     written = connection.execute(
         _FOUND,
@@ -278,6 +292,7 @@ def record(connection: Connection, report: Report, now: datetime) -> str | None:
             "cause": report.cause,
             "turn_at": end[1],
             "turn_seq": end[0],
+            "turn": report.turn,
             "reason": None,
             "answers": None,
             "device": report.device_id,
@@ -354,6 +369,7 @@ def _row(case: Case, event: str, now: datetime, **values: Any) -> dict[str, Any]
         "cause": None,
         "turn_at": None,
         "turn_seq": None,
+        "turn": None,
         "reason": None,
         "answers": None,
         "device": None,

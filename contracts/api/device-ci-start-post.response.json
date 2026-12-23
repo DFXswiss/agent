@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-start-post.response.json",
+  "title": "POST /v1/device/ci-starts/{start} response",
+  "description": "Body of a successful response to POST /v1/device/ci-starts/{start}: the start's state after the end.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "taken",
+        "refused"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}
