@@ -12,7 +12,10 @@ section 2), `CALLS` after `WARM` (the launcher's figures, `tests/platform/hub/la
 measured device with the largest answer; `POST /v1/device/guest-links` of the other device (its clock moved on before
 each call, so its recent links stay below the bound); the guest's enrollment with a new code each time; and its report
 with the next number each time. Statements, each on a new connection (`timing.statement_figures`): the recent count,
-the insert, the enrollment, the key, the report and the read.
+the insert, the enrollment, the key, the report, the read, and the one statement of the section `guest_links` of
+`GET /v1/device/state` (`launcher.orders._PLATFORM`, the device's kind among the `DEVICES` seeded platform devices). The
+whole request `GET /v1/device/state` is not timed here: it is the open violation V1 of the hub call inventory, and this
+test shows only the figure of the statement the section adds to it.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.guestlink import store
 from agent_hub.guestlink.models import LinkRequest
 from agent_hub.http import limits
+from agent_hub.launcher import orders
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, Bench, Guest
@@ -174,6 +178,9 @@ class Run:
                 {"seq": 2**40, "now": now, "uptime": 1, "jobs": 0, "helper": True, "id": link},
             ),
             "read": timing.statement_figures(connect, store._STATES, (device, now - store.RECENT, store.LINKS_MAX)),
+            # the one statement of the section `guest_links` of `GET /v1/device/state` while the switch is on: the
+            # device's kind by its primary key, among the seeded platform devices (`guestlink.device_state`)
+            "device state section": timing.statement_figures(connect, orders._PLATFORM, (device,)),
         }
 
 

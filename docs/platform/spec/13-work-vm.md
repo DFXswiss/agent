@@ -37,7 +37,7 @@ A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential of the platform - the one exception, since ADR-904 stage S1c, are the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output) (§3);
 an SSH key of the vault never enters it, a job gets only an agent connection to the device that holds it (ADR-904 stage S1d, ADR-101 section S1d).
-The VM's own key of its guest link (ML-06) is no credential of the platform: the VM creates it, and it speaks only for that VM's own health (section 7, KONZEPT A25 point 2).
+A further exception is the VM's own key of its guest link (ML-06): the VM creates it, the session (root in the VM) can read and copy it, and it speaks only for that VM's own health reports (section 7, KONZEPT A25 point 2).
 This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
 and web (`agent-core`).
 Stages: (a) request, commands, files, visibility in chat and terminal; (b) warm pool, start
@@ -1177,7 +1177,8 @@ machine-id at first boot (cloud-init new instance-id).
   With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
   The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.
   Every pass reads the hub's state of the device's links once (`GET /v1/device/guest-links`): a VM the hub reads `live` answered through the hub, and the pass starts no process for it until 10 minutes after the VM last answered an ask of the device itself (`LIVE_ASK_SECONDS`).
-  Then the VM is asked as above; a failed ask counts as before, and the VM is asked at every pass until it answers, so a guest that reports while its VM hangs, or a copied key, never keeps the VM out of the alarm for longer than that.
+  Then the VM is asked as above; a failed ask counts as before, and the VM is asked at every pass until it answers.
+  So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay of 2 minutes.
   Every other VM is asked as above, so the alarm stays as it is.
   Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.
 
@@ -1223,7 +1224,8 @@ exception are the vault items the owner released for that task, which a job or t
 decision 3, §3), placed for that job only, and an SSH key the owner released is reachable only as an agent connection
 of the job that names it, never as a key (`ssh_keys`, ADR-904 stage S1d); what the session puts there itself is its own
 business (addendum 1).
-A further exception is the guest's own Ed25519 key of the guest link (ML-06, section 7, health and alarm): the VM creates it itself, it never leaves the VM and ends with it, and it speaks only for that VM's own health reports to the hub - it opens nothing and is no key of a device or a person (KONZEPT A25 point 2).
+A further exception is the guest's own Ed25519 key of the guest link (ML-06, section 7, health and alarm): the VM creates it itself, the platform never sends it out of the VM, and the session (root in the VM) can read and copy it; it speaks only for that VM's own health reports to the hub, opens nothing and is no key of a device or a person (KONZEPT A25 point 2).
+A copy can keep a hung VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay (section 7).
 
 ## 10. Web (agent-core)
 - Operation cards and i18n for `workvm.request` and `workvm.release` (stage a).
