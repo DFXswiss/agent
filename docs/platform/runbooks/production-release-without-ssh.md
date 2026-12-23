@@ -7,11 +7,13 @@ The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-df
 ## 1. The path
 
 1. A person merges the release pull request `staging` -> `main` on GitHub as today.
-2. The gate on the device (DFXServer/server `infrastructure/deploy-gate/`, its timer every two minutes) reads `main` into its own mirror and, when the head is not deployed, proposes it: a text `dfx-deploy-approval-v1` naming the commit and the deployed `base`, valid for 24 hours, signed with the device key (namespace `dfx-deploy-proposal`) and sealed for the target's reader key into the target's mailbox on the hub.
+2. The gate on the device (DFXServer/server `infrastructure/deploy-gate/`, its timer every two minutes) reads `main` into its own mirror and, when the head is not deployed, proposes it.
+   The proposal is a text `dfx-deploy-approval-v1` naming the commit and the deployed `base`, valid for 24 hours, signed with the device key (namespace `dfx-deploy-proposal`) and sealed for the target's reader key into the target's mailbox on the hub.
 3. The request appears on the platform by itself: the workgroup's settings show, at the deploy target, "The device proposes a deploy that waits for approval" and the link "Review and approve" to the approval page `/deploy/<target>/<request ID>`.
 4. The approval page opens the proposal, checks the device's signature, parses the text with the gate's rules and shows every line; the person approves with one of their approval keys (a passkey, also on a security key such as a YubiKey).
    The page stores the signature, sealed for the device, in the mailbox.
-5. The gate's next run takes the signature, verifies it itself against its own allowlist (namespace `dfx-deploy-prd`), and once as many distinct allowlisted keys signed as its `REQUIRED_KEYS` names - one on `agent-core`, owner decision of 2026-12-21 ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)) - it starts its hook for exactly that commit.
+5. The gate's next run takes the signature and verifies it itself against its own allowlist (namespace `dfx-deploy-prd`).
+   Once as many distinct allowlisted keys signed as its `REQUIRED_KEYS` names, it starts its hook for exactly that commit; on `agent-core` that is one key, owner decision of 2026-12-21 ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)).
 6. The hook on the device (DFXServer/dfxstuff `agent-hub/bin/deploy-gate-hook.sh`, mode `approved-commit`) runs the stack's `auto-release.sh` with backup; a commit that does not contain the running one is refused (`release-blocked`), each request ID runs once.
 7. The release is done when `GET https://agent.dfx.swiss/v1/health` answers `commit` = the approved commit (platform-release.md §0.1); the device's signed status on the approval page names it deployed.
 
@@ -55,5 +57,6 @@ The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey
 
 ## 5. The device side, once
 
-The operator's steps on the production device - the gate with its keys and its mirror, its configuration with `REQUIRED_KEYS=1`, the target and reader key, the allowlist, the hook and `release-gated` with `mode approved-commit`, then the gate's timer and the publication timer of the runner package (`agent-hub-runner-publish`) - stand in the order to run them in the stack's README of the infrastructure repository (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+The operator's steps on the production device stand in the order to run them in the stack's README of the infrastructure repository (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+They are: the gate with its keys and its mirror, its configuration with `REQUIRED_KEYS=1`, the target and reader key, the allowlist, the hook and `release-gated` with `mode approved-commit`, then the gate's timer and the publication timer of the runner package (`agent-hub-runner-publish`).
 Each is a change of a running system with its own go of the owner.
