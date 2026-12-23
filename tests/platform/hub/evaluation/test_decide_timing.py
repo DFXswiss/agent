@@ -9,10 +9,11 @@ time. The plans of the two bounded statements must use the partial indexes `core
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
 one pull request by its key, the write of its decision (a changed verdict, so its history row is written too) and the
 end of the ended decisions - every call, never an average. The reads of the switch `records_decide` join the
-organization's freeze by its key (ADR-2363) and are measured without a freeze row, frozen and thawed; the write, which
-compares the inputs it was computed from with the pull request's current ones by the same key and with the stored
-decision's own times, is measured when it replaces the decision, when its inputs are older and when the stored
-decision is newer.
+organization's freeze by its key (ADR-2363) and are measured without a freeze row, frozen and thawed. The write of the
+switch off is the one from before; with the switch on, the organization's freeze lock taken shared by the repository's
+key and the guarded write, which compares the inputs it was computed from with the pull request's current ones by the
+same key and with the stored decision's own times, are measured - the write when it replaces the decision, when its
+inputs are older and when the stored decision is newer.
 """
 
 from __future__ import annotations
@@ -127,23 +128,34 @@ def _reader(
 
 
 def _writes(writer: psycopg.Connection[Any], repo: UUID, number: int, found: tuple[Any, ...], now: Any) -> None:
-    """The decision's write of the pull request `number` (`found`, its row of `decide._ROW`), each call within 100 ms:
-    with the inputs it read still current it replaces the stored decision with a changed verdict, so its history row is
-    written too; with older inputs (an earlier `changed_at`) the same statement writes nothing, and so it does with the
-    current inputs against a stored decision of newer times, the guard on the conflicting row (ADR-2363)."""
-    verdicts = iter(["wait", "blocked"] * (CALLS + 1) * 3)
+    """The decision's writes of the pull request `number` (`found`, its row of `decide._ROW`), each call within 100 ms.
+    The write while the switch `records_decide` is off (`decide._WRITE`, the one from before) replaces the stored
+    decision with a changed verdict, so its history row is written too. While it is on, the decision first takes the
+    organization's freeze lock shared (`decide._FREEZE_SHARED`, by the repository's key), and the guarded write
+    (`decide._WRITE_GUARDED`) replaces the stored decision with the inputs it read still current; with older inputs (an
+    earlier `changed_at`) it writes nothing, and so it does with the current inputs against a stored decision of newer
+    times, the guard on the conflicting row (ADR-2363)."""
+    verdicts = iter(["wait", "blocked"] * (CALLS + 1) * 4)
     written: list[int] = []
 
-    def writing(changed: Any) -> Callable[[], None]:
+    def writing(changed: Any, statement: str = decide._WRITE_GUARDED) -> Callable[[], None]:
         """The write of a decision computed from the pull request's `changed_at` `changed` and its current facts."""
 
         def write() -> None:
             with writer.transaction():
                 params = (repo, number, ORG, found[2], None, next(verdicts), ["facts"], engine.VERSION, now, found[7])
-                written.append(writer.execute(decide._WRITE, (*params, changed)).rowcount)
+                written.append(writer.execute(statement, (*params, changed)).rowcount)
 
         return write
 
+    def lock() -> None:
+        with writer.transaction():
+            writer.execute(decide._FREEZE_SHARED, (repo,)).fetchone()
+
+    _each_call("freeze lock shared", lock)
+    _each_call("write (records off)", writing(found[9], decide._WRITE))
+    assert set(written) == {1}
+    written.clear()
     _each_call("write", writing(found[9]))
     assert set(written) == {1}
     written.clear()

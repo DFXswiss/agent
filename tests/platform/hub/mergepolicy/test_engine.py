@@ -398,7 +398,7 @@ class DecidedPool:
         yield Connection()
 
     def written(self) -> list[Any]:
-        return [params for sql, params in self.asked if sql == decide._WRITE]
+        return [params for sql, params in self.asked if sql in (decide._WRITE, decide._WRITE_GUARDED)]
 
 
 def decided_pool(
@@ -456,8 +456,10 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
         found = decided_assessor(pool, decided=decided).assess(request(base))
         answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
         assert bool(pool.written()) is decided
+        # the executor's decision runs with `records_decide` on: the freeze lock shared, the read, the guarded write
+        stored_decision = {decide._FREEZE_SHARED, decide._ROW_RECORDED, decide._WRITE_GUARDED}
         assert {sql for sql, _params in pool.asked} == (
-            {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE} if decided else {engine._ROW_RECORDED}
+            {engine._ROW_RECORDED, *stored_decision} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
 

@@ -37,8 +37,12 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
    or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed).
-   The write, also the first one, stores the decision only while the head, `p.changed_at` and `f.built_at` it read are
-   still current and not older than the times of the stored decision (`_WRITE`), so under concurrent writes a
+   While the switch `records_decide` is off, the write is the one from before (`_WRITE`) and the decision is always
+   stored. While it is on - the only state in which the merge executor writes decisions too - the decision first takes
+   the organization's freeze lock shared (`_FREEZE_SHARED`, the key `agent_hub.merging.freeze.LOCK` takes exclusive
+   to change the freeze), so no decision of an older freeze state is written after one of a newer state, and the write,
+   also the first one, stores the decision only while the head, `p.changed_at` and `f.built_at` it read are still
+   current and not older than the times of the stored decision (`_WRITE_GUARDED`), so under concurrent writes a
    computation of older inputs never replaces a newer one's and is answered `superseded`;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
    no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`).
@@ -92,7 +96,7 @@ ORIGIN = "evaluation"
 ENDED = "ended"
 SUPERSEDED = "superseded"
 """The outcome of a computation whose write stored nothing: its inputs moved on, or a decision of newer inputs is stored
-(`_WRITE`, `decide_switched`)."""
+(`_WRITE_GUARDED` while the switch `records_decide` is on, `decide_switched`)."""
 VERDICTS = frozenset((*contract.VERDICTS, ENDED))
 CONTRADICTORY = "decision_contradictory"
 FAILED = "assessment_failed"
@@ -169,8 +173,28 @@ def frozen_at(classes: bool) -> int:
 
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
+    " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (repo_id, number) DO UPDATE SET org_id = EXCLUDED.org_id, head_sha = EXCLUDED.head_sha,"
+    " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
+    " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
+    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at"
+)
+"""Step 3: the decision, by the pull request's key, while the switch `records_decide` is off: the write from before,
+unchanged, which always stores the decision (`decided`)."""
+_FREEZE_SHARED = (
+    "SELECT pg_catalog.pg_advisory_xact_lock_shared(hashtextextended('freeze:' || r.org_id::text, 1660))"
+    " FROM hub.core_repo r WHERE r.id = %s"
+)
+"""While the switch `records_decide` is on, the decision takes the organization's freeze lock shared before it reads
+the freeze, read by the repository's key, held to its commit (ADR-2363): the key `agent_hub.merging.freeze.LOCK` takes
+exclusive to change the freeze, so a change of the freeze waits for every decision computed on the state before it,
+and every decision after the change reads the new state. Decisions do not wait for each other."""
+_WRITE_GUARDED = (
+    "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at)"
-    " SELECT v.* FROM (VALUES (%s::uuid, %s::integer, %s::uuid, %s::text, %s::text, %s::text, %s::text[], %s::text,"
+    " SELECT v.repo_id, v.number, v.org_id, v.head_sha, v.assessed_sha, v.verdict, v.blockers, v.rule_version,"
+    " v.assessed_at, v.facts_built_at, v.source_changed_at"
+    " FROM (VALUES (%s::uuid, %s::integer, %s::uuid, %s::text, %s::text, %s::text, %s::text[], %s::text,"
     " %s::timestamptz, %s::timestamptz, %s::timestamptz)) AS v (repo_id, number, org_id, head_sha, assessed_sha,"
     " verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at)"
     " JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number AND p.head_sha = v.head_sha"
@@ -186,7 +210,9 @@ _WRITE = (
     " AND (hub.core_pull_decision.facts_built_at IS NULL"
     " OR EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at)"
 )
-"""Step 3: the decision, by the pull request's key, in one statement with two guards (ADR-2363).
+"""Step 3: the decision, by the pull request's key, while the switch `records_decide` is on (the merge executor writes
+decisions too then), in one statement with two guards (ADR-2363); the freeze the decision read is held by
+`_FREEZE_SHARED`.
 
 - The inputs: the row to write comes from a join of its values with the pull request and its kept facts by the same
   key, so it exists only while the inputs the decision was computed from are still the pull request's current ones -
@@ -201,7 +227,7 @@ _WRITE = (
 
 So a computation of older inputs never replaces the decision of a newer one, in whichever order and however
 concurrently they write: the older one writes nothing (`rowcount` 0) and the newer one stays. The parameters are the
-eleven values in the order of the columns."""
+eleven values of `_WRITE`, in the order of the columns, each selected by its name."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s"
     " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
@@ -228,8 +254,8 @@ class Decision:
     stage: str | None = field(default=None, compare=False)
     stored: bool = field(default=True, compare=False)
     """Whether `decided` stored it; false when its write stored nothing because its inputs are no longer the pull
-    request's current ones or a decision of newer inputs is stored (`_WRITE`), so this one is stale and nobody may act
-    on it."""
+    request's current ones or a decision of newer inputs is stored (`_WRITE_GUARDED`, only while the switch
+    `records_decide` is on), so this one is stale and nobody may act on it."""
 
     def unread(self) -> bool:
         """The head was not judged for want of fresh facts: the verdict is `unknown` and the first blocker after the
@@ -314,28 +340,35 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     None for a pull request that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its
     decision). The hub's `switches` decide the statement and the gates as `decide_switched` describes; the merge
     executor reads the decision through it while the switches `records_decide` and `e93_agent_db_authority` are on
-    (`engine.HubAssessor`), so the decision it acts on is the one stored."""
+    (`engine.HubAssessor`), so the decision it acts on is the one stored.
+
+    While the switch `records_decide` is off, it reads and writes as before (`_WRITE`) and the decision is always
+    stored. While it is on, it first takes the organization's freeze lock shared (`_FREEZE_SHARED`) and writes with
+    both guards (`_WRITE_GUARDED`): a write that stored nothing returns the decision with `stored` false (ADR-2363)."""
     classes, records = switches.enabled(FINDING_CLASSES), switches.enabled(RECORDS_DECIDE)
+    if records:  # before the read of the freeze, held to the commit
+        connection.execute(_FREEZE_SHARED, (repo_id,))
     row = connection.execute(row_statement(classes=classes, records=records), (repo_id, number)).fetchone()
     if row is None or row[18] != "open" or not row[19]:
         return None
     decision = decision_of(row, str(row[16]), str(row[17]), now, gates(switches), classes=classes, records=records)
-    written = connection.execute(
-        _WRITE,
-        (
-            repo_id,
-            number,
-            row[15],
-            row[2],
-            decision.assessed_sha,
-            decision.verdict,
-            list(decision.blockers),
-            engine.VERSION,
-            now,
-            row[7],
-            row[9],
-        ),
-    ).rowcount
+    params = (
+        repo_id,
+        number,
+        row[15],
+        row[2],
+        decision.assessed_sha,
+        decision.verdict,
+        list(decision.blockers),
+        engine.VERSION,
+        now,
+        row[7],
+        row[9],
+    )
+    if not records:
+        connection.execute(_WRITE, params)
+        return decision
+    written = connection.execute(_WRITE_GUARDED, params).rowcount
     return decision if written == 1 else replace(decision, stored=False)
 
 

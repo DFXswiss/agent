@@ -34,6 +34,7 @@ from agent_hub.features import (
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
+from agent_hub.merging import freeze
 from agent_hub.merging.policy import Pinned
 from agent_hub.registry import JOBS as JOB_POINT
 from agent_hub.registry import discover
@@ -115,7 +116,7 @@ class FakePool:
         self.rows = rows
         self.ended = ended
         self.written_rows = written
-        """The `rowcount` of `decide._WRITE`: 0 when a computation of newer inputs stored its decision first."""
+        """The `rowcount` of the decision's write: 0 when the guarded write (`decide._WRITE_GUARDED`) stored nothing."""
         self.asked: list[tuple[str, Any]] = []
 
     @contextmanager
@@ -138,7 +139,7 @@ class FakePool:
         yield Connection()
 
     def written(self) -> list[Any]:
-        return [params for sql, params in self.asked if sql == decide._WRITE]
+        return [params for sql, params in self.asked if sql in (decide._WRITE, decide._WRITE_GUARDED)]
 
 
 class Untouched:
@@ -466,7 +467,10 @@ def test_decided_returns_the_decision_it_stores_and_none_for_a_pull_request_that
     on = (MERGE_EXECUTOR, MERGE_CRITERIA_HUB, *((RECORDS_DECIDE,) if records else ()))
     switches = Switches("dev", frozenset(on))
     facts = stored(feature_facts(APP, change_class="none"))
-    rows = {42: (*row(facts), *(recorded(True) if records else ())), 43: row(facts, state="closed")}
+    rows: dict[int, tuple[Any, ...] | None] = {
+        42: (*row(facts), *(recorded(True) if records else ())),
+        43: row(facts, state="closed"),
+    }
     pool = FakePool([], rows)
     with pool.connection() as connection:
         found = decide.decided(connection, REPO_ID, 42, NOW, switches)
@@ -483,26 +487,96 @@ def test_decided_returns_the_decision_it_stores_and_none_for_a_pull_request_that
 
 
 def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answers_superseded() -> None:
-    """ADR-2363: `decide._WRITE` stores nothing when the inputs the computation read are no longer current
-    (`rowcount` 0); `decided` then says so (`Decision.stored` false) and the verdict is `superseded`, never the stale
-    one. The write itself on PostgreSQL is `test_decide_db.py`."""
-    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+    """ADR-2363, switch `records_decide` on: the decision takes the freeze lock shared before its read, and
+    `decide._WRITE_GUARDED` stores nothing when the inputs the computation read are no longer current (`rowcount` 0);
+    `decided` then says so (`Decision.stored` false) and the verdict is `superseded`, never the stale one. The write
+    itself on PostgreSQL is `test_decide_db.py`."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB, RECORDS_DECIDE}))
     facts = stored(feature_facts(APP, change_class="tests"))
-    lost = FakePool([], {42: row(facts)}, written=0)
+    rows: dict[int, tuple[Any, ...] | None] = {42: (*row(facts), *RECORDED)}
+    lost = FakePool([], rows, written=0)
     with lost.connection() as connection:
         found = decide.decided(connection, REPO_ID, 42, NOW, switches)
         assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == decide.SUPERSEDED
     assert found is not None
-    assert (found.verdict, found.stored) == ("merge", False)
-    won = FakePool([], {42: row(facts)})
+    assert found.stored is False
+    asked = [sql for sql, _params in lost.asked]
+    assert asked[:3] == [decide._FREEZE_SHARED, decide._ROW_RECORDED, decide._WRITE_GUARDED]
+    assert lost.asked[0][1] == (REPO_ID,)
+    won = FakePool([], rows)
     with won.connection() as connection:
         kept = decide.decided(connection, REPO_ID, 42, NOW, switches)
     assert kept is not None
-    assert kept.stored is True
+    assert (kept.verdict, kept.stored) == (found.verdict, True)
     # both guards: the inputs joined by the key (also for the first insert) and the stored decision's own times
-    assert "JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number" in decide._WRITE
-    assert "EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at" in decide._WRITE
-    assert "EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at" in decide._WRITE
+    assert "JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number" in decide._WRITE_GUARDED
+    assert "EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at" in decide._WRITE_GUARDED
+    assert "EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at" in decide._WRITE_GUARDED
+
+
+def test_with_records_off_the_write_is_the_one_from_before_and_the_decision_always_stored() -> None:
+    """ADR-2363, switch `records_decide` off: `decided` takes no freeze lock, writes with the statement from before
+    (`decide._WRITE`, without a guard) and returns the decision as stored whatever the `rowcount`, so
+    `decide_switched` answers the verdict as before and never `superseded`."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+    rows: dict[int, tuple[Any, ...] | None] = {42: row(stored(feature_facts(APP, change_class="tests")))}
+    pool = FakePool([], rows, written=0)
+    with pool.connection() as connection:
+        found = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == "merge"
+    assert found is not None
+    assert (found.verdict, found.stored) == ("merge", True)
+    assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._WRITE] * 2
+    assert decide._WRITE.endswith("source_changed_at = EXCLUDED.source_changed_at")
+    assert " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT" in decide._WRITE
+    assert "WHERE" not in decide._WRITE
+
+
+@pytest.mark.parametrize("change", [True, False])
+def test_a_change_of_the_freeze_takes_the_decisions_freeze_lock_after_its_write(
+    monkeypatch: pytest.MonkeyPatch, change: bool
+) -> None:
+    """ADR-2363: `freeze.put` takes the organization's freeze lock (`freeze.LOCK`) exclusive after the write of a
+    change and before its audit row, held to its commit; the same state again takes no lock. The decision takes the
+    same key shared (`decide._FREEZE_SHARED`); the two-connection proof is `test_decide_db.py`."""
+    asked: list[str] = []
+    audited: list[str] = []
+
+    def nothing(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    def audit(connection: Any, row: Any) -> None:
+        audited.append(asked[-1])
+
+    class Connection:
+        def execute(self, sql: str, params: Any) -> Any:
+            asked.append(sql)
+            found = (sql.startswith("UPDATE"), ORG_ID, NOW)
+
+            def fetchone() -> tuple[Any, ...]:
+                return found
+
+            return SimpleNamespace(fetchone=fetchone)
+
+    monkeypatch.setattr(freeze.managers, "require", nothing)
+    monkeypatch.setattr(freeze, "unchanged", nothing)
+    monkeypatch.setattr(freeze, "append_audit", audit)
+    connection: Any = Connection()
+    answer = freeze.put(connection, ORG_ID, ORG_ID, frozen_=change, now=NOW)
+    assert answer["frozen"] is change
+    if change:
+        assert asked[:2] == [freeze._ONE, f"{freeze._ONE} FOR UPDATE"]
+        assert asked[2].startswith("UPDATE hub.merge_freeze SET frozen")
+        assert asked[3:] == [freeze.LOCK]
+        assert audited == [freeze.LOCK]  # the lock comes before the audit row, after the write
+    else:
+        assert asked == [freeze._ONE]  # the same state again: no lock
+    key = "hashtextextended('freeze:' || "
+    assert key in freeze.LOCK
+    assert key in decide._FREEZE_SHARED
+    assert freeze.LOCK.endswith("::uuid::text, 1660))")
+    assert ", 1660))" in decide._FREEZE_SHARED
+    assert "pg_advisory_xact_lock_shared(" in decide._FREEZE_SHARED
 
 
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -531,6 +605,8 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert "d.verdict <> 'ended'" in decide._END
     assert all(statement.endswith("WHERE p.repo_id = %s AND p.number = %s") for statement in ROWS)
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
-    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._END)
+    assert "ON CONFLICT (repo_id, number)" in decide._WRITE_GUARDED
+    assert decide._FREEZE_SHARED.endswith("FROM hub.core_repo r WHERE r.id = %s")
+    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._WRITE_GUARDED, decide._FREEZE_SHARED, decide._END)
     assert "DELETE" not in " ".join(statements).upper()
     assert {*contract.VERDICTS, "ended"} == decide.VERDICTS
