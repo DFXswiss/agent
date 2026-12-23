@@ -3,8 +3,8 @@ slice; migration `20261223040233_pr_outcome_compare`).
 
 P8 moves the outcomes and obligations of merged pull requests from the device's reads (`agent_runner.contexts.
 outcomes`, a `GET /pulls/{n}` per pull request every 15 minutes, and `obligations`) to the hub's state. Before the hub
-books anything from its own state, it compares: while the switch `pr_outcomes_compare` is on (`agent_hub/features.json`),
-the job `contexts.pr_outcomes_compare` (`sweep`, every `INTERVAL_SECONDS`) derives the outcome of every covered link and
+books anything from its own state, it compares: while the switch `pr_outcomes_compare` is on (`features.json`), the
+job `contexts.pr_outcomes_compare` (`sweep`, every `INTERVAL_SECONDS`) derives the outcome of every covered link and
 keeps it beside the outcome the link has booked, with the kind of their difference. It books, closes, notifies and
 answers nothing; the device's reports (`agent_hub.tasks.completion.report`) and the watch's bookings
 (`completion.settle_watched`) stay exactly as they are.
@@ -19,8 +19,8 @@ section 5).
 **The hub's outcome** (`hub_outcome`): from `hub.core_pull` - `merged` at GitHub's `merged_at`, `closed` at GitHub's
 `closed_at`, open (None) while the pull request is open, also after a reopen.
 
-**The kinds** (`kind_of`, `KINDS`), the hub's outcome against the booked one (`hub.pr_link.outcome`, where `open` - a
-reported reopen - counts as open):
+**The kinds** (`kind_of`, `KINDS`), the hub's outcome against the booked one (`hub.pr_link.outcome`, `merged` or
+`closed`, cleared again by a reported reopen):
 
 - `same`: both open, or both the same end at the same second;
 - `hub_ahead`: the hub's state shows an end that is not booked yet (the device reads every `RECHECK`, never while the
@@ -65,7 +65,6 @@ MAX_PAGES = 1000
 SAME, HUB_AHEAD, BOOKED_ENDED, DIFFERS, TIME = "same", "hub_ahead", "booked_ended", "differs", "time"
 KINDS = (SAME, HUB_AHEAD, BOOKED_ENDED, DIFFERS, TIME)
 """The kinds of a comparison (module docstring, "The kinds"); the check of `hub.pr_outcome_compare.kind`."""
-ENDED = ("merged", "closed")
 START: tuple[UUID, int, str] = (UUID(int=0), -(2**31), "")
 """The cursor before the first watch row: no row has a smaller primary key."""
 Outcome = tuple[str | None, datetime | None]
@@ -138,12 +137,11 @@ def _second(value: datetime | None) -> datetime | None:
 
 def kind_of(hub: Outcome, booked: Outcome) -> str:
     """The kind of the difference of the hub's outcome and the booked one (module docstring, "The kinds")."""
-    booked_end = booked[0] if booked[0] in ENDED else None
     if hub[0] is None:
-        return SAME if booked_end is None else BOOKED_ENDED
-    if booked_end is None:
+        return SAME if booked[0] is None else BOOKED_ENDED
+    if booked[0] is None:
         return HUB_AHEAD
-    if booked_end != hub[0]:
+    if booked[0] != hub[0]:
         return DIFFERS
     same_second = hub[1] is not None and _second(hub[1]) == _second(booked[1])
     return SAME if same_second else TIME

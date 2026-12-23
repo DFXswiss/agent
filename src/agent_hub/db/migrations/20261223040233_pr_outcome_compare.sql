@@ -24,7 +24,7 @@ CREATE TABLE hub.pr_outcome_compare (
   kind           text        NOT NULL CHECK (kind IN ('same', 'hub_ahead', 'booked_ended', 'differs', 'time')),
   hub_outcome    text        NULL CHECK (hub_outcome IN ('merged', 'closed')),
   hub_at         timestamptz NULL,
-  booked_outcome text        NULL CHECK (booked_outcome IN ('merged', 'closed', 'open')),
+  booked_outcome text        NULL CHECK (booked_outcome IN ('merged', 'closed')),
   booked_at      timestamptz NULL,
   hub_since      timestamptz NOT NULL,
   kind_since     timestamptz NOT NULL,
