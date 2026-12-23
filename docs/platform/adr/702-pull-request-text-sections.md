@@ -216,7 +216,8 @@ The team's norm requires the bullet lines of the template, each answered, `none`
 
 The concept [pull request records](../pull-request-records.md), section "The link at the top of the pull request text", puts the address of a pull request's page on the platform as the first line of the text of every pull request of a coordinated repository (pull request #2279, behind the switch `pull_page_link` of `src/agent_hub/features.json`).
 
-1. **The line.**
+1. **The line, behind the switch.**
+   Only while the switch `pull_page_link` is on: the hub's copy reads the hub's switches, and the device's copy takes the state the hub publishes in its device state (`limits.pull_page_link`); a device that does not know it judges as before.
    The first line of a pull request text that is exactly such an address, `https://<host>/github/<owner>/<repo>/pull/<number>` (`http` too, for a hub outside the three environments), alone on the line and up to a trailing carriage return, space or tab, stands before the summary.
 2. **It counts for no limit.**
    The summary, its labels and the sections are judged on the rest of the text, as if the line were not there (`text_rules.unlinked`, `PAGE_LINE`).
@@ -225,6 +226,6 @@ The concept [pull request records](../pull-request-records.md), section "The lin
    The device's rule (`agent_runner.github.text_rules`) and the hub's copy (`agent_hub.automerge.rules.text`) skip the same line, and their parity test covers texts with and without it.
 4. **Who writes it.**
    The platform writes the line: the runner when it creates a pull request or changes its text, on the hub's answer at the registration (`agent_hub.operations.pullpage`), and the hub's job `pulls.page_link` for a text opened or edited on GitHub itself.
-   A session never writes it; a text without it keeps the rule as before.
+   A session never writes it; a text without it keeps the rule as before, and with the switch off a text with it is judged as before.
 5. **No new refusal code.**
    The codes of `text_rules.CODES` stay as they are.

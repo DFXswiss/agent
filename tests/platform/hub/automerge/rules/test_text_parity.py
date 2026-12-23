@@ -172,46 +172,60 @@ PAGE_BODIES = [
 """Pull request texts with and without the page line first (PR-2279, ADR-702 amendment of 2026-12-23)."""
 
 
+@pytest.mark.parametrize("on", [True, False])
 @pytest.mark.parametrize("body", PAGE_BODIES)
-def test_the_page_line_is_judged_alike_by_both_copies(body: str) -> None:
-    """Both copies skip exactly the same first line and judge the rest alike: summary, sections and the whole text."""
+def test_the_page_line_is_judged_alike_by_both_copies(body: str, on: bool) -> None:
+    """Both copies skip exactly the same first line while the switch is on (`page_line`), none while it is off, and
+    judge the rest alike: summary, sections and the whole text."""
     rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md")
     assert rule is not None
     hub_rule = as_hub({"__rule__": dataclasses.asdict(rule)})
     assert text.unlinked(body) == text_rules.unlinked(body)
     assert text.PAGE_LINE.pattern == text_rules.PAGE_LINE.pattern
     for found_rule, hub_found in ((rule, hub_rule), (text_rules.TEAM, text.TEAM)):
-        assert plain(text.summary(body, hub_found, pull=True)) == plain(text_rules.summary(body, found_rule, pull=True))
-        assert plain(text.summary(body, hub_found)) == plain(text_rules.summary(body, found_rule))
+        assert plain(text.summary(body, hub_found, pull=True, page_line=on)) == plain(
+            text_rules.summary(body, found_rule, pull=True, page_line=on)
+        )
+        assert plain(text.summary(body, hub_found, page_line=on)) == plain(
+            text_rules.summary(body, found_rule, page_line=on)
+        )
         for markdown_only in (False, True):
-            assert plain(text.required(body, hub_found, markdown_only=markdown_only)) == plain(
-                text_rules.required(body, found_rule, markdown_only=markdown_only)
+            assert plain(text.required(body, hub_found, markdown_only=markdown_only, page_line=on)) == plain(
+                text_rules.required(body, found_rule, markdown_only=markdown_only, page_line=on)
             )
             assert plain(
-                text.pull_request(TITLE, body, hub_found, markdown_only=markdown_only, release=False)
-            ) == plain(text_rules.pull_request(TITLE, body, found_rule, markdown_only=markdown_only, release=False))
+                text.pull_request(TITLE, body, hub_found, markdown_only=markdown_only, release=False, page_line=on)
+            ) == plain(
+                text_rules.pull_request(
+                    TITLE, body, found_rule, markdown_only=markdown_only, release=False, page_line=on
+                )
+            )
 
 
-def test_the_page_line_stands_before_the_summary_and_counts_for_no_limit() -> None:
-    """The amended rule (CONTRIBUTING.md "Pull request text"): with the line first, a text keeps the rule exactly as
-    it keeps it without; any other first line, or the line further down, is judged as before."""
+@pytest.mark.parametrize("judged", [text_rules.pull_request, "hub"])
+def test_the_page_line_stands_before_the_summary_and_counts_for_no_limit_only_while_the_switch_is_on(
+    judged: Any,
+) -> None:
+    """The amended rule (CONTRIBUTING.md "Pull request text"), in both copies: with the switch on (`page_line`) a text
+    with the line first keeps the rule exactly as it keeps it without; any other first line, or the line further
+    down, is judged as before; with the switch off - also the default, a state not known - the line is judged like any
+    other line, as before the change."""
+    found = as_hub_call if judged == "hub" else judged
     rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md")
     assert rule is not None
-    for judged in (text_rules.pull_request, as_hub_call):
-        assert judged(TITLE, GOOD, rule, markdown_only=False, release=False) == []
-        assert judged(TITLE, f"{PAGE}\n\n{GOOD}", rule, markdown_only=False, release=False) == []
-        assert judged(TITLE, f"{PAGE}\r\n{GOOD}", rule, markdown_only=False, release=False) == []
-        # a summary of one line too many fails with the line as without it
-        longer = GOOD.replace("EN:\n", "EN:\nOne.\nTwo.\nThree.\nFour.\n", 1)
-        codes = {
-            item[0] for item in plain(judged(TITLE, f"{PAGE}\n\n{longer}", rule, markdown_only=False, release=False))
-        }
-        assert codes == {"summary_too_long"}
-        # another first line is the summary's: the labels come too late
-        codes = {
-            item[0] for item in plain(judged(TITLE, f"See {PAGE}\n\n{GOOD}", rule, markdown_only=False, release=False))
-        }
-        assert "summary_labels" in codes
+
+    def codes(body: str, **on: bool) -> set[str]:
+        return {item[0] for item in plain(found(TITLE, body, rule, markdown_only=False, release=False, **on))}
+
+    assert codes(GOOD) == codes(GOOD, page_line=True) == set()
+    assert codes(f"{PAGE}\n\n{GOOD}", page_line=True) == set()
+    assert codes(f"{PAGE}\r\n{GOOD}", page_line=True) == set()
+    longer = GOOD.replace("EN:\n", "EN:\nOne.\nTwo.\nThree.\nFour.\n", 1)
+    assert codes(f"{PAGE}\n\n{longer}", page_line=True) == {"summary_too_long"}
+    assert "summary_labels" in codes(f"See {PAGE}\n\n{GOOD}", page_line=True)
+    # the switch off: the line is the summary's first line, so the labels come too late, as before
+    assert "summary_labels" in codes(f"{PAGE}\n\n{GOOD}")
+    assert "summary_labels" in codes(f"{PAGE}\n\n{GOOD}", page_line=False)
     assert text_rules.unlinked(f"{PAGE}\nrest") == "rest"
     assert text_rules.unlinked(f"rest\n{PAGE}") == f"rest\n{PAGE}"
     assert text_rules.unlinked("") == ""

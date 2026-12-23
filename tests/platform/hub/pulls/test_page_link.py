@@ -490,3 +490,66 @@ def test_the_operation_pull_text_sends_only_the_body_of_one_pull_request() -> No
     for method, rest in (("PUT", "pulls/12/merge"), ("PATCH", "issues/12"), ("POST", "pulls/12")):
         with pytest.raises(DfxAppError, match="path_refused"):
             client._check_write(method, rest, {"body": "x"})
+
+
+# ------------------------------------------------------------------------------------------------- Review 1 of a0dec5f
+
+
+def test_the_first_pass_sweeps_before_any_relay_pass_switched_the_notes_on(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job's first pass runs before the relay's: a fresh `PENDING`, switched off, is switched on by the job itself,
+    and the start sweep notes the stored deliveries instead of going past them."""
+    fresh_pending = page_link.Pending()
+    monkeypatch.setattr(page_link, "PENDING", fresh_pending)
+    assert not fresh_pending.on
+    repo(writer)
+    stored(writer, 51, payload(number=51), NOW - timedelta(minutes=5))
+    context = SimpleNamespace(
+        pool=pool,
+        clock=lambda: NOW,
+        config=SimpleNamespace(
+            features=Switches("local", frozenset({PULL_PAGE_LINK})), public=SimpleNamespace(origin=ORIGIN)
+        ),
+    )
+    assert page_link.run_job(context) == {"swept": 1}
+    assert len(fresh_pending) == 1
+    assert fresh_pending.sweep_from is None  # the window was read to its end, with its delivery noted
+
+
+def test_a_sweep_never_goes_past_a_row_it_could_not_note(writer: Connection, pool: Pool) -> None:
+    """A row the switch or the bound kept out stays before the sweep's position: the next pass reads it again."""
+    repo(writer)
+    stored(writer, 61, payload(number=61), NOW - timedelta(minutes=5))
+    pending = page_link.Pending()
+    pending.switch(True)
+    pending.started = True
+    pending.sweep_from = NOW - timedelta(minutes=10)
+    pending.on = False  # switched off between the read and the note
+    assert page_link.sweep(pool, NOW, pending) == 0
+    assert pending.position == (NOW - timedelta(minutes=10), 0)
+    assert pending.sweep_from is not None
+    pending.on = True
+    assert page_link.sweep(pool, NOW, pending) == 1
+
+
+def test_a_note_left_out_while_a_paused_sweep_waits_for_room_is_noted_afterwards(
+    writer: Connection, pool: Pool
+) -> None:
+    repo(writer)
+    stored(writer, 41, payload(number=41), NOW - timedelta(minutes=1))
+    pending, double = page_link.Pending(limit=1), Writer()
+    pending.switch(True)
+    assert pending.note("pull_request", payload(number=41), 41, NOW, received=NOW - timedelta(minutes=1))
+    assert run(pool, pending, double, NOW) == {}  # the start sweep begins and waits for room
+    assert pending.sweep_until == NOW
+    arrived = NOW + timedelta(seconds=5)
+    stored(writer, 42, payload(number=42), arrived)
+    assert not pending.note("pull_request", payload(number=42), 42, arrived, received=arrived)
+    assert (pending.left_out, pending.sweep_until) == (1, arrived)  # the sweep under way reads up to it
+    assert run(pool, pending, double, LATER) == {page_link.WRITTEN: 1}
+    assert run(pool, pending, double, LATER + timedelta(seconds=1)).get("swept") == 1
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS + 2))[page_link.WRITTEN] == 1
+    assert sorted(target.number for target, _ in double.texts) == [41, 42]
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS + 3)) == {}
+    assert pending.sweep_from is None  # read to its end with room: nothing was left out after it began

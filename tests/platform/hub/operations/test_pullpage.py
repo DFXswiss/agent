@@ -6,13 +6,16 @@ fact; every other registration is answered as before."""
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from agent_hub.automerge.rules import pull_text, text
 from agent_hub.features import PULL_PAGE_LINK, Switches
 from agent_hub.operations import pullpage
 from agent_hub.operations.pullpage import PullPageFacts
+from agent_hub.scheduler import settings
 from tests.platform.hub.conftest import TEST_PUBLIC_URL
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -147,3 +150,21 @@ def test_the_fact_of_another_type_is_refused(ops: Ops) -> None:
     response = ops.register(ops.request(session, "task.set_title", pull_page={"repo": REPO}))
     assert response.status_code == 400
     assert response.json() == {"error": "request_invalid", "detail": {"pointers": ["/pull_page"]}}
+
+
+def test_the_hubs_copy_of_the_text_rule_skips_the_page_line_only_while_its_switch_is_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of a0dec5f: the hub judges a text with the page line first by its own switch (`pull_text.page_line_on`,
+    the bound settings); unbound or off, the rule as before."""
+    rule = text.repo_rule(
+        "Visible summary: at most one sentence of English, labeled `EN:` / `DE:` on their own lines.\n",
+        "CONTRIBUTING.md",
+    )
+    assert rule is not None
+    facts = pull_text.Facts(rule, False, False)
+    pull = {"title": "01a2a311 - Title", "body": f"{ORIGIN}/github/{REPO}/pull/7\n\nEN:\nOne."}
+    for known, on in ((SimpleNamespace(features=ON), True), (SimpleNamespace(features=OFF), False), (None, False)):
+        monkeypatch.setattr(settings, "access", lambda found=known: found)
+        assert pull_text.page_line_on() is on
+        assert {item.code for item in pull_text.judged(pull, facts)} == (set() if on else {"summary_labels"})

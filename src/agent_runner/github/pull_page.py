@@ -18,6 +18,11 @@ no list of repositories and judges no switch.
 
 Without the hub's answer (the switch off, a repository the hub does not coordinate, a hub older than `HUB_API`) the
 executors write the text exactly as before.
+
+`publish(desired)` / `published()`: the hub's switch `pull_page_link` as its device state publishes it
+(`limits.pull_page_link`, taken at every fetch of the state, `reconcile.state.fetch_state`); the text rules
+(`text_rules`, through `pull_text.judged` and `text_gate`) skip a first line that is a page address only while it is
+true. Unknown - no state fetched yet, an older hub - is off: the rule as before.
 """
 
 from __future__ import annotations
@@ -39,6 +44,24 @@ PREFIX_RE = re.compile(
 )
 """The form of the hub's answer (`api/device-operations.response.json` `pull_page.prefix`)."""
 PREFIX_MAX = 600
+
+
+PUBLISHED = [False]
+"""Whether the hub's switch `pull_page_link` is on, as its last device state published it (`limits.pull_page_link`,
+`publish`); False until a device state named it true - a device that does not know the state behaves as before."""
+
+
+def publish(desired: Mapping[str, Any] | None) -> None:
+    """Take the hub's published switch from its device state (`limits.pull_page_link`): true only when the hub names
+    it true; an older hub names none, and its absence is off."""
+    found = None if desired is None else desired.get("limits")
+    PUBLISHED[0] = isinstance(found, Mapping) and found.get("pull_page_link") is True
+
+
+def published() -> bool:
+    """The hub's switch `pull_page_link` as it was last published (`publish`): the text rules skip a first line that is
+    a page address only then (`text_rules.unlinked`); this device decides nothing of it."""
+    return PUBLISHED[0]
 
 
 def hub_takes(desired: Mapping[str, Any] | None) -> bool:

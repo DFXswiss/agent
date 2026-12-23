@@ -26,8 +26,11 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   `pulls.page_link left_out`), the job sweeps the stored `opened` and `edited` deliveries of the pull requests again
   (`sweep`, `SWEEP`): from `SWEEP_WINDOW` before the start, or from the arrival of the earliest delivery left out, up
   to the moment the sweep began, in pages of `SWEEP_PAGE` by the index `github_delivery_raw_received`, at most
-  `SWEEP_PAGES` pages a pass, and only while `PENDING` has room (it never leaves a note out itself; it goes on in the
-  next pass from where it stopped). A delivery the job judged already in this process is never noted again (the newest
+  `SWEEP_PAGES` pages a pass, and only while `PENDING` has room. It never goes past a row it could not note for the
+  switch or the bound (`Pending.noting`), and goes on in the next pass from where it stopped; a note left out after
+  the sweep began extends its end (`sweep_until`), so the sweep ends only when nothing was left out after it began.
+  The job switches `PENDING` on itself in every pass while the switch is on, so the start sweep also runs before the
+  relay's first pass. A delivery the job judged already in this process is never noted again (the newest
   judged `seq` of each pull request, at most `JUDGED_MAX`). A pull request opened while the hub was stopped longer than
   `SWEEP_WINDOW` gets its line from its next delivery.
 - **One write when the line is not first.** For each settled pull request (at most `LIMIT` a pass, oldest first) the job
@@ -114,6 +117,9 @@ SWEEP = (
 a range of the index `github_delivery_raw_received` and the hook's primary key; the hooks whose deliveries the relay
 hands to the pull reader (`kinds`, as `webhooks.relay._hand_on` decides it)."""
 PRESENT, WRITTEN, NOT_COORDINATED, NO_WRITER = "present", "written", "not_coordinated", "no_writer"
+NOTED, OFF, NOT_WANTED, LEFT_OUT = "noted", "off", "not_wanted", "left_out"
+"""Why a delivery was or was not noted (`Pending.noting`): a sweep goes past a row only when it was noted or is not
+wanted, and stops before a row it could not note for the switch or the bound."""
 _CODE = re.compile(r"[^a-z0-9_]")
 
 
@@ -200,29 +206,41 @@ class Pending:
     def note(
         self, event: str, payload: Mapping[str, Any], seq: int, now: datetime, *, received: datetime | None = None
     ) -> bool:
-        """Note a delivery at `now` (module docstring) while the switch is on; whether it was noted. A delivery of a
-        pull request noted or judged with a higher `seq` already, and the echo of the job's own write, change
-        nothing; one left out for the bound is counted and due for the sweep from its arrival `received`."""
-        found = noted_of(event, payload, seq, now) if self.on else None
+        """Note a delivery at `now` (module docstring) while the switch is on; whether it was noted (`noting`)."""
+        return self.noting(event, payload, seq, now, received=received) == NOTED
+
+    def noting(
+        self, event: str, payload: Mapping[str, Any], seq: int, now: datetime, *, received: datetime | None = None
+    ) -> str:
+        """Note a delivery at `now` while the switch is on, and why it was or was not (`NOTED`; `OFF` while the switch
+        is off; `NOT_WANTED` for another delivery or one out of form, the echo of the job's own write, or a pull request
+        noted or judged with a higher `seq` already; `LEFT_OUT` for the bound). One left out for the bound is counted
+        and due for a sweep from its arrival `received`: a sweep under way goes back to it when it arrived before the
+        sweep's position, and reads up to it when it arrived after the sweep's end (`sweep_until`)."""
+        if not self.on:
+            return OFF
+        found = noted_of(event, payload, seq, now)
         if found is None:
-            return False
+            return NOT_WANTED
         with self._lock:
             if self._echo(found):
                 self.echoes += 1
-                return False
+                return NOT_WANTED
             kept = self._noted.get(found.key)
             if (kept is not None and kept.seq >= found.seq) or self._judged.get(found.key, 0) >= found.seq:
-                return False
+                return NOT_WANTED
             if kept is None and len(self._noted) >= self._limit:
                 self.left_out += 1
                 arrived = received or now
                 self.sweep_from = arrived if self.sweep_from is None else min(self.sweep_from, arrived)
                 if self.position is not None and arrived < self.position[0]:
                     self.position = None  # the sweep under way goes back to the earlier arrival
+                elif self.position is not None and self.sweep_until is not None and arrived > self.sweep_until:
+                    self.sweep_until = arrived  # the sweep under way reads up to it before it ends
                 LOG.warning("pulls.page_link left_out repo=%s pr=%d (%d noted)", found.repo, found.number, self._limit)
-                return False
+                return LEFT_OUT
             self._noted[found.key] = found
-        return True
+        return NOTED
 
     def _echo(self, found: Noted) -> bool:
         """The delivery is the echo of the job's own write (module docstring); its kept text is given up then."""
@@ -306,6 +324,8 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
         start, until, position = pending.sweep_from, pending.sweep_until, pending.position
     noted = 0
     for _ in range(SWEEP_PAGES):
+        with pending._lock:
+            until = pending.sweep_until or until  # a left-out note after the sweep began extends it
         room = pending.room()
         if room <= 0:
             return noted
@@ -320,17 +340,24 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
         }
         with transaction(pool) as connection:
             rows = connection.execute(SWEEP, params).fetchall()
+        stopped = False
         for seq, body, received in rows:
             found = _payload(bytes(body))
-            if found is not None and pending.note("pull_request", found, int(seq), now, received=received):
-                noted += 1
+            reason = (
+                NOT_WANTED if found is None else pending.noting("pull_request", found, int(seq), now, received=received)
+            )
+            if reason in (OFF, LEFT_OUT):
+                stopped = True  # never past a row it could not note: the next pass reads it again
+                break
+            noted += reason == NOTED
             position = (received, int(seq))
         with pending._lock:
-            pending.position = position
-        if len(rows) < limit:  # a short page: the window is read to its end
-            with pending._lock:
-                if pending.position == position and pending.sweep_from == start:
-                    pending.sweep_from, pending.sweep_until, pending.position = None, None, None
+            if pending.position is not None:  # None: a left-out note sent the sweep back to an earlier arrival
+                pending.position = position
+            done = not stopped and len(rows) < limit  # a short page: the window is read to its end
+            if done and pending.position == position and (pending.sweep_from, pending.sweep_until) == (start, until):
+                pending.sweep_from, pending.sweep_until, pending.position = None, None, None
+        if stopped or len(rows) < limit:
             return noted
     return noted
 
@@ -431,6 +458,7 @@ def run_pass(
     if not on:
         found.switch(False)
         return {}
+    found.switch(True)  # the job knows the switch: its first pass may run before the relay's (`sweep`)
     counted: dict[str, int] = {}
     swept = sweep(pool, now, found)
     if swept:

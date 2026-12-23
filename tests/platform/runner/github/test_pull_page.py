@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import pull_page, pull_update, pulls
+from agent_runner.github import pull_page, pull_text, pull_update, pulls, text_rules
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import register
 
@@ -271,3 +271,41 @@ def test_a_change_without_the_hubs_answer_or_without_a_text_is_sent_as_before() 
     assert [body for method, _, body in client.seen if method == "PATCH"] == [{"body": "EN:\nNew."}]
     client = _update({"repo": REPO, "number": 12, "title": "01a2a311 - T"}, {"pull_page": PREFIX})
     assert [body for method, _, body in client.seen if method == "PATCH"] == [{"title": "01a2a311 - T"}]
+
+
+# ------------------------------------------------------------------------------------------------- the published switch
+
+
+RULE_TEXT = "Visible summary: at most one sentence of English, labeled `EN:` / `DE:` on their own lines.\n"
+
+
+def test_the_device_takes_the_switch_the_hub_publishes_and_knows_none_before() -> None:
+    """Review 1 of a0dec5f: the device's text rule skips the page line only while the hub publishes its switch on
+    (`limits.pull_page_link`); no state, an older hub or any other value is off - the rule as before."""
+    try:
+        for desired, on in (
+            ({"limits": {"api": 10, "pull_page_link": True}}, True),
+            ({"limits": {"api": 10, "pull_page_link": False}}, False),
+            ({"limits": {"api": 9}}, False),
+            ({"limits": {"pull_page_link": "true"}}, False),
+            ({}, False),
+            (None, False),
+        ):
+            pull_page.publish(desired)
+            assert pull_page.published() is on, desired
+    finally:
+        pull_page.publish(None)
+
+
+def test_the_device_judges_a_text_with_the_page_line_by_the_published_switch() -> None:
+    rule = text_rules.repo_rule(RULE_TEXT, "CONTRIBUTING.md")
+    assert rule is not None
+    facts = pull_text.Facts(rule, False, False)
+    pull = {"title": "01a2a311 - Title", "body": f"{LINE}\n\nEN:\nOne."}
+    try:
+        pull_page.publish({"limits": {"pull_page_link": True}})
+        assert pull_text.judged(pull, facts) == []
+        pull_page.publish({"limits": {"pull_page_link": False}})
+        assert {item.code for item in pull_text.judged(pull, facts)} == {"summary_labels"}
+    finally:
+        pull_page.publish(None)

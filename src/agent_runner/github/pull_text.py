@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_cli import readme_only
-from agent_runner.github import ops, text_rules
+from agent_runner.github import ops, pull_page, text_rules
 from agent_runner.github.client import GitHubClient, GitHubError
 
 CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
@@ -227,6 +227,7 @@ def judged(pull: Mapping[str, Any], facts: Facts) -> list[text_rules.Broken]:
         markdown_only=facts.markdown_only,
         release=facts.release,
         many=facts.many,
+        page_line=pull_page.published(),
     )
 
 
