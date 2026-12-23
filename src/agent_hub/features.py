@@ -387,9 +387,15 @@ it was on stay, and the projector goes on from its position when it is on again.
 GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
 """A head's check runs, statuses and workflow runs in the mirror (ADR-2032 package S4, `agent_hub.ghmirror.checks`):
 with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_run`, `status` and
-`workflow_run` into the mirror, which a consumer on the hub reads through `agent_hub.ghmirror.ci.head_checks`; no route
-is behind it. Off, these events are skipped as before, `head_checks` answers `unknown`, and the rows written while it
-was on stay; a rebuild of the mirror (`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
+`workflow_run` into the mirror, bound to the owner whose hook spoke for each (ADR-2032 S3b), which a consumer on the hub
+reads for one owner through `agent_hub.ghmirror.ci.head_checks`; no route is behind it. Off, these events are skipped
+as before, `head_checks` answers `unknown`, and the rows written while it was on stay; a rebuild of the mirror
+(`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
+GITHUB_OWNER_MAP = "github_owner_map"
+"""The mapping of a GitHub owner to a platform organization (ADR-2032 S3b, `agent_hub.ghmirror.owners`): on, an admin of
+an organization asks for an owner (`PUT /v1/orgs/{org}/github-owners/{owner}`), a platform operator confirms it
+(`POST /v1/platform/github-owners/{owner}/confirm`) and either ends it (`DELETE /v1/orgs/{org}/github-owners/{owner}`).
+Off, the three routes answer `404 not_found`; the rows stay. Nothing reads the mapping yet."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -452,6 +458,17 @@ history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one
 registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
 record is written, while the reader already stops parsing review comments and the claim stops, so no review would
 count. Off, every path is as before: the comments decide."""
+PULL_RECORDS_ALL_REPOSITORIES = "pull_records_all_repositories"
+"""The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
+work", last step; `agent_hub.records.outside`). It acts only while `pull_records` is on as well. On, the hub names
+`all_repositories` in `GET /v1/device/core-repos`, so a device names a pull request it creates, pushes to or rebases
+with its head in the clear also outside the core repositories, and the hub keeps it as a row of `hub.pull_record_pull`
+(`POST /v1/device/pr-involvement`); check H3f of a `review.verdict` stores the review record of such a pull request
+against that row (`agent_hub.operations.review_records`), without a comparison with a comment; the record routes and
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` serve such a pull request. A repository the hub lists only for
+the overview (`hub.core_repo.coordinated` false) keeps its review comments (`not_core`). Off, a pull request outside the
+core repositories behaves exactly as before: its review stays a comment, the device names nothing more and the routes
+answer `404` for it."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -549,9 +566,11 @@ FEATURES = (
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    PULL_RECORDS_ALL_REPOSITORIES,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,
+    GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

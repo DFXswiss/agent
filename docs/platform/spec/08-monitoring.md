@@ -413,6 +413,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause, `tie` among them)
   - Type: gauge
   - Labels: `kind`, `cause` / `subject`, `cause`
+  - Since ADR-2032 S3b the open reasons also take the cause `moved`: another owner's hook named the repository with a newer fact, or more owners hold the repository ID than one step decides.
 - Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences: each change of a row's cause to a difference, counted on the UTC day of the change in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
   - Type: counter
   - Labels: `subject`, `cause`
@@ -930,7 +931,7 @@ The rules:
   - For: 0m
 - Rule: `agent-hub-github-redelivery-failing` (warning, ADR-2032 S1c)
   - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h])) > 0` - a redelivery of the hub got no answer of GitHub: none came, a pass ended before its record, nothing was sent, or the step failed in the hub (runbook `hub-operation.md` section 2.5)
-  - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, while a verification or a mint holds the provider's lock, after the pass's deadline and once the reading of the webhook's address ended.
+  - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, while another thread holds the provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the provider, such as a kept token's lookup -, after the pass's deadline and once the reading of the webhook's address ended.
   - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it

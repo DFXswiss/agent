@@ -90,7 +90,11 @@ def listed(entry: dict[str, str]) -> dict[str, Any]:
         ({"tree": (200, {"sha": TREE, "truncated": False, "tree": None})}, "upstream_error"),
         ({"tree": (200, {"sha": TREE, "tree": []})}, "upstream_error"),  # no `truncated`: never taken as complete
         ({"tree": (200, {"sha": TREE, "truncated": None, "tree": []})}, "upstream_error"),  # a null `truncated`
-        ({"tree": (200, {"sha": HEAD, "truncated": False, "tree": []})}, "upstream_error"),  # the commit's own ID
+        # the commit named, as GitHub does: its entries still have to fit
+        (
+            {"tree": (200, {**listed({"path": "../x", "mode": F, "type": "blob", "sha": HEAD}), "sha": HEAD})},
+            "upstream_error",
+        ),
         ({"tree": (200, {"sha": "d" * 64, "truncated": False, "tree": []})}, "upstream_error"),  # another format
         ({"tree": (200, {"truncated": False, "tree": []})}, "upstream_error"),  # no tree named
     ],

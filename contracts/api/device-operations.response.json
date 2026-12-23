@@ -524,6 +524,10 @@
           ],
           "additionalProperties": false
         },
+        "review_ended": {
+          "const": true,
+          "description": "github.comment or web.request rejected params_invalid by check H3b because the switch records_decide is on and the review record decides the pull request's review (docs/platform/pull-request-records.md, \"When the comments end\"), also on a repetition; only to a device whose runner announced review.ended, so the session reads the sentence that names review.verdict; absent for every other refusal with that code, which keeps its neutral reason (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md)"
+        },
         "runner_outdated": {
           "type": "object",
           "description": "a refusal with the code runner_outdated, only to a device whose runner announced code.runner_outdated, also on a repetition: the registration field the hub needs and the device's runner does not send (contracts/changes/RUNNER-OUTDATED.md)",

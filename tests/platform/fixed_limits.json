@@ -2081,6 +2081,9 @@
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghmirror/store.py": {
+   "MOVED_MAX": "page"
+  },
   "src/agent_hub/ghmirror/checks.py": {
    "RUN_ID_MAX": "integer"
   },
@@ -3575,6 +3578,7 @@
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/passes/maximum": "integer",
+   "/$defs/pull_record_pull/properties/number/maximum": "integer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
    "/$defs/auto_fix_open/properties/fixing/maxItems": "answer",
@@ -5318,7 +5322,8 @@
    "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-records.response.json": {
-   "/properties/records/maxItems": "page"
+   "/properties/records/maxItems": "page",
+   "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-record-findings.response.json": {
    "/properties/findings/maxItems": "answer"

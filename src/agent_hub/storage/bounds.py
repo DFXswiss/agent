@@ -504,6 +504,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
+        "pull_record_pull": (
+            "entity",
+            "one per pull request outside the core repositories a task created, pushed to or rebased, per organization",
+        ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
@@ -835,18 +839,28 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
         ),
-        # the mirror of ADR-2032 S3a: one row per GitHub object, replaced by its newer fact (the facts of every
-        # repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
-        "gh_repo": ("latest", "one row per GitHub repository, replaced by its newer fact (ADR-2032)"),
-        "gh_pull": ("latest", "one row per GitHub pull request, replaced by its newer fact (ADR-2032)"),
-        "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
-        "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
-        "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
-        "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
-        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
+        # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
+        # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
+        "gh_repo": ("latest", "one row per GitHub repository and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_pull": ("latest", "one row per GitHub pull request and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_label": ("latest", "one row per GitHub label and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_comment": (
+            "latest",
+            "one row per GitHub issue comment and bound owner, replaced by its newer fact (ADR-2032)",
+        ),
+        "gh_a38_review": ("latest", "one row per A38 review comment and bound owner, following its comment (ADR-2032)"),
+        "gh_owner_map": (
+            "entity",
+            "one per GitHub owner an organization asked to map, confirmed or ended once and kept (ADR-2032 S3b, E-66)",
+        ),
+        "gh_check_run": (
+            "latest",
+            "one row per GitHub check run and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
+        ),
+        "gh_status": ("latest", "one row per GitHub commit status and bound owner, written once (ADR-2032 S4, S3b)"),
         "gh_workflow_run": (
             "latest",
-            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+            "one row per GitHub Actions run, attempt and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
         ),
         "gh_pull_event": (
             "record",
