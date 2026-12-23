@@ -662,7 +662,15 @@ function OtherRecords({ org, rows }: { readonly org: string; readonly rows: read
 }
 
 /** The earlier heads, folded (module comment, point 5). */
-function EarlierHeads({ org, pull, headSha }: { readonly org: string; readonly pull: PullRef; readonly headSha: string }) {
+function EarlierHeads({
+  org,
+  pull,
+  headSha,
+}: {
+  readonly org: string;
+  readonly pull: PullRef;
+  readonly headSha: string;
+}) {
   const { t } = useI18n();
   return (
     <Disclosure summary={t('records.earlier.title')} testId="records.earlier">
@@ -671,7 +679,15 @@ function EarlierHeads({ org, pull, headSha }: { readonly org: string; readonly p
   );
 }
 
-function EarlierPages({ org, pull, headSha }: { readonly org: string; readonly pull: PullRef; readonly headSha: string }) {
+function EarlierPages({
+  org,
+  pull,
+  headSha,
+}: {
+  readonly org: string;
+  readonly pull: PullRef;
+  readonly headSha: string;
+}) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const columns = useRecordColumns(true);

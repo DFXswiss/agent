@@ -108,10 +108,7 @@
       "review": {
         "run": 1,
         "passes": 2,
-        "models": [
-          "model-a",
-          "model-b"
-        ],
+        "models": ["model-a", "model-b"],
         "counts": {
           "merge_blocker": 1,
           "task_todo": 1,
