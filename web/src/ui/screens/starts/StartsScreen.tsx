@@ -15,7 +15,8 @@
 //
 // Below a creator the tasks stand in up to four groups ("Waiting", "Running", "Not started", "Finished"; `startLines`),
 // each a row of the same flat list with its label, its count and its disclosure: the group follows the state the row's
-// ring and word show (`workStateIn`, the source of `WorkStateLabel`). Open at first: the person's own card (else the
+// ring and word show (`workStateIn`, the source of `WorkStateLabel`; the records come with the read, `loadStarts`), and a
+// creator with a task of unknown state keeps its tasks ungrouped, the head saying only how many it started. Open at first: the person's own card (else the
 // first), "Waiting" and "Running" (else a creator's first group); what the person opens or closes holds by the row's
 // key over every new read. The counts of a card's head and of a group are the rows the read lists, none in a cut read.
 import '../../../core/i18n/lazy/starts';
@@ -146,8 +147,8 @@ interface NodeItem {
   /** What the head of a creator's card counts (`startLines`); null on every other row and in a cut read. */
   readonly counts: CardCounts | null;
   readonly org: string;
-  /** The task's title (or its fallback) on a task's main session, null on every other node. */
-  readonly title: string | null;
+  /** A task's main session: the task's ID and its title (or the title's fallback); null on every other node. */
+  readonly main: { readonly id: string; readonly title: string } | null;
   /** Whether a session node links to its session page (its task is one of the read's). */
   readonly linked: boolean;
   /** The text of a top node that is no session (`originLabel`; empty on every other node). */
@@ -168,8 +169,13 @@ interface NodeItem {
 
 const key = (item: Item): string => (item.kind === 'group' ? item.key : item.row.node.key);
 
+const mainKey = (main: NodeItem['main']): string => (main === null ? '' : `${main.id}\n${main.title}`);
+
+const sameStates = (a: CardCounts['states'], b: CardCounts['states']): boolean =>
+  a === b || (a !== null && b !== null && a.waiting === b.waiting && a.running === b.running);
+
 const sameCounts = (a: CardCounts | null, b: CardCounts | null): boolean =>
-  a === b || (a !== null && b !== null && a.tasks === b.tasks && a.waiting === b.waiting && a.running === b.running);
+  a === b || (a !== null && b !== null && a.tasks === b.tasks && sameStates(a.states, b.states));
 
 const sameGroup = (a: GroupItem, b: GroupItem): boolean =>
   a.key === b.key &&
@@ -185,7 +191,7 @@ const sameNode = (a: NodeItem, b: NodeItem): boolean =>
   a.row.depth === b.row.depth &&
   sameCounts(a.counts, b.counts) &&
   a.org === b.org &&
-  a.title === b.title &&
+  mainKey(a.main) === mainKey(b.main) &&
   a.linked === b.linked &&
   a.label === b.label &&
   a.pinned === b.pinned &&
@@ -245,22 +251,32 @@ function Started({ count, tasks = false }: { readonly count: number; readonly ta
 }
 
 /** The head of a creator's card in the design's words: "started 15 tasks · 5 waiting · 2 running", a part with zero
- *  left out, nothing in a cut read (`counts` null). */
+ *  left out, only "started 15 tasks" while the card is not grouped, nothing in a cut read (`counts` null). Each part
+ *  keeps its words on one line and carries the separator after it, so a line may break after a "·", never before. */
 function HeadCounts({ counts }: { readonly counts: CardCounts | null }) {
   const { t, locale } = useI18n();
   if (counts === null) return null;
-  const part = (count: number, name: 'waiting' | 'running') =>
-    count === 0 ? null : (
-      <span className="whitespace-nowrap font-mono text-xs text-gray-500" data-testid={`starts.head.${name}`}>
-        {`· ${t(`starts.head.${name}`, { count: formatNumber(count, locale) })}`}
-      </span>
-    );
-  return (
+  const waiting = counts.states?.waiting ?? 0;
+  const running = counts.states?.running ?? 0;
+  // the words of a part and the separator that follows it, kept on one line
+  const part = (name: 'waiting' | 'running', count: number, more: boolean) => (
     <>
-      <Started count={counts.tasks} tasks />
-      {part(counts.waiting, 'waiting')}
-      {part(counts.running, 'running')}
+      {' '}
+      <span className="inline-block whitespace-nowrap" data-testid={`starts.head.${name}`}>
+        {t(`starts.head.${name}`, { count: formatNumber(count, locale) })}
+        {more ? ' ·' : ''}
+      </span>
     </>
+  );
+  return (
+    <span className="min-w-0 font-mono text-xs text-gray-500" data-testid="starts.head.counts">
+      <span className="inline-block whitespace-nowrap">
+        <Started count={counts.tasks} tasks />
+        {waiting + running > 0 ? ' ·' : ''}
+      </span>
+      {waiting > 0 && part('waiting', waiting, running > 0)}
+      {running > 0 && part('running', running, false)}
+    </span>
   );
 }
 
@@ -293,7 +309,8 @@ function GroupRow({ item }: { readonly item: GroupItem }) {
   );
 }
 
-/** The quiet facts at the right of a row:the model, the start time and what it started (on a phone a second line). */
+/** The quiet facts at the right of a row: the model, the start time and what it started (on a phone the lines below
+ *  the title line). */
 function Meta(props: {
   readonly session: StartSession | null;
   readonly started: number;
@@ -304,7 +321,7 @@ function Meta(props: {
   // the columns of the design's rows from `md` (model, time, what it started, the state): fixed widths, so the rows of a
   // card line up as a table; on a phone the facts are the row's second line
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-md:basis-full max-md:pl-11 md:ml-auto md:flex-nowrap md:justify-end">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-md:order-last max-md:basis-full max-md:pl-11 md:ml-auto md:flex-nowrap md:justify-end">
       <span className="min-w-0 max-w-40 md:w-28 md:text-right">
         {session !== null && <ModelBadge model={session.model_id} />}
       </span>
@@ -345,7 +362,9 @@ function Node({ item }: { readonly item: NodeItem }) {
   const { node, depth } = item.row;
   const level =
     depth > INDENT_LEVELS ? (
-      <span className="font-mono text-xs text-gray-500">{t('starts.level', { depth: String(depth) })}</span>
+      <span className="font-mono text-xs text-gray-500 max-md:order-last">
+        {t('starts.level', { depth: String(depth) })}
+      </span>
     ) : null;
   const toggle =
     node.children.length === 0 ? (
@@ -394,23 +413,25 @@ function Node({ item }: { readonly item: NodeItem }) {
     );
   }
   const session = node.session;
-  const task = node.task;
+  const main = item.main;
   const sessionPath = `/o/${encodeURIComponent(item.org)}/s/${encodeURIComponent(session.session_id)}`;
+  // on a phone the row is the title line with the menu at its right end, then one or two lines of facts (`order`);
+  // from `md` one line, the menu last
   return (
     <div
-      className={`flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 rounded-lg ${INDENT[indentLevel(depth)]!}`}
+      className={`flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 rounded-lg max-md:pb-2 ${INDENT[indentLevel(depth)]!}`}
       data-testid="starts.session"
       data-session={session.session_id}
     >
       {toggle}
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-        {item.title !== null && task !== null && (
+        {main !== null && (
           <Link
             className="min-w-0 font-semibold text-gray-900 hover:underline [overflow-wrap:anywhere]"
-            to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task.task.task_id)}`}
+            to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(main.id)}`}
             data-testid="starts.task"
           >
-            {item.title}
+            {main.title}
           </Link>
         )}
         {node.role !== null && (
@@ -421,7 +442,7 @@ function Node({ item }: { readonly item: NodeItem }) {
           </>
         )}
         {/* a subagent's row: "Subagent", its session page (the ID only on hover: the design shows no ID) */}
-        {task === null &&
+        {main === null &&
           (item.linked ? (
             <Link
               className="font-semibold text-gray-900 hover:underline"
@@ -440,14 +461,13 @@ function Node({ item }: { readonly item: NodeItem }) {
       <Meta
         session={session}
         started={item.cut || node.role !== null ? 0 : node.children.length}
-        state={task === null ? undefined : <WorkStateLabel task={task.task.task_id} testId="starts.state" />}
+        state={main === null ? undefined : <WorkStateLabel task={main.id} testId="starts.state" />}
       />
       {level}
       <span className="flex h-11 w-11 shrink-0 items-center justify-end">
-        {task !== null && (
+        {main !== null && (
           <RowMenu
-            // a task's main session always has its title (or its fallback), and its task is one of the read's
-            name={item.title!}
+            name={main.title}
             testId="starts.row"
             items={[
               {
@@ -455,7 +475,7 @@ function Node({ item }: { readonly item: NodeItem }) {
                 label: t(item.pinned ? 'starts.unpin' : 'starts.pin'),
                 disabled: item.busy,
                 testId: 'starts.pin',
-                onSelect: () => item.onPin(task.task.task_id, !item.pinned),
+                onSelect: () => item.onPin(main.id, !item.pinned),
               },
               // the main session's page (its ID is the menu's, as the design keeps IDs out of the rows)
               {
@@ -614,15 +634,19 @@ export function StartsScreen() {
         row,
         counts: line.counts,
         org,
-        title:
+        main:
           main === null
             ? null
-            : title?.status === 'verified'
-              ? // work management on: the task's key before its title (ADR-906 section 2; WM-06)
-                keyedWords(labelOf(main.task), title.text, title.text)
-              : number === null
-                ? t('starts.task.unnamed')
-                : t('starts.task.untitled', { number: String(number) }),
+            : {
+                id: main.task.task_id,
+                title:
+                  title?.status === 'verified'
+                    ? // work management on: the task's key before its title (ADR-906 section 2; WM-06)
+                      keyedWords(labelOf(main.task), title.text, title.text)
+                    : number === null
+                      ? t('starts.task.unnamed')
+                      : t('starts.task.untitled', { number: String(number) }),
+              },
         linked: node.kind === 'session' && listed.has(node.session.task_id),
         label: origin === null ? '' : originLabel(t, origin, directory),
         pinned: main !== null && main.pinned_at !== null,

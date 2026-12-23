@@ -502,7 +502,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); only in the rows of GET /v1/workgroups/{wg}/tasks"
+          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); only in the rows of GET /v1/workgroups/{wg}/tasks and in the task rows of GET /v1/orgs/{org}/session-starts (absent from an older hub there)"
         },
         "pr_links": {
           "type": "integer",
@@ -6406,7 +6406,7 @@
     },
     "start_task": {
       "type": "object",
-      "description": "one task of the start tree (ADR-715): its row, the caller's pin (null without one) and its creator (null when the hub knows none)",
+      "description": "one task of the start tree (ADR-715): its row with its attention record (`task.attention`, as in the rows of a task list; null without a record, absent from an older hub), the caller's pin (null without one) and its creator (null when the hub knows none)",
       "properties": {
         "task": {
           "$ref": "#/$defs/task_row"

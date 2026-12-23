@@ -80,8 +80,10 @@ None of them shows the start relation across tasks, nor who created a task.
 
 ## Addendum (2026-12-23): the tasks of a creator in groups by state
 
-A change of the presentation only, approved in the design prototype on 2026-12-23: no new data, no new field, no change of the hub or its API.
+A change of the view approved in the design prototype on 2026-12-23, with one addition to the read.
 Below a creator at the top its tasks stand in up to four groups, "Waiting", "Running", "Not started" and "Finished", each a row of the same windowed list (06-web.md §5.3a).
-The group of a task follows the state its row shows as ring and word (`work_state` of its attention record), so the two never contradict each other; a task without a known state is "Waiting".
+The group of a task follows the state its row shows as ring and word (`work_state` of its attention record), so the two never contradict each other.
+So that a direct visit groups correctly, every task row of `GET /v1/orgs/{org}/session-starts` carries its attention record as the rows of a task list do (the same serializer, one read for the answer, only listed tasks); an older hub leaves it out.
+While a task of a creator has no known state, that creator's tasks stay ungrouped and its head names only how many it started.
 Open at first are the person's own card and, in a card, "Waiting" and "Running"; what the person opens or closes holds over a new read.
 The head of a card ("started 15 tasks · 5 waiting · 2 running") and each group count the rows the read lists below the creator, the rule "started N tasks" already followed, and a cut read shows none of these counts (rule E-58).

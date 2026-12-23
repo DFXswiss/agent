@@ -29,7 +29,29 @@ import {
   type Starts,
   startTree,
 } from '../../../src/core/sessions/starts';
-import { WORK_STATES } from '../../../src/core/store/slices/attention';
+import { type AttentionRow, putAttentionRows, WORK_STATES } from '../../../src/core/store/slices/attention';
+import { workStateIn } from '../../../src/core/tasks/workStates';
+
+/** An attention record as the hub sends it (`attention_row`). */
+const RECORD: AttentionRow = {
+  task_id: 't1',
+  category: 'working',
+  reason: 'working',
+  ref_kind: null,
+  ref_id: null,
+  since: '2026-11-21T12:00:00.000Z',
+  seq: 1,
+  subagents_total: 0,
+  subagents_active: 0,
+  updated_at: '2026-11-21T12:00:00.000Z',
+  agent_state: 'working',
+  since_kind: 'working',
+  overview: 'working',
+  situation: 'working',
+  work_state: 'working',
+  next_action: null,
+  waits_for: null,
+};
 import { putSession, type SessionEntry, type SessionRow, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { sessionRow, taskRow, taskWorld } from '../tasks/world';
 
@@ -229,7 +251,7 @@ describe('the groups of a creator', () => {
     [task(2)]: 'merge',
     [task(3)]: 'noagent',
     [task(4)]: 'waiting',
-    [task(6)]: null,
+    [task(6)]: 'merge',
   };
   const ORDER = [5, 1, 2, 3, 4, 6];
   const stateOf = (taskId: string): string | null => STATES[taskId] ?? null;
@@ -263,18 +285,50 @@ describe('the groups of a creator', () => {
     expect(START_GROUPS).toEqual(['waiting', 'running', 'notstarted', 'finished']);
   });
 
-  it('puts a task without a known state, or with a state this client does not know, into "Waiting"', () => {
-    expect(groupOf(null)).toBe('waiting');
-    expect(groupOf('blocked')).toBe('waiting');
+  it('puts a task without a known state, or with a state this client does not know, into no group', () => {
+    expect(groupOf(null)).toBeNull();
+    expect(groupOf('blocked')).toBeNull();
     // a name of the object's prototype is no state either
-    expect(groupOf('toString')).toBe('waiting');
-    expect(groupOf('')).toBe('waiting');
+    expect(groupOf('toString')).toBeNull();
+    expect(groupOf('')).toBeNull();
+  });
+
+  it('groups no task of a creator while one of them has no known state', () => {
+    const children = startTree(read())[0]!.children;
+    for (const unknown of [null, 'blocked']) {
+      expect(groupTasks(children, (id) => (id === task(6) ? unknown : stateOf(id)))).toBeNull();
+    }
+    // a node without a task (a subagent) has no state either
+    const subagent = startTree(starts())[0]!.children[0]!.children[0]!;
+    expect(groupTasks([subagent], () => 'done')).toBeNull();
+  });
+
+  it('lists the tasks of a creator with a task of unknown state as one list, the head naming only how many', () => {
+    const tree = startTree(
+      read({ sessions: [...ORDER.map((n) => session(30 + n, task(n), null)), session(40, task(1), 31)] }),
+    );
+    const unknown = (id: string) => (id === task(3) ? null : stateOf(id));
+    const lines = startLines(tree, unknown, PERSON, false, (key, atFirst) => (key === id(31) ? true : atFirst));
+    // as before the groups: the head, the tasks in the read's order, a task's subtree as far as it is open
+    expect(shape(lines)).toEqual([
+      ['node', `user:${PERSON}`, true],
+      ...ORDER.flatMap((n) => [['node', id(30 + n), true], ...(n === 1 ? [['node', id(40), true]] : [])]),
+    ]);
+    expect(lines[0]).toMatchObject({ counts: { tasks: 6, states: null } });
+    expect(lines.filter((line) => line.kind === 'node').map((line) => line.row.depth)).toEqual([
+      0, 1, 1, 2, 1, 1, 1, 1,
+    ]);
+    // the state becomes known (the live channel): the groups come
+    const known = startLines(tree, stateOf, PERSON, false, (_key, atFirst) => atFirst);
+    expect(known.some((line) => line.kind === 'group')).toBe(true);
+    // a cut read counts nothing, grouped or not
+    expect(startLines(tree, unknown, PERSON, true, (_key, atFirst) => atFirst)[0]).toMatchObject({ counts: null });
   });
 
   it('keeps the order of the read within a group and leaves out a group without a task', () => {
-    const groups = groupTasks(startTree(read())[0]!.children, stateOf);
+    const groups = groupTasks(startTree(read())[0]!.children, stateOf)!;
     expect(groups.map((item) => [item.group, item.nodes.map(taskOf)])).toEqual([
-      // the waiting tasks in the read's order: merge (T2), waiting (T4), no state (T6)
+      // the waiting tasks in the read's order: merge (T2), waiting (T4), merge (T6)
       ['waiting', [task(2), task(4), task(6)]],
       ['running', [task(1)]],
       ['notstarted', [task(3)]],
@@ -283,11 +337,8 @@ describe('the groups of a creator', () => {
     ]);
     // only finished and waiting tasks: no group "Running" or "Not started"
     const fewer = groupTasks(startTree(read())[0]!.children, (id) => (id === task(5) ? 'done' : 'waiting'));
-    expect(fewer.map((item) => item.group)).toEqual(['waiting', 'finished']);
+    expect(fewer!.map((item) => item.group)).toEqual(['waiting', 'finished']);
     expect(groupTasks([], stateOf)).toEqual([]);
-    // a node without a task (a subagent) has no state: "Waiting", whatever the states say
-    const subagent = startTree(starts())[0]!.children[0]!.children[0]!;
-    expect(groupTasks([subagent], () => 'done')).toEqual([{ group: 'waiting', nodes: [subagent] }]);
     // a pin moves a task to the top of its group: the read lists T4 first now
     const pinned = read({
       tasks: [4, 5, 1, 2, 3, 6].map((n) => ({
@@ -296,7 +347,7 @@ describe('the groups of a creator', () => {
         creator: { kind: 'user' as const, id: PERSON, session: null },
       })),
     });
-    expect(groupTasks(startTree(pinned)[0]!.children, stateOf)[0]!.nodes.map(taskOf)).toEqual([
+    expect(groupTasks(startTree(pinned)[0]!.children, stateOf)![0]!.nodes.map(taskOf)).toEqual([
       task(4),
       task(2),
       task(6),
@@ -344,7 +395,7 @@ describe('the groups of a creator', () => {
       ['group', 'notstarted', 1, false],
       ['group', 'finished', 1, false],
     ]);
-    expect(lines[0]).toMatchObject({ counts: { tasks: 6, waiting: 3, running: 1 } });
+    expect(lines[0]).toMatchObject({ counts: { tasks: 6, states: { waiting: 3, running: 1 } } });
     // the tasks keep their depth below the creator; a group knows its card and its place there
     expect(lines.filter((line) => line.kind === 'node').map((line) => line.row.depth)).toEqual([0, 1, 1, 1, 1]);
     expect(lines.filter((line) => line.kind === 'group').map((line) => [line.key, line.card, line.index])).toEqual(
@@ -367,7 +418,7 @@ describe('the groups of a creator', () => {
       ...[1, 2, 3, 4, 6].map((n) => ['node', id(30 + n), true]),
       ['group', 'finished', 1, false],
     ]);
-    expect(lines[0]).toMatchObject({ counts: { tasks: 6, waiting: 0, running: 0 } });
+    expect(lines[0]).toMatchObject({ counts: { tasks: 6, states: { waiting: 0, running: 0 } } });
   });
 
   it("follows the person's choices: a card or group closed or opened, a task's subagents shown", () => {
@@ -399,7 +450,7 @@ describe('the groups of a creator', () => {
     // a closed card shows its head alone, with its counts
     const closed = startLines(tree, stateOf, PERSON, false, (key, atFirst) => key !== `user:${PERSON}` && atFirst);
     expect(shape(closed)).toEqual([['node', `user:${PERSON}`, false]]);
-    expect(closed[0]).toMatchObject({ counts: { tasks: 6, waiting: 3, running: 1 } });
+    expect(closed[0]).toMatchObject({ counts: { tasks: 6, states: { waiting: 3, running: 1 } } });
     // without an own card the first card is open at first
     const atFirst = (_key: string, open: boolean) => open;
     expect(shape(startLines(tree, stateOf, 'someone else', false, atFirst))).toEqual(
@@ -444,7 +495,7 @@ describe('the groups of a creator', () => {
     const tree = startTree(starts({ sessions: [] }));
     const lines = startLines(tree, stateOf, PERSON, false, (_key, atFirst) => atFirst);
     expect(shape(lines)).toEqual([['node', `user:${PERSON}`, true]]);
-    expect(lines[0]).toMatchObject({ counts: { tasks: 0, waiting: 0, running: 0 } });
+    expect(lines[0]).toMatchObject({ counts: { tasks: 0, states: { waiting: 0, running: 0 } } });
   });
 
   it('groups the tasks below an orchestrator at the top like those below a person', () => {
@@ -554,9 +605,57 @@ describe('the read', () => {
     expect(t.store.getState().tasks.tasks[T2]).toBeUndefined();
   });
 
+  it('puts the attention record each task row brings into the store, as a task list does', async () => {
+    const t = await taskWorld();
+    const record = (task: string, state: string, updated: number): AttentionRow =>
+      ({ ...RECORD, task_id: task, work_state: state, updated_at: at(updated) }) as AttentionRow;
+    // a newer record of T2 is in the store already (the live channel): the read's older one does not replace it
+    putAttentionRows(t.store, t.org, [record(T2, 'done', 90)]);
+    const body = {
+      generated_at: at(100),
+      tasks: [
+        {
+          task: { ...taskRow(t, { task_id: T1 }), attention: record(T1, 'working', 80) },
+          pinned_at: null,
+          creator: null,
+        },
+        {
+          task: { ...taskRow(t, { task_id: T2 }), attention: record(T2, 'waiting', 80) },
+          pinned_at: null,
+          creator: null,
+        },
+        // no record yet, and one from an older hub without the field
+        { task: { ...taskRow(t, { task_id: T3 }), attention: null }, pinned_at: null, creator: null },
+        { task: taskRow(t, { task_id: id(104) }), pinned_at: null, creator: null },
+        // a record of another task is not this task's
+        {
+          task: { ...taskRow(t, { task_id: id(105) }), attention: record(T1, 'done', 99) },
+          pinned_at: null,
+          creator: null,
+        },
+      ],
+      more: 0,
+      sessions: [],
+      sessions_cut: false,
+      totals: { sessions: 0, models: [] },
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
+    const read = await loadStarts(t.context, t.org);
+    const state = t.store.getState();
+    expect(workStateIn(state.attention.rows, T1)).toBe('working');
+    expect(workStateIn(state.attention.rows, T2)).toBe('done');
+    expect(workStateIn(state.attention.rows, T3)).toBeNull();
+    expect(workStateIn(state.attention.rows, id(104))).toBeNull();
+    expect(workStateIn(state.attention.rows, id(105))).toBeNull();
+    expect(state.attention.orgs[T1]).toBe(t.org);
+    // the rows of the read and of the store carry no record (as the rows of a task list)
+    expect(read.tasks.every((item) => !('attention' in item.task))).toBe(true);
+    expect('attention' in state.tasks.tasks[T1]!).toBe(false);
+  });
+
   it('returns the read but puts no task row into the store when the answer comes after a sign-out', async () => {
     const t = await taskWorld();
-    const task = taskRow(t, { task_id: T1 });
+    const task = { ...taskRow(t, { task_id: T1 }), attention: { ...RECORD, task_id: T1 } };
     t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => {
       // a sign-out while the tree is read
       t.store.reset();
@@ -573,6 +672,9 @@ describe('the read', () => {
     expect(read.tasks.map((item) => item.task.task_id)).toEqual([T1]);
     expect(read.sessions).toEqual([session(1, T1, null)]);
     expect(t.store.getState().tasks.tasks).toEqual({});
+    // nor a record, and the read's row comes without it
+    expect(t.store.getState().attention.rows).toEqual({});
+    expect('attention' in read.tasks[0]!.task).toBe(false);
   });
 
   it('refuses an answer outside the contract', async () => {

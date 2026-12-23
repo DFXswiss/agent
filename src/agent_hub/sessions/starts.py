@@ -8,7 +8,9 @@ and the tasks a person pinned to its top.
   DESC`, the list rule of CONTRIBUTING.md), at most `TASKS_MAX`; `more` counts the tasks the limit left out. With
   `task` only that task, whatever its state and age (the agent tool's view of one task; `404 not_found` for a task
   the caller cannot read, an unknown one and one of another organization alike). Every task comes with its row
-  (`task_row`), the caller's pin (`pinned_at`, null without one) and its `creator`; `sessions` lists the sessions of
+  (`task_row`, with the task's `attention` record as in the rows of a task list - `with_attention`, one read for the
+  answer, null without a record; only listed tasks, so only of workgroups the caller reads), the caller's pin
+  (`pinned_at`, null without one) and its `creator`; `sessions` lists the sessions of
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
   and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
@@ -44,6 +46,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention.read import DONE_WINDOW, readable_workgroups
+from agent_hub.attention.store import with_attention
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -158,6 +161,9 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
     listed = [row[4] for row in found]
     taken = connection.execute(_SESSIONS, (listed, SESSIONS_MAX + 1)).fetchall()
     sessions = sorted(taken[:SESSIONS_MAX], key=lambda row: (row[4], row[0]))
+    # each listed task's row carries its attention record as the rows of a task list do (`with_attention`: one read
+    # for the page, null without a record), so the page shows the hub's state of every task from this read alone
+    task_rows = with_attention(connection, [rows.task_row_json(row[4:]) for row in found])
     # the figures of the page's head, counted by the database over every session of the listed tasks (also those the
     # cut left out of `sessions`): the client counts nothing (owner rule 2026-12-10)
     by_model = connection.execute(
@@ -172,11 +178,11 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         "generated_at": format_time(now),
         "tasks": [
             {
-                "task": rows.task_row_json(row[4:]),
+                "task": task_row,
                 "pinned_at": None if row[0] is None else format_time(row[0]),
                 "creator": None if row[1] is None else creators[(row[1], row[2], row[3])],
             }
-            for row in found
+            for row, task_row in zip(found, task_rows, strict=True)
         ],
         "more": total - len(found),
         "sessions": [start_session(row) for row in sessions],

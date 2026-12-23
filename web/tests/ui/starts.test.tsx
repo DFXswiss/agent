@@ -57,9 +57,35 @@ const node = (n: number, task: string, parent: number | null, model: string | nu
   created_at: at(n),
 });
 
-/** The hub of the test: the tasks with their creators, the sessions and the pins of the person (central, E-50). */
+/** The attention record of a task as the hub sends it in the task's row (`attention_row`), with its state. */
+const record = (task: string, state: WorkState, updated = at(0)): AttentionRow => ({
+  task_id: task,
+  category: 'needs_decision',
+  reason: 'merge',
+  ref_kind: null,
+  ref_id: null,
+  since: at(0),
+  seq: 1,
+  subagents_total: 0,
+  subagents_active: 0,
+  updated_at: updated,
+  agent_state: 'merge',
+  since_kind: 'needs_decision',
+  overview: 'waiting',
+  situation: 'merge',
+  work_state: state,
+  next_action: null,
+  waits_for: null,
+});
+
+/** The hub of the test: the tasks with their creators and states, the sessions and the pins of the person (central,
+ *  E-50). */
 class Hub {
   readonly pins = new Map<string, string>();
+  /** The state of each task on its attention record, sent in the task's row (no entry or null: no record). */
+  readonly states = new Map<string, WorkState | null>();
+  /** An older hub: its task rows carry no `attention` at all. */
+  legacy = false;
   sessions: Session[] = [];
   tasks: { task: Record<string, unknown>; creator: unknown }[] = [];
   more = 0;
@@ -90,7 +116,14 @@ class Hub {
       const only = new URLSearchParams(target.split('?')[1] ?? '').get('task');
       const tasks = this.tasks
         .filter((item) => only === null || item.task.task_id === only)
-        .map((item) => ({ ...item, pinned_at: this.pins.get(item.task.task_id as string) ?? null }))
+        .map((item) => {
+          const id = item.task.task_id as string;
+          const state = this.states.get(id) ?? null;
+          // each row with its record as of the read (`updated_at` the read's time), as the hub reads it
+          const attention = state === null ? null : record(id, state, at(this.clock));
+          const task = this.legacy ? item.task : { ...item.task, attention };
+          return { ...item, task, pinned_at: this.pins.get(id) ?? null };
+        })
         .sort(
           (a, b) =>
             Number(b.pinned_at !== null) - Number(a.pinned_at !== null) ||
@@ -140,6 +173,8 @@ async function setup(): Promise<{ t: TaskWorld; hub: Hub }> {
     { task: row(T2, 2), creator: { kind: 'agent', id: AGENT, session: node(30, T3, null, FABLE) } },
     { task: row(T3, null), creator: { kind: 'agent', id: AGENT, session: null } },
   ];
+  // the three wait (their records come with the read)
+  for (const task of [T1, T2, T3]) hub.states.set(task, 'waiting');
   // the title of T1 as the event reader verified it; T2 and T3 have none in this browser
   const title: EventEntry = {
     org: t.org,
@@ -651,28 +686,8 @@ describe('who started whom', () => {
 describe('the groups of a creator', () => {
   const T4 = '0190f000-0000-7000-8000-000000000104';
   const T5 = '0190f000-0000-7000-8000-000000000105';
-  /** The state of a task as the hub names it on its attention record (the ring and word of its row). */
-  const record = (task: string, state: WorkState | null): AttentionRow => ({
-    task_id: task,
-    category: 'needs_decision',
-    reason: 'merge',
-    ref_kind: null,
-    ref_id: null,
-    since: at(0),
-    seq: 1,
-    subagents_total: 0,
-    subagents_active: 0,
-    updated_at: at(0),
-    agent_state: 'merge',
-    since_kind: 'needs_decision',
-    overview: 'waiting',
-    situation: 'merge',
-    work_state: state,
-    next_action: null,
-    waits_for: null,
-  });
-
-  /** Five tasks of the person, one per state, in the read's order T2, T1, T3, T4, T5 (no pin yet). */
+  /** Five tasks of the person, one per state, in the read's order T2, T1, T3, T4, T5 (no pin yet); the states only on
+   *  the hub, which sends them with the read: the browser's attention slice is empty (a direct visit of the page). */
   async function grouped(): Promise<{ t: TaskWorld; hub: Hub }> {
     const { t, hub } = await setup();
     const mine = { kind: 'user', id: t.me.id, session: null };
@@ -681,21 +696,29 @@ describe('the groups of a creator', () => {
       creator: mine,
     }));
     hub.sessions = [node(1, T1, null), node(2, T2, null), node(3, T3, null), node(4, T4, null), node(5, T5, null)];
-    putAttentionRows(t.store, t.org, [
-      record(T1, 'waiting'),
-      record(T2, 'merge'),
-      record(T3, 'working'),
-      record(T4, 'noagent'),
-      record(T5, 'done'),
-    ]);
+    hub.states.clear();
+    for (const [task, state] of [
+      [T1, 'waiting'],
+      [T2, 'merge'],
+      [T3, 'working'],
+      [T4, 'noagent'],
+      [T5, 'done'],
+    ] as const)
+      hub.states.set(task, state);
+    expect(t.store.getState().attention.rows).toEqual({});
     return { t, hub };
   }
 
-  it('shows the tasks in their groups by the state their rows show, "Waiting" and "Running" open', async () => {
+  it('groups the tasks of a direct visit from the read alone, "Waiting" and "Running" open', async () => {
     const { t } = await grouped();
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
     const me = `user:${t.me.id}`;
+    // grouped from the one read: no other request, no record put by hand (`loadStarts` puts the records into the store
+    // before it hands the tree to the page)
+    expect(screen.getAllByTestId('starts.group').length).toBe(4);
+    expect(starts(t.client, t)).toHaveLength(1);
+    expect(t.client.calls.filter((call) => /\/tasks(\?|$)/.test(call.target))).toEqual([]);
     expect(groups()).toEqual([
       [me, 'waiting', 2, true],
       [me, 'running', 1, true],
@@ -710,8 +733,23 @@ describe('the groups of a creator', () => {
     // the head: how many it started, how many wait and run
     const head = screen.getByTestId('starts.origin');
     expect(within(head).getByTestId('starts.started').textContent).toBe('started 5 tasks');
-    expect(within(head).getByTestId('starts.head.waiting').textContent).toBe('· 2 waiting');
-    expect(within(head).getByTestId('starts.head.running').textContent).toBe('· 1 running');
+    expect(within(head).getByTestId('starts.head.waiting').textContent).toBe('2 waiting ·');
+    expect(within(head).getByTestId('starts.head.running').textContent).toBe('1 running');
+    // each part keeps its words on one line with the separator after it: a line never starts with "·"
+    expect(within(head).getByTestId('starts.head.counts').textContent).toBe('started 5 tasks · 2 waiting · 1 running');
+    const parts = within(head).getByTestId('starts.head.counts').querySelectorAll(':scope > span');
+    expect([...parts].map((part) => [part.className, (part.textContent ?? '').startsWith('·')])).toEqual([
+      ['inline-block whitespace-nowrap', false],
+      ['inline-block whitespace-nowrap', false],
+      ['inline-block whitespace-nowrap', false],
+    ]);
+    // a task's row: the menu right after the title, the facts after it on a phone (`order-last`)
+    const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(2))!;
+    const children = [...row.children];
+    const menu = children.findIndex((child) => child.querySelector('[data-testid="starts.row.more"]') !== null);
+    const title = children.findIndex((child) => child.querySelector('[data-testid="starts.task"]') !== null);
+    expect(menu).toBeGreaterThan(title);
+    expect(children.slice(title + 1, menu).every((child) => child.className.includes('max-md:order-last'))).toBe(true);
     // the group row: its label, its count and its disclosure in one button, a divider above every group but the first
     const toggle = groupToggle(me, 'notstarted');
     expect(toggle.tagName).toBe('BUTTON');
@@ -722,12 +760,8 @@ describe('the groups of a creator', () => {
   });
 
   it('leaves out a part of the head and a group without a task, and opens the first group when none waits or runs', async () => {
-    const { t } = await grouped();
-    putAttentionRows(
-      t.store,
-      t.org,
-      [T1, T2, T3].map((task) => record(task, 'done')),
-    );
+    const { t, hub } = await grouped();
+    for (const task of [T1, T2, T3]) hub.states.set(task, 'done');
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
     const me = `user:${t.me.id}`;
@@ -739,24 +773,47 @@ describe('the groups of a creator', () => {
     const head = screen.getByTestId('starts.origin');
     expect(within(head).queryByTestId('starts.head.waiting')).toBeNull();
     expect(within(head).queryByTestId('starts.head.running')).toBeNull();
-    expect(within(head).getByTestId('starts.started').textContent).toBe('started 5 tasks');
+    expect(within(head).getByTestId('starts.head.counts').textContent).toBe('started 5 tasks');
   });
 
-  it('puts a task without a known state into "Waiting", so that it does not disappear', async () => {
-    const { t } = await grouped();
-    putAttentionRows(t.store, t.org, [record(T5, null)]);
+  it("shows a creator's tasks ungrouped while one has no known state, the other creators grouped", async () => {
+    const { t, hub } = await grouped();
+    // T5 has no record; an agent's task with a record stands in a card of its own
+    hub.states.set(T5, null);
+    const T6 = '0190f000-0000-7000-8000-000000000106';
+    hub.tasks.push({
+      task: taskRow(t, { task_id: T6, number: 9 }),
+      creator: { kind: 'agent', id: AGENT, session: null },
+    });
+    hub.sessions.push(node(6, T6, null));
+    hub.states.set(T6, 'working');
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
-    expect(listed()).toEqual([
-      `user:${t.me.id}`,
-      '[waiting]',
-      sid(2),
-      sid(1),
-      sid(5),
-      '[running]',
-      sid(3),
-      '[notstarted]',
-    ]);
+    const me = `user:${t.me.id}`;
+    // as before the groups: one list in the read's order, the head only "started 5 tasks"
+    expect(listed()).toEqual([me, sid(2), sid(1), sid(3), sid(4), sid(5), `agent:${AGENT}`]);
+    const head = screen.getAllByTestId('starts.origin')[0]!;
+    expect(within(head).getByTestId('starts.head.counts').textContent).toBe('started 5 tasks');
+    // T5 shows no ring, and no group or "waiting" counts it
+    const unknown = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(5))!;
+    expect(within(unknown).queryByTestId('starts.state')).toBeNull();
+    fireEvent.click(within(nodes().at(-1)!).getByTestId('starts.toggle'));
+    expect(listed().slice(-3)).toEqual([`agent:${AGENT}`, '[running]', sid(6)]);
+    // the record arrives (the live channel): the groups come, nothing else is read
+    act(() => putAttentionRows(t.store, t.org, [record(T5, 'done', at(500))]));
+    expect(listed().slice(0, 3)).toEqual([me, '[waiting]', sid(2)]);
+    expect(starts(t.client, t)).toHaveLength(1);
+  });
+
+  it('reads the answer of an older hub without records as before the groups', async () => {
+    const { t, hub } = await grouped();
+    hub.legacy = true;
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    expect(screen.queryByTestId('starts.error')).toBeNull();
+    expect(listed()).toEqual([`user:${t.me.id}`, sid(2), sid(1), sid(3), sid(4), sid(5)]);
+    expect(screen.getByTestId('starts.head.counts').textContent).toBe('started 5 tasks');
+    expect(screen.queryAllByTestId('starts.state')).toEqual([]);
   });
 
   it('opens and closes a group with its button, the focus staying on it', async () => {
@@ -804,7 +861,7 @@ describe('the groups of a creator', () => {
     expect(listed()).toEqual(before);
     // T1 runs now, and the tree is read again: T1 stands in "Running", open at first, with its subagents shown as the
     // person chose; the agent's card stays open
-    act(() => putAttentionRows(t.store, t.org, [record(T1, 'working')]));
+    hub.states.set(T1, 'working');
     hub.clock += 60;
     const later = screen.getByTestId('starts.as-of').textContent;
     fireEvent.click(screen.getByTestId('starts.reload'));
@@ -857,7 +914,7 @@ describe('the groups of a creator', () => {
     expect(listed()).toEqual([top, '[waiting]', sid(1), '[running]', sid(3)]);
     const head = screen.getAllByTestId('starts.session')[0]!;
     expect(within(head).getByTestId('starts.started').textContent).toBe('started 2 tasks');
-    expect(within(head).getByTestId('starts.head.waiting').textContent).toBe('· 1 waiting');
+    expect(within(head).getByTestId('starts.head.counts').textContent).toBe('started 2 tasks · 1 waiting · 1 running');
   });
 });
 

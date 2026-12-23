@@ -1,5 +1,6 @@
 """U-HUB-starts (reads and pins): `GET /v1/orgs/{org}/session-starts` - the whole start tree of an organization in one
-request (three levels below a main session), the creator of each task (a person, an agent, an orchestrator session
+request (three levels below a main session), each task's attention record as a task list delivers it, the creator
+of each task (a person, an agent, an orchestrator session
 only where the caller reads it), the window of the tasks (open, closed within a day, pinned), their order (pinned
 first, then the newest activity), the limits and the view of one task - and the caller's pin, `PUT` / `DELETE
 /v1/tasks/{task}/pin`, stored centrally with its audit rows. The rights: a workgroup the caller cannot read never shows
@@ -8,6 +9,7 @@ against its contract by the test client."""
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Any
 
@@ -112,6 +114,41 @@ def test_a_workgroup_the_caller_cannot_read_never_shows_up(situation: Situation)
     # a stranger of the org and an unknown org alike
     assert starts(scene.stranger, situation.desk.org).status_code == 404
     assert starts(reader, new_id()).status_code == 404
+
+
+def test_every_task_carries_its_attention_record_as_in_a_task_list(situation: Situation) -> None:
+    """The record of each listed task comes in the same read, in the form of the rows of a task list (the same
+    serializer), null without a record; a task of a workgroup the caller cannot read is not listed, so neither is its
+    record (03-api.md section 4.6, ADR-715 addendum of 2026-12-23)."""
+    scene = situation.scene
+    reader, writer = scene.reader, scene.writer
+    working, _main = situation.working()
+    situation.hub.clock.advance(1)
+    bare = task(situation)  # a task without a record
+    session(situation, bare)
+    hidden = hidden_workgroup(situation)
+    secret = task(situation, wg=hidden)
+    session(situation, secret, wg=hidden)
+    situation.insert_record(secret, hidden, writer.id, ("working", "working"), situation.hub.clock())
+    body = tree(situation, reader)
+    records = {row["task"]["task_id"]: row["task"]["attention"] for row in body["tasks"]}
+    assert set(records) == {working, bare}
+    assert records[bare] is None
+    assert records[working] is not None
+    assert records[working]["task_id"] == working
+    assert records[working]["work_state"] == "working"
+    # exactly what the task list of the workgroup delivers for the same task
+    listed = reader.browser.get(f"/v1/workgroups/{situation.desk.wg}/tasks")
+    assert listed.status_code == 200, listed.text
+    in_list = {row["task_id"]: row["attention"] for row in listed.json()["tasks"]}
+    assert records[working] == in_list[working]
+    # the task of the hidden workgroup is listed with its record only for a caller who reads that workgroup
+    assert secret not in json.dumps(body)
+    full = {row["task"]["task_id"]: row["task"]["attention"] for row in tree(situation, writer)["tasks"]}
+    assert full[secret]["task_id"] == secret
+    assert full[secret]["work_state"] == "working"
+    # the view of one task carries its record as well
+    assert tree(situation, reader, task=working)["tasks"][0]["task"]["attention"] == records[working]
 
 
 def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) -> None:
