@@ -3,7 +3,7 @@
 Status: Proposed (2026-12-21); the concept of step 1 of rule [E-94](../KONZEPT.md#e-94), which the owner decided on 2026-12-21.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the pull requests of section 5.
 Built: W1 (#1964) - every event accepted and every accepted delivery stored whole and in the clear (`hub.github_delivery_raw`), the readers of today fed after the commit by the job `webhooks.relay`, the test double covering every event, and the figures of section 7 measured ([measurements/github-webhooks.md](../measurements/github-webhooks.md), "W1"); the body limit stays 1 MiB.
-Open: W2, W3, W4 and the raise of the body limit of section 4.6.
+Open: W3, W4, the owner's steps at GitHub of W2 and the raise of the body limit of section 4.6.
 Built on 2026-12-22: W2 (#2092, ADR-2032 S2) - the hook kinds of section 4.3 behind the switch `github_hook_kinds` and the runbook of section 6 ([hub-operation.md](../runbooks/hub-operation.md) section 2.4); the owner's steps at GitHub are still open.
 Amended on 2026-12-22: step 2, the use of the stored deliveries, has its proposed decision in [ADR-2032](2032-webhook-deliveries-replace-github-reads.md), which takes W2, W3 and W4 into its packages S2, S1 and S0.
 

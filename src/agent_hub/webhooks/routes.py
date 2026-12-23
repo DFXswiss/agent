@@ -200,7 +200,7 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     checked = _check(hook, payload, event, owner, kinds)
     if isinstance(checked, str):
         raise await _refuse(context, checked)
-    if app_path and checked is None and owner is None:  # the App webhook's own ping: its row is the App's account's
+    if app_path and checked is None:  # the App webhook's own ping: its row is the App's account's, whatever it names
         owner = hook.owner
     raw = store.Raw(
         delivery_id,

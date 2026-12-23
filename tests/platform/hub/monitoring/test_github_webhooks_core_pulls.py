@@ -20,7 +20,7 @@ from agent_doubles.github.repos import CheckRun, Pull, Repo
 from agent_hub.pulls import handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue, Key
-from agent_hub.webhooks import deliveries
+from agent_hub.webhooks import deliveries, relay
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import (
@@ -125,7 +125,7 @@ def test_a_signed_delivery_changes_the_stored_pull_request_at_once(watch: Watch,
 
 
 def test_an_app_hook_s_delivery_is_stored_and_fed_but_never_handed_to_the_pull_reader(
-    watch: Watch, queue: DirtyQueue
+    watch: Watch, queue: DirtyQueue, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-2032 S2, the main session's decision on finding 1 of Review 1 of #2092: until S5 a delivery that came through
     an `app` hook - accepted on an organization's unverified binding - is stored and fed to the platform devices, but
@@ -153,6 +153,13 @@ def test_an_app_hook_s_delivery_is_stored_and_fed_but_never_handed_to_the_pull_r
     assert send(watch, through_owner).status_code == 200
     assert state(watch) == [(12, "01a274bd - Add a thing", False, "open", HEAD, "none", "waiting", "delivery")]
     assert waiting(queue) == [(Key.pull(repo_id, 12), frozenset({"pull_request"}))]
+    assert counts(watch)[("handoff_skipped", "app_hook")] == 1
+    # the one step S5 lifts: with `APP_HOOK_HANDOFF` on, an `app` hook's delivery is handed on like an owner hook's
+    monkeypatch.setattr(relay, "APP_HOOK_HANDOFF", True)
+    renamed = gh.pull_request(repo(), pull(title="01a274bd - Renamed"), "edited", 1100)
+    handed = gh.deliver("pull_request", of_installation(renamed, BOUND), secret_of(app_hook))
+    assert send(watch, handed).status_code == 200
+    assert [row[1] for row in state(watch)] == ["01a274bd - Renamed"]
     assert counts(watch)[("handoff_skipped", "app_hook")] == 1
 
 

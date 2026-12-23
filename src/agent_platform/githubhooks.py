@@ -29,7 +29,9 @@ from agent_platform.eventio import uuid_argument
 
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
 APP_ID_RE = re.compile(r"^[1-9][0-9]{0,15}$")
-"""A GitHub App's numeric ID as `--app` takes it: at most 16 digits, the length of 2^53-1, the hub's bound."""
+"""A GitHub App's numeric ID as `--app` takes it: at most 16 digits, the length of 2^53-1; `MAX_APP_ID` bounds it."""
+MAX_APP_ID = 2**53 - 1
+"""The hub's bound of an App's ID (a safe integer, `POST /v1/platform/github-hooks`)."""
 CREATED = ("id", "owner", "url", "content_type", "events", "secret", "rotated")
 KINDS = ("kind", "app_id")
 """Printed when the hub names them: a hub before the kinds (ADR-2032 S2) answers neither, and its hook is an owner's."""
@@ -41,7 +43,7 @@ def create(account: Account, owner: str, app_id: str | None = None) -> dict[str,
         raise PlatformError("invalid_argument", field="owner")
     body: dict[str, Any] = {"owner": owner}
     if app_id is not None:
-        if APP_ID_RE.fullmatch(app_id) is None:
+        if APP_ID_RE.fullmatch(app_id) is None or int(app_id) > MAX_APP_ID:
             raise PlatformError("invalid_argument", field="app")
         body.update(kind="app", app_id=int(app_id))
     answer = account.call("POST", "/v1/platform/github-hooks", body)
