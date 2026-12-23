@@ -196,11 +196,13 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   They read the Review 1 record of the head from the hub instead.
   Every place reads it through one call of the Agent API, `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` (`src/agent_hub/pulls/device_reviews.py`, `src/agent_runner/github/review_records.py`).
   The existing read of a pull request, `GET /v1/device/core-pulls/...`, does not fit: it needs a session and a number, and the CI controller, the approval gate and the hold of the full suite have no session or know only the head.
-  The hub decides and the device applies its answer: `records` false while the switch is off or for a repository that is no listed coordinated core repository, and then the comments decide as before.
+  The hub decides and the device applies its answer: `records` false while the switch is off or for a repository that is no listed coordinated core repository, and then the comments decide exactly as before.
+  With `records` true only the record holds: no place falls back to a comment, and no comment counts.
   With `records` true the answer names, per run, whether a record of exactly that head exists, the time of the record, its merge blockers, the model of Review 2 and whether the hub counts it and finds it clean, as the review columns count it.
   The answer names no auto-merge class: the record keeps none yet, and no place of a device needs it.
   Without a number the answer is for the one pull request whose current head is the head; an earlier head or a head of two pull requests then names no pull request and no review, so the place holds.
-  A device asks only while its device state names the switch on (`limits.records_decide`); a device that has not read the state since its start, and every device of an older hub, decides by the comments as before.
+  A device learns the switch from its device state (`limits.records_decide`) and asks only while that names it on; with the switch off it makes no further call, so nothing changes.
+  Until a device has read its state once after its start it knows no switch on; that is the only time a device of a hub with the switch on still reads the comments.
   While the switch is on, a read that fails (no connection, a refusal, an answer outside the contract) counts no review: the place holds and names why.
 - The switch `records_decide` is one line for the hub, like every switch, and acts per repository: only on a repository whose Ready, CI and merge the hub decides, a listed one marked `hub.core_repo.coordinated` (an entry of `core_repos.json`), the scope of the hub's flow and of the stored decision.
   A repository the hub reads only for the overview keeps deciding by its comments, also with the switch on.
@@ -613,7 +615,7 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_runner/workvm/full_suite.py:112`: a device holds the full suite until a succeeded `github.comment` of the head counted as a defect-free Review 1.
   Replaced by: the Review 1 record of the head, read from the hub.
   Precondition: the switch `records_decide`.
-  Built: `refusal` (`src/agent_runner/workvm/full_suite.py:162`) reads the hub's answer for the bundled head before the comments, for `test.run` and `workvm_exec`; with records deciding only a clean Review 1 record of that head lets the run start (`held_by_records`, `src/agent_runner/workvm/full_suite.py:152`).
+  Built: `refusal` (`src/agent_runner/workvm/full_suite.py:162`) reads the hub's answer for the bundled head, for `test.run` and `workvm_exec`; with records deciding only a clean Review 1 record of that head lets the run start and no comment is read (`held_by_records`, `src/agent_runner/workvm/full_suite.py:152`).
   The CI controller's own question to the runner still reads the comment; it follows with the controller.
 - `src/agent_runner/github/a38_report.py:84`: a local CI report is posted only when its run started after the defect-free Review 1 comment of the head.
   Replaced by: the time of the Review 1 record of the head.
@@ -621,7 +623,7 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_runner/github/label_ci.py:197`, with the hub's check `src/agent_hub/operations/labels.py:70`: a device reads the comments for a defect-free Review 1 of the current head before an operation may add the label `ci`.
   Replaced by: the Review 1 record of the head, until the label starts nothing in the repository (below).
   Precondition: the switch `records_decide`.
-  Built: with records deciding, the fact `review1` is the hub's count of a clean Review 1 record of the current head (`_head_facts`, `src/agent_runner/github/label_ci.py:230`), and a failed read names it unknown, so the hub's check refuses; the check itself stays as it is.
+  Built: with records deciding, the fact `review1` is the hub's count of a clean Review 1 record of the current head (`_head_facts`, `src/agent_runner/github/label_ci.py:230`) and no comment is read, and a failed read names it unknown, so the hub's check refuses; the check itself stays as it is.
 - `src/agent_runner/github/review_rule.py:214`: the merge pre-check of a device reads the review comments at the head ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   Replaced by: the review records of the head, which the hub's merge reads ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
   Precondition: the switch `records_decide`.
