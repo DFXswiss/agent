@@ -471,6 +471,22 @@ def _repo_of(connection: Any, org: UUID, repo: UUID) -> None:
         raise HubError("not_found")
 
 
+def _owned(connection: Any, org: UUID, task: UUID | None, todos: list[UUID]) -> None:
+    """`not_found` unless every to-do of `todos` is a to-do of the task `task` of the organization `org`, read by their
+    keys without a lock before anything is written."""
+    owned = connection.execute(TODOS_OWNED, {"ids": todos, "task": task, "org": org}).fetchone()
+    if int(owned[0]) != len(todos):
+        raise HubError("not_found")
+
+
+def _reopen_done(connection: Any, org: UUID, task: UUID, todos: list[UUID], now: datetime) -> None:
+    """The done to-dos `todos` of the task `task` of the organization `org` open again; `conflict` (reason
+    `todo_state`) for one that is not done."""
+    found = connection.execute(REOPEN_DONE, {"now": now, "ids": todos, "task": task, "org": org}).fetchall()
+    if len(found) != len(todos):
+        raise _refuse("conflict", "todo_state")
+
+
 def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = None) -> Stored:
     """Store a record with its findings and the to-dos they open (module docstring)."""
     _check(new)
@@ -494,9 +510,7 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
         if pull is None or pull[0] != new.org:
             raise HubError("not_found")
         if reopened:  # only with a `todo_task` (checked above)
-            owned = connection.execute(TODOS_OWNED, {"ids": reopened, "task": todo_task, "org": new.org}).fetchone()
-            if int(owned[0]) != len(reopened):
-                raise HubError("not_found")
+            _owned(connection, new.org, todo_task, reopened)
         inserted = connection.execute(
             INSERT_RECORD,
             {
@@ -522,11 +536,7 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
             raise _refuse("conflict", "review_recorded")
         if todo_task is not None and todo_findings:
             if reopened:
-                found = connection.execute(
-                    REOPEN_DONE, {"now": new.at, "ids": reopened, "task": todo_task, "org": new.org}
-                ).fetchall()
-                if len(found) != len(reopened):
-                    raise _refuse("conflict", "todo_state")
+                _reopen_done(connection, new.org, todo_task, reopened, new.at)
             if opening:
                 start = int(connection.execute(NEXT_POSITION, (todo_task,)).fetchone()[0])
                 ids = sorted(_new_id(new.at) for _ in opening)
