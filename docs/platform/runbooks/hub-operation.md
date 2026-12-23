@@ -322,7 +322,7 @@ The checks read stored columns and counts only, never a body, over the hub's rea
 It keeps the App's webhook on an `owner` hook; its only deadline is the one between steps 3 and 3a.
 
 - **Step 0:** The switch `github_hook_kinds` is on in production; nothing for anybody to do at GitHub.
-  Its activation pull request, #2185, is merged into `develop` (2026-12-23) but not yet released to production: step 0 holds once the release that carries that merge to production (the release pull requests `develop` → `staging` → `main` and the production hub's deploy of `main`) is out.
+  It holds once the production hub runs a release of `main` whose `src/agent_hub/features.json` has the switch on for `prd` (its activation pull request is #2185); check: `GET /v1/config` of the production hub answers `features.github_hook_kinds` `true`.
   It is the precondition of step 2 only; every other step of this part needs nothing merged or released.
   Check: the refusals by reason of the day before and after that release differ by no new reason, and the main organization's `owner` hook keeps a growing `last_delivery_at`.
   Way back: a pull request that sets the switch's production line back, released the same way; this way back holds only before the later step 5.
@@ -379,7 +379,7 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
 *The later part, after S5 is active in production.*
 
 - **Step 5:** The App's webhook moves to the `app` hook (the App's owner, at GitHub, the App's settings → Webhook): the secret of step 2, or of a new `app` hook made then.
-  Precondition: package S5 is released in production with the relay handing an `app` hook's deliveries to the pull reader (`APP_HOOK_HANDOFF` on), the switch `github_hook_kinds` is on there, step 4's check holds, and step 1's check holds.
+  Precondition: package S5 is released in production with the relay handing an `app` hook's deliveries to the pull reader (`APP_HOOK_HANDOFF` on), step 0's check holds, step 4's check holds, and step 1's check holds.
   Check, within minutes: the first real delivery gives the `app` hook a `last_delivery_at`, its target query shows `integration`, the main organization's new `owner` hook keeps `organization` only, no new `signature` refusal appears, `installation` refusals count only installations no organization chose, and `handoff_skipped` with the reason `app_hook` does not grow.
   A `ping` is no general check here: GitHub lists a delivery for three days only, and a `ping` the hub stored already is refused with the reason `replay` (`409`); only a `ping` of the App's webhook listed within three days and not yet stored could be sent again from its "Recent Deliveries".
   Way back: a new `owner` hook of the main organization (step 3), whose secret goes into the App's webhook and into the organization webhook within its day.

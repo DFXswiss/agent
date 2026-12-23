@@ -747,8 +747,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.
   So `hub.github_delivery_count` can reach no refusal with the reason `owner` for an installed and bound owner, and `installation` counts what no public organization bound.
 - Amended on 2026-12-23: the owner decided O-3 yes (section 10), so the steps of section 7 include the organization permissions, Members and Administration at read and Webhooks at write.
-  The activation of `github_hook_kinds` beyond the development hub no longer waits for that decision; it keeps its technical conditions.
-  Amended on 2026-12-23: the activation for staging and production (#2185) is merged into `develop`; the switch is on in staging and production from the release that carries that merge, and runbook section 2.4 says what waits for that release.
+  The activation pull request of `github_hook_kinds` (#2185) no longer waits for that decision; it keeps its technical conditions.
+  Amended on 2026-12-23: the activation for staging and production (#2185) is merged; the switch's value per environment is its line in `src/agent_hub/features.json` on the branch that environment runs, and runbook section 2.4 says what waits for it.
 
 ### S3: the projector and the pull request part of the mirror
 
