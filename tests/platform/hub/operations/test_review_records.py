@@ -304,7 +304,7 @@ def test_where_the_hub_keeps_no_row_the_verdict_stands_without_a_record(
     ops: Ops, change: dict[str, Any], reason: str
 ) -> None:
     """`not_core` and `not_kept` refuse nothing: the verdict is accepted as without the facts, no record is stored,
-    and the answer names the reason - also on a repetition - so the session knows its review stays a comment."""
+    and the answer names the reason - also on a repetition - so the session knows that no record was stored."""
     task, session = ops.session()
     seed(ops, task)
     body = verdict(ops, session, **change)

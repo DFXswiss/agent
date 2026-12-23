@@ -227,7 +227,8 @@ class Decision:
     """`review.verdict` with `record`: the hub stored the review record its registration named (check H3f)."""
     record_refused: str | None = None
     """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
-    refusal, with an accepted verdict `not_core` or `not_kept` (the review stays a comment); the session reads its
+    refusal, with an accepted verdict `not_core` (the review stays a comment) or `not_kept` (the session rules say what
+    follows); the session reads its
     sentence (`operations.review_record.message`)."""
     review_ended: bool = False
     """A refusal `params_invalid` of a `github.comment` or `web.request` by check H3b because the switch

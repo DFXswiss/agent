@@ -61,7 +61,10 @@ def test_every_reason_has_its_sentence() -> None:
         assert record.message(reason).startswith(f"review_record={reason}: ")
     assert record.message("a_later_reason") == f"review_record=a_later_reason: {record.UNKNOWN_SENTENCE}"
     assert "stays a comment" in record.message("not_core")
-    assert "stays a comment" in record.message("not_kept")
+    # Review 2 of #2364, D3: the runner does not know whether records decide, so `not_kept` names what happened and
+    # leaves the next step to the session rules (section "Review records" / "Where records decide")
+    assert record.message("not_kept").endswith("so it stored no review record; the session rules say what follows.")
+    assert "stays a comment" not in record.message("not_kept")
 
 
 def test_a_refusal_of_h3f_fails_the_verdict_with_its_sentence() -> None:
