@@ -44,10 +44,11 @@ blockers), the comparison with the review comment of the same head and run when 
 answers `review_record: {accepted: true}`. While the switch `records_decide` is on, the record decides right after it is
 stored, in the same transaction (`store.decide_review`, only in a listed coordinated repository): the row of
 `hub.core_review` with the record as its source, the review columns of `hub.core_pull` from the records of the current
-head and their change rows, and for a clean Review 1 the dispatch of the head's light checks as the flow's intent; the
-frame `pulls` of the organization goes out after the commit when the review columns changed. The reader then parses no
-review comment into them (`agent_hub.pulls.store.write_pull`). Off, the record writes no row of `hub.core_review` and no
-review column, which the review comment alone keeps writing.
+head and their change rows, and for a clean Review 1 the dispatch of the head's light checks as the flow's intent (only
+while `hub_pr_orchestration` is on and the repository has a release chain); the frame `pulls` of the organization goes
+out after the commit when the review columns changed. The reader then parses no review comment into them
+(`agent_hub.pulls.store.write_pull`). Off, the record writes no row of `hub.core_review` and no review column, which the
+review comment alone keeps writing.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided

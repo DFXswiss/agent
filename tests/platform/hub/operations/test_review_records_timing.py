@@ -9,10 +9,15 @@ record while `records_decide` is on (`store.decide_review`: the repository's sco
 `hub.core_review` `INSERT_REVIEW`, and `agent_hub.pulls.records.write_reviews` - the pull request's row `PULL`, the
 repository `REPO`, the review rows of the head's records `HEAD_REVIEWS`, their counts `RECORD_COUNTS`, the update of
 the review columns `WRITE` and its change rows `CHANGE`), and the comparison with the review comment of the head
-(`store.compare_with_comment`, `AGREEMENT`). The state measured is the test hub's own, every feature on, so
-`records_decide` is on and every accepted record decides; off, the registration runs a subset of these statements. A
-repetition answers what its registration decided, read with the audit row the repetition reads anyway (no statement of
-its own); the same verdict under a new operation ID is the dedupe slot's `duplicate`.
+(`store.compare_with_comment`, `AGREEMENT`). For a Review 1 without a merge blocker, while `hub_pr_orchestration` is on
+and the repository has a release chain, `decide_review` also plans and records the dispatch of the head's light checks
+(`agent_hub.prflow.jobs.plan_record`: the pull request `prflow.store.read_pull` and the assessment of its head
+`FactsAssessor(records=True).assess`; `record_planned`: the intent `prflow.store.record_new`). The state measured is
+the test hub's own, every feature on, so `records_decide` is on and every accepted record decides, and the seeded
+repository gets a chain (`flow.chains`, as `tests/platform/hub/records/test_decide.py` gives one) and fresh kept facts
+of the clean head (`CLEAN_FACTS`); off, the registration runs a subset of these statements. A repetition answers what
+its registration decided, read with the audit row the repetition reads anyway (no statement of its own); the same
+verdict under a new operation ID is the dedupe slot's `duplicate`.
 
 The volume: `REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links
 of tasks, `HEADS` heads of two review records (both runs, three findings each) and two review comments each; and the
@@ -22,8 +27,9 @@ session's task.
 Measured, `ROUNDS` times, each on a new head of the measured pull request whose Review 1 comment the reader already
 keeps: an accepted record, its repetition, the same verdict under a new operation ID (`duplicate`), a second record of
 the same run and head (`review_recorded`), the repetition of that refusal, an accepted clean Review 2 of the head, which
-writes the Review 2 columns (defect 8 of Review 2 of #2293), a record of an earlier head (`stale_head`) and one of a
-pull request the hub keeps no row of (`not_kept`, accepted without a record) - every single request
+writes the Review 2 columns (defect 8 of Review 2 of #2293), a record of an earlier head (`stale_head`), one of a
+pull request the hub keeps no row of (`not_kept`, accepted without a record) and, on a clean head of its own with
+fresh kept facts, an accepted Review 1 without a merge blocker, which records the dispatch intent - every single request
 through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and
 every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). The test
 prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
@@ -38,6 +44,8 @@ import psycopg
 import pytest
 
 from agent_hub.http import timing
+from agent_hub.prflow import jobs as flow
+from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import store as pull_store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
@@ -52,6 +60,7 @@ from tests.platform.hub.operations.test_review_records import (
     verdict,
 )
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.records.test_decide import kept_facts
 
 REPOS, PULLS, LINKS, HEADS = 5, 1000, 3, 3
 BUSY_HEADS, BUSY_LINKS = 300, 200
@@ -121,12 +130,42 @@ CASES = (
     "review 2 accepted",
     "stale_head",
     "not_kept",
+    "review 1 clean accepted",
 )
+CLEAN_FACTS = """
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', %(facts)s::jsonb, true, now(),
+  GREATEST(now(), p.changed_at)
+FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = 7
+ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_ref = EXCLUDED.base_ref,
+  facts = EXCLUDED.facts, checks_read = EXCLUDED.checks_read, failure = NULL, built_at = EXCLUDED.built_at,
+  source_read_at = EXCLUDED.source_read_at
+"""
+"""The reader's fresh kept facts of the measured pull request's head (`kept_facts`: no light check run of it yet), read
+after the pull request's newest change, as `tests/platform/hub/records/test_decide.py` builds them."""
 
 
 def _head(round_: int) -> str:
     """The head of round `round_` of the measured pull request: none of the seeded ones."""
     return f"c{round_:039x}"
+
+
+def _clean_head(round_: int) -> str:
+    """The head of round `round_` a clean Review 1 is recorded for: none of the seeded ones, nor a `_head`."""
+    return f"e{round_:039x}"
+
+
+def _clean(owner: psycopg.Connection[Any], repo: Any, round_: int) -> str:
+    """The measured pull request, out of draft, moves to the round's clean head with fresh kept facts of it, so the
+    clean Review 1 of that head plans and records the dispatch of its light checks (not measured); that head."""
+    head = _clean_head(round_)
+    owner.execute(
+        "UPDATE hub.core_pull SET head_sha = %s, draft = false, class = 'waiting' WHERE repo_id = %s AND number = 7",
+        (head, repo),
+    )
+    owner.execute(CLEAN_FACTS, {"facts": kept_facts(), "repo": repo})
+    return head
 
 
 def _seed(owner: psycopg.Connection[Any], ops: Ops, task: str) -> Any:
@@ -160,6 +199,8 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)  # the policy names no model here
+    # the seeded repository's release chain, so a clean Review 1 plans the dispatch (`flow.plan_record`)
+    monkeypatch.setattr(flow, "chains", lambda entries=None: {REPO: Chain.of(["develop", "staging", "main"])})
     task, session = ops.session()
     repo = _seed(owner, ops, task)
     quiet(migrated_db, *SEEDED)
@@ -171,10 +212,18 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     took: dict[str, list[float]] = {case: [] for case in CASES}
     for round_ in range(ROUNDS):
         _round(owner, ops, repo, round_)
-        for case, ms in _measured_round(ops, session, round_).items():
+        for case, ms in _measured_round(ops, session, round_, owner, repo).items():
             took[case].append(ms)
     stored = owner.execute(
         "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = 7 AND head_sha LIKE 'c%%'", (repo,)
+    ).fetchone()
+    clean = owner.execute(
+        "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = 7 AND head_sha LIKE 'e%%'", (repo,)
+    ).fetchone()
+    dispatched = owner.execute(
+        "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND number = 7 AND kind = 'ci_dispatch'"
+        " AND head_sha LIKE 'e%%'",
+        (repo,),
     ).fetchone()
     agreed = owner.execute(
         "SELECT record_agreed, record_differed FROM hub.core_pull WHERE repo_id = %s AND number = 7", (repo,)
@@ -187,13 +236,17 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
         " WHERE repo_id = %s AND number = 7",
         (repo,),
     ).fetchone()
-    # two records per round (Review 1 and Review 2) and the warm-up's; each Review 1 is compared with the round's
-    # comment, which agrees; with `records_decide` each record wrote its review row and the review columns
+    # two records per round (Review 1 and Review 2) and the warm-up's on the round's head, and one clean Review 1 on
+    # the round's clean head; each Review 1 of a round's head is compared with the round's comment, which agrees (the
+    # clean head has no comment: nothing is counted); with `records_decide` each record wrote its review row and the
+    # review columns, and each clean Review 1 recorded the dispatch of its head's light checks
     assert stored == (2 * ROUNDS + 1,)
+    assert clean == (ROUNDS,)
     assert agreed == (ROUNDS + 1, 0)
-    assert decided == (2 * ROUNDS + 1,)
-    last = _head(ROUNDS - 1)
-    assert columns == ("defects", last, "no_defect", last)
+    assert decided == (3 * ROUNDS + 1,)
+    assert dispatched == (ROUNDS,)
+    assert columns is not None
+    assert columns[:2] == ("no_defect", _clean_head(ROUNDS - 1))
     _report(figures, took)
 
 
@@ -206,8 +259,9 @@ def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
     return told(response.json()), took
 
 
-def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
-    """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms."""
+def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connection[Any], repo: Any) -> dict[str, float]:
+    """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms; the clean head of
+    the last case is set up after the others, so its kept facts are read after their changes (`_clean`)."""
     head = _head(round_)
     first = verdict(ops, session, head_sha=head, dedupe=f"round-{round_}")
     second = verdict(ops, session, head_sha=head, findings=[])
@@ -226,6 +280,10 @@ def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
         answer, ms = _timed(ops, body)
         assert answer == expected, case
         took[case] = ms
+    clean = verdict(ops, session, head_sha=_clean(owner, repo, round_), findings=[])
+    answer, ms = _timed(ops, clean)
+    assert answer == ACCEPTED, "review 1 clean accepted"
+    took["review 1 clean accepted"] = ms
     return took
 
 
