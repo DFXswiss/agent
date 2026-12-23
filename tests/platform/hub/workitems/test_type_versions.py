@@ -232,3 +232,50 @@ def test_the_migration_counts_the_lists_stored_before_it(hub_db: HubDatabase, tm
         writer.execute(insert, (uuid7(), none, org, "bug", 0))
         found = dict(writer.execute("SELECT topic_id, version FROM hub.topic_type_list").fetchall())
     assert found == {one: 2, two: 1, none: 1}
+
+
+def test_the_migration_counts_a_list_the_previous_writer_stores_meanwhile(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A hub of the previous release stores a topic's first list while the migration runs: its transaction is still
+    open when the migration starts and commits while the migration waits for the table's lock. The migration installs
+    the trigger before it counts the stored lists, so the list is counted once - never left without a version row, which
+    a later write's trigger would start at 1 again."""
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem < NAME]
+    for path in files:
+        shutil.copy(path, previous / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
+    org, first, stored = uuid7(), uuid7(), uuid7()
+    insert = (
+        "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position, hidden_at)"
+        " VALUES (%s, %s, %s, %s, NULL, %s, NULL)"
+    )
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(insert, (uuid7(), stored, org, "bug", 0))
+    results: list[Any] = []
+    migration = threading.Thread(target=lambda: results.append(run_migrate(hub_db.migrate_env())))
+
+    def waiting() -> bool:
+        with hub_db.admin() as admin:
+            found = admin.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = %s AND wait_event_type = 'Lock'", (hub_db.name,)
+            ).fetchone()
+        return bool(found and found[0])
+
+    # the previous writer's transaction commits at the end of the block, while the migration waits for it
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer, writer.transaction():
+        writer.execute(insert, (uuid7(), first, org, "story", 0))
+        migration.start()
+        deadline = time.monotonic() + 30
+        while not waiting() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert waiting()
+    migration.join(120)
+    assert results == [(f"applied {len(load_migrations())}", 0)]
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        counted = dict(writer.execute("SELECT topic_id, version FROM hub.topic_type_list").fetchall())
+        assert counted == {stored: 1, first: 1}
+        # the list's next write counts on from there
+        writer.execute("UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s", (first,))
+        version = writer.execute("SELECT version FROM hub.topic_type_list WHERE topic_id = %s", (first,)).fetchone()
+        assert version == (2,)
