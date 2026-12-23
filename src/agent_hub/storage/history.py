@@ -247,6 +247,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
+        # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
+        "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),
         # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
         "device_presence": (
             Kept(
@@ -831,6 +834,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "an open decision per occasion, subject and trigger, made open again by the next change and closed by its"
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
+        ),
+        "device_decision_carry": (
+            "additive",
+            "one row per device that reported a former operator root; the job only sets decided_at once, the decision"
+            " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
         ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),

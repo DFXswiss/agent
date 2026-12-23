@@ -201,7 +201,8 @@ READY_HUB = "ready.hub"
 """The runner decides no Ready and writes none (WP-29b of ADR-1932, ADR-1939): it names `ready_target` in every
 registration of `github.update_pull_request` that passed its checks, and the hub decides Ready from its own facts and
 writes it (`agent_hub.operations.readying`, check H3e). Only for such a device; an older runner, which still decides
-Ready with its own rule, registers as before and is never refused for the missing field."""
+Ready with its own rule, is never refused for the missing field - only by its runner version, below
+`agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` (`features_and_version`, ADR-1932)."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
 its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
@@ -307,3 +308,20 @@ def features_of(connection: Connection, device_id: object) -> frozenset[str]:
     (ADR-1191)."""
     row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])
+
+
+FEATURES_AND_VERSION = "SELECT features, runner_version FROM hub.device WHERE id = %s"
+"""The statement of `features_and_version`: a probe of `device_pkey`."""
+
+
+def features_and_version(connection: Connection, device_id: object) -> tuple[frozenset[str], int | None]:
+    """`features_of` together with the runner version the device reported on its last connection
+    (`hub.device.runner_version`, `agent_hub.device.runner_version.record`; None: unknown, or no such device), in the
+    same one statement (a probe of the primary key): a route that refuses gate work to a runner below
+    `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` reads the version with the features it reads anyway, so it
+    gains no statement (ADR-1191, ADR-1932 amendment of 2026-12-22 point 3)."""
+    row = connection.execute(FEATURES_AND_VERSION, (device_id,)).fetchone()
+    if row is None:
+        return frozenset(), None  # no such device: no feature, an unknown version
+    # `features` is NOT NULL (migration 0013_admit); `runner_version` is NULL for a runner that named none
+    return frozenset(str(token) for token in row[0]), None if row[1] is None else int(row[1])

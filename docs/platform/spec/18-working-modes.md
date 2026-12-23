@@ -90,9 +90,13 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The hub's driver of `coordinator` writes `task.mode_driver` with `reason` once per new reason or code while it stays
   in `start`, with `read_failed` and `read_throttled` also the failed read (`read_code`, `read_status`, `read_at`,
   `read_remaining`, `read_reset_at`, as `pr.auto_merge`; ADR-1417 section 2).
+  A hand-back writes its `reason` row in the step `handed_back`, after the row of its job (ADR-1417, "The hand-back").
+  Its reason is one of auto-merge's reasons of a link without facts, or `not_named` (the hub cannot name the pull request).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
   when it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  A `hand_back` job that stays unconfirmed gets its `undelivered` row too (ADR-1417, "The hand-back").
+  The row of the job `hand_back` names `head` only where the hub keeps its pull request's head (ADR-1417, "The hand-back").
   While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
   `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
   failed read; ADR-1417, addendum "Every silent wait names its reason").
@@ -100,8 +104,11 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   2026-12-22).
   The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,
   for at most 15 minutes, after which the session merges the base (ADR-1417, addendum of 2026-12-23).
+  Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
+  The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
   row `closed` once it is merged or closed (ADR-1417, addendum "Every open pull request").
+  A hand-back's rows and its delivery's row name `number` only where the hub can name the pull request (ADR-1417, "The hand-back").
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
   `agent-platform task show` show them; the web shows chips with "Ausschalten" and a notice line in the task header.
 
@@ -119,6 +126,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - Device state section `task_modes {api: 1, tasks: {task_id: [{mode, version, chosen_by, way, changed_at, driver}]}}`
   for the tasks with live sessions on the device; the runner keeps it (`runner.task_mode`, migration 0053).
   Since the ADR-1417 addendum of 2026-12-21 each entry also carries `turns`, the turn rules of a mode whose next turn the hub gives (`agent_hub.coordinator.turns`): `answer_turn_end`, `quiet_operations` and `wake_on_stopped_child`, null for every mode but `coordinator` and absent from an older hub.
+  It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back").
   The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries them out in the turn-end guard of ADR-497 and the wake of `pings.wake`.
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each
   due mode once: state in `runner.mode_driver` (take-over from the hub's last reported state on a new device), rate
@@ -140,6 +148,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
   hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
   For the coordinator the hub sends the mode's turn rules in `turns` instead: the turn-end guard answers no turn end, and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
+  While the task keeps a hand-back and the machine drives no open pull request of it, `turns` is null: the turn-end guard answers and every such end wakes the session, as without the mode (ADR-1417, "The hand-back").
 
 ## 8. The mode `auto_merge`
 

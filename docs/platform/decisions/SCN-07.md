@@ -69,7 +69,8 @@ component fix that E2E-17 needs.
    starts.
    The stack's Prometheus adds `server="runner-device"`, the label the host Alloy adds in the fleet.
 5. **Lowering the capacity** (`POST /runners/capacity`): `AGENT_RUNNER_MEMORY_RESERVE_MIB = physical RAM − n ×
-   VM_MEMORY_MIB`, so the device offers exactly the `n` slots its VMs occupy and `capacity_low` turns 1 through the
+   memory_mib`, the memory of a VM being the hub's `decisions.vm_size.memory_mib` (ADR-820, set from the run's
+   `E2E_VM_MEMORY_MIB`), so the device offers exactly the `n` slots its VMs occupy and `capacity_low` turns 1 through the
    runner's own computation (no fake values); the runner restarts once, `{"slots": null}` restores the default.
 6. **"`promtool test rules` fires" with the live value.**
    Besides `check.sh` (promtool on the checkout's synthetic

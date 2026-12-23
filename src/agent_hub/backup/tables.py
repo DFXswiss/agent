@@ -251,6 +251,9 @@ RULES: tuple[TableRule, ...] = (
     # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
     TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
     TableRule("device_stream", DEVICE_ROWS),
+    # the decisions of the org's devices and the defaults of the platform and the kinds (ADR-820, 20261221211500): the
+    # migration seeds the platform and kind defaults, which the exported rows replace
+    TableRule("device_decision", "device_id IS NULL OR device_id = ANY(%(devices)s)", seeded=True),
     # the last contact of the org's devices (0095_device_presence_kept), ended at the export at the latest, and the
     # newest VM start queue of the devices it owns with the entries of its own tasks (rule E-66: no longer runtime
     # state that only the hub had)
@@ -755,6 +758,11 @@ EXCLUDED: Mapping[str, str] = {
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
+    ),
+    "device_decision_carry": (
+        "runtime state: the carries of a former operator root the devices asked for in their outbox pushes (migration"
+        " 20261221211500_device_decision); the decision itself is in device_decision and the audit chain, and a"
+        " restored hub's devices ask again at their next start"
     ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
