@@ -836,3 +836,38 @@ def test_every_page_of_bound_continuations_comes_round_again(
         assert list(await delivery.bound(_context())) == [PROMPT]
 
     _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_the_hub_s_time_holds_for_a_bound_continuation_whose_page_comes_round_before_it(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2335 at eb92495, finding 1: with a page of one (`BOUND_LIMIT`), the hub refuses the report of the
+    older continuation with `Retry-After` (`429`). While the other pages are read its time is kept, so when its page
+    comes round before that time it is not posted; once the time passed, its page posts it again."""
+    monkeypatch.setattr(delivery, "BOUND_LIMIT", 1)
+    clock = [100.0]
+    monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Counting(pool)))
+        refusal = HubRefusal(429, "rate_limited", retry_after=60)
+        found = hub([[]] * 6, [refusal, {"state": "held"}, {"state": "held"}])
+        await _idle(pool)
+        await _bind(pool, KEY, PROMPT, TURN)
+        await _bind(pool, KEY2, PROMPT2, TURN)
+        await _refused(pool, PROMPT, "delivery_failed")
+        await _refused(pool, PROMPT2, "delivery_failed")
+        ctx = _context()
+        await delivery.run_once(ctx)  # the older one: refused for 60 s
+        await delivery.run_once(ctx)  # the newer one: taken and unbound
+        await delivery.run_once(ctx)  # an empty page: the next starts again
+        await delivery.run_once(ctx)  # the older one again, before the hub's time: not posted
+        assert found.reports == [_report(KEY, "held"), _report(KEY2, "held")]
+        clock[0] = 161.0
+        await delivery.run_once(ctx)  # an empty page after the older one
+        await delivery.run_once(ctx)  # the older one after the hub's time: posted and unbound
+        assert found.reports == [_report(KEY, "held"), _report(KEY2, "held"), _report(KEY, "held")]
+        assert await delivery.bound(_context()) == {}
+
+    _run(store_dsn, body)

@@ -534,16 +534,24 @@ def test_the_task_fetches_on_each_hint_and_tick(monkeypatch: pytest.MonkeyPatch)
     assert delivery.memory(ctx) is delivery.memory(ctx)
 
 
-def test_a_held_back_report_is_forgotten_with_its_notice(hub: Hub, handed: list[Any]) -> None:
-    """The hub no longer lists a notice whose report waits for the hub's time: nothing of it is kept."""
+def test_a_held_back_report_is_forgotten_with_its_notice(
+    hub: Hub, handed: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub no longer lists a notice whose report waits for the hub's time: nothing of it is kept once that time
+    passed (Review 1 of #2335 at eb92495, finding 1: a bound continuation on no page keeps it until then)."""
     ctx = context()
-    hub.listed += [{"notices": [NOTICE]}, {"notices": []}]
+    clock = [100.0]
+    monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+    hub.listed += [{"notices": [NOTICE]}, {"notices": []}, {"notices": []}]
     hub.posted.append(HubRefusal(503, "unavailable", retry_after=60))
     RESULTS[:] = [True]
 
     async def body() -> None:
         await delivery.run_once(ctx)
         assert set(delivery.memory(ctx).not_before) == {(KEY, SESSION)}
+        await delivery.run_once(ctx)
+        assert set(delivery.memory(ctx).not_before) == {(KEY, SESSION)}  # the hub's time has not passed
+        clock[0] = 160.0
         await delivery.run_once(ctx)
 
     asyncio.run(body())

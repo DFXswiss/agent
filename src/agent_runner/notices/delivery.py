@@ -72,9 +72,10 @@ daemon (#2335, Review 2 of #2335 finding 4)."""
 BOUND_LIMIT = 100
 """The page of bound continuations one fetch reads besides the bindings of the notices the hub lists (`bound`): the
 next page after the one the fetch before read, in the order of their platform prompts, from the oldest again once a
-page is not full. So every bound continuation is read again within as many fetches as there are full pages, however
-many are bound - a session may hold more than one while the hub refuses to take an outcome (`429`, `5xx`) - and a
-listed one is read with every fetch whatever page it is on."""
+page is not full. So every bound continuation is read again within one fetch more than there are full pages (the last
+page that is not full, or the empty one when their number is a multiple of `BOUND_LIMIT`), however many are bound - a
+session may hold more than one while the hub refuses to take an outcome (`429`, `5xx`) - and a listed one is read with
+every fetch whatever page it is on."""
 TEXT_MAX = 16_384
 TURN_MAX = 2_147_483_647
 """The largest `turn` of a notice (`contracts/api/device-notices.response.json`)."""
@@ -127,7 +128,9 @@ class Memory:
     page, None to start from the oldest (`bound`)."""
     not_before: dict[Key, float] = field(default_factory=dict)
     """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
-    own `Retry-After` of a refusal that holds (`429`, `5xx`)."""
+    own `Retry-After` of a refusal that holds (`429`, `5xx`). Kept until the hub took the outcome or that time passed,
+    also while a bound continuation is on no page `bound` read (`run_once`), so each entry lives at most its
+    `Retry-After`."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
 
@@ -460,7 +463,8 @@ async def run_once(context: Any) -> int:
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
     kept.delivered &= keep
-    for gone in [key for key in kept.not_before if key not in keep]:
+    now = _now()  # a refusal's time is kept whatever page its binding is on, until it passed
+    for gone in [key for key, until in kept.not_before.items() if key not in keep and until <= now]:
         del kept.not_before[gone]
     for notice in notices:
         try:
@@ -511,7 +515,8 @@ async def _settle_unlisted(context: Any, kept: Memory, prompts: set[str], held_o
     """Every bound continuation on the page `bound` read whose platform prompt the hub no longer lists (`prompts`; the
     session took it and works, a newer turn began, or the daemon restarted after the hub stopped listing it): settled
     and reported, at most `UNREPORTED_TRIES` reads of this daemon after its listing ended, then given up and unbound
-    (`settle_given_up`); every page comes round again (`BOUND_LIMIT`). A failure of one ends only its round."""
+    (`settle_given_up`): at most `UNREPORTED_TRIES` times the cycle of `BOUND_LIMIT` in fetches (one more than there
+    are full pages). A failure of one ends only its round."""
     for prompt, notice in held_over.items():
         if prompt in prompts:
             continue
