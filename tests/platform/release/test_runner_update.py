@@ -2192,13 +2192,16 @@ def test_preflight_lets_a_busy_work_vm_queue_pass(device: FakeDevice, value: str
 
 def test_the_queue_bounds_are_the_runners_default_queue_time_out() -> None:
     """Review 2 of 1032fa5c: the preflight's `QUEUE_MOVES_S` and the hub's `stuck.QUEUE_TIMEOUT_SECONDS` (from which
-    the stuck bound of 600 s is derived) are the runner's default request time-out (`WORKVM_QUEUE_SECONDS`): a change
-    of the runner's default fails here until both follow it."""
+    the stuck bound of 600 s is derived) are the runner's default request time-out: since the setting moved to the hub
+    (`WORKVM_QUEUE_SECONDS` is in `config.MOVED_TO_HUB`) that is the hub's default decision `queue.workvm_s`, which the
+    runner reads (`Config.workvm_queue_seconds`); a change of that default fails here until both follow it."""
     from agent_hub.capacity import stuck  # noqa: PLC0415 - the hub's rule, for the check
-    from agent_runner import config  # noqa: PLC0415 - the runner's default, for the check
+    from agent_hub.device import decisions  # noqa: PLC0415 - the hub's default decision, for the check
+    from agent_runner import config  # noqa: PLC0415 - the runner's moved setting, for the check
 
-    default = next(field.default for field in dataclasses.fields(config.Config) if field.name == "workvm_queue_seconds")
-    assert default == config._INTEGERS["WORKVM_QUEUE_SECONDS"][0] == 900
+    assert "WORKVM_QUEUE_SECONDS" in config.MOVED_TO_HUB
+    default = decisions.FORMER_DEFAULTS[(None, "queue.workvm_s")]
+    assert default == 900
     assert ru.QUEUE_MOVES_S == stuck.QUEUE_TIMEOUT_SECONDS == default
 
 

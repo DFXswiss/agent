@@ -476,7 +476,8 @@ def test_a_launcher_failure_fails_the_sandbox(make_rig: Callable[[str, tuple[str
     ]
     details = failed[0]["details"]
     assert details["exit_status"] == 126
-    assert isinstance(details["run_seconds"], int) and details["run_seconds"] >= 0
+    assert isinstance(details["run_seconds"], int)
+    assert details["run_seconds"] >= 0
     assert set(details) <= {"exit_status", "run_seconds", "main_exit", "unit_result", "runtime_limit"}
 
 
