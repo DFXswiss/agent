@@ -131,6 +131,11 @@ def cause(text: str) -> str | None:
         ("Addressed the open points, but the timing test is still open.", "open"),
         ("Ich werde die Doku noch anpassen.", "announced"),
         ("As soon as the checks are green, I will merge develop.", "announced"),
+        # #2310 (Review 2 of #2194, finding 6): unfinished work in the forms the finished-work exception now reads
+        ("The TODO is not done yet.", "open"),
+        ("The remaining tasks have not been completed.", "open"),
+        ("Das TODO ist noch nicht erledigt.", "open"),
+        ("Offene Punkte habe ich noch nicht behoben.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -219,6 +224,18 @@ def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
         "Alle offenen Punkte behoben.",
         "TODO entfernt.",
         "Die offenen Punkte sind erledigt.",
+        # #2310 (Review 2 of #2194, finding 6): open work named as finished with the subject first, the verb first and
+        # in the perfect, in English and German
+        "The TODO is done.",
+        "The remaining tasks have been completed.",
+        "The remaining work has been done.",
+        "The TODOs have all been removed.",
+        "Completed the TODO in the parser.",
+        "Das TODO ist erledigt.",
+        "Das TODO ist jetzt entfernt.",
+        "Offene Punkte sind behoben.",
+        "Offene Punkte habe ich alle behoben.",
+        "Ich habe das TODO entfernt.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
@@ -379,6 +396,29 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Can you tell me the difference between merge and rebase?", False),
         ("Could you explain the pros and cons?", False),
         ("Can you list the open and closed pull requests?", False),
+        # #2310 (Review 2 of #2194, finding 4): in German a part joined before the answer verb asks for work as well
+        ("Kannst du den Fehler beheben und mir die Ursache erklären?", False),
+        ("Behebst du den Fehler und erklärst mir die Ursache?", False),
+        ("Kannst du mir erklären und zeigen, wie man den Fehler behebt?", False),  # two joined answer verbs: work
+        ("Kannst du mir die Ursache erklären?", True),
+        ("Erklärst du mir die Ursache?", True),
+        # finding 5: an imperative that asks for an answer is answer-only, a plan in a request form is no work ...
+        ("Please explain the failure.", True),
+        ("Tell me why the build failed.", True),
+        ("Erkläre mir den Fehler.", True),
+        ("Sag mir, warum der Build fehlschlägt.", True),
+        ("Can you make a plan?", True),
+        ("Could you write me a plan first?", True),
+        ("Kannst du einen Plan machen?", True),
+        ("Erstellst du mir einen Plan?", True),
+        # ... and with a real work clause beside it, each stays work
+        ("Please explain the failure and fix it.", False),
+        ("Tell me why the build failed, then fix it.", False),
+        ("Erkläre mir den Fehler und behebe ihn.", False),
+        ("Can you make a plan and implement it?", False),
+        ("Can you make a plan and then implement it?", False),
+        ("Kannst du einen Plan machen und ihn umsetzen?", False),
+        ("Machst du einen Plan und setzt ihn um?", False),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:

@@ -556,6 +556,91 @@ def test_a_report_is_bound_to_its_own_turn_end_once(ops: Ops) -> None:
     assert _decide(ops, now) == {}
 
 
+def test_two_idle_transitions_of_the_same_millisecond_bind_no_case(ops: Ops) -> None:
+    """#2310, Review 2 of #2194 finding 3: the runner stamps a page of journal records within one millisecond, so two
+    turn ends of a session can carry the same device time; a report of that time names neither alone and stores no
+    case (fail closed), instead of binding to the newer one."""
+    now = _now(ops)
+    _task, session = ops.session()
+    ended = now - timedelta(minutes=4)
+    _session(ops, session, "working", now - timedelta(minutes=5))
+    _session(ops, session, "idle", ended)
+    _session(ops, session, "working", ended, "platform_prompt")
+    _session(ops, session, "idle", ended)  # the next turn's end, stamped within the same millisecond
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    assert _events(ops, session) == []
+    assert _decide(ops, now) == {}
+
+
+def test_a_replay_after_a_second_idle_transition_of_the_same_millisecond_binds_nothing_new(ops: Ops) -> None:
+    """The report came while its turn end was the only one of its time and stored its case; a second turn end of the
+    same millisecond follows, and the report is replayed: the replay binds nothing - neither a second case nor the
+    newer turn end."""
+    now = _now(ops)
+    _task, session = ops.session()
+    ended = now - timedelta(minutes=4)
+    _session(ops, session, "working", now - timedelta(minutes=5))
+    _session(ops, session, "idle", ended)
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    [(seq,)] = ops.desk.rows("SELECT turn_seq FROM hub.early_stop_event WHERE session_id = %s", session)
+    _session(ops, session, "working", ended, "platform_prompt")
+    _session(ops, session, "idle", ended)
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    assert ops.desk.rows("SELECT event, turn_seq FROM hub.early_stop_event WHERE session_id = %s", session) == [
+        ("found", seq)
+    ]
+
+
+def test_the_runners_turn_is_stored_and_listed_with_the_continuation(ops: Ops) -> None:
+    """#2310, Review 2 of #2194 finding 1: the report names the runner's number of its turn (`turn`); the hub stores it
+    with the case, keeps it off every other event and lists it with the continuation, so the runner hands it only at
+    exactly that turn. The audit keeps the detail as sent."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    SEQ[0] = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": "open", "at": format_time(now - timedelta(minutes=1)), "turn": 7}
+    item = ops.outbox.audit(SEQ[0], "session.stopped_early", detail, session_id=session)
+    assert ops.outbox.statuses(item) == [(SEQ[0], "ok", None)]
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    rows = ops.desk.rows("SELECT event, turn FROM hub.early_stop_event WHERE session_id = %s ORDER BY at, id", session)
+    assert sorted(rows) == [("found", 7), ("ordered", None)]
+    [notice] = _notices(ops)
+    assert notice["turn"] == 7
+    assert [row[3] for row in audit_rows(ops.desk, "session.stopped_early")][-1] == detail
+
+
+@pytest.mark.parametrize("turn", [0, -1, 2**31, "7", 1.5])
+def test_a_report_with_a_turn_out_of_form_never_reaches_a_case(ops: Ops, turn: Any) -> None:
+    """The outbox contract refuses a turn out of its form (the hub's detail schema names the same,
+    `agent_hub.audit.detail_schemas`), as for an unknown kind."""
+    assert rule.VERSION in rule.VERSIONS
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    seq = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": "question", "at": format_time(now - timedelta(minutes=1)), "turn": turn}
+    item = ops.outbox.audit(seq, "session.stopped_early", detail, session_id=session)
+    with pytest.raises(jsonschema.ValidationError):
+        ops.outbox.statuses(item)
+    assert _events(ops, session) == []
+
+
+def test_a_report_of_the_rules_first_version_is_still_taken(ops: Ops) -> None:
+    """Version 1 may have been sent on dev before #2310 raised it: a guest that still holds it reports a case the hub
+    stores (`rule.VERSIONS`)."""
+    assert rule.VERSION == 2
+    assert rule.VERSIONS == frozenset({1, 2})
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    seq = ops.outbox.position() + 1
+    detail = {"rule": 1, "cause": "question", "at": format_time(now - timedelta(minutes=1))}
+    item = ops.outbox.audit(seq, "session.stopped_early", detail, session_id=session)
+    assert ops.outbox.statuses(item) == [(seq, "ok", None)]
+    assert _events(ops, session) == [("found", None, None)]
+
+
 def test_a_report_of_a_turn_end_beyond_the_newest_transitions_is_no_case(ops: Ops) -> None:
     """`store.TURN_SCAN_LIMIT`: a report reaches the hub right after its own transition, so a turn end further back
     than the session's newest `TURN_SCAN_LIMIT` transitions is a report so late that newer turns ended since - it

@@ -10,7 +10,7 @@ from typing import Any
 
 from agent_runner.github import events
 from agent_runner.modes import drivers
-from agent_runner.prompts import queue, speaker
+from agent_runner.prompts import speaker
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits
 from agent_runner.sessions import records
@@ -52,10 +52,11 @@ the new turn (Review 2 of b188234). The continuation of an early stop is handed 
 RESTING = frozenset({"idle", "suspended"})
 IDLE_ONLY = frozenset({"early_stop"})
 """The kinds of `TURN_BOUND` handed only to a session that is `idle` - never resumed from `suspended` for it - and only
-while, under the session's delivery lock, it is still idle at the same turn (no prompt of a person accepted since it
-was found resting, none waiting): the hub's continuation of an early stop (#2194, Review 2 at 60f3a92). A paused
-session is the hub's `paused`, never continued; a newer turn makes the continuation obsolete (`held`, the hub stops
-listing it)."""
+while, under the session's delivery lock, it is still idle at the very turn the notice answers: the turn the hub's case
+names (`Notice.turn`, the runner's count of the session's turns, #2310) is still its newest, and no instruction of a
+person waits, also none handed to the guest and not accepted yet (`at_turn`): the hub's continuation of an early stop
+(#2194, Review 2 at 60f3a92 and Review 2 of #2194 finding 1). A paused session is the hub's `paused`, never continued;
+a newer turn makes the continuation obsolete (`held`, the hub stops listing it)."""
 UNREPORTED_TRIES = 30
 """How many fetches a handed notice of `REPORT_UNLISTED` is reported again after the hub no longer lists it, while the
 hub keeps refusing it with another answer than `404`: about an hour at the tick of `events.TICK_S`; then it is given up
@@ -63,6 +64,8 @@ hub keeps refusing it with another answer than `404`: about an hour at the tick 
 `agent_hub.movedtarget.store.DELIVERY_HOLD_MAX`)."""
 DELIVERED, HELD = "delivered", "held"
 TEXT_MAX = 16_384
+TURN_MAX = 2_147_483_647
+"""The largest `turn` of a notice (`contracts/api/device-notices.response.json`)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 
@@ -77,6 +80,9 @@ class Notice:
     text: str
     line: str
     covers: tuple[str, ...]
+    turn: int | None = None
+    """Only a notice of the kind `early_stop` whose case names it (#2310): the turn the continuation answers, in this
+    runner's count of the session's turns (`records.turn_of`); None when the hub names none."""
 
     @property
     def key(self) -> tuple[str, str]:
@@ -145,7 +151,10 @@ def notice_of(value: object) -> Notice | None:
         return None
     if not isinstance(line, str) or not line.strip() or "\n" in line:
         return None
-    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers)
+    turn = value.get("turn")
+    if turn is not None and (type(turn) is not int or not 1 <= turn <= TURN_MAX):
+        return None
+    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn)
 
 
 async def fetch(context: Any) -> list[Notice] | None:
@@ -188,37 +197,36 @@ async def rests(context: Any, session_id: str) -> bool:
     return session is not None and session.state in RESTING
 
 
-Turn = tuple[str, object]
-"""A session found idle at a turn's end: its state and the time its guest last accepted a prompt of the runner's queue
-(`prompts.queue.last_accepted`): another time means a newer instruction of a person was taken since."""
-
-
-async def idle_turn(context: Any, session_id: str) -> Turn | None:
-    """The session's turn while it is `idle` with no instruction of a person waiting (`IDLE_ONLY`); None otherwise."""
+async def at_turn(context: Any, session_id: str, turn: int) -> bool:
+    """The session is `idle` at the turn `turn` (`IDLE_ONLY`, #2310): its record is `idle`, the newest turn its guest
+    began is that one (`records.turn_of`: every `prompt_accepted` counts one more, an instruction of a person, text
+    typed into its pane and a prompt of the platform alike), and no instruction of a person waits for it, also none
+    handed to the guest and not accepted yet (`instruction_waits` with `handed`). False without a deliverer."""
     deliverer = deliverer_for(context)
-    if deliverer is None or await instruction_waits(deliverer, session_id):
-        return None
+    if deliverer is None or await instruction_waits(deliverer, session_id, handed=True):
+        return False
     async with deliverer.env.transaction() as conn:
         session = await records.get(conn, session_id)
-        accepted = await queue.last_accepted(conn, session_id)
-    if session is None or session.state != "idle":
-        return None
-    return session.state, accepted
+        newest = await records.turn_of(conn, session_id)
+    return session is not None and session.state == "idle" and newest == turn
 
 
 async def hand(context: Any, notice: Notice) -> str:
     """Hand the notice to its session (package docstring, "Hand-over"): `delivered`, or `held` while the session cannot
     take it now (the hub lists only sessions this device runs), for a kind of `TURN_BOUND` while the session no longer
-    rests at its turn's end (`rests`), and for a kind of `IDLE_ONLY` unless the session is idle and still at the same
-    turn when the hand-over holds its lock (`idle_turn`, `drivers.deliver` with `still`)."""
+    rests at its turn's end (`rests`), and for a kind of `IDLE_ONLY` unless the session is idle at the very turn the
+    notice answers (`Notice.turn`) before and again under its lock (`at_turn`, `drivers.deliver` with `still`); such a
+    notice without a turn (a case an older runner reported) is `held`: nothing tells which turn it answers."""
     bound: dict[str, Any] = {}  # `still` only for `IDLE_ONLY`: the other kinds' hand-over is as before
     if notice.kind in IDLE_ONLY:
-        turn = await idle_turn(context, notice.session_id)
-        if turn is None:
+        if notice.turn is None:
+            return HELD
+        answered: int = notice.turn
+        if not await at_turn(context, notice.session_id, answered):
             return HELD
 
         async def still() -> bool:
-            return await idle_turn(context, notice.session_id) == turn
+            return await at_turn(context, notice.session_id, answered)
 
         bound["still"] = still
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
