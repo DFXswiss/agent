@@ -1196,7 +1196,8 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-54](KONZEPT.md#e-54)
-  - Bearing on the key model: Tests of public repositories run on GitHub Actions, never in a work VM; no key of the platform reaches those runners.
+  - Bearing on the key model: The required checks of a public repository's pull request run on GitHub Actions; no key of the platform reaches those runners.
+    An agent's own tests of it run in a test VM of `test.run`, as for a private repository (ADR-552, addendum of 2026-12-23).
   - Status: none
   - Section: –
 - Concept: [E-55](KONZEPT.md#e-55)

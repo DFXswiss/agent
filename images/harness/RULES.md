@@ -424,7 +424,7 @@ Operation types and parameter examples:
   `{"type": "workvm.request", "params": {"scope": "session"}}`
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
-- `test.run` – run tests, lint or formatting checks of a private repository in a fresh VM with a copy of your
+- `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; its test VM is a work VM of exactly
   1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent vault, as
   for `workvm_exec` below - optional).
@@ -549,6 +549,7 @@ Operation types and parameter examples:
   In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` makes a clean working tree of
   `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
   workspace would write into a clone below it.
+  `agent a38 run` runs in `test.run`, never in the work VM: its command makes this clone in the test VM first.
   The local CI report of a pull request in a private repository is
   always the output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base);
   never write or edit one yourself; a public repository needs none (section "The checks of a public repository's pull

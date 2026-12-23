@@ -1290,8 +1290,8 @@ business (addendum 1).
 Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, exit
 code and the log reference (the output's size, `kept: "nowhere"`) are kept outside the VM, the complete output goes with
 the VM (ADR-080 addendum of 2026-12-12).
-The work VM stays unrestricted (E-08), except for tests: an agent's test of a private repository runs in a test run,
-never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
+The work VM stays unrestricted (E-08), except for tests: an agent's test of a repository, private or public, runs in a
+test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
@@ -1414,6 +1414,7 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   A quoted argument of another command is no command, and nothing inside single quotes or after a backslash counts.
   Words of the rule's `exempt` (`--version`, `--help`, `--collect-only` and the like) make a command no test run.
 - A command of a public repository is refused like one of a private repository (ADR-552 addendum of 2026-12-23).
+- The rule names `agent a38 run` and `agent a38 job` too, also as `python -m agent_cli.a38` and `python -m agent_cli a38`: the full suite runs in a test VM.
 - Fidelity: `test.run` exports the session workspace as it is, uncommitted edits included, and names its digest (the
   duplicate key, §12.1); a file changed only inside the work VM is not in it until `workvm_sync` `from_vm` brought it
   back.
