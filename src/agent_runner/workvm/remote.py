@@ -23,8 +23,10 @@ body:
 - `u` call.out (target to source): `{call, more}` and up to `CHUNK` bytes of the call's output.
 - `c` call.close (target to source): `{call, returncode, truncated, count}` after the last `call.out`; `count` is the
   number of its call.out records.
-- `x` call refused (target to source): `{call, error}`, `call_refused` for a call outside the closed list or
-  `call_expired` for a call ID whose kept result was given up.
+- `x` call refused (target to source): `{call, error}`, `call_refused` for a call outside the closed list,
+  `call_expired` for a call ID whose kept result was given up, or `call_failed` with `detail`, the name of the error's
+  type, for a call whose run raised in the target's shell (the source raises `CallFailed` at once; a repetition under
+  the same ID gets the same answer, the failure is kept like a result).
 
 **Numbered records.** Each record of a call carries its number in its direction on one stream: the source's `o` is 0
 and its call.data records 1, 2, ...; the target's call.out records are 0, 1, ... and its `c` or `x` the next. The call
@@ -104,6 +106,15 @@ _PREFIX = ("sudo", "-n")
 
 class CallRefused(Exception):
     """The argv of a call has none of the shapes of `KINDS` (`call_refused`)."""
+
+
+class CallFailed(RuntimeError):
+    """The target's shell of the VM raised while it ran the call (`call_failed`): the source raises it at once, as the
+    VM's own shell would raise on one device; its text is the name of the error's type, never its content."""
+
+
+FAILED = "call_failed"
+"""The error of a `call refused` record whose call raised on the target (`CallFailed`)."""
 
 
 def _root(value: str) -> bool:
@@ -360,7 +371,10 @@ class RemoteShell:
                 await self._input(link, call, stdin)
                 return await asyncio.wait_for(asyncio.shield(pending.done), timeout + MARGIN)
             except (LinkBroken, TimeoutError):
-                await self._drop(link)
+                if link is not None:
+                    # only the stream this attempt was sent on; an opener that failed opened none, so the current
+                    # stream (another call's, reopened meanwhile) is left as it is
+                    await self._drop(link)
                 if attempt == ATTEMPTS - 1:
                     raise
             finally:
@@ -478,6 +492,9 @@ class RemoteShell:
             if pending.sink is not None:
                 pending.sink.flush()
             pending.done.set_result(ShellResult(code, stdout, truncated or pending.truncated))
+        elif kind == REFUSED and number == 0 and header.get("error") == FAILED:
+            # the target's shell raised: the same error here at once, not after the call's timeout (module docstring)
+            pending.done.set_exception(CallFailed(str(header.get("detail") or "")))
         elif kind == REFUSED and number == 0:
             pending.done.set_result(ShellResult(self.refused, b"", False))
         else:
@@ -550,6 +567,8 @@ class _Kept:
     returncode: int
     truncated: bool
     output: Path
+    failed: str | None = None
+    """The name of the error's type when the call raised in the target's shell (answered `call_failed`)."""
 
 
 class RemoteServer:
@@ -677,16 +696,23 @@ class RemoteServer:
         await self._answer(call, found, put)
 
     async def _collect(self, queue: asyncio.Queue[tuple[bytes, bool]]) -> Path:
-        """The call's whole input in a scratch file of its own."""
+        """The call's whole input in a scratch file of its own. A stream that ends while the input comes cancels this:
+        the partial input and its scratch directory go with it, so a repetition that never comes leaves nothing."""
         self.scratch.mkdir(parents=True, exist_ok=True)
         directory = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.scratch))
         path = directory / "in"
-        with path.open("wb") as handle:
-            while True:
-                piece, more = await queue.get()
-                handle.write(piece)
-                if not more:
-                    return path
+        try:
+            with path.open("wb") as handle:
+                while True:
+                    piece, more = await queue.get()
+                    handle.write(piece)
+                    if not more:
+                        return path
+        except BaseException:
+            path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                directory.rmdir()
+            raise
 
     def _checked(self, header: dict[str, Any]) -> tuple[list[str], float, int, bool]:
         argv, timeout, limit, has_input = (
@@ -714,10 +740,16 @@ class RemoteServer:
         output = directory / "out"
         try:
             self.executions += 1
-            result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=output)
-            if not output.exists():
-                output.write_bytes(result.stdout)
-            kept = _Kept(result.returncode, result.truncated, output)
+            try:
+                result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=output)
+            except Exception as error:
+                # kept like a result: this answer and every repetition under the ID say `call_failed` at once
+                output.unlink(missing_ok=True)
+                kept = _Kept(-1, False, output, type(error).__name__)
+            else:
+                if not output.exists():
+                    output.write_bytes(result.stdout)
+                kept = _Kept(result.returncode, result.truncated, output)
             self.kept[call] = kept
             while len(self.kept) > KEPT_CALLS:
                 _old, dropped = self.kept.popitem(last=False)
@@ -731,7 +763,11 @@ class RemoteServer:
             self.running.pop(call, None)
 
     async def _answer(self, call: str, kept: _Kept, put: Put) -> None:
-        """The kept answer as call.out records 0, 1, ... and the `call.close` with their count as the next number."""
+        """The kept answer as call.out records 0, 1, ... and the `call.close` with their count as the next number; a
+        call that raised is the one record `call_failed` (number 0)."""
+        if kept.failed is not None:
+            await put(call, 0, record(REFUSED, {"call": call, "error": FAILED, "detail": kept.failed}))
+            return
         number = 0
         handle = await asyncio.to_thread(kept.output.open, "rb")
         try:

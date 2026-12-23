@@ -1,7 +1,6 @@
 -- 20261222222426_work_placement: A work VM placed on any eligible device: the record of its placements (ML-18, ADR-1774 V1)
 -- requires: 20261210092540_row_history
 -- requires: 20261217193407_work_start_queue
--- requires: 20261218034512_work_start_reason
 -- requires: 20261219103000_run_placement
 -- requires: 20261222201830_launcher_orders
 -- requires: 20261222210500_audit_wait_ci_placement
@@ -20,8 +19,9 @@
 -- A grant of a work start of the kind `work` may now name another device than its caller: the placement's target,
 -- whose RAM and disk the grant books there like every grant. The check of 20261219103000_run_placement admitted that
 -- only for the kind `run`; this one admits every kind but `ci`, so the placed test runs keep it and a later kind that
--- is placed the same way does too. The reason check is the one of 20261219103000_run_placement again, unchanged: its
--- `ineligible` now also names a work VM no device may take.
+-- is placed the same way does too. It only widens, so it is added NOT VALID: every row the earlier check admitted
+-- passes it, and no row of `hub.work_start` is read under the table's exclusive lock. The wait reason `ineligible` of
+-- a placed work VM is the one 20261219103000_run_placement added; this migration leaves the reason check as it is.
 --
 -- No report and no cancel of a placement waits for the global audit lock (ADR-1191): the write log's first rows of
 -- `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` are appended at once while the
@@ -69,12 +69,7 @@ CREATE TRIGGER work_placement_history AFTER UPDATE ON hub.work_placement
 ALTER TABLE hub.work_start DROP CONSTRAINT work_start_check;
 ALTER TABLE hub.work_start ADD CONSTRAINT work_start_check CHECK (
   target IS NULL OR (closed_at IS NULL AND (target = caller OR kind <> 'ci'))
-);
--- `ineligible`: no device of the workgroup may take the placed work VM now (the feature, the keys, the class); the
--- ticket is judged again every retry
-ALTER TABLE hub.work_start DROP CONSTRAINT work_start_reason_check;
-ALTER TABLE hub.work_start ADD CONSTRAINT work_start_reason_check
-  CHECK (reason IN ('turn','busy','disk','moving','refused','ineligible'));
+) NOT VALID;
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
