@@ -17,7 +17,10 @@
 -- `agent_hub.sessions.taskstate`): a counter both halves of a task's key wrote in the writing transaction would need a
 -- lock of both and so a new cycle with the audit lock, and one counter row per workgroup written by every writer is a
 -- hot row (#2093 Review 1: an in-place counter made unrelated writers wait up to 302.7 ms and two of them deadlock).
--- Only migrations delete an attention record (rule E-66): `task_attention_count_unmark` marks its task.
+-- Only migrations delete an attention record (rule E-66): `task_attention_count_unmark` marks its task. A restore
+-- (`agent_hub.restoring`) writes the rows as exported, marks included: a mark of the source database may lie above every
+-- transaction of the restored one, so the readers take a mark only below the snapshot's `xmax` (`agent_hub.tasks.kept`),
+-- and the backfill of every restored workgroup counts its tasks anyway.
 --
 -- The kept counts, written only by the job `tasks.counts` (`agent_hub.tasks.kept`) under its advisory lock:
 --
@@ -30,14 +33,15 @@
 -- - `hub.task_count_wg`: per workgroup the state of its counts (`building` while the job counts it, `ready` after),
 --   their generation, the cursor of the backfill (the order of the index `task_wg`) and the times of its checks;
 -- - `hub.task_count_job`: the one row of the job: the watermark (every task marked by a transaction below it is folded)
---   and the round that runs.
+--   and the round that runs; the job enters it at its first pass, with the watermark at that snapshot - before it no
+--   workgroup is `ready`, and a backfill takes every task marked since it began.
 --
 -- All five are derived (`agent_hub.storage.history` class 3c): no export carries them, and the job counts a restored
 -- hub's workgroups again. A count that falls to zero stays a row with zero; nothing is deleted. The writer reads and
 -- writes them (the job runs as the writer), and deletes nothing.
 --
 -- Rollout. Additive only: two nullable columns (no rewrite), five new tables, three triggers, every existing workgroup
--- entered `building` and the watermark at this transaction's snapshot. The hub is stopped while it migrates
+-- entered `building`. The hub is stopped while it migrates
 -- (runbooks/platform-release.md steps 4 and 5). The previous hub code runs on this schema unchanged: it neither reads
 -- nor writes the new columns and tables, its writes are marked by the triggers, and it answers the counters with its
 -- own read. The new code answers from the kept counts only for a workgroup that is `ready`. The indexes of the marks
@@ -48,6 +52,9 @@ ALTER TABLE hub.task_attention ADD COLUMN count_xid bigint NULL;
 
 CREATE FUNCTION hub.task_count_mark() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
+    RETURN NEW;  -- a restore writes the row as it was exported
+  END IF;
   IF TG_OP = 'INSERT' OR NEW.state IS DISTINCT FROM OLD.state OR NEW.status IS DISTINCT FROM OLD.status
       OR NEW.urgency IS DISTINCT FROM OLD.urgency THEN
     NEW.count_xid := pg_current_xact_id()::text::bigint;
@@ -63,6 +70,9 @@ CREATE TRIGGER task_zcount_mark BEFORE INSERT OR UPDATE ON hub.task
 
 CREATE FUNCTION hub.task_attention_count_mark() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
+    RETURN NEW;  -- a restore writes the row as it was exported
+  END IF;
   IF TG_OP = 'INSERT' OR NEW.category IS DISTINCT FROM OLD.category OR NEW.reason IS DISTINCT FROM OLD.reason
       OR NEW.since IS DISTINCT FROM OLD.since THEN
     NEW.count_xid := pg_current_xact_id()::text::bigint;
@@ -145,7 +155,6 @@ CREATE TABLE hub.task_count_job (
   error text NULL CHECK (error IS NULL OR error ~ '^[A-Za-z][A-Za-z0-9_]{0,63}$')
 );
 
-INSERT INTO hub.task_count_job (id, watermark) VALUES (1, pg_snapshot_xmin(pg_current_snapshot())::text::bigint);
 INSERT INTO hub.task_count_wg (wg_id, state, generation) SELECT id, 'building', 1 FROM hub.wg;
 
 GRANT SELECT, INSERT, UPDATE ON hub.task_count, hub.task_count_closed, hub.task_count_key, hub.task_count_wg,

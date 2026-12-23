@@ -16,12 +16,14 @@ import psycopg
 import pytest
 
 from agent_hub.db.pool import transaction
+from agent_hub.http import limits
 from agent_hub.tasks import days, kept
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.support import Desk
 
-TASKS = 400
+TASKS = large.LINKS + 1
+"""The fewest tasks of the seeded scene: its hub task links to the next `LINKS` tasks."""
 QUERIES = (
     "",
     "state=closed",
@@ -64,6 +66,12 @@ def used(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 
     monkeypatch.setattr(kept, "counted_rows", spy)
     return found
+
+
+@pytest.fixture(autouse=True)
+def _unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every scenario compares hundreds of counter requests: the limit per browser session is not under test here."""
+    monkeypatch.setattr(limits.RateLimiter, "hit", lambda _self, _kind, _identity: None)
 
 
 @pytest.fixture

@@ -83,12 +83,17 @@ KEY_SQL = (
 )
 """The key of a task `t` with its attention record `a` (none: `''`) and, for a closed task, the quarter hour of UTC in
 which its record entered `done/closed` - the six values `hub.task_count_key` keeps."""
+XMAX_SQL = "pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::text::bigint"
+"""The first transaction the statement's snapshot does not know yet: every mark this database wrote lies below it."""
 MARKED_SQL = (
-    "SELECT t.id FROM hub.task t WHERE t.count_xid >= {w}"
-    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.count_xid >= {w}"
+    "SELECT t.id FROM hub.task t WHERE t.count_xid >= {w} AND t.count_xid < " + XMAX_SQL + " UNION SELECT a.task_id"
+    " FROM hub.task_attention a WHERE a.count_xid >= {w} AND a.count_xid < " + XMAX_SQL
 )
 """The tasks marked at or above a watermark `{w}`: two ranges of the indexes `task_count_xid` and
-`task_attention_count_xid` (migration `20261223094946_task_counts_kept_index`)."""
+`task_attention_count_xid` (migration `20261223094946_task_counts_kept_index`). A restore keeps the marks as exported
+(the triggers write nothing while `agent_hub.restoring` is on, so a restored row is the exported row): a mark of the
+source database may lie above every transaction of the restored one, and it counts as a mark only once this database's
+transactions pass it - the backfill of every restored workgroup counts its tasks anyway."""
 
 Key = tuple[str, str, str, str, str]
 """`(state, status, urgency, category, reason)`; `''` for a task without an attention record."""
@@ -253,6 +258,11 @@ class Job:
 
 
 def _job(connection: Connection) -> Job:
+    """The job's row under its lock, entered at the first pass with the watermark at that snapshot: no workgroup is
+    `ready` before it, and a backfill folds every task marked since it began (`build_step`)."""
+    connection.execute(
+        f"INSERT INTO hub.task_count_job (id, watermark) VALUES (1, ({XMIN_SQL})) ON CONFLICT (id) DO NOTHING"
+    )
     found = connection.execute(
         "SELECT watermark, round_xmin, round_cursor, attempts, failed_at FROM hub.task_count_job WHERE id = 1"
         " FOR UPDATE"
@@ -476,8 +486,9 @@ def build_step(connection: Connection, now: datetime) -> bool:
     marked = [
         row[0]
         for row in connection.execute(
-            "SELECT t.id FROM hub.task t WHERE t.wg_id = %s AND t.count_xid >= %s"
-            " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = %s AND a.count_xid >= %s",
+            f"SELECT t.id FROM hub.task t WHERE t.wg_id = %s AND t.count_xid >= %s AND t.count_xid < {XMAX_SQL}"
+            " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = %s AND a.count_xid >= %s"
+            f" AND a.count_xid < {XMAX_SQL}",
             (wg.wg_id, since, wg.wg_id, since),
         ).fetchall()
     ]
@@ -648,7 +659,8 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
         + ") p LIMIT %s) m) FROM hub.task_count_job j WHERE j.id = 1",
         (READ_PENDING_MAX + 1,),
     ).fetchone()
-    rounds, step_at, attempts, failed_at, error, marked = cast(tuple[Any, ...], job)
+    # before the job's first pass it has no row: nothing folded, nothing failed, nothing marked since
+    rounds, step_at, attempts, failed_at, error, marked = job or (0, None, 0, None, None, 0)
     rows = connection.execute(
         "SELECT wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at"
         " FROM hub.task_count_wg WHERE wg_id = ANY(%s) ORDER BY wg_id",

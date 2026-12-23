@@ -812,9 +812,8 @@ EXCLUDED: Mapping[str, str] = {
         "workgroup again"
     ),
     "task_count_job": (
-        "the one row of the job tasks.counts, seeded by the migration; derived from hub.task and "
-        "hub.task_attention (ADR-108 section 1b, migration 20261223094944_task_counts_kept): the job "
-        "tasks.counts starts from it"
+        "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
+        " which the job enters at its first pass: a restored hub's job starts it again"
     ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
@@ -838,12 +837,11 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "task_count_job"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
-table. And the one row of the job of the kept task counts (`20261223094944_task_counts_kept`): its watermark from the
-migration, below every mark the restore's inserts make, so the job counts the restored workgroups from it."""
+table."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
