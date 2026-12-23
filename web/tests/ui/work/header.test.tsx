@@ -676,6 +676,39 @@ describe('"Create"', () => {
     void router;
   });
 
+  it('takes the start and the due date in the same write, never in an order the hub refuses (WM-22)', async () => {
+    const { t } = await world();
+    capture(t);
+    mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
+    const start = screen.getByTestId('tickets.capture.start');
+    const due = screen.getByTestId('tickets.capture.due');
+    expect(start).toHaveAccessibleName('Start date');
+    expect(due).toHaveAccessibleName('Due date');
+    expect(start).toHaveAttribute('min', '1900-01-01');
+    expect(due).toHaveAttribute('max', '2999-12-31');
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Card payments' } });
+    fireEvent.change(start, { target: { value: '2027-02-01' } });
+    fireEvent.change(due, { target: { value: '2027-01-01' } });
+    const problem = screen.getByTestId('tickets.capture.dates.problem');
+    expect(problem).toHaveTextContent('The start date must not be after the due date.');
+    expect(due).toHaveAttribute('aria-describedby', problem.id);
+    expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+    // another type keeps the dates
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'epic ' } });
+    expect(screen.getByTestId('tickets.capture.start')).toHaveValue('2027-02-01');
+    fireEvent.change(screen.getByTestId('tickets.capture.due'), { target: { value: '2027-02-28' } });
+    expect(screen.queryByTestId('tickets.capture.dates.problem')).toBeNull();
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(t.client.calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+      { issue_type: 'epic', start_date: '2027-02-01', due_date: '2027-02-28' },
+    ]);
+  });
+
   it('needs a parent for a sub-task, takes its topic, and says a refusal of the hub that "Save" repairs', async () => {
     const { t } = await world();
     let refuse = true;
@@ -753,7 +786,7 @@ describe('"Create"', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Broken link' } });
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     expect(await screen.findByTestId('tickets.capture.work-error')).toHaveTextContent(
-      'The task is captured, but its type and parent were not set',
+      'The task is captured, but its type, parent and dates were not set',
     );
     // "Cancel" keeps the captured task: the dialog shows it as done
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
@@ -2116,7 +2149,7 @@ describe('"Create"', () => {
       expect(screen.getByTestId('tickets.capture.work-error')).toHaveTextContent(
         outcome === 'type refused'
           ? 'The task is captured, but the parent does not fit its type'
-          : 'The task is captured, but its type and parent were not set',
+          : 'The task is captured, but its type, parent and dates were not set',
       );
       expect(screen.getByTestId('tickets.capture.work-error')).toHaveAttribute(
         'data-code',
