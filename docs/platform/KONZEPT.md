@@ -4450,7 +4450,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform schaltet hart um: Es gibt keine Zeit, in der Einträge und Kommentare nebeneinander laufen und verglichen werden.
   Vor der Umschaltung gelten die Kommentare wie heute; ab ihr gelten nur die Einträge, in allen koordinierten Repositories zugleich.
   Ab dann schreibt die Plattform auf einem koordinierten Pull Request keinen Kommentar mehr für einen Review, einen Bericht, einen visuellen Review, einen Abschluss oder einen Hinweis.
-  Alle Teile werden vorher gebaut, und alle Schalter werden in einem einzigen Pull Request zusammen eingeschaltet, auf Anordnung des Auftraggebers; der Weg zurück schaltet dieselben Zeilen aus.
+  Alle Teile werden vorher gebaut, und alle Schalter der koordinierten Repositories werden in einem einzigen Pull Request zusammen eingeschaltet, auf Anordnung des Auftraggebers; der Weg zurück schaltet dieselben Zeilen aus.
 - **Wortlaut:** „neu sollen alle informationen zu diesem pr und seinen reviews und co nur noch auf agent in der zentralen datenbank liegen […], nicht mehr in das github gepusht werden.
   es genügt wenn wir diese informationen für uns haben […]“.
   „ein veröffentlichter pr soll im pr beschrieb immer einen Link zu seinem agent Page haben.
@@ -4458,12 +4458,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „ist dieser gefundene mangel ein echter blocker um diesen pr zu blockieren oder ist es nur ein blocker um den task noch nicht als erledigt zu betrachten? […] dann ist es besser den pr schon einmal zu mergen und die offenen punkte als Mangel bzw als offenes To-Do im entsprechenden Task zu erfassen“.
   Am selben Tag entschieden, in seinen Worten: „neu geben wir nur noch admins schreibrechte, alle mitarbeiter können neu nur noch via agent arbeiten, und mergen“; „ja, fehlender test ist nur ein to-do“; „nein, offene to-dos halten den release nicht auf, releases sind admin entscheidungen und admins sind nicht gebunden an die agent regeln“; „ja, reviews sind nur noch für mitglieder sichtbar“.
   Ebenfalls am 2026-12-23 zur Art der Umstellung: „ich will keine ergleichsphase, ich will hart umschalten“.
+  Am selben Tag, in einer schriftlichen Anweisung in englischer Sprache: „no volume measurement is needed“; die Regel, dass jeder Aufruf innerhalb von 100 ms antwortet, bleibt und wird durch die normalen Zeittests des Repositories gezeigt, einmal vor der Umschaltung.
 - **Bezug:** Führt [E-93](#e-93) weiter: Auch die Einträge der Reviews entstehen in der Agent-Datenbank, statt aus Kommentaren gelesen zu werden.
   Ändert die Merge-Bedingung von [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), die Ready-Bedingung von [ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md) und die Qualitätsregeln für Pull Requests in `docs/a38.md` (vollständige Tests, in sich geschlossener Pull Request).
-  Ändert [E-80](#e-80) Punkt 1 (Review-Datensätze und, Art für Art, die anderen Datensätze wie der lokale CI-Bericht entstehen nicht mehr als Kommentar; die Zeile mit der Adresse steht vor der Zusammenfassung des Pull-Request-Texts).
+  Ändert [E-80](#e-80) Punkt 1 (Review-Datensätze und die anderen Datensätze wie der lokale CI-Bericht entstehen ab der einen Umschaltung nicht mehr als Kommentar; die Zeile mit der Adresse steht vor der Zusammenfassung des Pull-Request-Texts).
   Ändert [E-80](#e-80) Punkt 3 (die zwei Review-Datensätze und der lokale CI-Bericht sind Einträge der Agent-Datenbank statt Kommentare im A38-Format) und die Regel für Pull-Request-Texte ([ADR-702](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` „Pull request text“).
   Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
+  Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).

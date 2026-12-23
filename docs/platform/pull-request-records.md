@@ -171,8 +171,9 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
 - The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.
 - The decision keeps what the record check decided (the detail `review_record` of the decision's audit row), and a repetition of the registration answers exactly that: a reason only where the record check decided it, never one derived anew from later facts.
-- The record writes no row of `hub.core_review` and no review column of `hub.core_pull`, whatever the switch `records_decide` says: the review comment alone keeps writing them, and a row from the record beside the comment's would count the review twice.
-  An accepted record writes only `hub.pull_record`, `hub.pull_finding` and the counts.
+- The first step writes no row of `hub.core_review` and no review column of `hub.core_pull`.
+  From the step "The record decides" on, and only while `records_decide` is on, the record writes them and the reader no longer parses review comments (DFXswiss/agent#2296).
+  Without that switch an accepted record writes only `hub.pull_record`, `hub.pull_finding` and the counts.
   Every read that names review comments reads only rows with a comment ID (`reviews` of the pull request's answer, the findings of the coordinator's Review 1 scope), so a row with a record as its source is never taken for a comment.
   The step in which the record decides is a change of its own (DFXswiss/agent#2296); `agent_hub.operations.review_records.record` names the place where it is called.
 - Nothing compares a comment with a record (the owner's hard switch, section "The order").
@@ -462,7 +463,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 - No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
 - Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show that it answers within 100 ms, once before the activation.
-  No measurement at production's volume is needed (decided by the owner on 2026-12-23).
+  No measurement at production's volume is needed: for the calls of this concept the owner's decision of 2026-12-23 changes section 6 of that rule ([KONZEPT.md](KONZEPT.md#regel-pull-request-records)).
 
 ## The page
 
@@ -556,7 +557,8 @@ Every switch stays off until the one activation turns them on together; no step 
   It records them like those of the core repositories.
   Their light checks start on the Review 1 record and their Ready follows the record (section "The rules that change").
   In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
-  This step switches hard as well, with its one switch `pull_records_all_repositories`: until it the comments of those repositories hold, from it on only their records, and nothing compares the two.
+  This step switches hard as well, with its one switch `pull_records_all_repositories`, and nothing compares a comment with a record.
+  It ends the comments only of a repository whose workflows read no review comment; a repository whose workflows still read one stays wholly on comments, with no record stored, until the hub decides CI there.
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review`, and `pull_records_all_repositories`.
 No switch ends the comments of one repository.
@@ -564,9 +566,11 @@ No switch ends the comments of one repository.
 ### The one activation
 
 All switches of the coordinated repositories are turned on together in one pull request of DFXswiss/agent, on the owner's order and never by a task on its own.
-The way back is a pull request that turns the same lines off; then the comments hold again as before, and the records given meanwhile stay as history and count for nothing.
+That pull request changes nothing but the lines of the switches (`CONTRIBUTING.md`, "Switching a feature on or off is a one-line change").
+The way back is a pull request that turns the same lines off and nothing else; then the comments hold again as before, and the records given meanwhile stay as history and count for nothing.
+A pull request reviewed only by records meanwhile needs its reviews as comments again at its current head.
 
-The switches it turns on, each one line of `src/agent_hub/features.json`, in every environment (`dev`, `stg`, `prd`, `local`):
+The switches it turns on, each one line of `src/agent_hub/features.json`, in every environment of that file:
 
 - `pull_records`, `task_todos`, `finding_classes` and `records_decide`.
 - `e93_agent_db_authority`, where it is still off, and `pull_decision_read`, because the page shows the stored decision first.
@@ -579,20 +583,22 @@ The switches it turns on, each one line of `src/agent_hub/features.json`, in eve
 What must hold before the activation pull request merges; its text names each point with its evidence:
 
 1. Every part is merged into `develop` and released with its switch off.
-   These are the record of a review with the registration that decides it, the classes, the record deciding, and the devices reading the reviews from the hub.
-   They are also every other kind of record with its readers, the start of checks as an action, the link line with the hub's job, and the code that ends the comments with `records_decide`.
-2. Every device that runs sessions runs a runner version that reads the records from the hub, as the hub's list of devices shows.
+   These are the record of a review with the registration that decides it, the to-do list, the classes, the record deciding, and the devices reading the reviews from the hub.
+   They are also every other kind of record with its readers, the start of checks as an action, the link line with the hub's job, the code that ends the comments with `records_decide`, and the end of the comparison of a comment with a record.
+2. The binding documents, the session rules and the tests that pin them in DFXswiss/agent (subsection "When the comments end") are restated in a pull request of their own, merged before the activation.
+   They state the rule by the switch: while `records_decide` is on, the record; while it is off, the comment; they name no environment.
+3. Every device that runs sessions, the approval gate `agent/approval` or the CI controller runs a runner version that reads the records from the hub, as the hub's list of devices shows.
    The minimum runner version does not rise for it ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so the activation waits until no device runs an older one.
-3. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show, once before the activation, that it answers within 100 ms on every single request; no measurement at production's volume is needed.
-4. Every other coordinated repository has its reviewed pull request ready that changes its documents and pinned tests (section "Other coordinated repositories"); a repository without such places needs none.
-5. The tests of section "What must be shown when it is built" are green on the head of `develop`, with all switches on and with all switches off.
+4. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show, once before the activation, that it answers within 100 ms on every single request.
+   No measurement at production's volume is needed (the owner's decision in [KONZEPT.md](KONZEPT.md#regel-pull-request-records)).
+5. Every other coordinated repository has its reviewed pull request ready that changes its documents and pinned tests (section "Other coordinated repositories"); a repository without such places needs none.
+6. The tests of section "What must be shown when it is built" are green on the head of `develop`, with all switches on and with all switches off, `e93_agent_db_authority` included.
 
-The order within the one pull request and around it:
+The order of the activation:
 
-1. One commit sets the lines of every switch above on.
-2. The same pull request restates for the record the binding documents and the session rules of DFXswiss/agent that name the comments (subsection "When the comments end"), with the tests that pin them, so no document of it states a comment after the switch.
-3. The pull request merges on the owner's order; each hub turns the switches on with its deploy, as every switch.
-4. The pull requests of the other coordinated repositories merge when the production hub runs with the switches on, in any order, so their documents state the record from the moment it holds there.
+1. One commit of the activation pull request sets the lines of every switch above on, and nothing else.
+2. The pull request merges on the owner's order; each hub turns the switches on with its deploy, as every switch.
+3. The pull requests of the other coordinated repositories merge when the production hub runs with the switches on, in any order, so their documents state the record from the moment it holds there.
 
 ## What ends when the comments end
 
@@ -731,7 +737,7 @@ The comments of every coordinated repository end together with `records_decide` 
 - The rules a session gets tell it to post review comments with `github.comment` and `"a38_review": true`, to start the full suite after the Review 1 comment, and when to set the label `ci`.
   At `images/harness/RULES.md:342`, `images/harness/RULES.md:803`, `images/harness/RULES.md:814`, `images/harness/RULES.md:827`, `images/harness/RULES.md:851`, `images/harness/RULES.md:865`, `images/harness/RULES.md:892`, `images/harness/RULES.md:923`, `images/harness/RULES.md:1187` and `images/harness/RULES.md:1420`.
   Replaced by: rules that name `review.verdict` and the Review 1 record.
-  Precondition: the one activation, whose pull request restates them; until then they name the comment alone, and from it on the record alone, for every coordinated repository.
+  Precondition: a pull request of their own before the activation restates them by the switch: while `records_decide` is on, the record alone; while it is off, the comment alone.
 - `src/agent_hub/notices/pull.py:95`, `src/agent_cli/a38_head_class.py:383` and `src/agent_platform/guide.md:1204`: a notice, the start text of a reduced review and the guide name the review comments of a head.
   Replaced by: texts that name the review records of the head.
   Precondition: the switch `records_decide`, in the one activation.
@@ -765,7 +771,7 @@ The comments of every coordinated repository end together with `records_decide` 
   `REVIEW.md:72` names the line of the auto-merge class in the review comment, which the rule does not match.
   The decisions, inventories, measurements and acceptance notes below `docs/platform/` and below `contracts/changes/` record what held when they were written and stay.
   Replaced by: the same rules stated for the record.
-  Precondition: the one activation, whose pull request restates the documents; a document that states the comment after that is a `false_rule`.
+  Precondition: a pull request of their own before the activation restates the documents by the switch `records_decide`; a document that states the comment alone after the activation is a `false_rule`.
 
 #### When each other kind of record starts
 
@@ -873,7 +879,7 @@ Their comments end together, in the one activation; the repositories stand in th
 
 The precondition of every repository is the step "The record decides": the approval gate `agent/approval` reads the review records and applies the keys of the repository's `.github/pr-guard.json` to them, and the hub's flow dispatches the workflows of `lifecycle.light_workflows` on the Review 1 record instead of the CI controller on the comment.
 Each repository with places named below gets one pull request that changes those documents and tests.
-It is prepared as a draft before the activation, reviewed, and merged together with the activation (section "The one activation"); no switch of its own ends its comments.
+It is prepared as a draft before the activation, reviewed, and merged once the production hub runs with the switches on (section "The one activation"); no switch of its own ends its comments.
 A document or test is named by its file and the count of its lines that match `review (1 )?comment` in any case, also across a line break, at the commit named above.
 
 #### DFXswiss/docs and one private repository
@@ -934,7 +940,7 @@ A document or test is named by its file and the count of its lines that match `r
 
 #### DFXswiss/agent
 
-- DFXswiss/agent changes its documents and the rules every session gets in the activation pull request itself, and needs no pull request of its own here.
+- DFXswiss/agent restates its documents and the rules every session gets by the switch `records_decide` in a pull request of its own before the activation (section "The one activation", precondition 2).
   Its CI gate workflow and the rules every session gets end with its comments.
   Its heavy GitHub suites start only by hand and need no action of this concept.
   It needs the start of checks as a platform action only while the CI controller runs its `.agent/ci.json`, because there the checks start by `/agent-ci run`.
