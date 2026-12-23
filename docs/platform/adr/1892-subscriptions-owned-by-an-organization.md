@@ -176,19 +176,23 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
   the owner or an agent of the owner for a person's record, which includes the operator for a record of its pool;
   anything else - no subscription record under that ID, another organization's record, another author - is `403 forbidden`.
 - The hub bounds a flood: one record holds at most 10 such events per organization scope (`ADDRESSES_PER_REF`, `403 forbidden` beyond; checked under the lock of the scope's head).
-  A client writes only a missing or changed address, so a record needs a handful in its life, and the newest 5 pages of 1000 events a reader reads hold every trusted address of an organization with up to 500 subscriptions.
+  A client writes only a missing or changed address, so a record needs a handful in its life, and the newest 5 pages of 1000 events a reader reads - the web and the agent tool alike - hold every trusted address of an organization with up to 500 subscriptions.
+- The check costs one statement per request, whatever the number of events: the records of every `ref` of the request with their stored events per scope, read under the scope heads' locks (`agent_hub.events.addresses.RECORDS`).
+  The audit rows of a request's events are appended at once after its last event (`append_audits`), so a request of 100 events stays within 100 ms at the hub (ADR-1191).
 - Readers check the author once more as a second line: the newest verified event of a `ref` only from an active admin of the scope's organization by its verified log for a subscription the organization owns;
   the owner or an agent of the owner for a person's share;
   a holder of the platform role `operator` by the verified platform log for one of the pool.
   Whether a row is an organization's, a person's or the pool's the reader takes from the hub's `owner_id` (an organization the reader knows by ID, a person, none for the pool), as the grouping of ADR-754 does: for that fact the reader relies on the hub.
 - Limit: the operator's pool also reaches organizations the operator is no member of.
   An organization's scope has no public key a non-member could seal to: its scope key is wrapped only for its members' identity keys (04-crypto.md section 6), and the hub takes an event only from a principal of the organization's verified log.
-  So nobody can store the address of such a pool row there; the row says so with the step that works - an admin invites the operator, who then opens "My subscriptions" (`address.missing.outside`).
+  So nobody can store the address of such a pool row there; the row says so with its ID and the step that works - an admin of the organization adds the platform operator as a member, and the operator's next visit of "My subscriptions" stores it (`address.missing.outside`).
+  This is the task's decision of 2026-12-23, taken on the owner order's authority to decide open points; it is no owner decision.
+- A pool row whose writer cannot be told - the verified platform log, which names the operators, could not be read - says that the address is not loaded, with the reload (`address.missing.unloaded`).
 - A read of the addresses that fails stays failed: its rows say that the address is not loaded, with the reload (`address.missing.unloaded`), never that it is not stored.
 - Display, one rule for the web and the agent tool: every place that names a subscription uses one function - in the web `subscriptionNames` of `web/src/ui/subscriptions/texts.ts`, in the agent tool `agent_platform/subaddresses.py` (`subscriptions list`, `summary`, `usage`, `session show`, `task usage`).
   The address is the title; an own name, "own sessions" or the second program is its second line; never an owner's member name and never a placeholder.
   Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none or of the second program, a reload).
-- A subscription of the operator's pool in an organization the operator is no member of keeps an explicit sentence (decision of 2026-12-23): after Review 1 it names the step that works there (the limit above), not a step of the operator that cannot store it.
+- A subscription of the operator's pool in an organization the operator is no member of keeps an explicit sentence (the task's decision of 2026-12-23, above): it names the step that works there, never "the operator opens My subscriptions", which cannot store it.
 
 ### 7. Performance
 
