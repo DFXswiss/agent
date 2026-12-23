@@ -203,7 +203,9 @@ PULL_COUNTS: LiteralString = (
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 )
 """The counts of the pull request whose row `LOCK_PULL` holds (key `core_pull_repo_id_number_key`; each run one probe
-of `pull_record_review`, read in this statement's snapshot, taken after the lock)."""
+of `pull_record_review`, read in this statement's snapshot, taken after the lock). `open_blockers` is the sum of the
+two records' counts: a finding has no identity across records, so a blocker both runs name counts twice, and the merge
+condition `merge_blockers` reads only whether it is above 0."""
 OUTSIDE_COUNTS: LiteralString = (
     "UPDATE hub.pull_record_pull p SET open_blockers = CASE WHEN p.head_sha = %(head)s THEN"
     " COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
