@@ -9,8 +9,10 @@ or an archive, its state on the Agent API, its failures and its retry (`agent_hu
   running or done move is `409 conflict`, `move_not_failed`; no move and an unknown topic `404`; a member who is no
   admin `403`. A failure of an earlier generation never touches the move a change or a retry started.
 - **Concurrency.** A change while the move runs adds its statuses to it; two changes at once are taken one after the
-  other under the organization's lock of the configuration; a change that waits for a running step is carried out by
-  the next step; a step rolled back by a crash is done again by the next pass.
+  other under the organization's lock of the configuration; a change of the moving topic beside a running step is
+  refused (`409 moving`) without holding the organization's lock for it, and made again after the step's commit it is
+  carried out by the next step; from a step's append to its commit an audited write waits for the global audit lock as
+  beside any audited request; a step rolled back by a crash is done again by the next pass.
 - **Readers.** A task holds a status that is no live status of its topic's workflow only while a move of its topic
   that names that status runs or failed (`_unannounced`).
 - **Rules** (WM-14). The job's audit rows name a `cause` and are no event of a rule; a status a person or a rule gives
@@ -36,7 +38,6 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.workflows import moves, store
 from tests.platform.hub import lock_waits
 from tests.platform.hub.conftest import switched_off
-from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import (
@@ -762,6 +763,45 @@ def test_a_step_reads_the_leaves_of_the_hash_index_its_audit_rows_go_to_before_i
     assert len(tasks) == 3
 
 
+AUDIT_WAITERS = (
+    "SELECT count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid"
+    " WHERE a.datname = pg_catalog.current_database() AND NOT l.granted AND l.locktype = 'advisory'"
+    " AND l.objsubid = 1 AND ((l.classid::bigint << 32) | l.objid::bigint) = %s"
+)
+"""The connections of the test's database that wait for the global audit lock."""
+
+
+def _until_waiting_for_the_audit(desk: Desk, count: int = 1) -> None:
+    """Return once `count` connections wait for the global audit lock (`AUDIT_LOCK`), no other lock."""
+    deadline = time.monotonic() + lock_waits.LIMIT
+    while desk.rows(AUDIT_WAITERS, AUDIT_LOCK)[0][0] < count:
+        assert time.monotonic() < deadline, "no request waited for the audit lock"
+        time.sleep(lock_waits.STEP)
+
+
+def _step_held_after_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
+    """One pass of the job whose step stops right after its audit append - its rows and the global audit lock held,
+    as from the append to the commit - while `meanwhile` runs; then the step commits."""
+    reached, release = threading.Event(), threading.Event()
+
+    def append(*args: Any, **kwargs: Any) -> Any:
+        appended = append_audits(*args, **kwargs)
+        reached.set()
+        assert release.wait(timeout=30.0)
+        return appended
+
+    monkeypatch.setattr(moves, "append_audits", append)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    worker = threading.Thread(target=lambda: moves.run(_context(desk)))
+    worker.start()
+    try:
+        assert reached.wait(timeout=10.0), "the step did not come to its append"
+        meanwhile(release)
+    finally:
+        release.set()
+        worker.join(timeout=30.0)
+
+
 def _step_held_before_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
     """One pass of the job whose step stops right before its audit append - every lock it takes for its tasks held,
     the global audit lock not yet - while `meanwhile` runs; then the step goes on."""
@@ -792,7 +832,7 @@ def test_a_configuration_request_of_the_organization_waits_for_no_step(
     them - never the organization's lock of the configuration, so a configuration request of another workflow or topic
     of the organization goes on while a step runs, also one whose pages are cold (a step of 5 tasks held the
     organization's lock up to 228.5 ms at 100,000 tasks before, inventory M-PR2190). A change of the moving topic
-    itself waits for the step's commit (`test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next`)."""
+    itself is refused (`test_a_change_of_the_moving_topic_is_refused_and_holds_no_other_change_behind_it`)."""
     subject, tasks, _new, own = _changed(desk, count=2)
     other, _other_own = _flow(desk)
     elsewhere = topic(desk)
@@ -853,6 +893,78 @@ def test_a_change_of_the_moving_topic_is_refused_and_holds_no_other_change_behin
     assert assign(desk, subject, third.id, {own[0]: c1}).status_code == 200
     _drain(desk)
     assert _held(desk, tasks) == [c1, c1]
+    assert _unannounced(desk) == []
+
+
+def _writes_beside(desk: Desk, writes: list[Any], hold: Any) -> list[Any]:
+    """Run `writes` in threads while `hold` keeps a transaction open; once each waits for the global audit lock and for
+    no other lock, `hold` lets it go. The answers in the order of `writes`."""
+    answers: list[Any] = [None] * len(writes)
+
+    def one(at: int) -> None:
+        answers[at] = writes[at]()
+
+    workers = [threading.Thread(target=one, args=(at,)) for at in range(len(writes))]
+    for worker in workers:
+        worker.start()
+    _until_waiting_for_the_audit(desk, len(writes))
+    # every one of them waits for the audit lock alone: none for a row, none for the organization's lock
+    assert lock_waits.waiting(desk.hub.pool) == len(writes)
+    hold()
+    for worker in workers:
+        worker.join(timeout=30.0)
+        assert not worker.is_alive()
+    return answers
+
+
+def test_beside_a_step_after_its_append_a_write_waits_for_the_audit_lock_as_beside_any_audited_request(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 3; the audit/commit phase of a step. From its append to its commit a step holds the global audit
+    lock (`agent_hub.audit.chain`) - as every audited write of the hub does from its append to its commit. Then an
+    unrelated audited write of any organization, and the refusal of a change of the moving topic (`409 moving`, itself
+    an audited write), wait for that lock alone and go on at the step's commit; beside a plain audited request's
+    transaction they wait the same way. The wait is the chain's, shared by every audited write; the step holds the lock
+    for one append of its at most `BATCH` rows and its commit."""
+    subject, tasks, new, own = _changed(desk, count=2)
+    third, (c1, _c2) = _flow(desk)
+    moving = (409, "conflict", {"reason": "moving"})
+
+    def unrelated() -> bool:
+        # a new task: an audited write that takes neither a configuration row nor the organization's lock
+        return bool(capture(desk))
+
+    found: list[Any] = []
+    _step_held_after_its_append(
+        desk,
+        monkeypatch,
+        lambda release: found.extend(
+            _writes_beside(
+                desk, [unrelated, lambda: refusal(assign(desk, subject, third.id, {own[0]: c1}))], release.set
+            )
+        ),
+    )
+    assert found == [True, moving]
+    assert _held(desk, tasks) == [own[0]] * 2
+    # the same write beside a plain audited request that has appended its row and not committed
+    beside: list[bool] = []
+    with transaction(desk.hub.pool) as holder:
+        store._audit(
+            holder,
+            UUID(str(desk.scene.admin.id)),
+            "workflow.archive",
+            ("workflow", UUID(new.id)),
+            org=UUID(desk.org),
+            now=desk.hub.clock(),
+            version=9,
+        )
+        worker = threading.Thread(target=lambda: beside.append(unrelated()))
+        worker.start()
+        _until_waiting_for_the_audit(desk)
+        assert lock_waits.waiting(desk.hub.pool) == 1
+    worker.join(timeout=30.0)
+    assert beside == [True]
+    _drain(desk)
     assert _unannounced(desk) == []
 
 
@@ -1065,24 +1177,26 @@ def test_two_changes_at_once_are_taken_one_after_the_other(desk: Desk) -> None:
     assert _unannounced(desk) == []
 
 
-def test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next(desk: Desk) -> None:
+def test_a_change_refused_beside_a_running_step_is_carried_out_by_the_next_after_its_commit(desk: Desk) -> None:
+    """A step that holds its topic's configuration rows, the task rows and - after its append - the global audit lock:
+    the change of the topic's workflow is refused (`409 moving`, `store._briefly`); its refusal is an audited write,
+    which waits for the audit lock like every audited write until the step commits. Made again after the commit, the
+    change is carried out by the next step."""
     subject, tasks, _new, own = _changed(desk, count=2)
     third, (c1, _c2) = _flow(desk)
     with desk.hub.pool.connection() as connection:
         found = moves.due(connection, desk.hub.clock())
     assert found is not None
-    answers: list[int] = []
+    answers: list[Any] = []
     with transaction(desk.hub.pool) as connection:
-        # a step that holds its topic's configuration rows and the task rows
         assert moves.step(connection, found, desk.hub.clock(), []) == 2
-        worker = threading.Thread(
-            target=lambda: answers.append(assign(desk, subject, third.id, {own[0]: c1}).status_code)
-        )
+        worker = threading.Thread(target=lambda: answers.append(refusal(assign(desk, subject, third.id, {own[0]: c1}))))
         worker.start()
-        until_waiting(desk.hub.pool, what="the change")
+        _until_waiting_for_the_audit(desk)
         assert worker.is_alive()
     worker.join(timeout=30.0)
-    assert answers == [200]
+    assert answers == [(409, "conflict", {"reason": "moving"})]
+    assert assign(desk, subject, third.id, {own[0]: c1}).status_code == 200
     # the step moved its two tasks to B's status; the change made them wait again, now for C
     assert _held(desk, tasks) == [own[0]] * 2
     assert _row(desk, subject)[:4] == ("running", 0, None, 2)
@@ -1181,24 +1295,18 @@ def test_the_jobs_rows_are_no_event_of_a_rule_and_a_status_given_meanwhile_is_ke
 # --------------------------------------------------------------------------------------------------- the rollout
 
 
-def _beside_an_incoming_task(desk: Desk, task: str, subject: str, change: Any) -> tuple[list[Any], bool]:
+def _beside_an_incoming_task(desk: Desk, task: str, subject: str, change: Any) -> list[Any]:
     """`change` - a request - runs while another transaction gives `task` the topic `subject` and keeps its own status
     (as the follow job of a parent's sub-tasks writes it, `agent_hub.workitems.follow`, and every other writer of a
-    task's topic), not yet committed; that transaction commits once the request waits for a lock or has answered. The
-    request's answers, and whether it waited for the incoming task."""
+    task's topic), not yet committed; that transaction commits once the request has answered. The request's answers."""
     answers: list[Any] = []
     with desk.hub.pool.connection() as mover, mover.transaction():
         mover.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (subject, task))
         worker = threading.Thread(target=lambda: answers.append(change()))
         worker.start()
-        deadline = time.monotonic() + 10.0
-        while worker.is_alive() and lock_waits.waiting(desk.hub.pool) == 0:
-            assert time.monotonic() < deadline, "the request neither answered nor waited"
-            time.sleep(lock_waits.STEP)
-        waited = worker.is_alive()
-    worker.join(timeout=30.0)
-    assert not worker.is_alive()
-    return answers, waited
+        worker.join(timeout=10.0)
+        assert not worker.is_alive(), "the request waited for the incoming task's commit"
+    return answers
 
 
 def _incoming(desk: Desk) -> tuple[Flow, list[str], str, str]:
@@ -1215,31 +1323,32 @@ def _incoming(desk: Desk) -> tuple[Flow, list[str], str, str]:
 def test_a_change_of_a_topics_workflow_waits_for_a_task_that_comes_in_with_its_own_status(desk: Desk) -> None:
     """A task that comes into a topic and keeps its own status - a live status of the topic's workflow - holds that
     workflow's row `FOR SHARE` until its commit (the trigger `task_workflow_status`, as a status change holds it,
-    `agent_hub.workflows.status`): a change of the topic's workflow, which holds the row `FOR UPDATE`, waits for it and
-    then records the task's status in the topic's move. Before, the change's probe could not see the uncommitted task,
+    `agent_hub.workflows.status`): a change of the topic's workflow, which takes the row `FOR UPDATE`, never commits
+    beside it - it waits `store.CONFIG_ROW_WAIT_MS` and is refused (`409 moving`); made again after the task's commit it
+    records the task's status in the topic's move. Before, the change's probe could not see the uncommitted task,
     recorded no move of its status, and the task kept a status of the old workflow that no move named - the job, which
     reads only the statuses of the moves, never found it."""
     _flow_a, own, subject, task = _incoming(desk)
     new, (b1, _b2) = _flow(desk)
-    answers, waited = _beside_an_incoming_task(
-        desk, task, subject, lambda: assign(desk, subject, new.id, {own[0]: b1}).status_code
+    answers = _beside_an_incoming_task(
+        desk, task, subject, lambda: refusal(assign(desk, subject, new.id, {own[0]: b1}))
     )
-    assert answers == [200]
-    assert waited
+    assert answers == [(409, "conflict", {"reason": "moving"})]
+    assert assign(desk, subject, new.id, {own[0]: b1}).status_code == 200
     assert _unannounced(desk) == []
     _drain(desk)
     assert _held(desk, [task]) == [b1]
 
 
 def test_an_archive_waits_for_a_task_that_comes_in_with_the_status(desk: Desk) -> None:
-    """The same for the archive of the status the incoming task keeps: the archive waits for the task's commit, and
-    its move names the task's topic."""
+    """The same for the archive of the status the incoming task keeps: the archive is refused beside the uncommitted
+    task, and made again after its commit its move names the task's topic."""
     flow, own, subject, task = _incoming(desk)
     gone = next(item for item in flow.statuses if item["status_id"] == own[0])
     gone["archived"], gone["move_to"] = True, own[1]
-    answers, waited = _beside_an_incoming_task(desk, task, subject, lambda: flow.put().status_code)
-    assert answers == [200]
-    assert waited
+    answers = _beside_an_incoming_task(desk, task, subject, lambda: refusal(flow.put()))
+    assert answers == [(409, "conflict", {"reason": "moving"})]
+    assert flow.put().status_code == 200
     assert _unannounced(desk) == []
     _drain(desk)
     assert _held(desk, [task]) == [own[1]]

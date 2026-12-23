@@ -825,9 +825,7 @@ def handover(context: Any) -> int:
     for topic in topics:
         try:
             with transaction(context.pool) as connection:
-                connection.execute(
-                    "SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",)
-                )
+                connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
                 found = connection.execute(HANDOVER_SQL + " RETURNING 1", {"topic": topic, "now": context.clock()})
                 recorded_moves += len(found.fetchall())
         except _TRANSIENT as error:
