@@ -1,8 +1,9 @@
 // The task overview's table with the hub's ranges (ADR-906 section 6, invariant 7; work package WM-25a) against the
 // suite's test hub, which runs with every feature on (`scripts/hub_test_server.py`), on the desktop and both phones: a
 // range of the number and a range of days of the last activity are the condition of the query's hub part, with the reader's
-// zone - the hub answers the rows -, a reversed range is marked and narrows nothing, and the table's sorts stay the
-// browser's; with the switch off the table filters the loaded rows as before. Every page without an axe violation in
+// zone - the hub answers the rows -, a reversed range and a day outside the hub's years are marked and narrow nothing,
+// with no request the hub refuses, and the table's sorts stay the browser's; with the switch off the table filters the
+// loaded rows as before. Every page without an axe violation in
 // both themes and without sideways scroll.
 //
 // With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
@@ -83,6 +84,17 @@ function listQueries(page: Page): unknown[] {
   return found;
 }
 
+/** The list and counters requests the hub refused from here on (status and path). */
+function refusedReads(page: Page): string[] {
+  const found: string[] = [];
+  page.on('response', (response) => {
+    const url = new URL(response.url());
+    if (!/\/tasks(\/counts)?$/.test(url.pathname) || response.status() < 400) return;
+    found.push(`${response.status()} ${url.pathname}`);
+  });
+  return found;
+}
+
 async function openTable(page: Page, org: string): Promise<void> {
   await navigateInApp(page, `/o/${org}/tasks/all`);
   await page.getByTestId('tasks.mode.table').click();
@@ -97,6 +109,7 @@ test('the ranges of the number and of the last activity are the hub part of a qu
 }, info) => {
   const seed = await setUp(page, baseURL!);
   const queries = listQueries(page);
+  const refused = refusedReads(page);
   await openTable(page, seed.org);
   // the latest activity first, as before; the table's sort over the number stays the browser's (no order for the hub)
   await expect.poll(() => titles(page)).toEqual(['Task 5', 'Task 4', 'Task 3', 'Task 2', 'Task 1']);
@@ -139,6 +152,14 @@ test('the ranges of the number and of the last activity are the hub part of a qu
   await expect(page.getByTestId('table.filter.activity.invalid')).toBeVisible();
   await checks(page);
   await picture(page, info, '02-reversed-range-of-days-marked', 'table.filter.activity.invalid');
+  // a day outside the hub's years 1900 to 2999: marked, no clause of it, the rows stay
+  await page.getByTestId('table.filter.activity.max').fill('');
+  await page.getByTestId('table.filter.activity.min').fill('1800-01-01');
+  await expect(page.getByTestId('table.filter.activity.invalid')).toHaveAttribute('data-problem', 'min');
+  await expect.poll(() => (queries.at(-1) as { query: unknown }).query).toBeNull();
+  await expect.poll(() => titles(page)).toHaveLength(5);
+  // no list and no counters request was refused on the way
+  expect(refused).toEqual([]);
 });
 
 test('with the switch off the table sorts and filters the loaded rows as before', async ({ page, baseURL }) => {
