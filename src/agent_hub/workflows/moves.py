@@ -258,14 +258,21 @@ class Move:
     generation: int
 
 
+DUE_SQL = (
+    "SELECT topic_id, org_id, generation FROM hub.topic_move"
+    " WHERE state = 'running' AND next_at <= %s ORDER BY next_at, topic_id LIMIT %s"
+)
+
+
 def due(connection: Connection, now: datetime) -> Move | None:
     """The running move whose turn it is (the oldest `next_at`), None when none is."""
-    found = connection.execute(
-        "SELECT topic_id, org_id, generation FROM hub.topic_move"
-        " WHERE state = 'running' AND next_at <= %s ORDER BY next_at, topic_id LIMIT 1",
-        (now,),
-    ).fetchone()
+    found = connection.execute(DUE_SQL, (now, 1)).fetchone()
     return None if found is None else Move(*found)
+
+
+def due_moves(connection: Connection, now: datetime, limit: int) -> list[Move]:
+    """The running moves whose turn it is, at most `limit`, the oldest `next_at` first: one round of a pass (`run`)."""
+    return [Move(*row) for row in connection.execute(DUE_SQL, (now, limit)).fetchall()]
 
 
 def _lock_org(connection: Connection, org: UUID, *, step: bool = False) -> None:
@@ -387,10 +394,11 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
         after = cursor if cursor_status == statuses[0] else None
         count, last = _move(connection, move.topic_id, statuses[0], after, now=now, moved_tasks=moved_tasks)
         if count:
+            # the move goes behind every move due before this step (`run`: fair to the other moves)
             connection.execute(
                 "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s,"
-                " moved = moved + %s, attempts = 0 WHERE topic_id = %s",
-                (statuses, statuses[0], last, count, move.topic_id),
+                " moved = moved + %s, attempts = 0, next_at = %s WHERE topic_id = %s",
+                (statuses, statuses[0], last, count, now, move.topic_id),
             )
             return count
         statuses.pop(0)
@@ -452,29 +460,40 @@ def _announce_committed(pool: Any, moved_tasks: Moved) -> None:
     effects.flush()
 
 
+def _one_step(context: Any, move: Move) -> int:
+    """One step of `move` in a transaction of its own, its frames after the commit; a failed step is counted against
+    its move (`failed`). The tasks it moved."""
+    moved_tasks: Moved = []
+    try:
+        with transaction(context.pool) as connection:
+            count = step(connection, move, context.clock(), moved_tasks)
+    except Exception as error:
+        if not isinstance(error, _TRANSIENT):
+            # no failure a step expects: logged without its text, and counted like a transient one
+            LOG.error("workflows.moves: a step failed with %s", type(error).__name__)
+        with transaction(context.pool) as connection:
+            failed(connection, move, context.clock())
+        return 0
+    _announce_committed(context.pool, moved_tasks)
+    return count or 0
+
+
 def run(context: Any) -> int:
     """One pass of the job `workflows.moves` (module docstring): the number of tasks it moved (logged when there were
-    some)."""
-    total = 0
-    for _ in range(PASS_STEPS):
+    some). Fair to every move: a pass goes in rounds, each round one step of every due move in turn (`due_moves`,
+    oldest `next_at` first), at most `PASS_STEPS` steps in all; and a step that moved tasks puts its move behind the
+    others (`next_at`), so the next round or pass starts with the moves that waited. A small move of another
+    organization ends within its first round, whatever a large one recorded before it holds."""
+    total = steps = 0
+    while steps < PASS_STEPS:
         with context.pool.connection() as connection:
-            move = due(connection, context.clock())
-        if move is None:
+            round_moves = due_moves(connection, context.clock(), PASS_STEPS - steps)
+        if not round_moves:
             break
-        moved_tasks: Moved = []
-        try:
-            with transaction(context.pool) as connection:
-                count = step(connection, move, context.clock(), moved_tasks)
-        except Exception as error:
-            if not isinstance(error, _TRANSIENT):
-                # no failure a step expects: logged without its text, and counted like a transient one
-                LOG.error("workflows.moves: a step failed with %s", type(error).__name__)
-            with transaction(context.pool) as connection:
-                failed(connection, move, context.clock())
-            continue
-        _announce_committed(context.pool, moved_tasks)
-        total += count or 0
-        time.sleep(PAUSE_SECONDS)
+        for move in round_moves:
+            total += _one_step(context, move)
+            steps += 1
+            time.sleep(PAUSE_SECONDS)
     if total:
         LOG.info("workflows.moves moved=%d", total)
     return total
