@@ -1812,6 +1812,60 @@
           ],
           "additionalProperties": false
         },
+        "work_placements": {
+          "type": "array",
+          "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4): the live placements the hub placed on this device - each the work VM of a session of another device or of this one, which the device obtains, reports (POST /v1/device/work-placements/report) and serves to the session's device; a placement the list no longer names is deleted. Sent, also empty, only to a runner that announced work.placed, whether the switch work_vm_anywhere is on or off (the switch gates only new placements, so a placement made while it was on is settled after it went off); absent otherwise and from older hubs. Never a command, a workspace or a credential",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "source": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "accepted",
+                  "running"
+                ]
+              },
+              "expires_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "placement_id",
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "source",
+              "cpus",
+              "state",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
         "queue_move": {
           "type": "object",
           "description": "ADR-953: sent by a hub that moves a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) on its device to a device with room (no gate since ADR-1284). It accepts the outbox item session_release and the stop reason device_short, and lists the release request (sessions[].release) of such a move. A runner answers release requests when the hub sends queue_move or capacity_move; queue_move alone turns on nothing else of ADR-631 (no child_prompt, no handover, no workspace_copy). Absent from older hubs",

@@ -278,7 +278,7 @@ Texts and code comments that still state the binding as a rule; each is correcte
   ML-20 (#2098) corrected spec 16 into the new state (its section 18.1a).
 - ADR-059, ADR-471 ("Work, browser and test VMs of a session run on the session's device"), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21, "the reviewer never starts on its parent's device"): marked the same way by a line of their status.
 - The docstring of `agent_hub.capacity.starts` and its comment of `pinned` in `_admit`: rewritten by #2097 (the first part of ML-18) as today's state, not a rule ("Room elsewhere").
-- `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
+- `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18; #2142 names it as the state while the switch `work_vm_anywhere` is off or the device lacks `work.placed`, and places such a stuck start anew otherwise.
 - `agent_runner/workvm/testrun.py` (line 65, "Without `placed` a run executes on the device of its session as before"): ML-19, whose #1776 rewrote the text and places a run where the runner takes part in placed runs, only while the hub's switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`, where ML-19 stays open).
 - The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device: [key-model.md](key-model.md) (subagent), [03-api.md](spec/03-api.md) (the closed parent device and the hub's terms of room), [05-runner.md](spec/05-runner.md) section 13 and [device-certification.md](runbooks/device-certification.md) ("What does not change").
   They are marked in this pull request as today's state, ended by ML-17 (and by ML-18 and ML-19 for the work VMs, test runs and browsers that stay).
@@ -397,10 +397,18 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Code, hub: `agent_hub/capacity/starts.py` (`_admit`, `pinned`, `_move`, `dispatch`, the answer with the placement), `agent_hub/runplace/` of #1776 (a placement of kind `work`), `agent_hub/scheduler/load.py`, the desired state of the target
   - Code, runner: `agent_runner/workvm/service.py` (`HubLink.start_request`), `agent_runner/workvm/manager.py` (`_central_start`, `Deps.shell_for`), `agent_runner/runplace/` of #1776, a new `agent_runner/workvm/remote.py`; the brief follows the packages
   - Covered by, first part: pull request #2097 (open): the record `hub.work_start.room_elsewhere` at every judgement without a grant (migration `20261222190010_work_start_room_elsewhere`, `agent_hub/capacity/starts.py` `_room_elsewhere`), so the figure of the acceptance has its value before the placement; the bookings it reads share the bound `WEIGHED` with the move
-  - Left, second part: the placement elsewhere itself (the order in `_admit` without `stay()` and `stays`, `pinned` without `depth`, the placement of kind `work`, the answer `placed`, the call frames, `RemoteShell` and `RemoteServer`, the end-to-end test on two devices)
-  - It builds on the placement store and the stream of #1776, which is open and waits for a person's decision on its acceptance run, so it is not repeated here
-  - Until then the docstring of `agent_hub.capacity.starts` and the comment of `_admit` name the binding as today's state; `agent_hub/capacity/stuck.py` line 58 stays with the second part
-  - Depends on: ML-01 and ML-19 (its placement store and stream); takes up #1894 (the device state's children)
+  - Covered by, second part: pull request #2142 (draft, stands on develop alone), behind the switch `work_vm_anywhere` (off in every environment until the calls reach a placed VM)
+    - a start of the kind `work` of a caller that announced `work.placed` is placed on the first eligible device with room, without `stay()`, `stays`, `pinned` by `depth` or `rebalance.consider`
+    - `agent_hub/workplace/`: the placements in their own table `hub.work_placement`, the answer `placed`, the routes `POST /v1/device/work-placements/report` and `cancel`, the section `work_placements` of the desired state
+    - `agent_hub/capacity/stuck.py` places such a stuck start anew instead of moving the session
+    - `agent_runner/workvm/remote.py` (`RemoteShell`, `RemoteServer`, the sealed and numbered call records over an abstract `Link`) with the acceptance test on one device and two (`tests/platform/runner/workvm/test_remote_shell.py`)
+  - Left, after the second part:
+    - the stream that carries the call records between the devices: the `Link` of `agent_runner.workvm.remote` over #1776's stream (its phase `calls` in `agent_hub.runplace.stream`, its contract and `agent_runner.runplace.stream`)
+    - the runner's wiring: `HubLink.start_request` taking `placed`, `_central_start` without a local `attempt()`, `Deps.shell_for` returning a `RemoteShell`, the target carrying out `work_placements` through `WorkVms._obtain`, the announcement of `work.placed`
+    - the screencast and the SSH agent relay of a placed VM (long-lived processes, outside the closed list)
+    - the end-to-end test of real runners on the hub over the device sockets
+  - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
+  - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
   - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the feature
   - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13, D-2020-14)
 - Package: ML-19

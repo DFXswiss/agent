@@ -6648,6 +6648,11 @@ covers that.
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
   - Items: WV-05, WV-28
+- Module: `src/agent_runner/workvm/remote.py`
+  - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) as sealed, numbered records between the two devices and decides nothing: where the VM runs is the hub's placement (transport, format)
+  - `ATTEMPTS` (transport): the source reopens a broken stream for the same call under its ID, which the target runs at most once and answers again from its kept result, so a repetition never repeats an effect and is no retry policy
+  - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
+  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/service.py`

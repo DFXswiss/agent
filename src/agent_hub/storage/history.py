@@ -404,6 +404,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
+        # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
+        # kept; a report that only renews the lease calls no trigger function; the hub deletes no row
+        "work_placement": (
+            Kept((("session", "session_id"),), ("id",), watched=("state",), events="UPDATE", changed=True),
+        ),
         # the minimal VM launcher (ADR-2020, ML-03, 20261222201830_launcher_orders): an order ends once (its state), and
         # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
         # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
@@ -549,6 +555,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # --- the sprints of a board (ADR-906 section 4): a planned sprint is archived, a closed one stays - never
         # deleted ---
         "sprint": (Kept(ORG, ("id",)),),
+        # --- automation (ADR-906 section 8): a rule is replaced, disabled or archived, an offer answered - never
+        # deleted ---
+        "automation_rule": (Kept(ORG, ("id",)),),
+        "automation_offer": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -1051,6 +1061,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: a void sets voided_at and voided_by once, an edit adds the log that replaces it,"
             " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
             " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
+        ),
+        "automation_run": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per run of a rule on a task and event,"
+            " a second insert changes nothing (automation_run_once; 20261219174512_automation_rules,"
+            " automation/engine.py)",
+        ),
+        "automation_cursor": (
+            "kept",
+            "one row, the job's place in the audit chain; it only moves forward (automation/engine.py)",
         ),
         "task_due_day": (
             "kept",

@@ -345,6 +345,12 @@ RULES: tuple[TableRule, ...] = (
     # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
     # rules, never changed
     TableRule("task_due_day", ORG_ROWS, append_only=True),
+    # the automation rules of the org, their runs and the offers to start an agent (ADR-906 section 8)
+    TableRule("automation_rule", ORG_ROWS),
+    TableRule("automation_run", ORG_ROWS, append_only=True),
+    TableRule("automation_offer", ORG_ROWS),
+    # the place of the job automation.rules in the audit chain: one row of the hub, seeded by its migration
+    TableRule("automation_cursor", ALL_ROWS, seeded=True),
     # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
     # key); a restored running follow is finished by the job of the restored hub
     TableRule("task_follow", ORG_ROWS),
@@ -413,6 +419,9 @@ RULES: tuple[TableRule, ...] = (
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
+    # the placements of those starts on a device (ML-18, migration 20261222222426_work_placement): their own record,
+    # never deleted; after work_start, session and device (foreign keys)
+    TableRule("work_placement", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
