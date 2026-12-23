@@ -952,6 +952,26 @@ describe('the read', () => {
     expect(t.store.getState().attention.rows).toEqual({});
   });
 
+  it('returns the read but puts no task row into the store when the caller no longer wants the answer', async () => {
+    const t = await taskWorld();
+    let wanted = true;
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => {
+      // the page drops the tree (lost access) while the tree is read
+      wanted = false;
+      return {
+        generated_at: at(100),
+        tasks: [{ task: taskRow(t, { task_id: T1 }), pinned_at: null, creator: null }],
+        more: 0,
+        sessions: [],
+        sessions_cut: false,
+        totals: { sessions: 0, models: [] },
+      };
+    });
+    const read = await loadStarts(t.context, t.org, () => wanted);
+    expect(read.tasks.map((item) => item.task.task_id)).toEqual([T1]);
+    expect(t.store.getState().tasks.tasks[T1]).toBeUndefined();
+  });
+
   it('refuses an answer outside the contract', async () => {
     const t = await taskWorld();
     const valid = {

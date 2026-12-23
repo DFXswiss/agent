@@ -3202,7 +3202,8 @@ not cut, how many sessions or tasks it started; a task's main session also its t
 row's menu, the pin ("Pin" / "Remove the pin") and its session page.
 The page shows no ID, not even in a tooltip (§12.3c C7, C9): a subagent's row, and a creator's session at the top while
 its task is listed (the hub names `creator.session` apart from the capped `sessions`), link to the session page, which
-shows it.
+shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
+a known name keep their ID behind the copy control of `NameWithId`.
 The header names the time of the data and the number of sessions, in total and per model.
 Structure only: no prompt, answer, brief or tool call.
 
@@ -3227,14 +3228,18 @@ sets again.
 What the person may no longer read is not shown: the page starts anew for another organization (keyed by it); a read or
 the live channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after
 which the person signs in again on the page) drops the tree for the neutral page; a workgroup the verified organization
-state no longer lets the person read drops the tree at once and reads again, a gained one reads again and keeps the
-tree (the first arrival of that state is neither); an answer still on its way then writes nothing.
+state no longer lets the person read or no longer releases to support drops the tree at once and reads again, a gained
+one reads again and keeps the tree; an answer still on its way then writes nothing, not even its task rows into the
+shared store.
+The first arrival of that state is checked once: the tree on the page and an answer sent before it that lists a task of
+a workgroup outside it drop the tree and read again; a later answer is not checked (the hub may know a newer grant).
 Any other failure keeps the last tree with the note of the failure.
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).
 Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "No agent", "Finished".
-A group without a task is not shown, and within a group the read's order stays (pinned first, then the newest activity), so a pinned task stands first in its group (in the card's one list while the card is ungrouped), and the card that holds it comes first by the existing order of the creators.
+A group without a task is not shown, and within a group the read's order stays (pinned first, the newest pin first and a repeated pin keeping its time, then the newest activity), so a pinned task stands first in its group (in the card's one list while the card is ungrouped).
+The card at the top that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.
 The hub names each task's group in the read (`group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
 The ring and word of a task's row come from the same read (the `attention` of its `task_row`), never from a record another page left in the browser's store, and the read's records are not put into that store.
 While a task of a creator has no group (no record, or a state the hub does not group, also from an older hub that sends none), that creator's tasks stand ungrouped as one list: no task is shown in a group it may not belong to.

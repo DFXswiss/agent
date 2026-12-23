@@ -1,7 +1,7 @@
 """U-HUB-starts (reads and pins): `GET /v1/orgs/{org}/session-starts` - the whole start tree of an organization in one
-request (three levels below a main session), each task's attention record as a task list delivers it, the creator
-of each task (a person, an agent, an orchestrator session
-only where the caller reads it), the window of the tasks (open, closed within a day, pinned), their order (pinned
+request (three levels below a main session), each task's attention record as a task list delivers it, its group and
+the figures per creator, the creator of each task (a person, an agent, an orchestrator session only where the caller
+reads it), the window of the tasks (open, closed within a day, pinned), their order (pinned
 first, then the newest activity), the limits and the view of one task - and the caller's pin, `PUT` / `DELETE
 /v1/tasks/{task}/pin`, stored centrally with its audit rows. The rights: a workgroup the caller cannot read never shows
 up, neither as a task nor as a session nor in a count (03-api.md section 4.6, ADR-715). Every answer is checked

@@ -6,7 +6,8 @@
   `models` (sessions per model, most used first), `more` (tasks the hub left out), `sessions_cut`, and `nodes` depth
   first, each with its `level`. A node is the creator of tasks at the top (`kind` `creator`: `creator` `user`,
   `agent` or `unknown` with `id` and `name`, the verified name of the member) or a session (`kind` `session`:
-  `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, how many sessions it started). A node
+  `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, the rows directly below it: its subagents
+  and the main sessions of tasks it created). A node
   at the top names the hub's figures of its card (`creators` of the read): `started` its distinct tasks and `groups`
   its tasks per group (`waiting`, `running`, `noagent`, `finished`; null while a task has no group) - both null in a
   cut read and from an older hub, never counted here. On a node at the top `started` meant the number of rows below it
@@ -20,8 +21,10 @@
   then the newest activity); the creators in the order of their best placed task, the children of a node oldest
   first.
 - `task pin --task TASK` / `task unpin --task TASK`: the pin of the user, stored on the hub (`PUT` / `DELETE
-  /v1/tasks/{task}/pin`): the task comes first among its creator's tasks and its creator first, in every browser and
-  here (the web client: first in the task's group, or in its creator's one list while that card is ungrouped).
+  /v1/tasks/{task}/pin`): pinned tasks come first, the newest pin first (pinning again keeps the time), so a pinned
+  task stands first among its creator's tasks and the node at the top that holds it comes first - its creator, or, for
+  a creator inside another task's tree, that tree; in every browser and here (the web client: first in the task's
+  group, or in its creator's one list while that card is ungrouped).
 
 Rows the hub sends that do not fit the API shape are left out and counted (`unverified`).
 A node of a task's main session, the answer of `--task` and the answers of pin and unpin carry the task's link `url`
@@ -41,6 +44,8 @@ from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.sessions import metas
 from agent_platform.weblinks import of_task, task_url
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 
 MODEL = re.compile(r"^claude-([a-z]+)-(\d+)-(\d+)$")
@@ -59,17 +64,32 @@ def short_id(session: str) -> str:
     return "-".join(session.split("-")[:2])
 
 
+MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+"""A model ID as the contracts have it (`common.json#/$defs/model_id`)."""
+
+
+def _time(value: object) -> bool:
+    """A time of the API form (`common.json#/$defs/time`, the strict parser of the encoding)."""
+    if not isinstance(value, str):
+        return False
+    try:
+        parse_time(value)
+    except CryptoError:
+        return False
+    return True
+
+
 def _session(value: object) -> dict[str, Any] | None:
     """A `start_session` as the API form has it, else None; every key the contract requires is present (a missing
-    `parent_session_id` or `model_id` is no explicit null)."""
+    `parent_session_id` or `model_id` is no explicit null), the model ID and the start time in their forms."""
     if not isinstance(value, dict) or not is_uuid7(str(value.get("session_id"))):
         return None
     if "parent_session_id" not in value or "model_id" not in value:
         return None
-    parent, model, started = value.get("parent_session_id"), value.get("model_id"), value.get("created_at")
+    parent, model = value["parent_session_id"], value["model_id"]
     if not is_uuid7(str(value.get("task_id"))) or not (parent is None or is_uuid7(str(parent))):
         return None
-    if not (model is None or isinstance(model, str)) or not isinstance(started, str):
+    if not (model is None or (isinstance(model, str) and MODEL_ID.match(model))) or not _time(value.get("created_at")):
         return None
     return value
 
@@ -141,14 +161,17 @@ Listed = tuple[dict[str, Any], bool, str, Any, "dict[str, Any] | None"]
 
 def _tasks(org: str, task: str | None, listed: list[Any]) -> list[Listed]:
     """The well-formed tasks of the org (and of `task`); `pinned_at` and `creator` are required keys of a `start_task`
-    (a missing one is no explicit null)."""
+    (a missing one is no explicit null), `pinned_at` a time or null, and `group` absent (an older hub), null or one of
+    `GROUPS`."""
     found: list[Listed] = []
     for item in listed:
         if not isinstance(item, dict) or not isinstance(item.get("task"), dict):
             continue
         if "creator" not in item or "pinned_at" not in item:
             continue
-        if not (item["pinned_at"] is None or isinstance(item["pinned_at"], str)):
+        if not (item["pinned_at"] is None or _time(item["pinned_at"])):
+            continue
+        if item.get("group") is not None and item["group"] not in GROUPS:
             continue
         row, creator = item["task"], _creator(item["creator"])
         if creator is None or row.get("org_id") != org or not is_uuid7(str(row.get("task_id"))):
@@ -362,7 +385,8 @@ def register(tree: Tree) -> None:
         (
             "pin",
             True,
-            "pin a task in who started whom: first below its creator, the creator first, for you on every device",
+            "pin a task in who started whom: first among its creator's tasks, the newest pin first, for you on every"
+            " device",
             "anheften oben pin top",
         ),
         ("unpin", False, "remove your pin of a task", "lösen nicht mehr anheften unpin"),

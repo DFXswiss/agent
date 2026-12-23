@@ -16,9 +16,11 @@
 // again (`useLiveReload`: missed frames are not replayed). A pin is stored on the hub for the person (E-50) and the
 // tree is read again. Starting any read cancels the timer of the automatic one. The page is keyed by the organization;
 // what the person may no longer read is not shown: a read or a live channel ended by a final refusal (`DROPPED`) and a
-// workgroup lost in the verified organization state drop the tree at once. The page shows no ID, not even in a
-// tooltip, and nothing only a tooltip carries (the start time is the shared `TimeLabel`). The rows go through
-// `WindowedList` (`starts.tree`), memoized on their content.
+// workgroup lost in the verified organization state (read or released to support) drop the tree at once, and the
+// first arrival of that state checks the tree once; a discarded answer writes nothing. No ID stands on the page or in
+// a tooltip, and nothing only a tooltip carries (the start time is the shared `TimeLabel`); where no link leads to it,
+// an ID is behind a copy control (`NameWithId`). The rows go through `WindowedList` (`starts.tree`), memoized on their
+// content.
 //
 // Below a creator the tasks stand in up to four groups ("Waiting", "Running", "No agent", "Finished"; `startLines`),
 // each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each
@@ -34,7 +36,8 @@ import { formatClock, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
 import { FATAL_CODES } from '../../../core/net/sse';
 import { frameOrg } from '../../../core/store/slices/session';
-import { readableWorkgroups } from '../../../core/tasks/overview';
+import { type OrgState, WG } from '../../../core/log/state';
+import { workgroupOrder } from '../../../core/org/members';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
 import { RELOAD_MS } from '../../../core/store/slices/monitoring';
 import {
@@ -69,6 +72,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
+import { NameWithId } from '../../calm/NameWithId';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { keyedWords, useLabeler } from '../../work/TaskName';
@@ -144,6 +148,8 @@ interface NodeItem {
   readonly linked: boolean;
   /** The text of a top node that is no session (`originLabel`; empty on every other node). */
   readonly label: string;
+  /** A person or agent at the top whose name the directory does not know (its ID behind a copy control). */
+  readonly unnamed: boolean;
   readonly pinned: boolean;
   readonly busy: boolean;
   readonly onPin: (task: string, pinned: boolean) => void;
@@ -186,6 +192,7 @@ const sameNode = (a: NodeItem, b: NodeItem): boolean =>
   mainKey(a.main) === mainKey(b.main) &&
   a.linked === b.linked &&
   a.label === b.label &&
+  a.unnamed === b.unnamed &&
   a.pinned === b.pinned &&
   a.busy === b.busy &&
   a.onPin === b.onPin &&
@@ -389,10 +396,13 @@ function Node({ item }: { readonly item: NodeItem }) {
         >
           {initials(item.label)}
         </span>
-        {/* no ID on this page, not even in a tooltip (C7, C9): a person or agent by name, a session by its role */}
+        {/* no ID in a tooltip (C7, C9): a person or agent by name; one without a known name has its ID behind the
+            copy control of `NameWithId`; a session by its role */}
         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
           <b className="min-w-0 font-semibold [overflow-wrap:anywhere]">
-            {origin.kind === 'agent' || origin.kind === 'user' ? (
+            {(origin.kind === 'agent' || origin.kind === 'user') && item.unnamed ? (
+              <NameWithId name={item.label} id={origin.id} testId="starts.origin.name" />
+            ) : origin.kind === 'agent' || origin.kind === 'user' ? (
               <span data-id={origin.id} data-testid="starts.origin.name">
                 {item.label}
               </span>
@@ -438,7 +448,10 @@ function Node({ item }: { readonly item: NodeItem }) {
                 {t(ROLE[node.role])}
               </Link>
             ) : (
-              <b className="font-semibold">{t(ROLE[node.role])}</b>
+              // the read does not say the organization of such a session, so no link: its ID behind the copy control
+              <b className="font-semibold">
+                <NameWithId name={t(ROLE[node.role])} id={session.session_id} testId="starts.creator-session" />
+              </b>
             )}
             {/* it heads its card like any creator */}
             <HeadCounts counts={item.counts} open={item.open} />
@@ -521,6 +534,11 @@ const attributes = (item: Item) =>
  *  `session_expired`, after which the person signs in again without leaving the page (`RenewalNotice`). */
 const DROPPED: ReadonlySet<string> = new Set([...FATAL_CODES].filter((code) => code !== 'session_expired'));
 
+/** The workgroups whose tasks the page may show the person: those the verified state lets them read, and those released
+ *  to support (`canRead` does not include a release). */
+const watched = (state: OrgState, user: string): string[] =>
+  workgroupOrder(state).filter((wg) => state.canRead(user, WG, wg) || state.supportRelease(wg) !== null);
+
 /**
  * Reads the tree of `org` once, and again on `reload()` or `retry()` (the one automatic retry of a failed attempt); a
  * newer read replaces an older one, and an older read that ends later writes nothing (`live`). `attempt` is the last
@@ -543,7 +561,8 @@ function useStarts(org: string) {
     const sentAt = app.tasks.now();
     const sent = sentFrom(app.store.getState());
     const { retry, count } = round;
-    loadStarts(app.tasks, org).then(
+    // a read the page no longer wants (a newer read, a dropped tree) writes nothing, not even its task rows
+    loadStarts(app.tasks, org, () => live).then(
       (starts) =>
         live &&
         setState({ status: { kind: 'ready' }, starts, attempt: { sent, failed: false, retry, sentAt, round: count } }),
@@ -621,21 +640,34 @@ function OrgStarts({ org }: { readonly org: string }) {
     readAgain(attempt, org, { sessions, records, orgs: recordOrgs }, starts);
   useReadAgain(again ? attempt.sentAt : null, attempt?.failed && !attempt.retry ? retry : reload, app.tasks.now);
   // what the person may no longer read is not shown: the workgroups the verified organization state lets the person
-  // read; one lost drops the tree at once and reads again, one gained reads again and keeps the tree; the first arrival
-  // of the state after the page opened is neither
-  const readable = useMemo(
-    () => (state === null || userId === null ? null : readableWorkgroups(state, userId)),
-    [state, userId],
-  );
+  // read, or that are released to support (the hub names a creator's session also through a release, `TASK_READ`;
+  // for a person who is not support this costs at most an extra read); one lost drops the tree at once and reads
+  // again, one gained reads again and keeps the tree; the first arrival of the state after the page opened is neither
+  const readable = useMemo(() => (state === null || userId === null ? null : watched(state, userId)), [state, userId]);
   const known = useRef<readonly string[] | null>(null);
+  // the newest read started when the first state arrived, and the last read checked against it
+  const first = useRef<number | null>(null);
+  const checked = useRef(-1);
   useEffect(() => {
     if (readable === null) return;
     const before = known.current;
     known.current = readable;
-    if (before === null) return;
+    if (before === null) {
+      first.current = round;
+      return;
+    }
     if (before.some((wg) => !readable.includes(wg))) drop(null);
     else if (readable.some((wg) => !before.includes(wg))) reload();
-  }, [readable, drop, reload]);
+  }, [readable, round, drop, reload]);
+  // once, against the first state: the tree on the page and an answer sent before that state; a task of a workgroup
+  // outside it drops the tree and reads again. A read sent later is not checked (the hub may know a newer grant than
+  // the browser), so this never loops
+  useEffect(() => {
+    if (readable === null || first.current === null || attempt === null || starts === null) return;
+    if (attempt.round > first.current || attempt.round === checked.current) return;
+    checked.current = attempt.round;
+    if (starts.tasks.some((item) => !readable.includes(item.task.wg_id))) drop(null);
+  }, [readable, starts, attempt, drop]);
   // the live channel of this organization ended with a final refusal: no new round comes, so drop the tree now
   const ended = useStore(
     (store) =>
@@ -725,6 +757,12 @@ function OrgStarts({ org }: { readonly org: string }) {
               },
         linked: node.kind === 'session' && listed.has(node.session.task_id),
         label: origin === null ? '' : originLabel(t, origin, directory),
+        // a person or agent named only by a sentence ("Name not known yet", "Agent of a member whose name is not known
+        // yet"): its ID behind the copy control
+        unnamed:
+          origin !== null &&
+          (origin.kind === 'agent' || origin.kind === 'user') &&
+          [t('names.person.unknown'), t('names.agent.unknown')].includes(originLabel(t, origin, directory)),
         pinned: main !== null && main.pinned_at !== null,
         busy: main !== null && pinning.task === main.task.task_id,
         onPin,

@@ -441,6 +441,11 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
         {"task": row, "pinned_at": None},
         {"task": row, "creator": person},
         {"task": row, "pinned_at": 5, "creator": person},
+        # `pinned_at` a time of the API form, `group` absent, null or one of the four
+        {"task": row, "pinned_at": "yesterday", "creator": person},
+        {"task": row, "pinned_at": "2026-12-07T12:00:00Z", "creator": person},
+        {"task": row, "pinned_at": None, "creator": person, "group": "later"},
+        {"task": row, "pinned_at": None, "creator": person, "group": 1},
     ]
     bad_sessions = [
         "x",
@@ -451,6 +456,8 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
         session | {"parent_session_id": "x"},
         session | {"model_id": 5},
         session | {"created_at": None},
+        session | {"created_at": "soon"},
+        session | {"model_id": "a model"},
         session | {"task_id": uuid7()},
     ]
     answer = {
@@ -469,10 +476,17 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
     focused = tool.run("session", "starts", "--org", world.org, "--task", uuid7())[1]
     assert focused["nodes"] == []
     assert focused["unverified"] == len(bad_tasks) + 1 + len(bad_sessions) + 1
-    hub.hooks[path] = lambda body, request: (200, {"tasks": None, "sessions": []})
-    code, refused = tool.run("session", "starts", "--org", world.org)
-    assert code != 0, refused
-    assert refused["reason"] == "response_invalid", refused
+    # `tasks` or `sessions` that is no list: refused (a valid `tasks` with no `sessions` or `sessions` of another form)
+    refusals: list[dict[str, Any]] = [
+        {"tasks": None, "sessions": []},
+        {"tasks": [{"task": row, "pinned_at": None, "creator": person}]},
+        answer | {"sessions": {"x": session}},
+    ]
+    for broken in refusals:
+        hub.hooks[path] = _answering(broken)
+        code, refused = tool.run("session", "starts", "--org", world.org)
+        assert code != 0, refused
+        assert refused["reason"] == "response_invalid", refused
 
 
 def test_model_names_and_short_ids() -> None:

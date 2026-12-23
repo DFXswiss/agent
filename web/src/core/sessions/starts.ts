@@ -10,8 +10,9 @@
 //   task's state (its attention record's `work_state`, the ring and word of its row) and group stay with the read and
 //   never enter the shared `attention` slice; an answer that does not fit the contract is `unavailable`. `setPin`
 //   pins a task for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`), stored on the hub (E-50): the hub
-//   lists it first, so it stands first among its creator's tasks (in its group, or in the card's one list while the
-//   card is ungrouped) and its creator's card first.
+//   lists pinned tasks first, the newest pin first (pinning again keeps the time), so a pinned task stands first among
+//   its creator's tasks (in its group, or in the card's one list while the card is ungrouped) and the card at the top
+//   that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.
 // - `readAgain`: the one rule of when the page reads again, for the first read and every later one. Each attempt takes a
 //   snapshot of the store as it is sent (`sentFrom`: the sessions with their models, the version of each attention
 //   record); the page reads again for what the store holds now that was not in that snapshot in that form and that the
@@ -29,8 +30,9 @@
 //   task's group, in the read's order within a group; while a task of a creator has no group, that creator's tasks
 //   stand ungrouped as one list. Open at first: the signed-in person's card (else the first), "Waiting" and "Running"
 //   (else the first group). The figures of a card's head and of a group are the hub's (`creators`), none without them.
-// - Shown per session: the short ID (`shortId`), the model (`modelName`; its family picks the colour, `modelFamily`),
-//   the start time and how many subagents it started. Nothing of a session's content.
+// - Shown per session: the model in words (`modelLabel`; its family stays a data attribute, `modelFamily`), the start
+//   time and how many sessions or tasks it started; `shortId` is the agent tool's form of an ID, which the page does
+//   not show. Nothing of a session's content.
 import { modelName } from '../chat/claude';
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
@@ -243,11 +245,16 @@ const isTotals = (value: unknown): value is StartTotals =>
   isRecord(value) && isCount(value.sessions) && Array.isArray(value.models) && value.models.every(isModelTotal);
 
 /**
- * The start tree of `org`; the task rows enter the store (not after a sign-out), their attention records do not: the
+ * The start tree of `org`; the task rows enter the store (not after a sign-out, and only while the caller still wants
+ * the answer, `wanted`), their attention records do not: the
  * page groups, rings and counts from this answer alone, never from a record another page left in the store. A hub
  * must not slip in another org's task or a session of a task it did not list: such rows are left out.
  */
-export async function loadStarts(context: TasksContext, org: string): Promise<Starts> {
+export async function loadStarts(
+  context: TasksContext,
+  org: string,
+  wanted: () => boolean = () => true,
+): Promise<Starts> {
   const generation = context.store.generation;
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/session-starts`);
   const creators = isRecord(body) ? readCreators(body.creators) : undefined;
@@ -265,8 +272,9 @@ export async function loadStarts(context: TasksContext, org: string): Promise<St
   if (!valid) throw new HubError('unavailable', 200);
   const tasks = (body.tasks as ListedStart[]).filter((item) => item.task.org_id === org).map(startTask);
   const listed = new Set(tasks.map((item) => item.task.task_id));
-  // an answer after a sign-out writes nothing into the next person's store
-  if (context.store.generation === generation) {
+  // an answer after a sign-out writes nothing into the next person's store, and one the caller no longer wants (`wanted`:
+  // a newer read, a tree dropped for lost access) writes nothing either
+  if (context.store.generation === generation && wanted()) {
     putTasks(
       context.store,
       tasks.map((item) => item.task),
@@ -283,8 +291,8 @@ export async function loadStarts(context: TasksContext, org: string): Promise<St
   };
 }
 
-/** Pins `task` for the signed-in person (`pinned` true: first among its creator's tasks, its creator's card first) or
- *  removes the pin. */
+/** Pins `task` for the signed-in person or removes the pin (`pinned`); the order a pin gives is the hub's (module
+ *  comment: first among its creator's tasks, the card at the top that holds it first). */
 export async function setPin(context: TasksContext, task: string, pinned: boolean): Promise<void> {
   if (pinned) await context.client.request('PUT', `/v1/tasks/${encodeURIComponent(task)}/pin`, { body: {} });
   else await context.client.request('DELETE', `/v1/tasks/${encodeURIComponent(task)}/pin`);

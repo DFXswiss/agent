@@ -6,7 +6,8 @@ Status: Proposed (2026-12-07)
 - Deviates from DESIGN.md: no
 - Summary: A page "Who started whom" (`/o/:org/starts`, category Tasks, linked from every task's tab "Sessions", which is the tree of that one task) shows a tree from the creator of each task over the task's main session down to every subagent, each with its model, start time and how many it started, and a header with the time of the data and the sessions per model.
   The hub delivers the whole tree in one read (`GET /v1/orgs/{org}/session-starts`, structure only, only what the caller may read); the page shows that read as it is and reads it again when the live channel brings something the read does not show.
-  A person may pin a task: the hub lists it first, so it stands first among its creator's tasks (since the addendum of 2026-12-23 first in its group, or in the card's one list while the card is ungrouped) and its creator first; the pin is stored on the hub (`hub.task_pin`, `PUT`/`DELETE /v1/tasks/{task}/pin`).
+  A person may pin a task: the hub lists pinned tasks first, the newest pin first (a repeated pin keeps its time), so a pinned task stands first among its creator's tasks (since the addendum of 2026-12-23 first in its group, or in the card's one list while the card is ungrouped).
+  The card at the top that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree; the pin is stored on the hub (`hub.task_pin`, `PUT`/`DELETE /v1/tasks/{task}/pin`).
   The agent tool has `session starts`, `task pin` and `task unpin`.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -56,7 +57,8 @@ None of them shows the start relation across tasks, nor who created a task.
    Every session shows its model in words, its start time (the exact time behind the label's button, by keyboard and
    touch) and, in a read the hub did not cut, how many it started; the page shows no ID, not even in a tooltip: a
    subagent's row, and a creator's session at the top while its task is listed, link to the session page, which shows
-   it (the agent tool prints the short ID).
+   it; a creator's session without that link (the read does not say its organization) and a person or agent without a
+   known name keep their ID behind a copy control (`NameWithId`); the agent tool prints the short ID.
 4. **Live.**
    The page shows the read as it is and merges no frame into it (owner rule 2026-12-10).
    It reads the tree again by one rule, for the first read and every later one: each attempt takes a snapshot of what
@@ -72,8 +74,12 @@ None of them shows the start relation across tasks, nor who created a task.
    What the person may no longer read is not shown: the page starts anew for another organization; a read or the live
    channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after which
    the person signs in again on the page) drops the tree, and so does a workgroup the verified organization state no
-   longer lets the person read (then the page reads again; a gained workgroup reads again and keeps the tree); an
-   answer still on its way then writes nothing.
+   longer lets the person read or no longer releases to support (then the page reads again; a gained workgroup reads
+   again and keeps the tree); an answer still on its way then writes nothing, not even its task rows into the shared
+   store.
+   Once, against the first verified organization state, the tree on the page and an answer sent before that state
+   are checked: a task of a workgroup outside it drops the tree and reads again; a later answer is not checked, as the
+   hub may know a newer grant than the browser.
    Any other failure keeps the last tree.
 5. **Pin.**
    `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration

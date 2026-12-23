@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
 import { setLiveState } from '../../src/core/store/slices/connection';
+import type { VerifiedLog } from '../../src/core/log/verify';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore, type Store } from '../../src/core/store';
 import { RELOAD_MS } from '../../src/core/store/slices/monitoring';
@@ -379,6 +380,19 @@ function hold(t: TaskWorld): { start: () => void; release: (newest?: boolean) =>
 describe('who started whom', () => {
   it('shows the whole tree from one request with its header', async () => {
     const { t } = await setup();
+    // the person's own name, as the event reader verified it (the agent's stays unknown)
+    const name: EventEntry = {
+      org: t.org,
+      scopeId: t.org,
+      scopeSeq: 1,
+      receivedAt: null,
+      event: { header: {} } as never,
+      status: 'verified',
+      code: null,
+      header: { id: 'name-1', ts: at(0), kind: 'member.profile', ref: t.me.id, author: t.me.id } as never,
+      body: { display_name: 'Robin Example' },
+    };
+    putEvents(t.store, t.org, [name]);
     mount(t);
     await waitFor(() => expect(opened().length).toBeGreaterThan(0));
     expect(opened().map(keyOf)).toEqual([
@@ -411,7 +425,7 @@ describe('who started whom', () => {
     const badge = within(main).getByTestId('starts.model');
     expect(badge.textContent).toBe('Fable 5.2');
     expect(badge.className).toContain(FAMILY.fable.badge);
-    expect(main.className).toContain(FAMILY.fable.edge);
+    expect(badge.dataset.family).toBe('fable');
     // the start time is the shared label of a time: relative, the exact time behind its button by keyboard (C7), shown
     // inside the row's time column, which wraps it, in a row of no fixed height
     const time = within(main).getByTestId('starts.time');
@@ -461,13 +475,17 @@ describe('who started whom', () => {
     // the creators at the top
     expect(screen.getAllByTestId('starts.origin').map((item) => item.dataset.origin)).toEqual(['user', 'agent']);
     // named the way people and agents are named everywhere (`personName`): never by a piece of the ID, and no ID in a
-    // tooltip either
+    // tooltip either; without a known name the ID is behind the copy control (`NameWithId`)
     const agent = screen.getAllByTestId('starts.origin')[1]!;
-    expect(agent.querySelector('[title]')).toBeNull();
+    expect(agent.querySelector('[title*="0190f000"]')).toBeNull();
     expect(agent.textContent).toContain('Name not known yet');
     expect(agent.textContent).not.toContain('Created by');
     expect(agent.textContent).not.toContain('0190f000');
-    expect(within(agent).getByTestId('starts.origin.name').dataset.id).toBe(AGENT);
+    expect(await copied(within(agent).getByTestId('calm.copy-id'))).toBe(AGENT);
+    // a person whose name is known: the name alone, no copy control
+    const person = screen.getAllByTestId('starts.origin')[0]!;
+    expect(within(person).getByTestId('starts.origin.name').textContent).toBe('Robin Example');
+    expect(within(person).queryByTestId('calm.copy-id')).toBeNull();
     expect(screen.queryByTestId('starts.more')).toBeNull();
     expect(screen.queryByTestId('starts.cut')).toBeNull();
     // the menu's item opens the main session's page
@@ -676,10 +694,14 @@ describe('who started whom', () => {
     const top = screen.getAllByTestId('starts.session')[0]!;
     expect(top.textContent).toContain('Orchestrator');
     // a creator's session heads its card: it is no subagent, shows no ID, and without its task listed it links nowhere
+    // (the read does not say its organization); its ID is behind the copy control of its role
     expect(top.textContent).not.toContain('Subagent');
     expect(top.querySelector('[title*="0190f000"]')).toBeNull();
     expect(within(top).queryByTestId('starts.link')).toBeNull();
     expect(within(top).queryByTestId('starts.pin')).toBeNull();
+    const role = within(top).getByTestId('starts.creator-session');
+    expect(within(role).getByTestId('starts.creator-session.text').textContent).toBe('Orchestrator');
+    expect(await copied(within(role).getByTestId('calm.copy-id'))).toBe(sid(30));
   });
 
   it("links a creator's session at the top to its session page while its task is listed, also in a cut read", async () => {
@@ -695,6 +717,8 @@ describe('who started whom', () => {
     expect(link.textContent).toBe('Orchestrator');
     expect(link.getAttribute('href')).toBe(`/o/${t.org}/s/${sid(30)}`);
     expect(top.textContent).not.toContain('Subagent');
+    // with a link, no copy control in the row
+    expect(within(top).queryByTestId('calm.copy-id')).toBeNull();
   });
 
   it('names a session that asked a person with person.request as such, not as an orchestrator', async () => {
@@ -738,7 +762,7 @@ describe('who started whom', () => {
     expect(tops.map((top) => top.dataset.origin)).toEqual(['session', 'session']);
     expect(tops[0]!.textContent).toContain('Orchestrator');
     expect(within(tops[0]!).getByTestId('starts.model').textContent).toBe('Fable 5.2');
-    expect(tops[0]!.className).toContain(FAMILY.fable.edge);
+    expect(within(tops[0]!).getByTestId('starts.model').dataset.family).toBe('fable');
     // every session once, each task directly in its creator's card: as many rows as the hub counts for the card
     expect(opened().map(keyOf)).toEqual([
       [`session:${sid(20)}`, 0],
@@ -966,24 +990,12 @@ describe('who started whom', () => {
     const { t, hub } = await setup();
     const log = t.store.getState().orgs.byId[t.org]!.log!;
     // the verified organization state without the person's right to read the workgroup of the test
-    const own = (target: object, name: string | symbol) => {
-      const value: unknown = Reflect.get(target, name, target);
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-    };
-    const state = new Proxy(log.state, {
-      get: (target, name) =>
-        name === 'canRead'
-          ? (user: string, kind: string, id: string) => id !== t.wg && target.canRead(user, kind as never, id)
-          : own(target, name),
-    });
-    const lost = new Proxy(log, { get: (target, name) => (name === 'state' ? state : own(target, name)) });
+    const lost = rights(log, t.wg, { read: false });
     const held = hold(t);
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
     // a new organization state with the same readable workgroups: nothing to do
-    const copy = new Proxy(log.state, { get: own });
-    const same = new Proxy(log, { get: (target, name) => (name === 'state' ? copy : own(target, name)) });
-    act(() => setLog(t.store, t.org, same));
+    act(() => setLog(t.store, t.org, rights(log, t.wg, {})));
     expect(starts(t.client, t)).toHaveLength(1);
     expect(nodes().length).toBeGreaterThan(0);
     // a read is on its way ("Reload") when the workgroup is taken away
@@ -994,22 +1006,27 @@ describe('who started whom', () => {
     // dropped at once, and read again
     expect(screen.queryAllByTestId('starts.node')).toEqual([]);
     expect(starts(t.client, t)).toHaveLength(3);
-    // the newer read answers first (60 s later on the hub), the one that was on its way after it: it writes nothing
+    // the newer read answers first (60 s later on the hub), the one that was on its way after it: it writes nothing,
+    // not even a task row into the shared store (T9 is only in that discarded answer)
     let served = 0;
     hub.during = () => {
       served += 1;
       hub.clock = served === 1 ? 260 : 250;
+      if (served === 2) hub.tasks.push({ task: taskRow(t, { task_id: T9 }), creator: null });
     };
     held.release(true);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(served).toBe(2);
     expect(screen.getByTestId('starts.as-of').textContent).toContain(
       formatClock(Date.parse(at(260)), { locale: 'en', timeZone: localTimeZone(), now: t.clock.now }),
     );
+    expect(t.store.getState().tasks.tasks[T9]).toBeUndefined();
     // a workgroup gained: read again, the tree kept meanwhile
     hub.during = null;
+    hub.tasks.pop();
     act(() => setLog(t.store, t.org, log));
     expect(nodes().length).toBeGreaterThan(0);
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(4));
@@ -1035,10 +1052,72 @@ describe('who started whom', () => {
     expect(nodes().length).toBeGreaterThan(0);
   });
 
+  it('checks the tree once against the first organization state: a task outside it drops the tree and reads again', async () => {
+    for (const when of ['shown', 'on its way'] as const) {
+      cleanup();
+      const { t, hub } = await setup();
+      const log = t.store.getState().orgs.byId[t.org]!.log!;
+      // another browser of the person whose organization state is not verified yet when the page opens
+      const store = createStore();
+      setSession(store, t.me.id, { keyId: 'session.y', expiresAt: T0 + 3600_000 });
+      setIdentity(store, t.me.identity);
+      ensureOrg(store, t.org);
+      const client = new FakeClient();
+      hub.serve(client);
+      const route = `GET /v1/orgs/${t.org}/session-starts`;
+      const served = client.routes.get(route)!;
+      let release: () => void = () => undefined;
+      if (when === 'on its way')
+        client.on(route, (body, target) => {
+          client.on(route, served);
+          return new Promise((resolve) => (release = () => resolve(served(body, target))));
+        });
+      mount(t, '', store, { ...t.context, store, client });
+      if (when === 'shown') await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+      // the first state does not let the person read the workgroup of the listed tasks
+      act(() => setLog(store, t.org, rights(log, t.wg, { read: false })));
+      if (when === 'on its way') {
+        // the answer sent before that state arrives after it
+        await act(async () => {
+          release();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      }
+      expect(starts(client, t), when).toHaveLength(2);
+      // the read sent after the first state is not checked (the hub may know a newer grant): it stays, no loop
+      await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(starts(client, t), when).toHaveLength(2);
+    }
+  });
+
+  it('watches the workgroups released to support too: a revoked release drops the tree and reads again', async () => {
+    const { t } = await setup();
+    const log = t.store.getState().orgs.byId[t.org]!.log!;
+    // the person reads the workgroup only through a support release
+    act(() => setLog(t.store, t.org, rights(log, t.wg, { read: false, release: 'read' })));
+    const held = hold(t);
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    // the first check holds: the released workgroup counts
+    expect(starts(t.client, t)).toHaveLength(1);
+    held.start();
+    act(() => setLog(t.store, t.org, rights(log, t.wg, { read: false, release: null })));
+    expect(screen.queryAllByTestId('starts.node')).toEqual([]);
+    expect(starts(t.client, t)).toHaveLength(2);
+    held.release();
+  });
+
   it('drops the tree when the live channel of the organization ends with a final refusal, not for session_expired', async () => {
     for (const code of ['key_revoked', 'forbidden', 'not_found', 'unauthorized', 'session_expired']) {
       cleanup();
-      const { t } = await setup();
+      const { t, hub } = await setup();
+      // T9 is only in the answer on its way, which the page discards
+      hub.during = (read) => {
+        if (read === 2) hub.tasks.push({ task: taskRow(t, { task_id: T9 }), creator: null });
+      };
       const held = hold(t);
       mount(t);
       await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
@@ -1063,9 +1142,47 @@ describe('who started whom', () => {
       });
       expect(screen.getByTestId('starts.hidden'), code).toBeTruthy();
       expect(starts(t.client, t)).toHaveLength(2);
+      expect(hub.reads, code).toBe(2);
+      expect(t.store.getState().tasks.tasks[T9], code).toBeUndefined();
     }
   });
 });
+
+const T9 = '0190f000-0000-7000-8000-000000000109';
+
+/** What a copy control writes to the clipboard when pressed. */
+async function copied(control: HTMLElement): Promise<string> {
+  const written: string[] = [];
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text: string) => void written.push(text) },
+  });
+  await act(async () => {
+    fireEvent.click(control);
+    await Promise.resolve();
+  });
+  return written.join('\n');
+}
+
+/** The verified log `log` with the person's rights on the workgroup `wg` changed: `read` (absent: as it is) and its
+ *  support release (`release`, absent: as it is). */
+function rights(log: VerifiedLog, wg: string, change: { readonly read?: boolean; readonly release?: string | null }) {
+  const own = (target: object, name: string | symbol) => {
+    const value: unknown = Reflect.get(target, name, target);
+    return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+  };
+  const state = new Proxy(log.state, {
+    get: (target, name) => {
+      if (name === 'canRead' && change.read !== undefined)
+        return (user: string, kind: string, id: string) =>
+          id === wg ? change.read : target.canRead(user, kind as never, id);
+      if (name === 'supportRelease' && change.release !== undefined)
+        return (id: string) => (id === wg ? change.release : target.supportRelease(id));
+      return own(target, name);
+    },
+  });
+  return new Proxy(log, { get: (target, name) => (name === 'state' ? state : own(target, name)) });
+}
 
 /** Goes to the page of another organization on the same route (the organization switcher). */
 function Go({ org }: { readonly org: string }) {
@@ -1569,9 +1686,11 @@ describe('the groups of a creator', () => {
 
 describe('the memo of the rows', () => {
   // the items of the windowed list as the page builds them (`sameItem` decides whether a row renders again)
+  type Any = Parameters<typeof sameItem>[0];
   const toggle = () => undefined;
   const pin = () => undefined;
   const tree = { kind: 'origin', key: 'user:x', origin: { kind: 'user', id: 'x' }, children: [] } as const;
+  // every field of the row types (`satisfies`: a field added to `GroupItem` or `NodeItem` must be named here)
   const group = {
     kind: 'group',
     key: 'group:user:x:waiting',
@@ -1581,7 +1700,7 @@ describe('the memo of the rows', () => {
     open: true,
     last: false,
     onToggle: toggle,
-  } as const;
+  } as const satisfies Extract<Any, { kind: 'group' }>;
   const counts = { tasks: 3, groups: { waiting: 2, running: 1, noagent: 0, finished: 0 } };
   const item = {
     kind: 'node',
@@ -1589,7 +1708,9 @@ describe('the memo of the rows', () => {
     counts,
     org: 'o',
     main: { id: 't', title: 'Title', state: 'waiting' },
+    linked: true,
     label: 'Name',
+    unnamed: false,
     pinned: false,
     busy: false,
     onPin: pin,
@@ -1598,9 +1719,14 @@ describe('the memo of the rows', () => {
     open: true,
     onToggle: toggle,
     cut: false,
-  } as const;
-  type Any = Parameters<typeof sameItem>[0];
+  } as const satisfies Extract<Any, { kind: 'node' }>;
   const same = (a: object, b: object) => sameItem(a as Any, b as Any);
+  /** The fields a list of changes touches, beside `kind`, which tells the two types apart. */
+  const touched = (changes: readonly object[]) => [...new Set(changes.flatMap((change) => Object.keys(change)))].sort();
+  const fields = (row: object) =>
+    Object.keys(row)
+      .filter((name) => name !== 'kind')
+      .sort();
 
   it('takes a row of the other kind for another row', () => {
     expect(same(group, item)).toBe(false);
@@ -1609,7 +1735,7 @@ describe('the memo of the rows', () => {
 
   it('keeps a group row with the same fields and renders it again on a change of each', () => {
     expect(same(group, { ...group })).toBe(true);
-    for (const change of [
+    const changes = [
       { key: 'group:user:x:running' },
       { group: 'running' },
       { count: 3 },
@@ -1618,15 +1744,16 @@ describe('the memo of the rows', () => {
       { open: false },
       { last: true },
       { onToggle: () => undefined },
-    ])
-      expect(same(group, { ...group, ...change }), JSON.stringify(change)).toBe(false);
+    ];
+    expect(touched(changes)).toEqual(fields(group));
+    for (const change of changes) expect(same(group, { ...group, ...change }), JSON.stringify(change)).toBe(false);
   });
 
   it('keeps a node row with the same fields and renders it again on a change of each', () => {
     // the same figures in another object are the same
     expect(same(item, { ...item, counts: { ...counts, groups: { ...counts.groups } } })).toBe(true);
     expect(same({ ...item, counts: null, main: null }, { ...item, counts: null, main: null })).toBe(true);
-    for (const change of [
+    const changes = [
       { row: { node: { ...tree }, depth: 0 } },
       { row: { node: tree, depth: 1 } },
       { counts: null },
@@ -1639,7 +1766,9 @@ describe('the memo of the rows', () => {
       { main: { ...item.main, title: 'Other' } },
       { main: { ...item.main, state: 'working' } },
       { main: { ...item.main, state: null } },
+      { linked: false },
       { label: 'Other' },
+      { unnamed: true },
       { pinned: true },
       { busy: true },
       { onPin: () => undefined },
@@ -1648,8 +1777,9 @@ describe('the memo of the rows', () => {
       { open: false },
       { onToggle: () => undefined },
       { cut: true },
-    ])
-      expect(same(item, { ...item, ...change }), JSON.stringify(change)).toBe(false);
+    ];
+    expect(touched(changes)).toEqual(fields(item));
+    for (const change of changes) expect(same(item, { ...item, ...change }), JSON.stringify(change)).toBe(false);
     expect(same({ ...item, counts: { ...counts, groups: null } }, item)).toBe(false);
   });
 });
