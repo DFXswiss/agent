@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -24,7 +25,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import disk, rebalance, starts
+from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.runplace import store as runplace
+from agent_hub.scheduler import diskroom, occupancy
+from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
@@ -408,3 +413,333 @@ def test_the_figure_falls_to_zero_after_the_release(scene: Moves) -> None:
     assert report(scene, scene.room, first["placement_id"], "accepted").json() == {"state": "accepted"}
     assert poll(scene, sub, 2)["state"] == "placed"
     assert figure(scene, started) == 0
+
+
+# -- Review 1 pass 3 and Review 2 pass 1 of #2142 ----------------------------------------------------------------------
+
+
+def placed_on_room(scene: Moves, *, state: str = "working") -> tuple[str, str, str]:
+    """A main session on the full `A` whose work VM is placed on `B`: `(task, session, placement)`. Both devices'
+    capacities were received 30 s ago, so the placement is newer than their last measurement (`diskroom.RESERVED_SQL`,
+    as `test_run_placement.py` sets it)."""
+    task, session = scene.task(state=state)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.execute(
+        "UPDATE hub.device SET updated_at = %s WHERE id = ANY(%s::uuid[])",
+        scene.now() - timedelta(seconds=30),
+        [scene.short.id, scene.room.id],
+    )
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    return task, session, str(answer["placement_id"])
+
+
+def store_report(scene: Moves, placement: str, event: str, reason: str | None = None) -> dict[str, Any]:
+    """`store.report` of `B` in a transaction of its own, so a refusal (`HubError`) can be checked."""
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        return work.report(
+            connection, UUID(scene.room.id), placement_id=UUID(placement), event=event, now=scene.now(), reason=reason
+        )
+
+
+def ticket_of(scene: Moves, session: str) -> tuple[Any, ...]:
+    """`(target, granted_at, closed, reason, retry_at)` of the session's one ticket."""
+    [row] = scene.desk.rows(
+        "SELECT target::text, granted_at, closed_at IS NOT NULL, reason, retry_at FROM hub.work_start"
+        " WHERE session_id = %s",
+        session,
+    )
+    return tuple(row)
+
+
+def test_a_placement_reserves_its_disk_on_its_target_not_on_its_caller(scene: Moves) -> None:
+    """Review 2, 2: the ticket of a placement names its target but has no `granted_at`, so its caller `A` reserves
+    nothing for it; its target `B` reserves the placement's disk through the live placement (`diskroom.RESERVED_SQL`)
+    until the placement ends."""
+    _task, session, placement = placed_on_room(scene)
+    target, granted_at, _closed, _reason, _retry = ticket_of(scene, session)
+    assert (target, granted_at) == (scene.room.id, None)
+    [(placed_disk,)] = scene.desk.rows("SELECT disk_mib FROM hub.work_placement WHERE id = %s", placement)
+    with scene.desk.hub.pool.connection() as connection:
+        found = diskroom.reservations(connection, [scene.short.id, scene.room.id], scene.now())
+    assert found[scene.room.id].work_mib == placed_disk
+    assert found[scene.short.id].work_mib == 0
+    assert store_report(scene, placement, "refused", "no_room") == {"state": "refused"}
+    with scene.desk.hub.pool.connection() as connection:
+        found = diskroom.reservations(connection, [scene.room.id], scene.now())
+    assert found[scene.room.id].work_mib == 0  # an ended placement frees its reservation
+
+
+def test_an_accepted_or_running_placement_counts_on_its_target(scene: Moves) -> None:
+    """Review 2, 3: `occupancy.COUNTS` counts the placement on `B` - by the ticket's grant while placed, by the
+    placement itself once accepted (the grant went back) and while running. `COUNTS` compares the leases with the
+    database's own time (`transaction_timestamp()`), not the test hub's clock: each lease is moved an hour past it
+    first, so only the states decide."""
+
+    def counted() -> dict[str, int]:
+        scene.desk.execute(
+            "UPDATE hub.work_start SET expires_at = now() + interval '1 hour' WHERE session_id = %s", session
+        )
+        scene.desk.execute(
+            "UPDATE hub.work_placement SET expires_at = now() + interval '1 hour' WHERE session_id = %s", session
+        )
+        with scene.desk.hub.pool.connection() as connection, connection.transaction():
+            return occupancy.counts(connection, [scene.room.id], locked=False)
+
+    _task, session, placement = placed_on_room(scene)
+    assert counted() == {scene.room.id: 1}  # the ticket's open grant
+    assert store_report(scene, placement, "accepted") == {"state": "accepted"}
+    assert counted() == {scene.room.id: 1}  # the accepted placement, its grant gone
+    assert store_report(scene, placement, "started") == {"state": "running"}
+    assert counted() == {scene.room.id: 1}  # the running placement, its ticket closed
+    assert store_report(scene, placement, "ended") == {"state": "ended"}
+    assert counted() == {}
+
+
+def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_ticket(scene: Moves) -> None:
+    """Review 2, 4: the VM runs (its ticket closed) and `B` stops reporting: the source's next poll after the lease
+    settles the placement first - it ends `lost` and the poll answers so -, instead of answering `running` for good."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    assert poll(scene, session)["placement_state"] == "running"
+    scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
+    answer = poll(scene, session)
+    assert (answer["placement_id"], answer["placement_state"], answer["reason"]) == (
+        placement,
+        "lost",
+        work.REASON_LOST,
+    )
+    assert placements(scene, session) == [(scene.room.id, "lost", work.REASON_LOST)]
+    assert ticket_of(scene, session)[2] is True  # the ticket stays closed: a lost VM is lost
+
+
+def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:
+    """Review 2, 5: once `B` accepted the placement the ticket holds no grant, yet it waits for nothing and holds no
+    turn of `A`: `starts.waiting` (the device monitoring) leaves it out, and neither `starts.AHEAD` nor
+    `store.AHEAD_SQL` counts it ahead of a newer ticket of `A` - also when its retry time is due."""
+    _task, session, placement = placed_on_room(scene)
+    assert store_report(scene, placement, "accepted") == {"state": "accepted"}
+    [(seq,)] = scene.desk.rows("SELECT seq FROM hub.work_start WHERE session_id = %s", session)
+    now = scene.now()
+    scene.desk.execute("UPDATE hub.work_start SET retry_at = %s WHERE seq = %s", now, seq)
+    params = (seq + 1, scene.short.id, now, now - starts.RETRY, now, starts.DISK)
+    with scene.desk.hub.pool.connection() as connection:
+        assert starts.waiting(connection, [scene.short.id], now) == {}
+        assert connection.execute(starts.AHEAD, params).fetchone() is None
+        assert connection.execute(work.AHEAD_SQL, params).fetchone() is None
+        # the same ticket without its placement would wait and hold the turn: the clause is what leaves it out
+        bare = work.AHEAD_SQL.replace(f" AND {work.LIVE_WORK_PLACEMENT}", "")
+        assert connection.execute(bare, params).fetchone() == (1,)
+
+
+def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:
+    """Review 2, 6: a work VM of 16 cores placed on an `M5` device while the switch was on (its ticket and placement
+    as `place` writes them); the caller `A` is an `M6`, which offers no 16 cores. With the switch off its next poll is
+    not refused: the placement is withdrawn, its grant goes back and the ticket ends `impossible` (reason `disk`)."""
+    _task, session = scene.task(state="working")
+    now = scene.now()
+    need = memory_mib(16, "M5")
+    scene.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at, target) VALUES (%s, %s, %s, 'work', 16, %s, 61440, %s, %s, %s, %s)",
+        session,
+        scene.short.id,
+        f"{7:016x}",
+        need,
+        now,
+        now + work.ATTEMPT_LEASE,
+        now + starts.RETRY,
+        scene.room.id,
+    )
+    [(seq,)] = scene.desk.rows("SELECT seq FROM hub.work_start WHERE session_id = %s", session)
+    [(task_id,)] = scene.desk.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+    scene.desk.execute(
+        "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
+        " disk_mib, state, created_at, expires_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, 16, %s, 61440,"
+        " 'placed', %s, %s)",
+        seq,
+        session,
+        task_id,
+        scene.short.id,
+        scene.room.id,
+        need,
+        now,
+        now + work.ATTEMPT_LEASE,
+    )
+    with switched_off(scene):
+        answer = scene.fleet.client(scene.short).post(PATH, json=sized(session, 7, 16)).json()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
+    assert placements(scene, session) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
+    target, _granted, closed, reason, _retry = ticket_of(scene, session)
+    assert (target, closed, reason) == (None, True, starts.DISK)
+
+
+def test_report_ended_before_the_start_gives_the_grant_back(scene: Moves) -> None:
+    """`ended` of a placement that has not started: it ends, and its ticket's grant goes back at once so the next poll
+    places the start again (`_give_back`)."""
+    _task, session, placement = placed_on_room(scene)
+    assert store_report(scene, placement, "ended") == {"state": "ended"}
+    target, _granted, closed, reason, retry = ticket_of(scene, session)
+    assert (target, closed, reason, retry) == (None, False, starts.REFUSED, scene.now())
+
+
+def test_report_ended_while_running_keeps_the_ticket_closed(scene: Moves) -> None:
+    """`ended` of a running placement: the target deleted the VM; the ticket stays closed and the source's poll
+    answers the ended placement."""
+    _task, session, placement = placed_on_room(scene)
+    store_report(scene, placement, "accepted")
+    store_report(scene, placement, "started")
+    assert store_report(scene, placement, "ended") == {"state": "ended"}
+    assert ticket_of(scene, session)[2] is True
+    assert poll(scene, session)["placement_state"] == "ended"
+
+
+@pytest.mark.parametrize("gone", ["task_closed", "session_ended", "source_gone"])
+def test_a_report_ends_a_placement_whose_source_is_gone(scene: Moves, gone: str) -> None:
+    """`source_gone`: the target's next report ends the live placement `cancelled` with the reason - its task closed,
+    its session ending, or before the start its ticket's time lapsed (the source stopped polling); the first two close
+    the ticket, the last gives its grant back."""
+    task, session, placement = placed_on_room(scene)
+    if gone == "task_closed":
+        scene.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", scene.now(), task)
+    elif gone == "session_ended":
+        scene.desk.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", session)
+    else:
+        scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
+    assert store_report(scene, placement, "alive") == {"state": "cancelled"}
+    assert placements(scene, session) == [(scene.room.id, "cancelled", gone)]
+    target, _granted, closed, _reason, _retry = ticket_of(scene, session)
+    assert (target, closed) == (None, gone != "source_gone")
+
+
+def test_a_report_out_of_its_order_is_refused_and_a_repeated_accepted_changes_nothing(scene: Moves) -> None:
+    """`started` before `accepted` and `refused` of a running VM are `request_invalid`; a repeated `accepted` answers
+    `accepted` again and only renews the lease."""
+    _task, _session, placement = placed_on_room(scene)
+    with pytest.raises(HubError, match="request_invalid"):
+        store_report(scene, placement, "started")
+    assert store_report(scene, placement, "accepted") == {"state": "accepted"}
+    scene.desk.hub.clock.advance(5)
+    assert store_report(scene, placement, "accepted") == {"state": "accepted"}
+    [(expires,)] = scene.desk.rows("SELECT expires_at FROM hub.work_placement WHERE id = %s", placement)
+    assert expires == scene.now() + work.ATTEMPT_LEASE
+    assert store_report(scene, placement, "started") == {"state": "running"}
+    with pytest.raises(HubError, match="request_invalid"):
+        store_report(scene, placement, "refused", "no_room")
+
+
+def test_admit_waits_its_turn_behind_an_older_due_ticket(scene: Moves) -> None:
+    """`turn`: an older ticket of `A` is due (another session's, never judged): the new ticket leaves `A`'s start to
+    it, waits with the reason `turn`, and nothing is placed."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    now = scene.now()
+    scene.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at) VALUES (%s, %s, %s, 'work', 1, 2048, 15360, %s, %s, %s)",
+        sub,
+        scene.short.id,
+        f"{9:016x}",
+        now,
+        now + starts.LEASE,
+        now,
+    )
+    assert poll(scene, session) == {"state": "waiting"}
+    assert ticket_of(scene, session)[3] == starts.TURN
+    assert placements(scene, session) == []
+
+
+def test_admit_without_an_eligible_device_waits_ineligible(scene: Moves) -> None:
+    """`ineligible`: no device of the workgroup has a known class (`eligible` leaves such a device out), so no device
+    may take the placed work VM: the ticket waits with the reason `ineligible` and is judged again at its retry
+    time."""
+    _task, session = scene.task(state="working")
+    scene.desk.execute(
+        "UPDATE hub.device SET vm_class = NULL WHERE id = ANY(%s::uuid[])", [scene.short.id, scene.room.id]
+    )
+    assert poll(scene, session) == {"state": "waiting"}
+    assert ticket_of(scene, session)[3] == work.INELIGIBLE
+
+
+def test_admit_held_back_after_a_refusal_waits_refused(scene: Moves) -> None:
+    """`refused`: only `B` could take the start and it refused it within `REFUSAL_HOLD` (`A` can never hold its disk):
+    the ticket waits with the reason `refused` (not `disk` or `busy`) until the hold ends."""
+    _task, session, placement = placed_on_room(scene)
+    assert store_report(scene, placement, "refused", "no_room") == {"state": "refused"}
+    scene.desk.online(scene.short, {**FULL, disk.MAX: 10 * GIB})  # below the clone of one core: never on `A`
+    assert poll(scene, session) == {"state": "waiting"}
+    assert ticket_of(scene, session)[3] == starts.REFUSED
+
+
+def test_admit_with_the_only_target_holding_a_grant_waits_busy(scene: Moves) -> None:
+    """`busy`: `B` holds the disk, but its one open grant is the first start's (not accepted yet): a second start
+    waits with the reason `busy`."""
+    task, session, _placement = placed_on_room(scene)
+    sub = child(scene, task, session)
+    assert poll(scene, sub, 2) == {"state": "waiting"}
+    assert ticket_of(scene, sub)[3] == starts.BUSY
+
+
+def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -> None:
+    """The backstop of `dispatch`: no device holds the disk now (both full), the ticket waits `disk`; once it waited
+    `BACKSTOP` its next judgement ends it `impossible` with the reason `wait`."""
+    _task, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    assert poll(scene, session) == {"state": "waiting"}
+    assert ticket_of(scene, session)[3] == starts.DISK
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) + 1)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+    assert ticket_of(scene, session)[2] is True
+
+
+def test_a_hub_that_was_away_judges_no_lease_at_once(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The served gap (`runplace.store.served` and `lapsed`, which the placements reuse): after a silence of more than
+    `SERVING_GAP` real seconds the hub serves anew, so a lease that ran out meanwhile does not end the placement at
+    the first poll - its target may report again first."""
+    _task, session, placement = placed_on_room(scene)
+    scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
+    assert runplace._SERVED_AT is not None
+    monkeypatch.setattr(runplace, "_SERVED_AT", runplace._SERVED_AT - runplace.SERVING_GAP - 1)
+    answer = poll(scene, session)
+    assert (answer["placement_id"], answer["placement_state"]) == (placement, "placed")
+    assert placements(scene, session) == [(scene.room.id, "placed", None)]
+
+
+def test_a_poll_with_another_size_is_refused(scene: Moves) -> None:
+    """A ticket polled with another number of cores than it was opened with is `request_invalid`."""
+    _task, session, _placement = placed_on_room(scene)
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        [(task_id,)] = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchall()
+        request = SimpleNamespace(session_id=UUID(session), ticket=f"{1:016x}", kind="work", cpus=2, action="poll")
+        [task_row] = connection.execute(
+            "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task_id,)
+        ).fetchall()
+        key = (request.session_id, request.ticket, UUID(scene.short.id), "work")
+        with pytest.raises(HubError, match="request_invalid"):
+            work.dispatch(
+                connection,
+                UUID(scene.short.id),
+                request,
+                scene.now(),
+                0,
+                task=TaskRow(*task_row),
+                key=key,
+                effects=None,
+                judge=False,
+            )
+
+
+def test_the_poll_of_a_placed_ticket_of_an_ended_session_closes_it(scene: Moves) -> None:
+    """`unjudged`: the session of a placed ticket is ending: its next poll closes the ticket and ends its placement that
+    has not started (`close`: the ticket's row first, then the placement)."""
+    _task, session, placement = placed_on_room(scene)
+    scene.desk.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", session)
+    assert poll(scene, session) == {"state": "closed"}
+    assert placements(scene, session) == [(scene.room.id, "cancelled", "released")]
+    assert ticket_of(scene, session)[:3] == (None, None, True)
+    assert placement

@@ -44,7 +44,7 @@ and the workspace pass between the two devices as sealed records (`agent_runner.
 
 ADR-1191: every function issues a fixed, small number of statements over primary keys or the partial indexes of the
 live placements (`work_placement_live`, `work_placement_target`); `admit` reads the workgroup's candidates once and the
-bookings of the ranked devices in three statements (`booked`).
+bookings of the ranked devices in three statements (`booked`, which is `agent_hub.capacity.room.booked_many`).
 """
 
 from __future__ import annotations
@@ -62,7 +62,8 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import WORK_PLACED, announced
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, Switches
-from agent_hub.runplace.store import ATTEMPT_LEASE, lapsed, served
+from agent_hub.runplace import store as runplace
+from agent_hub.runplace.store import lapsed, served
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, order
 from agent_hub.scheduler.health import FAILING_THRESHOLD
@@ -77,6 +78,10 @@ source's restart."""
 LIVE = ("placed", "accepted", "running")
 SESSION_ENDED = ("stopping", "stopped", "failed")
 """The session states in which its placed work VM ends (`source_gone`): only a session that ends."""
+ATTEMPT_LEASE = runplace.ATTEMPT_LEASE
+"""How long a target has between two reports of a placement before the hub counts it `lost`: the lease of a placed
+run's attempt, three report intervals of 30 s; the hub's time of serving (`served`, `lapsed`) is the placed runs'
+one."""
 REFUSAL_HOLD = timedelta(seconds=60)
 """How long a device that refused or lost a ticket's placement is left out of that ticket's placement: long enough for
 the next device to be asked first, never for good."""
