@@ -85,7 +85,8 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 The release review of DFXswiss/agent#2112 (head 43e2a805, low defect 5) found the case of the consequence above in a run of the release suites.
 
 - The moment: a person, or a newer run on `staging` in the group `release suites-refs/heads/staging`, cancels the run after every job before a suite's aggregator ended and before the aggregator started.
-  The `start` steps of the first jobs had posted `pending`. No job of the suite still runs, so no `cancel` step posts `error`, and the aggregator (`pytest`, `combine`, `merge`, `if: ${{ !cancelled() }}`) is skipped, so no `final` step posts.
+  The `start` steps of the first jobs had posted `pending`.
+  No job of the suite still runs, so no `cancel` step posts `error`, and the aggregator (`pytest`, `combine`, `merge`, `if: ${{ !cancelled() }}`) is skipped, so no `final` step posts.
   The context `<suite> (workflow_dispatch)` then stays `pending` on the release head, linking the cancelled run, until a new run of the suite posts again.
   A job of one context per job (`platform-web`, `platform-guest-linux`) posts its result in a step that runs `always()` once the job began, so the gap is the aggregator's; the step below still covers every context a suite posts.
 - The release gate itself already judged such a run `failure` ("failed: <conclusion>; start a new run by hand"), and its required status `release gate` held the merge.
