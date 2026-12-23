@@ -150,6 +150,8 @@ function hub(
     /** The hub's figures and `full` of every page; absent: a hub that names none. */
     figures?: { enabled: number; disabled: number; archived: number };
     full?: boolean;
+    /** The bound `full` names (`full_reason`); absent: a hub of before the reason. */
+    fullReason?: 'live' | 'stored' | null;
   } = {},
 ) {
   const state = { live: options.live ?? [], archived: options.archived ?? [], one: options.one ?? rule(t, RULE) };
@@ -157,6 +159,7 @@ function hub(
   const told = {
     ...(options.figures !== undefined && { figures: options.figures }),
     ...(options.full !== undefined && { full: options.full }),
+    ...(options.fullReason !== undefined && { full_reason: options.fullReason }),
   };
   t.client.on(`GET /v1/orgs/${t.org}/rules`, (_body, target) => {
     const query = new URL(target, 'https://hub').searchParams;
@@ -298,8 +301,13 @@ describe('the organization page of the rules', () => {
     );
     expect(within(items[1]!).getByTestId('automation.rule.link')).toHaveTextContent('Rule without a name');
     expect(within(items[1]!).getByTestId('automation.rule.facts')).toHaveTextContent('The whole organization');
-    expect(screen.getByTestId('automation.org.overview.show-all')).toHaveTextContent('Show all 12');
-    expect(screen.queryByTestId('automation.org.overview.remainder')).toBeNull();
+    // the way to the full list names no number: the hub names no total, and the page counts none of its own (neither its
+    // rows nor the sum of the hub's figures)
+    expect(screen.queryByTestId('automation.org.overview.show-all')).toBeNull();
+    const remainder = screen.getByTestId('automation.org.overview.remainder');
+    expect(remainder).toHaveTextContent('Show all rules, the archived ones too');
+    expect(remainder).not.toHaveTextContent(/[0-9]/);
+    expect(remainder).toHaveAttribute('href', `${org(t)}/all`);
     expect(screen.queryByTestId('automation.new.open')).toBeNull();
     expect(screen.getByTestId('automation.org.readonly')).toBeInTheDocument();
     expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)[0]!.target).not.toContain('archived');
@@ -308,7 +316,7 @@ describe('the organization page of the rules', () => {
     ).toBe(true);
   });
 
-  it('says an empty list to a member and to an admin, links the archived ones, and says the bound of live rules', async () => {
+  it('says an empty list to a member and to an admin, and links the archived ones', async () => {
     const t = await world({ member: true });
     hub(t);
     mount(t, org(t));
@@ -316,14 +324,7 @@ describe('the organization page of the rules', () => {
     expect(screen.getByTestId('automation.org.empty')).toHaveTextContent('There is no rule yet.');
     expect(screen.getByTestId('automation.org.overview.remainder')).toHaveTextContent('the archived ones too');
     cleanup();
-    // `full` is the hub's, counted over the whole organization: a short list can be full, a long one not
-    const u = await world();
-    hub(u, { live: [rule(u, id(1))], figures: { enabled: 1, disabled: 0, archived: 0 }, full: true });
-    mount(u, org(u), 'de');
-    await ready('automation.org');
-    expect(screen.getByTestId('automation.org.full')).toHaveTextContent('200 Regeln');
-    expect(screen.queryByTestId('automation.new.open')).toBeNull();
-    cleanup();
+    // `full` is the hub's, counted over the whole organization: a long list need not be full
     const w = await world();
     hub(w, { live: Array.from({ length: 200 }, (_, index) => rule(w, id(index))), full: false });
     mount(w, org(w));
@@ -336,6 +337,47 @@ describe('the organization page of the rules', () => {
     mount(v, org(v));
     await ready('automation.org');
     expect(screen.getByTestId('automation.org.empty')).toHaveTextContent('"New rule"');
+  });
+
+  it('says the bound of the organization the hub names, in one true sentence, and offers no new rule then', async () => {
+    // `full` and `full_reason` are the hub's, of the whole organization (#2323): the stored bound counts the archived
+    // rules too, so archiving frees no place there; a hub of before the reason is full without saying why
+    const cases = [
+      ['en', 'live', /has 200 rules that are not archived.*Archive one to add another/, null],
+      ['de', 'live', /hat 200 Regeln, die nicht archiviert sind.*Archiviere eine/, null],
+      ['en', 'stored', /as many rules as the platform can store, the archived ones included.*No new rule/, /Archive|200/],
+      ['de', 'stored', /so viele Regeln, wie die Plattform speichern kann.*archivierten.*keine neue Regel/, /Archiviere|200/],
+      ['en', undefined, /as many rules as the platform allows, so no new rule can be added now/, /Archive|200/],
+      ['de', undefined, /so viele Regeln, wie die Plattform erlaubt.*keine neue Regel/, /Archiviere|200/],
+    ] as const;
+    for (const [locale, reason, words, not] of cases) {
+      const t = await world();
+      // 50 rules not archived and 1,950 archived: the stored bound, never the live one
+      hub(t, {
+        live: [rule(t, id(1))],
+        figures: { enabled: 40, disabled: 10, archived: 1950 },
+        full: true,
+        ...(reason !== undefined && { fullReason: reason }),
+      });
+      mount(t, org(t), locale);
+      await ready('automation.org');
+      expect(screen.getByTestId('automation.org.full')).toHaveTextContent(words);
+      if (not !== null) expect(screen.getByTestId('automation.org.full')).not.toHaveTextContent(not);
+      expect(screen.queryByTestId('automation.new.open')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('tells an admin of an empty topic in a full organization why, without pointing to a hidden "New rule"', async () => {
+    const t = await world();
+    // the topic has no rule; the organization's bound is the hub's, never read from the topic's figures
+    hub(t, { figures: { enabled: 0, disabled: 0, archived: 0 }, full: true, fullReason: 'live' });
+    mount(t, `/o/${t.org}/topics/${TOPIC}/automation`);
+    await ready('automation.topic');
+    expect(screen.queryByTestId('automation.new.open')).toBeNull();
+    expect(screen.getByTestId('automation.topic.empty')).toHaveTextContent('There is no rule yet.');
+    expect(screen.getByTestId('automation.topic.empty')).not.toHaveTextContent('New rule');
+    expect(screen.getByTestId('automation.topic.full')).toHaveTextContent('The organization has 200 rules');
   });
 
   it('shows the figures the hub names for a topic, and no figure where the hub names none', async () => {
@@ -1251,6 +1293,58 @@ describe('the page of a rule', () => {
     expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'archived');
     await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('keeps an archive the hub confirmed when the re-read fails: no action is offered and no name is sent', async () => {
+    const t = await world();
+    hub(t);
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9001 }] }));
+    t.client.on(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`, () => ({
+      rule: rule(t, RULE, { state: 'archived', archived_at: AT }),
+    }));
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    // the archive is done; the read after it fails, so the last read rule is still the enabled one
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    tool('automation.rule.archive');
+    fireEvent.click(within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
+    expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is archived');
+    // the hub's answer of the archive is the state shown: no switch, no name, no archive
+    expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'archived');
+    expect(screen.getByTestId('automation.rule.archived')).toBeInTheDocument();
+    expect(screen.queryByTestId('automation.rule.edit-later')).toBeNull();
+    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
+    expect(screen.queryByTestId('automation.rule.rename')).toBeNull();
+    // the dialog closed itself and the menu it came from is gone: the focus is on the notice of the archive
+    expect(screen.queryByTestId('automation.archive')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('automation.rule.notice'));
+    // a reload that fails again keeps it so
+    fireEvent.click(screen.getByTestId('automation.rule.stale.reload'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
+    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('keeps a rule the switch found archived when the re-read fails: no action is offered', async () => {
+    const t = await world();
+    hub(t);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    // the switch's own read finds the rule archived by another admin; the page's read after it fails
+    let reads = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
+      reads += 1;
+      if (reads === 1) return { rule: rule(t, RULE, { state: 'archived', archived_at: AT }) };
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
+    expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('archived meanwhile');
+    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(0);
   });
 });
 

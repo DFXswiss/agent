@@ -172,9 +172,21 @@ describe('the answers of the rules', () => {
       { figures: { enabled: 1.5, disabled: 0, archived: 0 } },
       { figures: 'many' },
       { full: 'yes' },
+      { full: true, full_reason: 5 },
     ]) {
       expect(parseRules({ rules: [], next_before: null, ...extra })).toBeNull();
     }
+  });
+
+  it('reads which bound of the organization is reached as the hub names it, and none where it names none', () => {
+    const page = { rules: [], next_before: null };
+    // `full_reason` (#2323): `stored` before `live`, organization-wide also on a topic's answer
+    expect(parseRules({ ...page, full: true, full_reason: 'stored' })).toMatchObject({ full: true, fullReason: 'stored' });
+    expect(parseRules({ ...page, full: true, full_reason: 'live' })).toMatchObject({ full: true, fullReason: 'live' });
+    expect(parseRules({ ...page, full: false, full_reason: null })).toMatchObject({ full: false, fullReason: null });
+    // a hub of before the reason, or one that names a reason this page does not know: full, without a reason
+    expect(parseRules({ ...page, full: true })).toMatchObject({ full: true, fullReason: null });
+    expect(parseRules({ ...page, full: true, full_reason: 'archived' })).toMatchObject({ full: true, fullReason: null });
   });
 
   it('reads the pages of rules and runs and the contract fixtures', () => {
