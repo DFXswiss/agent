@@ -54,6 +54,19 @@ class DoubleSource:
     """Called before each list answer (a slow GitHub, another process)."""
     kind: str = "app"
     hook: str = HOOK
+    sink: Callable[[str, Mapping[str, str], bytes], int] | None = None
+    """Where a redelivery posts (the hub's route in process, `Scene.sink`)."""
+    redeliveries: list[int] = field(default_factory=list)
+    """The attempts whose redelivery was asked (S1c)."""
+    redelivery_failure: str | None = None
+    """While set, every redelivery fails with this code before an answer (`listing.Failed`)."""
+
+    def redeliver(self, attempt_id: int) -> int:
+        self.redeliveries.append(attempt_id)
+        if self.redelivery_failure is not None:
+            raise listing.Failed(self.redelivery_failure)
+        assert self.sink is not None
+        return self.hooks.redeliver(APP_ID, attempt_id, sink=self.sink, now=self.now())
 
     def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
         if self.failure is not None:
@@ -87,7 +100,7 @@ class Scene:
 
     def __post_init__(self) -> None:
         self.hooks.configure(APP_ID, "https://hub.invalid" + PATH, self.secret)
-        self.source = DoubleSource(self.hooks, self.now)
+        self.source = DoubleSource(self.hooks, self.now, sink=self.sink)
 
     def now(self) -> int:
         return int(self.watch.hub.clock().timestamp())
@@ -115,9 +128,12 @@ class Scene:
             )
         return self.sink("", delivery.headers, delivery.body)
 
+    redeliver: bool = False
+    """Whether the passes ask for redeliveries (the switch `github_delivery_redelivery`, S1c)."""
+
     def run(self) -> bool:
         context = self.watch.hub.app.state.hub
-        return ledger.pass_hook(context.pool, self.source, self.watch.hub.clock)
+        return ledger.pass_hook(context.pool, self.source, self.watch.hub.clock, redeliver=self.redeliver)
 
     def later(self, seconds: float = ledger.PASS_SECONDS) -> bool:
         self.watch.hub.clock.advance(seconds)

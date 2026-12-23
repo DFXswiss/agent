@@ -792,6 +792,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per listed GitHub delivery the hub did not hold, closed once and never deleted (ADR-2032 S1,"
             " E-66): it grows with the deliveries GitHub could not deliver and the refusals of the webhook route",
         ),
+        "gh_redelivery": (
+            "record",
+            "one row per redelivery the hub asked GitHub for, never deleted (ADR-2032 S1c, E-66): at most 300 an hour"
+            " per compared webhook (agent_hub.deliveryledger.ledger.MAX_ASKS_PER_HOUR)",
+        ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),

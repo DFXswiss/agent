@@ -1111,7 +1111,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_delivery_gap": (
             "kept",
             "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
-            " 20261222182000_github_delivery_ledger)",
+            " 20261222182000_github_delivery_ledger); asks, asked_at and ask_at are the redelivery's cursor, every ask"
+            " kept in gh_redelivery (ADR-2032 S1c, 20261223075903_github_delivery_redelivery)",
+        ),
+        "gh_redelivery": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per redelivery the hub asked GitHub for"
+            " (ADR-2032 S1c, 20261223075903_github_delivery_redelivery)",
         ),
         "github_budget_word": (
             "cursor",

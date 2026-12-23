@@ -230,6 +230,7 @@ An `app` hook speaks only for an installation a public organization of the platf
 With S2 alone the deliveries of owners without a hook of their own are stored for S3's projector and import and feed no reader; S2's measurable effect is that the refusal reason `owner` disappears for bound installations.
 Amended on 2026-12-23 (#2177): S1b measures the echo of the hub's own writes in comparison only, behind the switch `github_write_echo`, in the hub process and without a statement ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 The missing echoes of section 3's health are measured so for the hub's writes only: a session's write runs on a device with its parameters sealed, so the hub cannot know its object.
+Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries behind the switch `github_delivery_redelivery`, bounded at 4 a pass and 300 an hour per hook, so the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1); O-3's owners' webhooks are built behind their own switch `github_owner_hook_ledger`, whose activation in production waits for the owner's decision.
 
 ## 10. Open decisions of the owner
 

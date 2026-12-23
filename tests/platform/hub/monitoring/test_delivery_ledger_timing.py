@@ -7,7 +7,10 @@ hour); 50 compared hooks; on the measured hook 250 000 open `signature` gaps (th
 one a second), 2 000 open `failed` gaps whose deliveries are stored and 2 000 open `unstored` gaps; on each of the 49
 other hooks 2 000 open
 `failed` gaps (98 000 open gaps a statement that read every hook's open gaps would meet); and 500 000 closed gaps of
-every hook. Each route call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack
+every hook. Since S1c every `failed` gap is due for its redelivery, every `signature` gap has an attempt to be made due,
+the `unstored` gaps are due only in an hour, and 500 000 redeliveries are recorded (`hub.gh_redelivery`); the
+statements of the redelivery (`arm_signature`, `due`, `asked_one`) are measured beside the others. Each route call is
+measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack
 (`Timer` of the auto-fix timing test); each statement by the wall clock around it, in its own transaction, as the job
 runs it. Every one of the `CALLS` measured calls stays below 100 ms; the 99th percentile and the median are printed as
 an aid for reports. Before the measurement each gap statement's plan is asserted
@@ -56,24 +59,35 @@ INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, 
 SELECT 'app:' || (g %% %(hooks)s), 'closed-' || g, 'push', 502, 'failed', %(now)s - interval '10 days',
   %(now)s - interval '10 days', %(now)s - interval '9 days', 'expired'
   FROM generate_series(1, %(closed)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
+  attempt_id, ask_at)
 SELECT 'app:' || h, 'raw-' || (%(raw)s - g), 'push', 0, 'failed',
-  %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g)
+  %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g), g, %(now)s - make_interval(secs => g)
   FROM generate_series(1, %(hooks)s - 1) h, generate_series(1, %(failed)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
+  attempt_id)
 SELECT %(measured)s, 'sig-' || g, 'push', 401, 'signature',
-  %(now)s - interval '4 days' + make_interval(secs => g), %(now)s - interval '4 days' + make_interval(secs => g)
+  %(now)s - interval '4 days' + make_interval(secs => g), %(now)s - interval '4 days' + make_interval(secs => g),
+  1000000 + g
   FROM generate_series(1, %(signature)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
+  attempt_id, ask_at)
 SELECT %(measured)s, 'raw-' || (%(raw)s - g), 'push', 0, 'failed', %(now)s - make_interval(secs => g),
-  %(now)s - make_interval(secs => g)
+  %(now)s - make_interval(secs => g), g, %(now)s - make_interval(secs => g)
   FROM generate_series(1, %(failed)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
+  attempt_id, ask_at, asks, asked_at)
 SELECT %(measured)s, 'unstored-' || g, 'push', 202, 'unstored',
-  %(now)s - interval '4 days' + make_interval(secs => g), %(now)s - interval '4 days' + make_interval(secs => g)
-  FROM generate_series(1, %(failed)s) g
+  %(now)s - interval '4 days' + make_interval(secs => g), %(now)s - interval '4 days' + make_interval(secs => g),
+  2000000 + g, %(now)s + interval '1 hour', 1, %(now)s
+  FROM generate_series(1, %(failed)s) g;
+INSERT INTO hub.gh_redelivery (hook, delivery_id, attempt_id, asked_at, http_status, outcome)
+SELECT 'app:' || (g %% %(hooks)s), 'closed-' || g, g, %(now)s - interval '9 days', 202, 'asked'
+  FROM generate_series(1, %(asked)s) g
 """
-SEEDED = ("hub.github_delivery_raw", "hub.gh_hook_health", "hub.gh_delivery_gap")
+SEEDED = ("hub.github_delivery_raw", "hub.gh_hook_health", "hub.gh_delivery_gap", "hub.gh_redelivery")
+ASKED = 500_000
+"""Redeliveries recorded before (S1c): the record is appended to only, so its size bounds no statement."""
 
 
 def _seed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
@@ -87,6 +101,7 @@ def _seed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
         "failed": FAILED,
         "signature": SIGNATURE,
         "closed": CLOSED,
+        "asked": ASKED,
     }
     for statement in SEED.split(";"):
         if statement.strip():
@@ -214,6 +229,17 @@ def _plans(now: Any) -> dict[str, tuple[str, Any, str]]:
             {"hook": HOOK, "before": now, "now": now, "n": store.BATCH},
             "gh_delivery_gap_signature",
         ),
+        "ARM_SIGNATURE": (
+            store.ARM_SIGNATURE,
+            {"hook": HOOK, "before": now, "now": now, "n": store.BATCH},
+            "gh_delivery_gap_signature",
+        ),
+        "DUE": (store.DUE, {"hook": HOOK, "now": now, "n": ledger.REDELIVER_PER_PASS}, "gh_delivery_gap_due"),
+        "ASKED_GAP": (
+            store.ASKED_GAP,
+            {"hook": HOOK, "delivery": f"raw-{RAW - 1}", "now": now, "next": now, "gone": False},
+            "gh_delivery_gap_hook_delivery_id_key",
+        ),
     }
 
 
@@ -261,6 +287,8 @@ def test_every_statement_of_the_job_stays_below_100_ms(
     listed = [f"raw-{RAW - n}" for n in range(listing.PER_PAGE // 2)] + [f"none-{n}" for n in range(50)]
     holder = uuid.uuid4()
     hooks = frozenset({HOOK, *(f"app:{n}" for n in range(1, HOOKS))})
+    asked = itertools.count()
+    gone_hooks = itertools.cycle(range(1, HOOKS))
 
     def run(work: Callable[[Any], Any]) -> Callable[[], Any]:
         def call() -> Any:
@@ -330,5 +358,31 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         "failed": run(lambda c: store.failed(c, HOOK, "rate_limited", False, now)),
         "newest_delivery (a first walk's floor and cursor)": run(store.newest_delivery),
         "health and ledger.lines (textfile)": run(lambda c: ledger.lines(c, now, hooks, hooks)),
+        "arm_signature (ARM_SIGNATURE, 50 of 250 000)": run(lambda c: store.arm_signature(c, HOOK, now, now)),
+        "due (DUE)": run(lambda c: store.due(c, HOOK, now, 1)),
+        "asked_one (ASKED_LOG, ASKED_HOOK, ASKED_GAP)": run(
+            lambda c: store.asked_one(
+                c,
+                HOOK,
+                store.Due(f"raw-{RAW - next(asked) % FAILED - 1}", 1, 0),
+                status=202,
+                outcome="asked",
+                next_at=now + timedelta(seconds=ledger.REASK_SECONDS),
+                hour=ledger._hour(now),
+                now=now,
+            )
+        ),
+        "asked_one gone (closes the gap)": run(
+            lambda c: store.asked_one(
+                c,
+                f"app:{next(gone_hooks)}",
+                store.Due(f"raw-{RAW - 1}", 1, 0),
+                status=404,
+                outcome="gone",
+                next_at=None,
+                hour=ledger._hour(now),
+                now=now,
+            )
+        ),
     }
     _report(_measure(statements))

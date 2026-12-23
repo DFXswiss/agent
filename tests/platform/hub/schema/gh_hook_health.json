@@ -29,13 +29,16 @@
     ["import_before", "timestamp with time zone"],
     ["open_failed", "integer"],
     ["open_signature", "integer"],
-    ["open_unstored", "integer"]
+    ["open_unstored", "integer"],
+    ["ask_hour", "timestamp with time zone"],
+    ["ask_count", "integer"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the health of every webhook whose list of deliveries the hub compares (ADR-2032 S1a, migration",
-      "20261222182000_github_delivery_ledger): keys, times, cursors, flags, codes and counts"
+      "20261222182000_github_delivery_ledger): keys, times, cursors, flags, codes and counts; since S1c (migration",
+      "20261223075903_github_delivery_redelivery) the hour and the count of its redeliveries"
     ],
     "writer": [
       "the ledger of GitHub's deliveries replaces a hook's row, never deletes it (E-66, ADR-2032 S1a)"
