@@ -5,10 +5,13 @@ own position (`hub.gh_position`, the row `projector`), outside GitHub's request 
 like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. One delivery is one transaction:
 
 1. the try lock `LOCK` keeps a second hub process out without waiting (the relay's `store.RELAY_LOCK` pattern);
-2. `NEXT` reads the next stored delivery by the primary key of `hub.github_delivery_raw`;
-3. its facts (`agent_hub.ghmirror.facts.read`) are written in a savepoint (`agent_hub.ghmirror.store.apply`);
-4. `COUNT` counts the delivery per UTC day by its outcome and name in `hub.gh_count`, and `ADVANCE` moves the
-   position.
+2. `STATE` reads the position and the state of a rebuild: a requested rebuild starts, a clearing takes its next batch
+   instead of a delivery (`agent_hub.ghmirror.rebuild`, each step a transaction of its own);
+3. `NEXT` reads the next stored delivery by the primary key of `hub.github_delivery_raw`;
+4. its facts (`agent_hub.ghmirror.facts.read`) are written in a savepoint (`agent_hub.ghmirror.store.apply`) - during
+   a rebuild's replay up to `replay_until` the rows only;
+5. `COUNT` counts the delivery per UTC day by its outcome and name in `hub.gh_count` (not during a replay: each delivery
+   is counted once), and `ADVANCE` moves the position and ends a replay that reached its end.
 
 A delivery the projector cannot apply does not stop it: the savepoint is rolled back alone, the failure is recorded in
 `hub.gh_sync_reason` - `unreadable` for a body that is no JSON object, `field_missing` with the field for a known event
@@ -39,23 +42,27 @@ import psycopg
 
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_MIRROR
-from agent_hub.ghmirror import facts, store
+from agent_hub.ghmirror import facts, rebuild, store
 
 LOG = logging.getLogger("agent_hub.ghmirror")
 PASS_SECONDS = 1.0
 PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
 LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
-NEXT = (
-    "SELECT r.seq, r.event, r.body, r.received_at FROM hub.github_delivery_raw r"
-    " WHERE r.seq > (SELECT seq FROM hub.gh_position WHERE name = 'projector') ORDER BY r.seq LIMIT 1"
+STATE = (
+    "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL FROM hub.gh_position WHERE name = 'projector'"
 )
-ADVANCE = "UPDATE hub.gh_position SET seq = %s, moved_at = %s WHERE name = 'projector' AND seq < %s"
+NEXT = "SELECT seq, event, body, received_at FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
+ADVANCE = (
+    "UPDATE hub.gh_position SET seq = %s, moved_at = %s,"
+    " replay_until = CASE WHEN replay_until <= %s THEN NULL ELSE replay_until END"
+    " WHERE name = 'projector' AND seq < %s"
+)
 COUNT = (
     "INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count"
 )
-STATEMENTS = (LOCK, NEXT, ADVANCE, COUNT)
+STATEMENTS = (LOCK, STATE, NEXT, ADVANCE, COUNT)
 """The projector's own statements beside those of `store.STATEMENTS`."""
 DATABASE_ERRORS: tuple[type[Exception], ...] = (psycopg.OperationalError, psycopg.InterfaceError)
 """The errors of the database itself (module docstring): a cancelled statement, a lock or statement timeout, a
@@ -67,7 +74,9 @@ projector for every owner."""
 
 @dataclass(frozen=True)
 class Step:
-    """One projected delivery: its `seq`, the outcome it was counted by and the name (`hub.gh_count`)."""
+    """One step: a projected delivery with its `seq`, the outcome it was counted by and the name (`hub.gh_count`); a
+    delivery of a rebuild's replay has the outcome `replayed` (not counted); a step of the rebuild's start or clearing
+    has `seq` 0, the outcome `rebuild` and the name `start`, the table it cleared or `cleared`."""
 
     seq: int
     outcome: str
@@ -88,28 +97,33 @@ def count(connection: Any, outcome: str, name: str, now: datetime, by: int = 1) 
     connection.execute(COUNT, (now.date(), outcome, name, by))
 
 
-def _project(connection: Any, delivery: store.Delivery, event: str, body: bytes, now: datetime) -> tuple[str, str]:
-    """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by."""
+def _project(
+    connection: Any, delivery: store.Delivery, event: str, body: bytes, now: datetime, *, record: bool
+) -> tuple[str, str]:
+    """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
+    (a rebuild's replay) it writes the rows only: no reason, no event, no tie counted (`agent_hub.ghmirror.rebuild`)."""
     seq = delivery.seq
     payload = payload_of(body)
     if payload is None:
-        store.record_reason(connection, store.Subject("delivery"), "unreadable", seq, now)
+        if record:
+            store.record_reason(connection, store.Subject("delivery"), "unreadable", seq, now)
         return "unreadable", event
     try:
         with connection.transaction():
             found = facts.read(event, payload)
-            applied = store.apply(connection, found, delivery, now)
+            applied = store.apply(connection, found, delivery, now, record=record)
     except facts.Missing as missing:
-        repository_id = facts.named(event, payload)[2]
-        subject = store.Subject(missing.kind, missing.object_id, repository_id)
-        store.note_reason(connection, subject, "field_missing", seq, now, detail=missing.field)
+        if record:
+            subject = store.Subject(missing.kind, missing.object_id, facts.named(event, payload)[2])
+            store.note_reason(connection, subject, "field_missing", seq, now, detail=missing.field)
         return "failed", event
     except DATABASE_ERRORS:
         raise
     except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
-        subject = store.Subject(*facts.named(event, payload))
-        store.note_reason(connection, subject, "failed", seq, now, detail=type(exc).__name__)
+        if record:
+            subject = store.Subject(*facts.named(event, payload))
+            store.note_reason(connection, subject, "failed", seq, now, detail=type(exc).__name__)
         return "failed", event
     for table in applied.ties:
         count(connection, "tie", table, now)
@@ -119,18 +133,26 @@ def _project(connection: Any, delivery: store.Delivery, event: str, body: bytes,
 
 
 def project_one(connection: Any, now: datetime) -> Step | None:
-    """Project the next stored delivery in the caller's transaction; None when none waits or another projector runs."""
+    """Take the next step in the caller's transaction: a rebuild's start or a batch of its clearing
+    (`agent_hub.ghmirror.rebuild`), else the next stored delivery; None when none waits or another projector runs."""
     if not connection.execute(LOCK).fetchone()[0]:
         return None
-    row = connection.execute(NEXT).fetchone()
+    position, replay_until, clearing, requested = connection.execute(STATE).fetchone()  # seeded by the migration
+    if requested and not clearing:
+        connection.execute(rebuild.START, (now,))
+        return Step(0, "rebuild", "start")
+    if clearing:
+        return Step(0, "rebuild", rebuild.clear_step(connection, now))
+    row = connection.execute(NEXT, (position,)).fetchone()
     if row is None:
         return None
     seq, event, body = int(row[0]), str(row[1]), bytes(row[2])
-    delivery = store.Delivery(seq, row[3])
-    outcome, name = _project(connection, delivery, event, body, now)
-    count(connection, outcome, name, now)
-    connection.execute(ADVANCE, (seq, now, seq))
-    return Step(seq, outcome, name)
+    replaying = replay_until is not None and seq <= replay_until
+    outcome, name = _project(connection, store.Delivery(seq, row[3]), event, body, now, record=not replaying)
+    if not replaying:
+        count(connection, outcome, name, now)
+    connection.execute(ADVANCE, (seq, now, seq, seq))
+    return Step(seq, "replayed" if replaying else outcome, name)
 
 
 def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] | None = None) -> int:

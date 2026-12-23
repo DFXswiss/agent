@@ -248,7 +248,9 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   Therefore nothing may be served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it; until then the mirror is only compared, and the comparison shows such rows as differences.
   A check by the hook was built and removed again: it could not tell a forged takeover from a real transfer or rename without asking GitHub, and it froze rows that a lost or late delivery never freed.
 - Amended on 2026-12-23 (S3a, #2110): a reason for a delivery whose object cannot be read (kind `delivery`) names the repository where the payload does and is a recorded event, closed as it is recorded and counted with the delivery's outcome; the reasons of objects stay open until a newer fact closes them, one per object and cause.
-- Amended on 2026-12-23 (S3a, #2110): the tables of the class `projection` are rebuilt by `agent_hub.ghmirror.projections` (`agent-hub rebuild-projections`): it empties them and replays the stored deliveries up to the projector's position, and each row's `written_at` is its delivery's `received_at`, so the rebuild writes the rows the projector wrote.
+- Amended on 2026-12-23 (S3a, #2110): the tables of the class `projection` are rebuilt by their own projector on an operator's request (`agent-hub ghmirror rebuild`, `agent_hub.ghmirror.rebuild`), not by `agent-hub rebuild-projections`, whose one transaction would hold every hub write for the whole replay (ADR-2032 section 3.10, amendment of the same day).
+  The projector empties the tables in batches, each a transaction of its own, then replays the stored deliveries from the start in its normal steps up to the position it had, and the comparison pauses until then.
+  Each row's `written_at` is its delivery's `received_at`, so the replay writes the rows the projector wrote; it writes no second event, reason or count - `gh_pull_event`, `gh_sync_reason` and `gh_count` keep what the first projection wrote - so a rebuild is idempotent.
 
 ### 4.2 The projector
 

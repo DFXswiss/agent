@@ -18,8 +18,8 @@
 -- record of a comment, the declared auto-merge class of a pull request text).
 --
 -- The fact tables are a projection of the append-only `hub.github_delivery_raw` (`agent_hub.storage.history` class
--- `projection`, rebuilt by `agent_hub.ghmirror.projections` with each row's `written_at` the `received_at` of its
--- delivery): an overwritten fact is rebuilt from the delivery its row named in `seq`, so no trigger copies it into
+-- `projection`, rebuilt by the projector itself, `agent_hub.ghmirror.rebuild`, with each row's `written_at` the
+-- `received_at` of its delivery): an overwritten fact is rebuilt from the delivery its row named in `seq`, so no trigger copies it into
 -- `hub.row_history`, whose selection would put one owner's facts into every organization's export (kind `hub`).
 -- `gh_sync_reason` is appended and closed once; `gh_count` only adds; `gh_position` holds the positions;
 -- `gh_compare` is the current result of the comparison, its changes counted in `gh_count`. The scope of the import
@@ -198,7 +198,13 @@ CREATE TABLE hub.gh_position (
   name        text        PRIMARY KEY CHECK (name IN ('projector', 'compare_pull', 'compare_review')),
   seq         bigint      NOT NULL DEFAULT 0 CHECK (seq >= 0),
   after_id    uuid,
-  moved_at    timestamptz
+  moved_at    timestamptz,
+  -- the projector's rebuild of the mirror (`agent_hub.ghmirror.rebuild`): the operator's marker, the clearing of the
+  -- tables and the position up to which the projector replays the stored deliveries; only on the row `projector`
+  rebuild_requested_at  timestamptz,
+  clearing              boolean     NOT NULL DEFAULT false,
+  replay_until          bigint      CHECK (replay_until >= 0),
+  CHECK (name = 'projector' OR (rebuild_requested_at IS NULL AND NOT clearing AND replay_until IS NULL))
 );
 INSERT INTO hub.gh_position (name) VALUES ('projector'), ('compare_pull'), ('compare_review');
 
@@ -217,8 +223,8 @@ REVOKE ALL ON hub.gh_repo, hub.gh_pull, hub.gh_pull_event, hub.gh_label, hub.gh_
 GRANT SELECT, INSERT, UPDATE ON hub.gh_repo, hub.gh_pull, hub.gh_label, hub.gh_comment, hub.gh_a38_review,
   hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare TO {writer};
 GRANT SELECT, INSERT ON hub.gh_pull_event TO {writer};
--- the rebuild of the tables of the class `projection` empties them before it replays the stored deliveries
--- (`agent_hub.ghmirror.projections`, `agent-hub rebuild-projections`); nothing else deletes a row of the mirror
+-- the projector's rebuild empties the tables of the class `projection` in batches before it replays the stored
+-- deliveries (`agent_hub.ghmirror.rebuild`, `agent-hub ghmirror rebuild`); nothing else deletes a row of the mirror
 GRANT DELETE ON hub.gh_repo, hub.gh_pull, hub.gh_label, hub.gh_comment, hub.gh_a38_review TO {writer};
 
 CREATE TRIGGER gh_pull_event_no_change BEFORE UPDATE OR DELETE ON hub.gh_pull_event

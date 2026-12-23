@@ -243,6 +243,16 @@ While the hub keeps running, its one transaction holds an EXCLUSIVE lock on ever
 The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_read_wait`): no rebuilder derives them, so the rebuild neither locks nor compares them, and a read that stores its waiting first row does not wait for it.
 The wait of these writers is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 
+### 4a. The GitHub mirror (ADR-2032 S3a)
+
+The mirror's tables (`gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review`) are no projection of `agent-hub rebuild-projections`: their own projector rebuilds them, so no hub write waits for it (ADR-2032 section 3.10, amendment of 2026-12-23).
+`agent-hub ghmirror rebuild` (hub environment, like `agent-hub consumption price add`) sets the request on the projector's position and prints one JSON line with the position the projector had; it is audited `ghmirror.rebuild`.
+While the switch `github_mirror` is on, the job `ghmirror.project` then empties the five tables in batches of 2,000 rows and replays every stored delivery from the start, one transaction each, up to that position; deliveries after it are projected as new ones.
+Events (`gh_pull_event`), reasons (`gh_sync_reason`) and counts (`gh_count`) keep what the first projection wrote, and the comparison `ghmirror.compare` pauses until the replay ends.
+Progress: `agent_hub_github_mirror_position` climbs back to the old position; the request, the clearing and the end of the replay are the columns `rebuild_requested_at`, `clearing` and `replay_until` of the row `projector` of `hub.gh_position`.
+Duration, measured on a work VM with 1 core and PostgreSQL 16 (#2110): a replayed delivery of the sizes GitHub sends (pull requests 25 KB, comments 12 KB) 0.35 ms on average as one step with its commit, slowest 0.5 ms; a batch of the clearing at most 5.2 ms at the volume of 300,000 comments.
+For 160,000 stored deliveries that is about 56 s of steps and under one second of clearing; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within 100 ms.
+
 ## 5. Runner store wipe
 
 The runner identity lives outside the database (`device.json`, `keys/device.key`), so the store can be rebuilt:

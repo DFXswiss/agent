@@ -798,8 +798,9 @@ recorded in KONZEPT part D."""
 
 _DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
 _MIRROR = (
-    "rebuilt from the append-only github_delivery_raw in the order of seq up to the projector's position"
-    " (ghmirror/projections.py): every overwritten fact is the delivery its row named in seq (ADR-2032 S3a)"
+    "rebuilt from the append-only github_delivery_raw in the order of seq by the projector itself on an operator's"
+    " request (agent-hub ghmirror rebuild, ghmirror/rebuild.py), not by rebuild-projections: every overwritten fact is"
+    " the delivery its row named in seq (ADR-2032 S3a, section 3.10 amendment of 2026-12-23)"
 )
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(

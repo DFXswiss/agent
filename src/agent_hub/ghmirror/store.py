@@ -3,7 +3,8 @@
 `apply(connection, facts, delivery, now)` writes the facts of one stored delivery (`agent_hub.ghmirror.facts.Facts`) in
 the caller's transaction, with a fixed number of statements per kind of fact, each by GitHub's identifier through a
 primary key or a unique index (`STATEMENTS`). A row's `written_at` is the delivery's `received_at`, so the same
-deliveries in the same order write the same rows (`agent_hub.ghmirror.projections` rebuilds them so):
+deliveries in the same order write the same rows (the projector's rebuild replays them so,
+`agent_hub.ghmirror.rebuild`):
 
 - a repository, a pull request and a comment are read with their order key (`FIND_*`, `FOR UPDATE`) and written
   (`WRITE_*`) only when `decide` says so and its time is not refused; a write of a new row or of a newer fact closes
@@ -265,7 +266,7 @@ class _Step:
     now: datetime
     applied: Applied
     record: bool
-    """False for the rebuild (`agent_hub.ghmirror.projections`): the rows only, no reason, event or count."""
+    """False for a rebuild's replay (`agent_hub.ghmirror.rebuild`): the rows only, no reason, event or count."""
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one."""
@@ -469,7 +470,8 @@ def _comment(step: _Step, comment: CommentFact) -> None:
 
 def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, record: bool = True) -> Applied:
     """Write the facts of `delivery` (module docstring); `now` is the time of the reasons it opens or closes. Without
-    `record` (the rebuild) only the rows of the class `projection` are written: no reason, no event, no tie counted."""
+    `record` (a rebuild's replay) only the rows of the class `projection` are written: no reason, no event, no tie
+    counted."""
     step = _Step(connection, delivery, now, Applied(), record)
     if found.repo is not None:
         _repo(step, found.repo)

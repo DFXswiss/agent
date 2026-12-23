@@ -26,10 +26,11 @@ comment deleted or no longer holding a record, `tie` for a difference while its 
 
 Each page is one transaction of seven kinds of statement, at most seven statements, every one by a primary key, a
 unique index or the partial index of the open reasons: the try lock (`LOCK`; a second comparison takes no page and
-counts nothing), the position (`POSITION`), the page with the mirror's rows (`PULLS`, `REVIEWS`), the stored results
-of its rows (`STORED`), the changed results (`WRITE`), the new differences by cause in one statement (`COUNT`) and the
-new position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at most `PAGES` pages
-per table.
+counts nothing), the position with the state of a rebuild of the mirror (`POSITION`; while one is requested, clears or
+replays, `agent_hub.ghmirror.rebuild`, no page is taken), the page with the mirror's rows (`PULLS`, `REVIEWS`), the
+stored results of its rows (`STORED`), the changed results (`WRITE`), the new differences by cause in one statement
+(`COUNT`) and the new position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at
+most `PAGES` pages per table.
 """
 
 from __future__ import annotations
@@ -86,7 +87,10 @@ COUNT = (
     " SELECT %s, %s, t.name, t.count FROM unnest(%s::text[], %s::bigint[]) AS t(name, count)"
     " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count"
 )
-POSITION = "SELECT after_id FROM hub.gh_position WHERE name = %s"
+POSITION = (
+    "SELECT p.after_id, r.replay_until IS NOT NULL OR r.clearing OR r.rebuild_requested_at IS NOT NULL"
+    " FROM hub.gh_position p, hub.gh_position r WHERE p.name = %s AND r.name = 'projector'"
+)
 MOVE = "UPDATE hub.gh_position SET after_id = %s, moved_at = %s WHERE name = %s"
 STATEMENTS = (LOCK, PULLS, REVIEWS, STORED, WRITE, COUNT, POSITION, MOVE)
 FIRST = UUID(int=0)
@@ -176,11 +180,13 @@ def _page(
 
 def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE) -> int:
     """Compare the next page of `subject` (`pull` or `review`) in the caller's transaction; the rows compared, 0 when
-    another comparison holds the lock (`LOCK`)."""
+    another comparison holds the lock (`LOCK`) or the mirror is rebuilt."""
     if not connection.execute(LOCK).fetchone()[0]:
         return 0
     name = f"compare_{subject}"
-    found = connection.execute(POSITION, (name,)).fetchone()[0]  # the row is seeded by the migration
+    found, rebuilding = connection.execute(POSITION, (name,)).fetchone()  # the rows are seeded by the migration
+    if rebuilding:
+        return 0  # the mirror is rebuilt (agent_hub.ghmirror.rebuild): nothing is compared until its replay ends
     after = FIRST if found is None else UUID(str(found))
     statement, cause_of = (PULLS, pull_cause) if subject == "pull" else (REVIEWS, review_cause)
     rows = connection.execute(statement, (after, page)).fetchall()

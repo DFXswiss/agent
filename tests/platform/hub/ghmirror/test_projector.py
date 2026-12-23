@@ -559,8 +559,8 @@ def test_a_reason_is_closed_by_a_new_or_newer_fact_only_and_once(writer: Connect
 
 def test_the_position_only_moves_forward(writer: Connection) -> None:
     deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
-    writer.execute(projector.ADVANCE, (5, NOW + timedelta(seconds=1), 5))
-    writer.execute(projector.ADVANCE, (3, NOW + timedelta(seconds=2), 3))
+    writer.execute(projector.ADVANCE, (5, NOW + timedelta(seconds=1), 5, 5))
+    writer.execute(projector.ADVANCE, (3, NOW + timedelta(seconds=2), 3, 3))
     assert one(writer, "SELECT seq, moved_at FROM hub.gh_position WHERE name = 'projector'") == (
         5,
         NOW + timedelta(seconds=1),
@@ -620,7 +620,7 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
     caplog.set_level("WARNING", logger="agent_hub.ghmirror")
     for index, error in enumerate(DELIVERY_ERRORS):
 
-        def fail(*_: Any, error: type[BaseException] = error) -> None:
+        def fail(*_: Any, error: type[BaseException] = error, **__: Any) -> None:
             raise error("boom")
 
         monkeypatch.setattr(store, "apply", fail)
@@ -670,7 +670,7 @@ def test_an_error_of_the_database_inside_the_savepoint_leaves_the_position(
 ) -> None:
     stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
 
-    def fail(*_: Any) -> None:
+    def fail(*_: Any, **__: Any) -> None:
         raise error("the database's own failure")
 
     monkeypatch.setattr(store, "apply", fail)
@@ -687,7 +687,7 @@ def test_a_cancelled_statement_inside_the_savepoint_leaves_the_position(
     stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
     applied = store.apply
 
-    def cancelled(connection: Connection, *_: Any) -> None:
+    def cancelled(connection: Connection, *_: Any, **__: Any) -> None:
         connection.execute("SET LOCAL statement_timeout = '10ms'")
         connection.execute("SELECT pg_sleep(1)")
 

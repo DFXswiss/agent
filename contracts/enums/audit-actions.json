@@ -1310,6 +1310,10 @@
       "group": "read"
     },
     {
+      "action": "ghmirror.rebuild",
+      "group": "platform"
+    },
+    {
       "action": "github.default",
       "group": "credential"
     },

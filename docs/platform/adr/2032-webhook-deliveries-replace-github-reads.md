@@ -134,6 +134,9 @@ Completeness is shown by the exit functions: every request leaves through one of
 - The projector applies one delivery per transaction with a bounded number of indexed statements and never computes over a whole table.
 - The hub deletes nothing ([E-66](../KONZEPT.md#e-66)): the mirror's overwritten rows go to `hub.row_history`, and the plan's section 9 bounds their growth.
 - Amended on 2026-12-22 (S3a, #2110): the tables written only from deliveries are of the class `projection` instead, rebuilt from the append-only `hub.github_delivery_raw`, each row naming its delivery in `seq`; the plan's section 4.1 gives the reason.
+- Amended on 2026-12-23 (S3a, #2110): unlike the other tables of the class `projection`, the mirror's are not rebuilt by `agent-hub rebuild-projections`, whose one transaction holds an EXCLUSIVE lock on every mutable table: a replay of every stored delivery there would hold every hub write for a time without bound.
+  Their own projector rebuilds them on an operator's request (`agent-hub ghmirror rebuild`, `agent_hub.ghmirror.rebuild`): it empties them in batches and replays the stored deliveries in its normal steps, one transaction each within 100 ms, and the comparison pauses meanwhile.
+  The class stays `projection`, the nearest of `agent_hub.storage.history`: the rows are rebuilt from an append-only log, by another rebuilder than the class's others.
 
 ### 3.11 An act that cannot be taken back is confirmed by one read
 

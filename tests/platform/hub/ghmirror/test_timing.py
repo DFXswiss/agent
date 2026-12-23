@@ -6,11 +6,12 @@ The jobs run outside every request, but each of their statements holds rows a re
 like a request's (ADR-1191 section 3, plan section 9: "every statement of the projector ... is timed as a job's
 statement"). Seeded: `KNOWN_REPOS` repositories, `REPOS` of them with `PULLS` pull requests (`EVENTS` actions and
 `COMMENTS` comments each, every tenth comment an A38 record), `RAW` stored deliveries (more than a day at the measured
-peak of 6 417 an hour) through `HOOKS` hooks, `REASONS` reasons of which every `REASONS_EVERY`th is open, a year of
+peak of 6 417 an hour), `REASONS` reasons of which every `REASONS_EVERY`th is open, a year of
 counts, the pull reader's rows of the same pull requests and their review records, and the comparison's results of
 both subjects: `DIFFERING` rows that differ - until the import of S3c nearly every row is `not_projected`.
 Measured: every statement of `store.STATEMENTS`, `projector.STATEMENTS`, `compare.STATEMENTS`, `figures.STATEMENTS`
-and `projections.STATEMENTS`, each call, never an average. The plan of each reads by its index, but two:
+and `rebuild.STATEMENTS`, each call, never an average; and every step of a rebuild by the projector, with bodies of the
+sizes GitHub sends. The plan of each reads by its index, but two:
 `figures.COUNTS` sums every row of `hub.gh_count` - the counters of every day since the first, a full read by design,
 measured at a year of counts - and `figures.DIFFERENCES` counts the differing rows through their partial index, which at
 this volume is every row of `hub.gh_compare`, so the planner may read the table instead; both are measured each call.
@@ -19,6 +20,7 @@ this volume is every row of `hub.gh_compare`, so the planner may read the table 
 from __future__ import annotations
 
 import functools
+import json
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -29,8 +31,10 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import compare, figures, projections, projector, store
+from agent_doubles.github import webhooks as gh
+from agent_hub.ghmirror import cli, compare, figures, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.ghmirror.support import Sent, deliver, double, pull
 from tests.platform.hub.quiet import quiet
 
 BOUND = 0.100
@@ -47,8 +51,6 @@ REASONS = 200_000
 REASONS_EVERY = 10
 """Every tenth reason is open (20,000), the others closed by a newer fact of their object."""
 DAYS = 365
-HOOKS = 2_000
-"""Hooks of `hub.github_hook`, the retired ones of years of rotations among them."""
 REVIEWS_COMPARED = 50_000
 """Results of the review records' comparison; with the 50 000 pull requests about 100 000 differing rows."""
 ORG = UUID("01a2a000-0000-7000-8000-0000000000d0")
@@ -64,7 +66,6 @@ SEEDED = (
     "hub.gh_count",
     "hub.gh_compare",
     "hub.github_delivery_raw",
-    "hub.github_hook",
     "hub.core_repo",
     "hub.core_pull",
     "hub.core_review",
@@ -127,20 +128,11 @@ def _seed(owner: psycopg.Connection[Any]) -> None:
         " FROM generate_series(0, %s) d, unnest(ARRAY['projected', 'skipped']) o, generate_series(1, 40) e",
         (NOW, DAYS - 1),
     )
-    hook = "('01a2a000-0000-7000-8000-' || lpad(to_hex({}), 12, '0'))::uuid"
-    owner.execute(
-        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at)"
-        f" SELECT {hook.format('n')}, 'owner-' || n %% 100, sha256(n::text::bytea),"
-        " %s::timestamptz - n * interval '1 hour', %s,"
-        " CASE WHEN n > 20 THEN %s::timestamptz - (n - 1) * interval '1 hour' END FROM generate_series(1, %s) n",
-        (NOW, ORG, NOW, HOOKS),
-    )
     owner.execute(
         "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
-        f" received_at) SELECT n, 'delivery-' || n, {hook.format('n %% 20 + 1')}, 'pull_request', '{{}}',"
-        " '{}'::bytea, 2, sha256('{}'::bytea), %s::timestamptz - (%s - n) * interval '500 milliseconds'"
-        " FROM generate_series(1, %s) n",
-        (NOW, RAW, RAW),
+        " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', '{}', '{}'::bytea, 2, sha256('{}'::bytea),"
+        " %s::timestamptz - (%s - n) * interval '500 milliseconds' FROM generate_series(1, %s) n",
+        (ORG, NOW, RAW, RAW),
     )
     owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (RAW - 100,))
     owner.execute(
@@ -224,7 +216,7 @@ def test_every_statement_of_the_mirror_stays_within_100_ms(
     _store(writer)
     _compare(writer)
     _figures(writer)
-    _projections(writer)
+    _rebuild(writer)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
     for label, plan in PLANS.items():
@@ -237,15 +229,25 @@ COMMENT = MIDDLE * 100 + 1
 
 
 def _projector(writer: psycopg.Connection[Any]) -> None:
-    """The projector's own statements: its lock, the next delivery by the primary key, the count and the position."""
-    assert set(projector.STATEMENTS) == {projector.LOCK, projector.NEXT, projector.ADVANCE, projector.COUNT}
-    _uses(writer, projector.NEXT, (), "github_delivery_raw_pkey", "gh_position_pkey", "github_hook_pkey")
-    _uses(writer, projector.ADVANCE, (RAW, NOW, RAW), "gh_position_pkey")
+    """The projector's own statements: its lock, its state, the next delivery by the primary key, the count and the
+    position."""
+    assert set(projector.STATEMENTS) == {
+        projector.LOCK,
+        projector.STATE,
+        projector.NEXT,
+        projector.ADVANCE,
+        projector.COUNT,
+    }
+    _uses(writer, projector.STATE, (), "gh_position_pkey")
+    _uses(writer, projector.NEXT, (RAW - 100,), "github_delivery_raw_pkey")
+    _uses(writer, projector.ADVANCE, (RAW, NOW, RAW, RAW), "gh_position_pkey")
     _uses(writer, projector.COUNT, (NOW.date(), "projected", "pull_request", 1), "gh_count_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("projector.LOCK", lambda: writer.execute(projector.LOCK).fetchone())
-        _each_call("projector.NEXT", lambda: writer.execute(projector.NEXT).fetchone())
-        _each_call("projector.ADVANCE", lambda: writer.execute(projector.ADVANCE, (RAW - 50, NOW, RAW - 50)))
+        _each_call("projector.STATE", lambda: writer.execute(projector.STATE).fetchone())
+        _each_call("projector.NEXT", lambda: writer.execute(projector.NEXT, (RAW - 100,)).fetchone())
+        advance = (RAW - 50, NOW, RAW - 50, RAW - 50)
+        _each_call("projector.ADVANCE", lambda: writer.execute(projector.ADVANCE, advance))
         _each_call("projector.COUNT", lambda: projector.count(writer, "projected", "pull_request", NOW))
 
 
@@ -412,15 +414,68 @@ def _figures(writer: psycopg.Connection[Any]) -> None:
     _each_call("figures.measure", lambda: figures.measure(writer, NOW))
 
 
-def _projections(writer: psycopg.Connection[Any]) -> None:
-    """The rebuilder's own statements: a page of stored deliveries and a batch of each table it empties."""
-    assert set(projections.STATEMENTS) == {*projections.CLEAR.values(), projections.PAGE}
-    _uses(writer, projections.PAGE, (RAW - 300, projections.PAGE_ROWS), "github_delivery_raw_pkey", "github_hook_pkey")
+def _rebuild(writer: psycopg.Connection[Any]) -> None:
+    """The rebuild's own statements: the request, its start, a batch of each table it empties and its end."""
+    assert set(rebuild.STATEMENTS) == {*rebuild.CLEAR.values(), rebuild.REQUEST, rebuild.START, rebuild.CLEARED}
+    for statement in (rebuild.START, rebuild.CLEARED):
+        _uses(writer, statement, (NOW,), "gh_position_pkey")
     with writer.transaction(force_rollback=True):
-        _each_call(
-            "projections.PAGE", lambda: writer.execute(projections.PAGE, (RAW - 300, projections.PAGE_ROWS)).fetchall()
-        )
-        for table, statement in projections.CLEAR.items():
-            _uses(writer, statement, (projections.BATCH,), f"{table}_pkey")
-            batch = functools.partial(writer.execute, statement, (projections.BATCH,))
-            _each_call(f"projections.CLEAR {table}", batch)
+        _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
+        _each_call("rebuild.START", lambda: writer.execute(rebuild.START, (NOW,)))
+        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW,)))
+    # the last part: each batch commits on its own, as each step of the projector's clearing does (one transaction
+    # that deleted many batches would make each next batch pass over the rows it deleted itself)
+    for table, statement in rebuild.CLEAR.items():
+        _uses(writer, statement, (rebuild.BATCH,), f"{table}_pkey")
+        batch = functools.partial(writer.execute, statement, (rebuild.BATCH,))
+        _each_call(f"rebuild.CLEAR {table}", batch)
+
+
+REPLAYED = 600
+"""Stored deliveries the replay is measured with: pull request actions and comments of 50 pull requests."""
+PULL_BYTES = 25_000
+COMMENT_BYTES = 12_000
+"""The sizes of a `pull_request` and an `issue_comment` body as GitHub sends them (their repository, accounts and links
+make up most of it); the double's payloads are filled up to these sizes with links of the same kind."""
+
+
+def _sized(payload: dict[str, Any], size: int) -> dict[str, Any]:
+    links: dict[str, str] = {}
+    while len(json.dumps({**payload, "links": links})) < size:
+        links[f"url_{len(links)}"] = f"https://api.github.com/repos/invented-org/mirror/{len(links)}/{'x' * 60}"
+    return {**payload, "links": links}
+
+
+@pytest.mark.timing
+def test_a_rebuild_replays_each_stored_delivery_in_a_step_within_100_ms(writer: psycopg.Connection[Any]) -> None:
+    """Each step of a rebuild - its start, each batch of its clearing, each replayed delivery - is one transaction
+    within 100 ms; the replay's time per stored delivery is printed (hub-call-inventory/F-PR2110.md cites it)."""
+    sent = []
+    for index in range(REPLAYED):
+        number = index % 50 + 1
+        if index % 3:
+            action = gh.pull_request(double(), pull(number, labels=["ci", f"l{index % 7}"]), "labeled", 2000 + index)
+            sent.append(Sent("pull_request", _sized(action, PULL_BYTES)))
+        else:
+            comment = gh.issue_comment(double(), number, "created", 2000 + index, comment=10_000 + index, body="x")
+            sent.append(Sent("issue_comment", _sized(comment, COMMENT_BYTES)))
+    deliver(writer, sent, NOW)
+    with writer.transaction():
+        cli.request_rebuild(writer, NOW)
+    took: dict[str, list[float]] = {}
+    while True:
+        started = time.perf_counter()
+        with writer.transaction():
+            step = projector.project_one(writer, NOW)
+        elapsed = time.perf_counter() - started
+        if step is None:
+            break
+        assert elapsed <= BOUND, f"{step} took {elapsed * 1000:.1f} ms (ADR-1191)"
+        took.setdefault(step.outcome, []).append(elapsed)
+    assert len(took["replayed"]) == REPLAYED
+    replay = took["replayed"]
+    print(
+        f"rebuild: {len(took['rebuild'])} steps of start and clearing, slowest {max(took['rebuild']) * 1000:.1f} ms;"
+        f" {REPLAYED} deliveries replayed, {sum(replay) / REPLAYED * 1000:.2f} ms each on average,"
+        f" slowest {max(replay) * 1000:.1f} ms"
+    )

@@ -3876,6 +3876,9 @@
   "contracts/audit/consumption.price_added.json": {
    "/properties/price_id/maximum": "integer"
   },
+  "contracts/audit/ghmirror.rebuild.json": {
+   "/properties/position/maximum": "integer"
+  },
   "contracts/audit/github.enablement.json": {
    "/properties/added/maximum": "answer",
    "/properties/removed/maximum": "answer",
