@@ -47,12 +47,12 @@ export interface WorkNames {
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 60 && !/[\r\n]/.test(value);
 
+/** A body of `topic.key` as the sidebar names it: the one check `topicKeyBody` (end of this module), which the agent
+ *  tool's `taskkeys.fits` mirrors and the settings of a topic share, so every reader takes the same newest body in
+ *  form. */
 function topicKey(body: unknown): TopicKey | null {
-  if (!isRecord(body) || typeof body.key !== 'string' || !PREFIX_RE.test(body.key)) return null;
-  const former = Array.isArray(body.former_keys) ? body.former_keys : null;
-  if (former === null || former.length > 10) return null;
-  if (!former.every((item) => typeof item === 'string' && PREFIX_RE.test(item) && item !== body.key)) return null;
-  return { key: body.key, former: former as string[] };
+  const found = topicKeyBody(body);
+  return found === null ? null : { key: found.key, former: found.former };
 }
 
 function statusNames(body: unknown): [string, string][] | null {
@@ -199,4 +199,20 @@ export function topicsOfPrefix(names: WorkNames, prefix: string): { current: str
     else if (key.former.includes(prefix)) former.push(topic);
   }
   return { current: current.sort(), former: former.sort() };
+}
+
+/** The former prefixes a topic's key keeps at most (`body_topic_key`, `agent_platform.taskkeys.FORMER_MAX`). */
+export const FORMER_MAX = 10;
+
+/** The body of a `topic.key` event in its contract, as the agent tool checks it (`agent_platform.taskkeys.fits`): the
+ *  two fields `key` and `former_keys`, the former prefixes each once, at most `FORMER_MAX`, none of them the key; else
+ *  null - a member wrote it, the hub cannot check a sealed body, so one that does not fit is no prefix. */
+export function topicKeyBody(body: unknown): { key: string; former: string[] } | null {
+  if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.key !== 'string') return null;
+  if (!PREFIX_RE.test(body.key) || !Array.isArray(body.former_keys) || body.former_keys.length > FORMER_MAX)
+    return null;
+  const former = body.former_keys;
+  if (!former.every((item) => typeof item === 'string' && PREFIX_RE.test(item) && item !== body.key)) return null;
+  if (new Set(former).size !== former.length) return null;
+  return { key: body.key, former: former as string[] };
 }

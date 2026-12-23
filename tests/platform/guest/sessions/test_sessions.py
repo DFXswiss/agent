@@ -531,7 +531,13 @@ def test_unexpected_end_fails_the_session(
     finish(manager, code)
     wait_for(lambda: "failed" in states(context))
     [failed] = [record for record in records(context) if record["state"] == "failed"]
+    details = failed.pop("details")
     assert failed == {"state": "failed", "reason": reason, "claude_session_id": RESUME, "at": failed["at"]}
+    # the end's details (`SessionManager._end_details`): the pane's exit status, how long the run lasted and whatever
+    # systemd's own account of the unit names
+    assert details["exit_status"] == code
+    assert details["run_seconds"] == int(elapsed)
+    assert set(details) <= {"exit_status", "run_seconds", "main_exit", "unit_result", "runtime_limit"}
     wait_for(lambda: "kill-session" in tmux_runner.subcommands())
     assert not Path(session_paths.launch_dir, f"{SESSION}.status").exists()
 

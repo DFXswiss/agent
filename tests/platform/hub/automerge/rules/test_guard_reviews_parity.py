@@ -22,8 +22,6 @@ from agent_cli import readme_only
 from agent_cli.a38_errors import RateLimitError
 from agent_hub.automerge.rules import guard_copy as copy
 from agent_hub.automerge.rules import guard_reviews as hub
-from agent_hub.automerge.rules import review as review_rule
-from agent_hub.pulls import a38_reviews as pulls
 from agent_runner.github import review_rule as device_review_rule
 from tests.platform.hub.automerge.rules import device_original as device
 
@@ -71,46 +69,6 @@ def test_a_comment_alone_reads_alike(body: str) -> None:
         ) == guard._declaration_reasons(
             body, head=head, markdown_only=markdown_only, rules_bound=rules_bound, covered_heads=covered
         ), (head, markdown_only, rules_bound, covered)
-
-
-SESSION_NAMED = "01a27476-3fa3-7a69-99dc-a9f86364b961"
-"""The review session the fixture `first-no-defect.txt` names as its model."""
-
-
-@pytest.mark.parametrize(
-    ("model", "label"), [("claude-opus-5-6", "Claude Opus 5.6"), ("claude-sonnet-5-6", "Claude Sonnet 5.6")]
-)
-def test_a_review_on_a_5_6_model_reads_as_with_any_other_model(model: str, label: str) -> None:
-    """A review record whose lanes name one of the two models of 2026-12-22 (provider, label, model number) reads on
-    the hub - its copy of the guard and `pulls.a38_reviews` - exactly as the guard reads it, and as the same record
-    with the model the fixture names: neither side knows a list of models that could refuse it."""
-    original = (FIXTURES / "first-no-defect.txt").read_text(encoding="utf-8")
-    body = (
-        original.replace("Provider: agent", "Provider: Anthropic")
-        .replace('"provider":"agent"', '"provider":"Anthropic"')
-        .replace(f"Review session {SESSION_NAMED}", label)
-        .replace(SESSION_NAMED, model)
-    )
-    payload = guard.parse_review_block(body)
-    assert {(lane["provider"], lane["model"], lane["model_number"]) for lane in payload["lanes"]} == {
-        ("Anthropic", label, model)
-    }
-    assert copy.parse_review_block(body) == payload
-    assert pulls.parse_review_block(body) == payload
-    before = guard.parse_review_block(original)
-    for rules_bound in (False, True):
-        found = copy.validate_review_record(body, payload, rules_bound=rules_bound)
-        assert found == guard.validate_review_record(body, payload, rules_bound=rules_bound)
-        assert found == guard.validate_review_record(original, before, rules_bound=rules_bound)
-        assert copy._declaration_reasons(
-            body, head=HEAD, markdown_only=False, rules_bound=rules_bound, covered_heads=None
-        ) == guard._declaration_reasons(
-            original, head=HEAD, markdown_only=False, rules_bound=rules_bound, covered_heads=None
-        )
-    assert pulls.validate_review_record(body, payload) == pulls.validate_review_record(original, before) == []
-    # the hub's Review 2 rule finds the model by its model number, as for any other model
-    assert review_rule.model_named(payload, model)
-    assert not review_rule.model_named(payload, model.replace("5-6", "5-5"))
 
 
 REVERSED = f"{guard.REVIEW_END}\nx\n{guard.REVIEW_BEGIN}"

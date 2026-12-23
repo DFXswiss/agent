@@ -150,7 +150,8 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     again, and so did the gauge `agent_runner_vm_cordoned` with the room check result `cordoned`, and the three gauges
     of the free disk inside a VM with the room check result `disk`, ADR-539, with promtool 3.11.0, and the counter of
     the event loop's stalls with the reason `memory` of the daemon's check of itself, 2026-12-04, with promtool
-    3.11.0); the renderer must keep producing exactly it."""
+    3.11.0, and the restart reason `decisions` of the reconcile step `decisions`, #1966, with promtool 3.11.0); the
+    renderer must keep producing exactly it."""
     text = textfile.render(textfile.metrics_of(snapshot()))
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
 

@@ -70,8 +70,12 @@ def test_the_report_that_decides_many_links_stays_below_100_ms(
         owner.execute(FORGET, (wg, tags))
         answer = rt.ok(device.post(TARGET, json=body, extensions=NOT_CONTRACT))
         ordered = [answer["items"][index]["auto_merge"] for index in positions]
-        # every finished link decided anew: an attempt ordered, its state row and its audit row written
-        assert all(found["attempt"] is not None for found in ordered), ordered
+        # every finished link decided anew, its state row and its audit row written: with the hand-over off the ordered
+        # attempt goes to no one (WP-29a, `store._not_handed`), so each link waits `executor_unavailable` without one
+        assert all(
+            (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None)
+            for found in ordered
+        ), ordered
 
     durations = rt.measure(timer, decided)
     print("ms max/p99/median", ROUTE, [round(value, 1) for value in figures(durations)])
