@@ -76,7 +76,9 @@ So the runner has `job_workers()` threads: `timing.default_workers()`, at most `
 That half is shared by the requests' general threads (`os.cpu_count() + 4`) and about seven process workers of one thread each (push, invites, modes, scheduler, notifications, device reconcile, subscription signatures), so on a host of several cores a request can still wait for a connection under load, as before #2267; #2267 does not change that.
 Without that bound a host of 6 cores or more gives 10 or more threads, the passes held every connection of the general pool, and a request waited for one up to the pool's timeout.
 A pass that holds two connections at once is not counted by the bound.
-#2267 measured the requests' wait for a connection while every job thread was busy and every pass first held a connection for 1.5 s (F-PR2196: `pool_wait_ms` at most 2.1 while the general pool had lent up to all of its 10 connections); a pool of the jobs' own is decided on these figures.
+The bound counts every pass that still runs, also one a stop left on its thread after the grace period, and a job never runs two passes at once: a `start` after such a stop admits a new pass only once the stuck pass of its job ended and a thread of the bound is free, so a restart neither runs a job twice nor more passes at once than `job_workers()`.
+#2267 measured the requests' wait for a connection while every job thread was busy and every pass first held a connection for 1.5 s (F-PR2196, as of 18786f5: all 1,000 requests answered within 30.7 ms, `pool_wait_ms` at most 2.1 while the general pool had lent up to 9 of its 10 connections); a pool of the jobs' own is decided on these figures.
+Before #2267 the same cell left 9 of 9 requests without an answer within 20 s on 1 core, and on 6 cores simulated 62 of 217 requests took over 100 ms, the slowest 13.4 s.
 
 ### 4. Rebuild, never exempt
 
