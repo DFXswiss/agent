@@ -52,7 +52,7 @@ export const LIST_IDS = [
   'task.worklogs',
   // every topic of an organization by name (work management, WM-18; ADR-796 C4)
   'topics',
-  // every epic of a topic's timeline, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
+  // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
   'topic.timeline',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
