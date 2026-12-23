@@ -326,6 +326,20 @@ a placement made while it was on is settled after it went off - an unstarted one
 poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
 switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
 devices (the stream of #1776, the runner's wiring)."""
+GITHUB_HOOK_KINDS = "github_hook_kinds"
+"""The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
+route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
+platform has bound (`hub.github_app.installation_id`; an unverified choice until ADR-2032 S5, until then such
+deliveries are stored and fed, never handed to the pull reader, `relay.APP_HOOK_HANDOFF`) instead of checking one
+owner, and an operator may create an `app` hook (`POST /v1/platform/github-hooks` with `kind` `app` and `app_id`). Off,
+every hook is checked against its own owner as before and an `app` hook cannot be created; a stored `app` hook stays
+stored. No route is behind it."""
+GITHUB_WRITE_ECHO = "github_write_echo"
+"""The echo of the hub's own writes at GitHub, measured in comparison only (ADR-2032 S1b, `agent_hub.github_echo`): on,
+every write the hub sends through the clients of its exits is matched in memory to the webhook delivery the job
+`webhooks.relay` hands on after it, and the textfile shows how long each family's echo takes and how often it is late
+or missing. Off, nothing is recorded and no line is written. It switches no read off and feeds no decision; no route
+and no statement is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -378,6 +392,8 @@ FEATURES = (
     PLACED_TEST_RUNS,
     CI_CHECK_ANYWHERE,
     WORK_VM_ANYWHERE,
+    GITHUB_HOOK_KINDS,
+    GITHUB_WRITE_ECHO,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -393,6 +409,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
+        "rule.profile": WORK_MANAGEMENT,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

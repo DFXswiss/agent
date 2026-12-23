@@ -3,7 +3,8 @@
 Status: Proposed (2026-12-21); the concept of step 1 of rule [E-94](../KONZEPT.md#e-94), which the owner decided on 2026-12-21.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the pull requests of section 5.
 Built: W1 (#1964) - every event accepted and every accepted delivery stored whole and in the clear (`hub.github_delivery_raw`), the readers of today fed after the commit by the job `webhooks.relay`, the test double covering every event, and the figures of section 7 measured ([measurements/github-webhooks.md](../measurements/github-webhooks.md), "W1"); the body limit stays 1 MiB.
-Open: W2, W3, W4 and the raise of the body limit of section 4.6.
+Open: W3, W4, the owner's steps at GitHub of W2 and the raise of the body limit of section 4.6.
+Built on 2026-12-22: W2 (#2092, ADR-2032 S2) - the hook kinds of section 4.3 behind the switch `github_hook_kinds` and the runbook of section 6 ([hub-operation.md](../runbooks/hub-operation.md) section 2.4); the owner's steps at GitHub are still open.
 Amended on 2026-12-22: step 2, the use of the stored deliveries, has its proposed decision in [ADR-2032](2032-webhook-deliveries-replace-github-reads.md), which takes W2, W3 and W4 into its packages S2, S1 and S0.
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66)
@@ -109,6 +110,12 @@ A hook gets a kind:
 
 Today a delivery of the App for an owner without a hook of its own is refused with the reason `owner`; with the kind `app` it is stored.
 A delivery without a valid signature is no message of GitHub and stays refused and counted.
+Built on 2026-12-22 (ADR-2032 S2, #2092, behind the switch `github_hook_kinds`), narrowing "every owner that installed the App": "installed the App" is read from the rows the hub already holds, not from GitHub.
+An `app` hook speaks for an installation that a public organization of the platform chose for that App (`hub.github_app`, ADR-1759), looked up after the signature verified, in the first statement of the transaction that stores the delivery (Review 1 of #2092, second pass).
+A delivery of another installation or without one is refused and counted with the reason `installation`, one that names no owner with `owner`; the App webhook's own `ping` is accepted when its `hook.app_id` is the hook's App.
+That choice is the organization admin's, unverified: it proves that GitHub signed the delivery for an installation of this App and that a public organization named it, not that the organization owns or installed it.
+So until package S5 of ADR-2032 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored, for the mirror's later projection and replay, and fed to the platform devices' sealed feed, but never handed to the pull reader, whose rows the members of an organization read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); they are not read.
+An `owner` hook is checked against its owner as before, also while an `app` hook is active, and only one hook of the same kind rotates another.
 
 ### 4.4 Store the complete delivery, in the clear
 

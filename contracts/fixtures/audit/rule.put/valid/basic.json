@@ -1,0 +1,9 @@
+{
+  "topic_id": null,
+  "trigger": "field_changed",
+  "trigger_field": "urgency",
+  "state": "enabled",
+  "actions": 2,
+  "version": 1,
+  "created": true
+}

@@ -241,6 +241,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
+            # a person's write of a follow is a person's, also the previous hub code's (WM-14, migration
+            # 20261222223457_task_follow_requester)
+            ("task_follow_requester_kind",),
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),

@@ -177,6 +177,9 @@ export interface WorkFields extends HubFields {
   /** The original and the remaining estimate in seconds, null for none (ADR-906 section 9; WM-16b, the page WM-17). */
   readonly estimate_seconds?: number | null;
   readonly remaining_seconds?: number | null;
+  /** The start and the due date, calendar days `YYYY-MM-DD`, null for none (ADR-906 section 5; WM-09, the page WM-22). */
+  readonly start_date?: string | null;
+  readonly due_date?: string | null;
 }
 
 /** A captured task ready to send; keep it to retry with the same IDs. */

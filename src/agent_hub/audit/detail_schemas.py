@@ -913,6 +913,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.key",
                         "board.profile",
                         "sprint.profile",
+                        "rule.profile",
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
@@ -1025,6 +1026,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
             "rotated": [{"type": "integer", "minimum": 0, "maximum": 20}],
+            "kind": [{"type": "string", "enum": ["owner", "app"]}],
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
         },
         "required": ["owner", "rotated"],
     },
@@ -3262,6 +3265,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.repo_overview": {"properties": {}, "required": []},
     "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
+    "read.org.rule": {"properties": {}, "required": []},
+    "read.org.rule.runs": {"properties": {}, "required": []},
+    "read.org.rule_catalog": {"properties": {}, "required": []},
+    "read.org.rules": {"properties": {}, "required": []},
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.sprint.health": {"properties": {}, "required": []},
     "read.org.sprint": {"properties": {}, "required": []},
@@ -3527,8 +3534,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
     "read.task.monitor": {"properties": {}, "required": []},
+    "read.task.offers": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
     "read.task.queue": {"properties": {}, "required": []},
+    "read.task.rule_runs": {"properties": {}, "required": []},
     "read.task.transitions": {"properties": {}, "required": []},
     "read.task.watchers": {"properties": {}, "required": []},
     "read.task.worklogs": {"properties": {}, "required": []},
@@ -3617,6 +3626,35 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["position", "created"],
     },
     "resolution.unarchive": {"properties": {}, "required": []},
+    "rule.archive": {"properties": {}, "required": []},
+    "rule.put": {
+        "properties": {
+            "topic_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "trigger": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "task_created",
+                        "status_changed",
+                        "field_changed",
+                        "children_done",
+                        "pull_opened",
+                        "pull_merged",
+                        "due_reached",
+                    ],
+                }
+            ],
+            "trigger_field": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"}, {"type": "null"}],
+            "state": [{"type": "string", "enum": ["enabled", "disabled"]}],
+            "actions": [{"type": "integer", "minimum": 1, "maximum": 10}],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 1000000}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["topic_id", "trigger", "trigger_field", "state", "actions", "version", "created"],
+    },
     "runner.alert": {
         "properties": {
             "alert": [{"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 64}],
@@ -4154,6 +4192,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "notify_mentioned": [{"type": "boolean"}],
             "notify_due": [{"type": "boolean"}],
             "notify_sprint": [{"type": "boolean"}],
+            "notify_offer": [{"type": "boolean"}],
+            "notify_rule": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -4275,6 +4315,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.key",
                         "board.profile",
                         "sprint.profile",
+                        "rule.profile",
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
@@ -4342,6 +4383,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "operation": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "rule_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
         },
@@ -4421,6 +4468,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "from_parent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
             "color": [
                 {"type": "string", "enum": ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"]},
                 {"type": "null"},
@@ -4451,8 +4502,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "rule_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
         },
         "required": [],
+    },
+    "task.follow_retry": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["keys_exhausted", "attempts_exhausted"]}],
+            "state": [{"type": "string", "enum": ["running", "done"]}],
+            "from_kind": [{"type": "string", "enum": ["user", "hub"]}],
+            "rule_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["reason", "state", "from_kind"],
     },
     "task.github_identity": {
         "properties": {
@@ -4615,6 +4686,32 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["from_device", "to_device", "reason", "cut"],
     },
+    "task.offer": {
+        "properties": {
+            "offer_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "rule_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["offer_id", "rule_id", "run_id"],
+    },
+    "task.offer_answer": {
+        "properties": {
+            "offer_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "rule_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["taken", "dismissed"]}],
+        },
+        "required": ["offer_id", "rule_id", "outcome"],
+    },
     "task.pin": {"properties": {}, "required": []},
     "task.placement": {
         "properties": {
@@ -4690,6 +4787,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "source": [{"type": "string", "enum": ["manual", "creator", "assignee", "mention", "rule"]}],
+            "rule_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
         },
         "required": ["user_id", "source"],
     },

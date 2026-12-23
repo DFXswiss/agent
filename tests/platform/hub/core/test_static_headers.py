@@ -298,10 +298,17 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # a task's children (WM-08, a route of work management: the web client shows not-found while it is off); and the
     # one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's open pull
     # requests; and the full lists of a task's watchers and work logs (WM-17, #1838) and the topics of work management
-    # with their full list and one open topic (ADR-906 section 10, WM-18), routes of work management as well
-    assert len(SPA_ROUTES) == 109
+    # with their full list and one open topic (ADR-906 section 10, WM-18), routes of work management as well; and the
+    # organization's issue types and resolutions with their full lists (WM-19a), routes of work management too
+    assert len(SPA_ROUTES) == 113
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/settings/issue-types",
+        "/o/{org}/settings/issue-types/all",
+        "/o/{org}/settings/resolutions",
+        "/o/{org}/settings/resolutions/all",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
