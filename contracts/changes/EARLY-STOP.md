@@ -12,11 +12,13 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - `early_stop_rule_version`: the version of the hub's rule, only while the switch is on; a runner that holds another version fetches the rule once and hands it to the main sessions it starts from then on.
 - Absent from an older hub and while the switch is off: the runner then holds and hands no rule, and no case is reported.
 
-## Guest (change `EARLY-STOP-RULE`)
+## Guest (change `WORK-THROUGH`)
+- The one guest change of #2194, shared with `QUESTION-RULE.md` (`src/agent_guest/contract_changes/WORK-THROUGH.json`): one guest version step.
 - `POST /v1/sessions` takes `early_stop_rule`; the runner sends it only to a guest with the change, for a main session, also when it resumes one.
 - When a prompt is accepted, a prompt whose sender line is not the platform's (an instruction of a person, or text typed into the pane) sets the session's scope in the control process: `only` when it asks only for an answer, a plan or a stop (the rule's pattern `only`), else `work`.
   A prompt of the platform (a continuation, a wake, a notice) leaves the scope as it is; after a restart of the control process a session has no scope until the next instruction of a person.
-- At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text, without the lines that hand a point to a person (`Open for a person: <what> | <why only a person can do it> | <link or command>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
+- At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text, without the lines that hand a point to a person
+  (`Open for a person: <what> | <why only a person can do it> | <link or command>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
 
 ## Outbox: audit `session.stopped_early`
 - `{rule, cause, at}`: the rule's version and kind the guest named and the time of its idle record, for a main session's normal turn end; the runner only carries it.
@@ -27,7 +29,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   the session is its open task's newest main session (`task_closed`, `superseded` - also every subagent), rests at the reported turn end (`newer_turn`);
   no hosted orchestrator (`orchestrator`), no process analysis (`analysis`), no monitor (`monitor`), no mode whose turn rule `answer_turn_end` is false (`unanswered`, the coordinator mode: its jobs continue the session);
   not suspended, held by urgency or ended with a reason (`paused`), not stopped or interrupted by a person (`stopped`);
-  no legitimate reason (`legitimate`: the moved-target check's - a question, approval or person request since the person's prompt, a booked completion or verdict since the turn began, a running test, a subagent at work - and an operation of the session that has not ended);
+  no legitimate reason (`legitimate`: the moved-target check's - a question, approval or person request since the person's prompt, a booked completion or verdict since the turn began, a running test, a subagent at work - an operation of the session that has not ended, and a task the task captured with `person.request` that is not closed, also one of an earlier instruction);
   a prompt of a person to count from (`no_person`); fewer than two continuations since that prompt (`limit`, with the count); after a continuation, an operation the session started since (`no_progress`, with the count).
 - Else `ordered` with the count; the device gets the hint `notice_now`.
 - Audit `session.early_stop {case_id, step, reason, answers}` for every decision (`ordered` names the cause as its reason) and for the delivery.
@@ -46,5 +48,6 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 ## Compatibility
 - Old runner, new hub: no rule reaches its guests, no case is reported, no continuation is listed to it.
 - New runner, old hub: no `early_stop_rule_version`, so no rule and no case; an old hub would refuse `session.stopped_early`, which is never sent.
-- Old guest, new runner: the runner sends the rule only to a guest with `EARLY-STOP-RULE`.
+- Old guest, new runner: the runner sends the rule only to a guest with `WORK-THROUGH`.
 - Switch off: no field in the device state, no route, the job reads nothing and no continuation is listed - the behaviour before the change.
+  A runner drops its rule with the next device state; a session it started with the rule before keeps it until its next start, and a case such a session still reports is stored and never decided while the switch is off (the job reads only the last two hours when it is on again).

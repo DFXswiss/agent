@@ -27,7 +27,7 @@ audit `session.stopped_early`). Whether to continue - the legitimate reasons to 
 
 A change of any pattern raises `VERSION`, so every report names the rule it was matched with. How the patterns combine
 (`agent_guest.early_stop.cause`, `agent_guest.early_stop.asks_only`) is guest code under the guest change
-`EARLY-STOP-RULE`; a change of that algorithm is a new guest change, never a `VERSION` bump of this rule.
+`WORK-THROUGH`; a change of that algorithm is a new guest change, never a `VERSION` bump of this rule.
 """
 
 from __future__ import annotations

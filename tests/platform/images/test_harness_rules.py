@@ -749,8 +749,8 @@ WORK_THROUGH = [
     "Do everything you can do.",
     "A point only a person can settle does not stop the rest: first finish all work that does not depend on it.",
     "Come to a standstill only when everything you could do is done.",
-    "Your last answer then names each remaining point in one exact line: what is open, why only a person can do it,"
-    " and the link or command that does it.",
+    "Your last answer then names each remaining point in one exact line of its own, in this form: `Open for a person:"
+    " <what> | <why only a person can do it> | <link or command>`.",
     "A subagent reports to its main agent and does not ask: it names what needs a decision in its answer, and the main"
     " agent decides it by the same principle.",
     "A person is really needed only for one of these four reasons, a closed list:",
@@ -760,10 +760,21 @@ WORK_THROUGH = [
     " to production;",
     "- `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person"
     " decided.",
-    "`human.question` takes `reason` with exactly one of these four values, and a question without one is refused"
-    " with `question_needs_reason`; the tool `AskUserQuestion` carries no reason, so never use it.",
-    "is made to continue by the platform, a bounded number of times.",
-    "nor when the person asked only for an answer, a plan or a stop.",
+    "`human.question`, `human.approval` and `person.request` each take `reason` with exactly one of these four values,"
+    " the same list for all three.",
+    "the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no"
+    " operation is requested.",
+    "Elsewhere a `reason` is accepted and ignored; never use `AskUserQuestion` in either case.",
+    "for a question to the reader in the last two sentences, a next step it announces itself",
+    'or work it names as still open ("still open", "not yet done", "TODO") in the last four.',
+    "A line in the form `Open for a person: ...` of point 3 is left out of that reading.",
+    "at most two times per instruction of a person, and not again after a continuation in which the session started"
+    " no operation; the next instruction of a person starts the count anew.",
+    "- a subagent, or a session of the working mode `coordinator` or `monitor`, of a hosted orchestrator or of a"
+    " process analysis;",
+    "- an instruction of a person that asks only for an answer, a plan or a stop;",
+    "a task of `person.request` that is not closed",
+    "a turn that failed or was cut, a turn after which an instruction already waits",
 ]
 REASONS = ("sign_in", "missing_access", "reserved_approval", "order_conflict")
 
@@ -777,11 +788,19 @@ def test_both_switched_mechanisms_are_stated_for_both_states_of_the_switch(text:
     """The question gate and the early stop sit behind the switch `work_through` (`src/agent_hub/features.json`): the
     rules say "Where the platform checks this", so they are true in both states."""
     section = work_through_section(text)
-    assert "Where the platform checks this (the switch `work_through`), `human.question` takes `reason`" in section
     assert (
-        "Where the platform checks this, a main session that ends its turn with a question in plain text, with an"
-        " announced next step or with known open work it can do itself" in section
-    )
+        "Where the platform checks this (the switch `work_through`), a main session's `human.question`,"
+        " `human.approval` or `person.request` without one of them is refused with `question_needs_reason`"
+    ) in section
+    assert "Where the platform checks this, it also continues a main session that stopped early." in section
+
+
+def test_every_operation_that_reaches_a_person_carries_a_reason_in_its_example(text: str) -> None:
+    """With the switch on, an example without `reason` would be refused (`question_needs_reason`): each of the three
+    operations shows one of the closed list."""
+    found = {example["type"]: example for example in examples(text)}
+    for op_type in ("human.question", "human.approval", "person.request"):
+        assert found[op_type]["params"]["reason"] in REASONS, op_type
 
 
 def test_every_question_the_rules_ask_for_names_a_reason_of_the_closed_list(text: str) -> None:

@@ -49,9 +49,7 @@
    "SCAN_PAGE_LIMIT": "page"
   },
   "src/agent_guest/early_stop.py": {
-   "PROMPT_MAX": "size",
-   "QUESTION_TAIL": "answer",
-   "TAIL": "answer"
+   "PROMPT_MAX": "size"
   },
   "src/agent_hub/movedtarget/store.py": {
    "DELIVERY_HOLD_MAX": "time",
@@ -4536,9 +4534,9 @@
    "/$defs/body_audit/oneOf/33/properties/detail/properties/attempts/maximum": "integer",
    "/$defs/body_audit/oneOf/36/properties/detail/properties/bytes/maximum": "size",
    "/$defs/body_audit/oneOf/36/properties/detail/properties/status/anyOf/0/maximum": "external",
-   "/$defs/body_audit/oneOf/39/properties/detail/properties/hosts/maximum": "answer",
-   "/$defs/body_audit/oneOf/40/properties/detail/properties/count/maximum": "answer",
-   "/$defs/body_audit/oneOf/41/properties/detail/properties/recipients/maximum": "answer",
+   "/$defs/body_audit/oneOf/40/properties/detail/properties/hosts/maximum": "answer",
+   "/$defs/body_audit/oneOf/41/properties/detail/properties/count/maximum": "answer",
+   "/$defs/body_audit/oneOf/42/properties/detail/properties/recipients/maximum": "answer",
    "/$defs/body_job_memory/properties/interval_ms/maximum": "time",
    "/$defs/body_job_memory/properties/samples/maxItems": "answer",
    "/$defs/body_job_memory/properties/step_ms/maximum": "time",
@@ -4564,7 +4562,8 @@
    "/$defs/vm_queue/properties/entries/maxItems": "answer",
    "/$defs/vm_queue_entry/properties/cpus/anyOf/0/maximum": "integer",
    "/$defs/body_access_observation/oneOf/0/properties/record_version/maximum": "integer",
-   "/$defs/body_audit/oneOf/38/properties/detail/properties/rule/maximum": "integer"
+   "/$defs/body_audit/oneOf/38/properties/detail/properties/rule/maximum": "integer",
+   "/$defs/body_audit/oneOf/39/properties/detail/properties/rule/maximum": "integer"
   },
   "contracts/requests/claude.login.request.json": {
    "/oneOf/0/properties/account/properties/consents/maxItems": "answer",

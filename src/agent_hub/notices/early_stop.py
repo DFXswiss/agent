@@ -60,10 +60,11 @@ _LISTED = (
     " ORDER BY o.at, o.case_id LIMIT %(limit)s"
 )
 """The continuations of the module docstring, read from the device's live main sessions first, as
-`agent_hub.notices.moved_target._LISTED` reads its answers (ADR-1191): the partial index `session_device_live` finds the
-sessions, and for each one a lateral subquery, kept from being pulled up by `OFFSET 0`, reads its ordered continuations
-of `LIST_WINDOW` by `early_stop_event_session` (`session_id`, `at`); the task, the delivery and the newest turn are
-lookups per row (`tests/platform/hub/earlystop/test_earlystop_plan_timing.py`)."""
+`agent_hub.notices.moved_target._LISTED` reads its answers (ADR-1191): a partial index of the device's sessions
+(`session_device_live`, or `session_device_occupying` where the planner prefers it) finds the sessions, and for each
+one a lateral subquery, kept from being pulled up by `OFFSET 0`, reads its ordered continuations of `LIST_WINDOW` by
+`early_stop_event_session` (`session_id`, `at`); the task, the delivery and the newest turn are lookups per row
+(`tests/platform/hub/earlystop/test_earlystop_plan_timing.py`)."""
 _ONE = (
     "SELECT f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq"
     " FROM hub.early_stop_event o"

@@ -2,7 +2,7 @@
 `agent_runner.rules.questions`).
 
 The device state names the closed list of what only a person can do. The runner hands it with the start of a main
-session of a guest with the change `QUESTION-RULE`, and refuses a `human.question`, `human.approval` or
+session of a guest with the change `WORK-THROUGH`, and refuses a `human.question`, `human.approval` or
 `person.request` of such a session whose `reason` is none of the list with `question_needs_reason`. Without a rule (an
 older hub, the switch off) nothing is handed or checked; an older guest and a subagent are never checked; a rule out of
 form refuses visibly.
@@ -61,7 +61,7 @@ def session(depth: int = 0, session_id: str = "0193000b-0000-7000-8000-000000000
 
 
 def device(monkeypatch: pytest.MonkeyPatch, desired: dict[str, Any] | None, *, current: bool = True) -> Any:
-    """A daemon context whose last device state is `desired` and whose guests have the change `QUESTION-RULE` when
+    """A daemon context whose last device state is `desired` and whose guests have the change `WORK-THROUGH` when
     `current`."""
     monkeypatch.setattr(questions, "_desired", lambda _context: desired)
 
@@ -159,7 +159,7 @@ def test_without_a_rule_every_question_passes_as_before(
 
 @pytest.mark.parametrize("op_type", questions.TYPES)
 def test_an_older_guest_asks_as_before(monkeypatch: pytest.MonkeyPatch, op_type: str) -> None:
-    """A guest without `QUESTION-RULE` got no rule and was never told of a reason: its session is not checked."""
+    """A guest without `WORK-THROUGH` got no rule and was never told of a reason: its session is not checked."""
     assert check(device(monkeypatch, ON, current=False), op_type, params(op_type)) == PrecheckResult()
 
 
@@ -228,6 +228,7 @@ def test_the_amender_is_registered_also_for_a_resumed_session() -> None:
     assert [item.name for item in session_request.AMENDERS] == [
         "rules.personal",
         "rules.questions",
+        "rules.early_stop",
         "rules.moved_target",
     ]
 
@@ -250,7 +251,7 @@ def test_the_formal_check_takes_a_reason_name(op_type: str) -> None:
 
 
 def test_an_older_guest_reads_the_refusal_as_params_invalid() -> None:
-    """A guest without `QUESTION-RULE` knows no `question_needs_reason`; it may read the refusal of another session of
+    """A guest without `WORK-THROUGH` knows no `question_needs_reason`; it may read the refusal of another session of
     its task or workgroup (`get_operation`, `list_operations`, `list_workgroup_operations`)."""
     answer = {"operation_id": "x", "status": "rejected", "error": {"code": "question_needs_reason", "message": "m"}}
     assert guest_features.without_question_codes(answer) == {
@@ -265,7 +266,7 @@ def test_an_older_guest_reads_the_refusal_as_params_invalid() -> None:
         for current in (True, False)
     ] == ["question_needs_reason", "params_invalid"]
     assert (guest_features.QUESTION_RULE, guest_features.without_question_codes) in guest_features.older_forms()
-    assert guest_features.QUESTION_RULE.name == "QUESTION-RULE"
+    assert guest_features.QUESTION_RULE.name == "WORK-THROUGH"
 
 
 def test_the_sentences_fit_an_operation_error() -> None:

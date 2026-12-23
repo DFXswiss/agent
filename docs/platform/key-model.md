@@ -1440,6 +1440,12 @@ bearing on keys).
   - Bearing on the key model: Every work VM has one core while the hub says so: a size rule of the hub, no key bearing.
   - Status: none
   - Section: –
+- Concept: [E-98](KONZEPT.md#e-98)
+  - Bearing on the key model: Sessions work their task through and ask a person only for one of four reasons ([ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md)): a rule on how a session works, not on keys.
+    The early-stop check reads a session's final text and a person's instruction only in the guest of the session's VM, as the moved-target check does; the hub receives the rule's version and the kind of an early stop, never the text, so no sealed content is opened.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

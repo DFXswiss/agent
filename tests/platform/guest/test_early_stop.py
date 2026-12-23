@@ -47,6 +47,12 @@ def manager(context: ControlContext, tmp_path: Path) -> Iterator[sessions.Sessio
         created.close()
 
 
+@pytest.fixture
+def hooks(api_port: int) -> HookClient:
+    """The hook client of the control suite (`test_control_actions.hooks`)."""
+    return HookClient(api_port)
+
+
 RULE = json.loads(json.dumps(hub_rule.RULE))
 COMPILED = early_stop.compiled(RULE)
 assert COMPILED is not None

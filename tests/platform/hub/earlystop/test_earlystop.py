@@ -17,8 +17,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import jsonschema
 import pytest
 
+from agent_guest import early_stop as guest
 from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.autofix.delivery import prompt_id
@@ -73,8 +75,11 @@ def _decide(ops: Ops, now: datetime, switches: features.Switches = ON) -> dict[s
 
 
 def _events(ops: Ops, session: str) -> list[tuple[Any, ...]]:
+    # each case's report first: a test decides at a `now` it read before the hub stored the report
     found = ops.desk.rows(
-        "SELECT event, reason, answers FROM hub.early_stop_event WHERE session_id = %s ORDER BY at, id", session
+        "SELECT event, reason, answers FROM hub.early_stop_event WHERE session_id = %s"
+        " ORDER BY event <> 'found', at, id",
+        session,
     )
     return cast(list[tuple[Any, ...]], found)
 
@@ -201,6 +206,18 @@ def test_with_the_switch_off_nothing_is_decided_listed_served_or_named(ops: Ops)
         assert device_state.provide(cast(StateRequest, request)) == {device_state.FIELD: value}
 
 
+def test_the_harness_rules_name_the_handed_line_and_the_bound_as_built() -> None:
+    """`images/harness/RULES.md` tells the session the one form of a line the rule leaves out (`rule.HANDED_LINE`), the
+    two closing sentences a question is read in, the four sentences read in all and the bound (`MAX_CONTINUATIONS`)."""
+    rules = (RAISE_FILE.parents[3] / "images" / "harness" / "RULES.md").read_text(encoding="utf-8")
+    flat = " ".join(rules.split())
+    assert f"in this form: `{rule.HANDED_LINE}`." in flat
+    words = {2: "two", 4: "four"}
+    assert f"a question to the reader in the last {words[guest.QUESTION_TAIL]} sentences" in flat
+    assert f"in the last {words[guest.TAIL]}." in flat
+    assert f"at most {words[store.MAX_CONTINUATIONS]} times per instruction of a person" in flat
+
+
 def test_the_rule_and_its_version_for_the_device(ops: Ops) -> None:
     """The test hub's environment has the switch on (`src/agent_hub/features.json`, `local`)."""
     answer = ops.fleet.client(ops.device).get("/v1/device/early-stop-rule")
@@ -237,6 +254,48 @@ def test_a_legitimate_wait_is_left_alone(ops: Ops, op_type: str, op_state: str) 
     assert _decide(ops, now) == {"legitimate": 1}
     assert _events(ops, session)[-1] == ("final", "legitimate", None)
     assert _notices(ops) == []
+
+
+def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(ops: Ops) -> None:
+    """A task captured with `person.request` under an earlier instruction of a person is still open: its answers come on
+    that task's whiteboard, so the session waits legitimately until it is closed (`store._REQUESTED`, the read of
+    `agent_hub.tasks.completion._asked`); once it is closed the next early stop is continued."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    asked = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'person.request', 'succeeded', %s)",
+        asked,
+        ops.desk.org,
+        ops.desk.wg,
+        task,
+        session,
+        ops.device.id,
+        ops.desk.scene.writer.id,
+        now - timedelta(hours=3),
+    )
+    captured = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
+        " request_operation_id) VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s, %s)",
+        captured,
+        ops.desk.org,
+        ops.desk.wg,
+        ops.desk.scene.writer.id,
+        now - timedelta(hours=3),
+        now,
+        now,
+        asked,
+    )
+    _turn(ops, session, now - timedelta(minutes=10))  # a later instruction of a person: `_ASKED` no longer sees it
+    _report(ops, session, now - timedelta(minutes=9))
+    assert _decide(ops, now) == {"legitimate": 1}
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", now, captured)
+    _turn(ops, session, now - timedelta(minutes=2))
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"ordered": 1}
 
 
 def test_operations_that_did_nothing_count_for_nothing(ops: Ops) -> None:
@@ -427,10 +486,10 @@ def test_two_continuations_per_instruction_of_a_person_and_a_new_instruction_sta
     assert _events(ops, session)[-1] == ("ordered", None, 2)
     _continued(ops, session, now + timedelta(minutes=2))
     _report(ops, session, now + timedelta(minutes=3))
-    assert _decide(ops, now + timedelta(minutes=4)) == {store.LIMIT: 1}
-    assert _events(ops, session)[-1] == ("final", store.LIMIT, 2)
+    assert _decide(ops, now + timedelta(minutes=4)) == {store.BOUND_REACHED: 1}
+    assert _events(ops, session)[-1] == ("final", store.BOUND_REACHED, 2)
     assert _notices(ops) == []
-    assert [row[3]["reason"] for row in audit_rows(ops.desk, store.AUDIT)][-1] == store.LIMIT  # counted
+    assert [row[3]["reason"] for row in audit_rows(ops.desk, store.AUDIT)][-1] == store.BOUND_REACHED  # counted
     # a new instruction of a person starts the count anew
     _turn(ops, session, now + timedelta(minutes=5))
     _report(ops, session, now + timedelta(minutes=6))
@@ -462,7 +521,8 @@ def test_a_decision_another_decider_wrote_first_writes_nothing(ops: Ops) -> None
     with transaction(ops.hub.pool) as connection:
         assert store.decide(connection, case, now).event == store.ORDERED
     with transaction(ops.hub.pool) as connection:
-        assert store.decide(connection, case, now) == store.Decided(None, "question", None)
+        # the second decider reads the first one's continuation as the bound's and writes nothing
+        assert store.decide(connection, case, now).event is None
     assert sorted(row[0] for row in _events(ops, session)) == ["found", "ordered"]
 
 
@@ -505,6 +565,8 @@ def test_a_report_without_a_session_or_an_unknown_cause_is_refused(ops: Ops) -> 
     ]
     _task, session = ops.session()
     _turn(ops, session, _now(ops) - timedelta(minutes=2))
+    # an unknown kind never reaches the hub: the outbox contract refuses it (the hub's detail schema names the same)
     other = ops.outbox.audit(seq + 1, "session.stopped_early", {**detail, "cause": "tired"}, session_id=session)
-    assert ops.outbox.statuses(other)[0][1] == "rejected"
+    with pytest.raises(jsonschema.ValidationError):
+        ops.outbox.statuses(other)
     assert _events(ops, session) == []

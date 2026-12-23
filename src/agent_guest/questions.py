@@ -1,4 +1,4 @@
-"""The hub's question rule in the guest (ADR-2194, the switch `work_through`; guest change `QUESTION-RULE`).
+"""The hub's question rule in the guest (ADR-2194, the switch `work_through`; guest change `WORK-THROUGH`).
 
 The owner's order of 2026-12-23: sessions work their task through to the end and ask a person only for what a person
 alone can do. The hub names the closed list of such reasons (`agent_hub.sessions.question_rule`); the runner hands it

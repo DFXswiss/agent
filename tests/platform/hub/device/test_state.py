@@ -15,6 +15,7 @@ from agent_hub.contexts import device_state as contexts_state
 from agent_hub.device import state
 from agent_hub.device.access import device_view
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.earlystop import rule as early_stop_rule
 from agent_hub.movedtarget import rule as moved_rule
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 from agent_hub.sessions import question_rule, review2, run_lifetime, test_rule, work_cap
@@ -212,6 +213,12 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "review2_models": review2.models(),
         # ADR-1316 P9b: the version of the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`)
         "moved_target_rule_version": moved_rule.VERSION,
+        # #2194 (ADR-2194): the version of the hub's early-stop text rule, only while the switch `work_through` is on
+        **(
+            {"early_stop_rule_version": early_stop_rule.VERSION}
+            if fleet.hub.config.features.enabled(features.WORK_THROUGH)
+            else {}
+        ),
         # ADR-820 (WP-00): the seeded platform defaults; no `vm_size` for a device without a class
         "decisions": PLATFORM_DECISIONS,
         "hub_time": "2026-11-21T12:00:00.123Z",

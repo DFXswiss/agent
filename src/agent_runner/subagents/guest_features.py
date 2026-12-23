@@ -58,7 +58,7 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   hand-over of a registration, ADR-538 section 4b; nothing ran): `without_lost_codes(answer)` and `code_for` name it
   `upstream_error` with the same message (`LOST_CODES`). Such a guest is never handed over itself, but it may read the
   operation of another session of its task or workgroup (`list_operations`, `list_workgroup_operations`).
-- A guest without `QUESTION_RULE` (`QUESTION-RULE`, ADR-2194) knows no operation error code `question_needs_reason` (a
+- A guest without `QUESTION_RULE` (`WORK-THROUGH`, ADR-2194) knows no operation error code `question_needs_reason` (a
   question or approval of a main session without a reason only a person can give): `without_question_codes(answer)`
   and `code_for` name it `params_invalid` with the same message (`QUESTION_CODES`). Such a guest's own questions are
   never checked, but it may read the refusal of another session of its task or workgroup.
@@ -665,18 +665,20 @@ MOVED_TARGET_RULE = Change("MOVED-TARGET-RULE")
 """The guest change that takes the hub's moved-target rule with a session's start and applies it to the final text of
 each turn (`sessions-create.request.json#/properties/moved_target_rule`, ADR-1316 P9b): an older guest refuses the
 field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.rules.moved_target`)."""
-EARLY_STOP_RULE = Change("EARLY-STOP-RULE")
-"""The guest change that takes the hub's early-stop rule with a session's start and applies it to the last instruction
-of a person and the final text of each turn (`sessions-create.request.json#/properties/early_stop_rule`, #2194): an
-older guest refuses the field (its contract is closed), so it is sent only to a guest with this change
-(`agent_runner.rules.early_stop`)."""
-QUESTION_RULE = Change("QUESTION-RULE")
-"""The guest change of the question rule (ADR-2194, the switch `work_through`): it takes the hub's rule with the start
-of a main session (`sessions-create.request.json#/properties/question_rule`) and refuses `AskUserQuestion` of that
-session with the text of `question_needs_reason` instead of passing it on, knows `reason` of `human.question`,
-`human.approval` and `person.request` and the operation error code `question_needs_reason`. An older guest refuses the
-field (its contract is closed), so the rule is sent only to a guest with this change, and only the operations of such a
-guest's sessions are checked (`agent_runner.rules.questions`): an older guest's session asks as before."""
+WORK_THROUGH = Change("WORK-THROUGH")
+"""The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
+question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is
+closed), so each is sent only to a guest with this change; `QUESTION_RULE` and `EARLY_STOP_RULE` name it for each
+rule."""
+EARLY_STOP_RULE = WORK_THROUGH
+"""The gate of the early-stop rule: the guest applies it to the last instruction of a person and the final text of each
+turn (`sessions-create.request.json#/properties/early_stop_rule`, `agent_runner.rules.early_stop`)."""
+QUESTION_RULE = WORK_THROUGH
+"""The gate of the question rule (`sessions-create.request.json#/properties/question_rule`): the guest refuses
+`AskUserQuestion` of the session with the text of `question_needs_reason` instead of passing it on, knows `reason` of
+`human.question`, `human.approval` and `person.request` and the operation error code `question_needs_reason`; only the
+operations of such a guest's sessions are checked (`agent_runner.rules.questions`): an older guest's session asks as
+before."""
 QUESTION_CODES = {"question_needs_reason": "params_invalid"}
 """The operation error code of `QUESTION_RULE` -> the code a guest without it knows (the message stays). Such a guest's
 own questions are never refused with it; it may read the refusal of another session of its task or workgroup

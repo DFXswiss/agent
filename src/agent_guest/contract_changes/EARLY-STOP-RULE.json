@@ -1,8 +1,0 @@
-{
-  "summary": "The guest applies the hub's early-stop rule (early_stop_rule of the session start) to the last instruction of a person and to the final text of a main session's turn and names the rule's version and the kind of an early stop in session.state idle (early_stop).",
-  "parts": [
-    "contracts/guest/journal/record.json",
-    "contracts/guest/objects.json",
-    "contracts/guest/sessions-create.request.json"
-  ]
-}

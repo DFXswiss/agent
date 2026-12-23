@@ -27,8 +27,8 @@ ANSWER = (
     " and go on. End your turn only when everything you can do yourself is done. Name each point that only a person"
     " can do in one line of its own, in exactly this form: " + HANDED_LINE + ". If the person's instruction asked only"
     " for an answer, a plan or a stop, or you wait for something the platform wakes you for (an operation that"
-    " answered pending, a subagent at work, checks you wait for with wait_seconds, a question or approval you asked),"
-    " say so in one sentence and end your turn."
+    " answered pending, a subagent at work, checks you wait for with wait_seconds, a question, approval or person"
+    " request you asked), say so in one sentence and end your turn."
 )
 
 

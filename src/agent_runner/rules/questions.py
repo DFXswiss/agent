@@ -4,7 +4,7 @@ The owner's order of 2026-12-23: sessions work their task through to the end and
 alone can do. The hub names the closed list of such reasons in the device state (`question_rule`,
 `agent_hub.sessions.question_rule`); the runner applies it and has none of its own:
 
-- the rule with the start of every main session whose guest has the change `QUESTION-RULE` (`amend`, also a resumed
+- the rule with the start of every main session whose guest has the change `WORK-THROUGH` (`amend`, also a resumed
   session, whose guest keeps the rule of its newest start): its guest refuses `AskUserQuestion`, which carries no
   reason, instead of passing it on (`agent_guest.questions`); a subagent gets none (it never asks a person), an older
   guest neither (its contract is closed);

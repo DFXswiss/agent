@@ -18,9 +18,10 @@ The hub names the rule and the device applies it ([KONZEPT E-76](../../docs/plat
 - A rule the runner cannot read refuses the question visibly with `upstream_error` (`decision_missing question_rule`), never passes it without the check.
 - A subagent is not checked: the hub denies its `human.question`, `human.approval` and `person.request` with `rights_denied` (check H4), whatever the switch.
 
-## Guest: change `QUESTION-RULE`
+## Guest: change `WORK-THROUGH`
 - `POST /v1/sessions` takes `question_rule` (`guest/sessions-create.request.json`); the runner sends it only to a guest with the change, for a main session while the hub names a rule, also when it resumes one; the guest keeps the rule of the session's newest start.
-- While the start held the rule, the guest denies `AskUserQuestion` of the main session by rule 2 with the sentence `question_needs_reason` of `mcp/hook-deny-reasons.json` (`mcp/objects.json#/$defs/deny_reason`) and requests no `human.question`: the tool carries no reason. The denial is audited as `hook.denied` and counted in `agent_runner_session_hook_denies_total`.
+- While the start held the rule, the guest denies `AskUserQuestion` of the main session by rule 2 with the sentence `question_needs_reason` of `mcp/hook-deny-reasons.json` (`mcp/objects.json#/$defs/deny_reason`) and requests no `human.question`: the tool carries no reason.
+  The denial is audited as `hook.denied` and counted in `agent_runner_session_hook_denies_total`.
 - Only the sessions of a guest with the change are checked by the runner: an older guest's session asks as before.
   A guest without the change reads `question_needs_reason` of another session (`get_operation`, `list_operations`, `list_workgroup_operations`) as `params_invalid` with the same message (`agent_runner.subagents.guest_features.QUESTION_CODES`).
 - A session that started before the switch went on is not checked until its next start: its guest passes `AskUserQuestion` on as before, and the question reaches the person as the guest told the session.

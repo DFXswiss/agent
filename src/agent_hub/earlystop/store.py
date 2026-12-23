@@ -24,9 +24,11 @@ or `suspended` transition the hub holds when the report comes, as a case of the 
 3. **No legitimate reason to stop** (`legitimate`): the legitimate reasons of the moved-target check
    (`agent_hub.movedtarget.store.legitimate`: a `human.question`, `human.approval` or `person.request` of the session
    since the last prompt of a person, a `task.complete` or `review.verdict` of the task that succeeded since the turn
-   began, a `test.run` of the task that has not ended, a subagent of the task at work), and an operation of the session
+   began, a `test.run` of the task that has not ended, a subagent of the task at work), an operation of the session
    that has not ended (`OPEN_STATES`: an operation that answered `pending` and wakes the session when it ends, checks
-   it waits for with `wait_seconds`); else `final` `legitimate`.
+   it waits for with `wait_seconds`), and a task the task captured with `person.request` that is not closed, also one
+   asked under an earlier instruction of a person (`_REQUESTED`, the read of `agent_hub.tasks.completion._asked`: its
+   answers come on that task's whiteboard, so only its close ends the wait); else `final` `legitimate`.
 4. **The bound** (`MAX_CONTINUATIONS` per instruction of a person, as the hub's supervision wakes a task at most
    `agent_hub.supervision.rules.MAX_WAKES` times under one input of a person): the continuations the hub ordered for the
    session since the last prompt of a person (its newest `working` transition without a reason before the turn's end,
@@ -83,7 +85,9 @@ UNANSWERED_MODES = moved.UNANSWERED_MODES
 MONITOR = "monitor"
 """The working mode of a monitor task (ADR-940): its check runs on the platform's schedule and wakes the session."""
 FOUND, FINAL, ORDERED, DELIVERED = "found", "final", "ordered", "delivered"
-UNANSWERED, LIMIT, NO_PROGRESS = "unanswered", "limit", "no_progress"
+UNANSWERED, BOUND_REACHED, NO_PROGRESS = "unanswered", "limit", "no_progress"
+"""Reasons of a `final`: a mode answers no turn end (step 1), the bound is reached (`limit`, step 4), and a continuation
+changed nothing (step 4)."""
 
 
 @dataclass(frozen=True)
@@ -186,13 +190,30 @@ _PERSON_AT = (
 )
 """The last delivered prompt of a person before the turn's end (`agent_hub.sessions.prompts`), with the hub's time it
 was received: the start of the count of step 4."""
-_RUNNING = "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at >= %s AND state = ANY(%s) LIMIT 1"
-"""An operation of the session that has not ended (step 3; the index `operation_session`)."""
+_RUNNING = (
+    "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at >= %s AND state = ANY(%s)"
+    " ORDER BY created_at DESC, id DESC LIMIT 1"
+)
+"""An operation of the session that has not ended (step 3): the newest first, in the order of the index
+`operation_session`, so the planner walks that index from the session's newest operation and stops at the first match
+instead of scanning the table where it expects many matching rows (ADR-1191; the lesson of
+`20261222232441_attention_inputs_open`)."""
+_REQUESTED = (
+    "SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
+    " WHERE o.task_id = %s AND r.state <> 'closed' LIMIT 1"
+)
+"""A task the case's task captured with `person.request` that is not closed (step 3; the read of
+`agent_hub.tasks.completion._asked`, which keeps the asking task open for it)."""
 _ORDERED = "SELECT count(*), max(at) FROM hub.early_stop_event WHERE session_id = %s AND event = 'ordered' AND at >= %s"
 """The continuations of the session since the last prompt of a person and when the newest was ordered (step 4; the
 partial index `early_stop_event_session`)."""
-_PROGRESS = "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at > %s AND state <> ALL(%s) LIMIT 1"
-"""An operation the session started after the newest continuation (step 4; the index `operation_session`)."""
+_PROGRESS = (
+    "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at > %s AND state <> ALL(%s)"
+    " ORDER BY created_at DESC, id DESC LIMIT 1"
+)
+"""An operation the session started after the newest continuation (step 4), the newest first in the order of the index
+`operation_session` (as `_RUNNING`): without the order the planner scanned `hub.operation` for a session with a long
+history (`tests/platform/hub/earlystop/test_earlystop_timing.py`)."""
 
 
 def record(connection: Connection, report: Report, now: datetime) -> str | None:
@@ -357,7 +378,9 @@ def legitimate(connection: Connection, case: Case, now: datetime) -> bool:
     if moved.legitimate(connection, case.as_moved_target(), None if start is None else start[0], now):
         return True
     running = (case.session_id, now - OPEN_WINDOW, list(OPEN_STATES))
-    return connection.execute(_RUNNING, running).fetchone() is not None
+    if connection.execute(_RUNNING, running).fetchone() is not None:
+        return True
+    return connection.execute(_REQUESTED, (case.task_id,)).fetchone() is not None
 
 
 def continuations(connection: Connection, case: Case) -> tuple[int, datetime | None, bool] | None:
@@ -386,7 +409,7 @@ def decide(connection: Connection, case: Case, now: datetime) -> Decided:
         return _final(connection, case, now, "no_person")
     count, _newest, progress = counted
     if count >= MAX_CONTINUATIONS:
-        return _final(connection, case, now, LIMIT, count)
+        return _final(connection, case, now, BOUND_REACHED, count)
     if not progress:
         return _final(connection, case, now, NO_PROGRESS, count)
     written = _write(connection, case, ORDERED, now, answers=count + 1)

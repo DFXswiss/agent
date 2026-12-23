@@ -48,7 +48,7 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
         # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`, one without ADR-1145 no
         # `review_duplicate`, one without ADR-1085 no `vm_size_invalid`, one without MERGE-RELEASE-BASE no
         # `merge_release_base`, one without RUNNER-OUTDATED no `runner_outdated`, one without PARAMS-LOST no
-        # `params_lost`, one without QUESTION-RULE no `question_needs_reason`
+        # `params_lost`, one without WORK-THROUGH no `question_needs_reason`
         current = (
             forks and moves and hosts and labels and reviews and sizes and releases and outdated and lost and questions
         )

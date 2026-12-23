@@ -448,14 +448,15 @@ Operation types and parameter examples:
   platform checks this a question without it is refused with `question_needs_reason`):
   `{"type": "human.question", "params": {"question": "The connected GitHub account may only read example-org/example-repo, and the task needs a branch there.\n- grant the account write access\n- name another repository", "reason": "missing_access"}}`
 - `human.approval` – ask the person for an approval the rules reserve for a person before you go on (main session
-  only):
-  `{"type": "human.approval", "params": {"question": "May I delete the branch old-release in example-org/example-repo?"}}`
+  only; `reason` as for `human.question`, as a rule `reserved_approval`):
+  `{"type": "human.approval", "params": {"question": "May I delete the branch old-release in example-org/example-repo?", "reason": "reserved_approval"}}`
 - `person.request` – reach another person of the organization (not the task owner, whom `human.question` asks; main
   session only): the platform captures a task for that person (`person`: their user ID from `list_members`), tells them
   at once and they answer on that task's whiteboard or complete it.
   `text` holds the question, the context and what you
-  need back (up to 4000 characters), `urgency` is optional; the result names the task (`task_id`):
-  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Release window for the payment fix", "text": "Which window suits you: Tuesday or Thursday morning?"}}`
+  need back (up to 4000 characters), `urgency` is optional, `reason` as for `human.question`; the result names the task
+  (`task_id`):
+  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Release window for the payment fix", "text": "The release of the payment fix to production needs your window: Tuesday or Thursday morning?", "reason": "reserved_approval"}}`
 - `github.list_identities` – the GitHub accounts you may act with in this task (the task owner's own accounts where
   released to this workgroup, company accounts of the organization, the operator's account), the one that applies now
   and the people you may name as co-authors; every other `github.*` type takes an optional `github_identity` (an `id`
@@ -1103,7 +1104,7 @@ Sessions sollen so alles vollständig abarbeiten was sie tun können und erst we
 2. Do everything you can do.
    A point only a person can settle does not stop the rest: first finish all work that does not depend on it.
 3. Come to a standstill only when everything you could do is done.
-   Your last answer then names each remaining point in one exact line: what is open, why only a person can do it, and the link or command that does it.
+   Your last answer then names each remaining point in one exact line of its own, in this form: `Open for a person: <what> | <why only a person can do it> | <link or command>`.
 4. A subagent reports to its main agent and does not ask: it names what needs a decision in its answer, and the main agent decides it by the same principle.
 
 A person is really needed only for one of these four reasons, a closed list:
@@ -1114,16 +1115,28 @@ A person is really needed only for one of these four reasons, a closed list:
 - `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person decided.
 
 Every other open point - a design question, a choice between methods, a name, an unclear review finding, the resolution of a conflict, a step a rule leaves open - you settle yourself by the principle of point 1.
-Where the platform checks this (the switch `work_through`), `human.question` takes `reason` with exactly one of these four values, and a question without one is refused with `question_needs_reason`; the tool `AskUserQuestion` carries no reason, so never use it.
-Where the platform checks this, a main session that ends its turn with a question in plain text, with an announced next step or with known open work it can do itself is made to continue by the platform, a bounded number of times.
-That never applies to a legitimate wait - an operation that answered `pending` or a subagent that wakes you (section "Waiting for work you started"), a `human.question` or `human.approval` you asked, a task of `person.request` that is not closed - nor when the person asked only for an answer, a plan or a stop.
+`human.question`, `human.approval` and `person.request` each take `reason` with exactly one of these four values, the same list for all three.
+Where the platform checks this (the switch `work_through`), a main session's `human.question`, `human.approval` or `person.request` without one of them is refused with `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no operation is requested.
+Elsewhere a `reason` is accepted and ignored; never use `AskUserQuestion` in either case.
+
+Where the platform checks this, it also continues a main session that stopped early.
+At the end of each turn of a main session, the session's VM reads the closing sentences of the final text - never sending the text anywhere - for a question to the reader in the last two sentences, a next step it announces itself ("I'll continue once ...", "next step: ..."), or work it names as still open ("still open", "not yet done", "TODO") in the last four.
+A line in the form `Open for a person: ...` of point 3 is left out of that reading.
+When it finds one, the platform continues the session with an instruction of the platform (not a person): at most two times per instruction of a person, and not again after a continuation in which the session started no operation; the next instruction of a person starts the count anew.
+That never applies to:
+
+- a subagent, or a session of the working mode `coordinator` or `monitor`, of a hosted orchestrator or of a process analysis;
+- an instruction of a person that asks only for an answer, a plan or a stop;
+- a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
+  instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
+- a session that is paused, stopped or interrupted by a person, a turn that failed or was cut, a turn after which an instruction already waits, and a turn end the platform already answers for a moved target branch.
 
 ## When only a person can decide
 
 If you are the main session and a point needs a person for one of the four reasons of section "Work your task through to the end", first do all work that does not depend on it.
 Then ask with
 `mcp__platform__request_operation` of type `human.question` or `human.approval` and then end your turn.
-A `human.question` names its reason in `reason`; a `human.approval` asks only for an approval the rules reserve for a person.
+Each names its reason in `reason`; a `human.approval` asks only for an approval the rules reserve for a person.
 Do not ask
 in plain text and wait, and do not use the tool `AskUserQuestion`.
 The person answers with your next prompt; the

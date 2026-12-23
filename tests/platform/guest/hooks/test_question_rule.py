@@ -1,5 +1,5 @@
 """U-GST-policy rule 1a with the hub's question rule (ADR-2194, the switch `work_through`; guest change
-`QUESTION-RULE`): ``AskUserQuestion`` carries no reason, so a main session whose start held the rule is denied by
+`WORK-THROUGH`): ``AskUserQuestion`` carries no reason, so a main session whose start held the rule is denied by
 rule 2 with the sentence of ``question_needs_reason`` and nobody is asked; without the rule the call is passed on as
 before (``test_ask_question.py``)."""
 
@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,6 +23,14 @@ from tests.platform.guest.hooks.conftest import HookClient, bodies, tool_body
 from tests.platform.guest.hooks.test_ask_question import ASK_INPUT, ASK_TEXT, PASSED
 
 RULE = {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict"]}
+
+
+@pytest.fixture(autouse=True)
+def meta_dir(context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The metas of the control process's session manager in the test's own directory: a start written by `start`
+    never reaches the golden image's directory, where it would hold the rule for every later test of the session."""
+    manager = sessions.manager(context)
+    monkeypatch.setattr(manager, "paths", replace(manager.paths, meta_dir=str(tmp_path / "meta")))
 
 
 @pytest.fixture

@@ -2473,7 +2473,7 @@
       "response": "api/device-early-stop-rule.response.json",
       "read_resource": "device.early_stop_rule",
       "streaming": false,
-      "owner": "PR-2194"
+      "owner": "ADR-2194"
     },
     {
       "method": "POST",

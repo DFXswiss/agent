@@ -137,7 +137,7 @@ def test_the_rule_goes_with_a_main_session_of_a_guest_that_applies_it(
     asyncio.run(early_stop.take(ctx, {early_stop.FIELD: hub_rule.VERSION}))
 
     async def current_guest(_pool: Any, _vm: str | None, feature: Any) -> bool:
-        assert feature.name == "EARLY-STOP-RULE"
+        assert feature.name == "WORK-THROUGH"
         return applies
 
     monkeypatch.setattr(early_stop, "current_guest", current_guest)
