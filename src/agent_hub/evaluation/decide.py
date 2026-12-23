@@ -14,6 +14,8 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    trigger a read (point 4). Nothing here reads GitHub. The hub-wide gates of the executor's assessor that refuse every
    request (`gates`: `assessment_unavailable` without `merge_executor`, `merge_criteria` without `merge_criteria_hub`
    or the hub's kept-constraints check) come first among the blockers and turn `merge` and `person` into `blocked`.
+   While the switch `finding_classes` is on, an open merge blocker of the pull request (`p.open_blockers`, read by the
+   same statement) is the blocker `merge_blockers`, as the executor's assessor asks it (ADR-2294).
    What the decision does not cover: the conditions of one merge request - its origin (a person's request, a merge
    order, the hub's own paths), the workgroup's own kept constraints (ADR-1316 D-7, `engine.HubAssessor.criteria`) and
    the grant, freeze and pin checks of the executor. So `merge` means "the pull request's own rules pass and no hub-wide
@@ -43,7 +45,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.merging.policy import Pinned
@@ -80,13 +82,16 @@ _OPEN = (
 _ROW = (
     "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
-    " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated)"
+    " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated), p.open_blockers"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
 """Step 2: the pull request, its repository and the kept facts of its head, by the pull request's key; the first 15
-columns are those of `engine._ROW` after its origin."""
+columns are those of `engine._ROW` after its origin, the last one (`p.open_blockers`) is its column after `p.number`,
+which the assessment asks only while the switch `finding_classes` is on (ADR-2294)."""
+OPEN_BLOCKERS = 20
+"""The index of `p.open_blockers` in `_ROW`."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -136,14 +141,25 @@ def gates(switches: Switches) -> tuple[str, ...]:
     return tuple(found)
 
 
-def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime, hub_gates: Sequence[str] = ()) -> Decision:
-    """The decision on `row` (the columns of `engine._ROW` after its origin) for the pull request's current head,
-    fail closed: a failed assessment is `unknown` with `assessment_failed`, a contradictory `merge` is `unknown`, and
-    the closed `hub_gates` (`gates`) come first among the blockers and turn `merge` and `person` into `blocked`."""
+def decision_of(
+    row: Sequence[Any],
+    repo: str,
+    base: str,
+    now: datetime,
+    hub_gates: Sequence[str] = (),
+    *,
+    classes: bool = False,
+) -> Decision:
+    """The decision on `row` (`_ROW`: the columns of `engine._ROW` after its origin, then the pull request's own) for
+    the pull request's current head, fail closed: a failed assessment is `unknown` with `assessment_failed`, a
+    contradictory `merge` is `unknown`, and the closed `hub_gates` (`gates`) come first among the blockers and turn
+    `merge` and `person` into `blocked`. With `classes` (the switch `finding_classes`, ADR-2294) an open merge blocker
+    of the pull request (`OPEN_BLOCKERS`) is the blocker `merge_blockers`, as the executor's assessor asks it."""
     head_sha = str(row[2])
     request = Pinned("", repo, int(row[14]), base, head_sha, engine.VERSION, 0, origin=ORIGIN, person=False)
+    blockers_read = row[OPEN_BLOCKERS] if len(row) > OPEN_BLOCKERS else None
     try:
-        inputs, _origin = engine.inputs_of((ORIGIN, *row[:15]), request, now)
+        inputs, _origin = engine.inputs_of((ORIGIN, *row[:15], blockers_read), request, now, classes=classes)
         found = assess(inputs)
     except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
         # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
@@ -161,13 +177,21 @@ def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime, hub_gat
     return Decision(verdict, assessed, _blockers(blockers))
 
 
-def decide_one(connection: Any, repo_id: UUID, number: int, now: datetime, hub_gates: Sequence[str] = ()) -> str:
+def decide_one(
+    connection: Any,
+    repo_id: UUID,
+    number: int,
+    now: datetime,
+    hub_gates: Sequence[str] = (),
+    *,
+    classes: bool = False,
+) -> str:
     """Assess one pull request and store its decision (steps 2 and 3); its verdict, or `not_open` for a pull request
     that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its decision)."""
     row = connection.execute(_ROW, (repo_id, number)).fetchone()
     if row is None or row[18] != "open" or not row[19]:
         return "not_open"
-    decision = decision_of(row, str(row[16]), str(row[17]), now, hub_gates)
+    decision = decision_of(row, str(row[16]), str(row[17]), now, hub_gates, classes=classes)
     connection.execute(
         _WRITE,
         (
@@ -193,6 +217,7 @@ def sweep(context: Any) -> dict[str, int]:
         return {}
     now = context.clock()
     hub_gates = gates(context.config.features)
+    classes = context.config.features.enabled(FINDING_CLASSES)
     with transaction(context.pool) as connection:
         rows = connection.execute(_OPEN, (*_after[0], BATCH)).fetchall()
     found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
@@ -201,7 +226,7 @@ def sweep(context: Any) -> dict[str, int]:
     for repo_id, number in found:
         try:
             with transaction(context.pool) as connection:
-                outcome = decide_one(connection, repo_id, number, now, hub_gates)
+                outcome = decide_one(connection, repo_id, number, now, hub_gates, classes=classes)
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome = "failed"

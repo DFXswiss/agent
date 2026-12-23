@@ -8,7 +8,9 @@
 - `assess`: the executor's job (never a request) reads, in one statement by the request's key, the request's origin,
   the pull request as the hub's reader keeps it (`hub.core_pull`, `hub.core_repo`) and the kept facts of its head
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
-  fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`).
+  fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). The same
+  statement reads the pull request's `open_blockers`; the assessment asks it only while the switch `finding_classes`
+  is on (ADR-2294).
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
@@ -39,7 +41,7 @@ from uuid import UUID
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
-from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
+from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
@@ -88,7 +90,8 @@ VERSION = _version()
 
 _ROW = (
     "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
-    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number"
+    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
+    " p.open_blockers"
     " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
@@ -118,8 +121,15 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
     return found.verdict == "merge" or (found.verdict == "person" and origin == PERSON)
 
 
-def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime) -> tuple[Inputs, str]:
-    """The assessment's inputs of the read row and the request's origin."""
+def _blockers(row: tuple[Any, ...]) -> int | None:
+    """The pull request's `open_blockers` (index 16 of `_ROW`); None when the row does not carry it."""
+    found = row[16] if len(row) > 16 else None
+    return found if isinstance(found, int) and not isinstance(found, bool) else None
+
+
+def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool = False) -> tuple[Inputs, str]:
+    """The assessment's inputs of the read row and the request's origin; `classes` is the switch `finding_classes`
+    (ADR-2294), which adds the open merge blockers of the pull request (`_blockers`) as a condition."""
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
     fresh = hubfacts.fresh(reads, now)
@@ -146,6 +156,8 @@ def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime) -> tuple[Inp
             conditions=conditions,
             unread=unread,
             release_gate=gate if isinstance(gate, str) else None,
+            classes=classes,
+            open_blockers=_blockers(row) if classes else None,
         ),
         str(origin),
     )
@@ -161,11 +173,14 @@ class HubAssessor:
         *,
         criteria_on_hub: bool = False,
         criteria: Criteria = no_kept_criteria,
+        classes: bool = False,
     ) -> None:
         self.pool = pool
         self.clock = clock
         self.criteria_on_hub = criteria_on_hub
         self.criteria = criteria
+        self.classes = classes
+        """The switch `finding_classes` (ADR-2294): on, an open merge blocker of the pull request holds the merge."""
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return VERSION
@@ -180,7 +195,7 @@ class HubAssessor:
             refused = None if row is None else self.criteria(connection, request)
         if row is None:
             return Assessment(False, "", VERSION, None, ("pull_unknown",))
-        inputs, origin = inputs_of(tuple(row), request, self.clock())
+        inputs, origin = inputs_of(tuple(row), request, self.clock(), classes=self.classes)
         found = assess(inputs)
         unread = found.verdict == "unknown" and found.first_failing == "facts"
         if unread and refused in (None, UNREAD):
@@ -211,6 +226,7 @@ def install(context: Any) -> bool:
         context.clock,
         criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
         criteria=criteria,
+        classes=features.enabled(FINDING_CLASSES),
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True

@@ -850,7 +850,9 @@ def test_every_statement_reads_by_key_or_one_index_range(
 def test_nothing_but_the_storage_names_the_new_tables() -> None:
     """With the switches off nothing reads or writes the records: no module of the hub but the storage names the new
     tables or columns, so every existing path behaves as before (the routes, operations and jobs come with their
-    parts, each behind its switch)."""
+    parts, each behind its switch). The merge assessment of the executor and the stored decision read
+    `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
+    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`)."""
     root = Path(agent_hub.__file__).parent
     names = re.compile(
         r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
@@ -861,7 +863,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         for path in root.rglob("*.py")
         if names.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
     )
-    assert found == ["records/store.py"]
+    assert found == ["evaluation/decide.py", "mergepolicy/assess.py", "mergepolicy/engine.py", "records/store.py"]
 
 
 def test_a_review_row_comes_from_a_comment_or_a_record(writer: psycopg.Connection[Any], scene: Scene) -> None:

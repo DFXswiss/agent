@@ -81,7 +81,7 @@ _PASS_KEYS = frozenset({"id", "result", "status"})
 _PASS_KEYS_V2 = _PASS_KEYS | {"provider", "model", "model_number", "prompt"}
 _NA_KEYS = frozenset({"id", "result", "evidence"})
 _OBJECT_KEYS = frozenset({"schema", "head", "passes", "defects", "lanes"})
-_OBJECT_KEYS_V2 = _OBJECT_KEYS | {"set_aside", "blocks_merge"}
+_OBJECT_KEYS_V2 = _OBJECT_KEYS | {"set_aside", "blocks_merge", "classes"}
 _SCHEMA_V2 = "a38-review/v2"
 # Reminder given to every pass lane when the base revision has REVIEW.md.
 # Extra sentences may follow. This is not a proof that a model obeyed it.
@@ -628,7 +628,37 @@ def _defect_reasons(payload: Mapping[str, Any]) -> list[str]:
         _add(reasons, "review defects must be 0")
     if has_flag and not second:
         _add(reasons, "review blocks_merge is only for the second run")
+    if payload.get("schema") == _SCHEMA_V2:
+        reasons.extend(_class_reasons(payload))
     return reasons
+
+
+CLASS_KEYS = ("merge_blocker", "task_todo", "hint")
+
+
+def _class_reasons(payload: Mapping[str, Any]) -> list[str]:
+    """The optional ``classes`` of a v2 block (ADR-2294).
+
+    Exactly ``CLASS_KEYS``, each an integer >= 0. The merge blockers are
+    ``defects``; a second run's ``blocks_merge`` is true exactly when one is
+    counted.
+    """
+    if "classes" not in payload:
+        return []
+    found = payload.get("classes")
+    if (
+        not isinstance(found, Mapping)
+        or set(found) != set(CLASS_KEYS)
+        or not all(_is_int(found[key]) and found[key] >= 0 for key in CLASS_KEYS)
+    ):
+        return ["review classes are malformed"]
+    defects = payload.get("defects")
+    if not _is_int(defects) or defects != found["merge_blocker"]:
+        return ["review classes do not match the defects"]
+    flag = payload.get("blocks_merge")
+    if type(flag) is bool and flag != (defects > 0):
+        return ["review classes do not match blocks_merge"]
+    return []
 
 
 def validate_declaration(

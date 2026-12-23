@@ -461,6 +461,23 @@ def cases() -> Iterator[tuple[str, str]]:  # noqa: PLR0915 - one list of cases
         comment(v1, record=[line.replace("Provider: agent", "Provider: someone") for line in v1_rec]),
     )
     yield "lanes-order-differs", comment(payload(lanes=[lane("logic-a"), lane("conformity-a")]), record=rec)
+    # the optional `classes` of a v2 block (ADR-2294): the count of each class, its merge blockers the `defects`
+    todos = {"merge_blocker": 0, "task_todo": 2, "hint": 1}
+    yield "classes-first", comment(payload(classes=todos))
+    yield "classes-second-todos", comment(payload(SECOND, classes=todos))
+    blockers = {"merge_blocker": 2, "task_todo": 1, "hint": 0}
+    yield "classes-second-blocking", comment(payload(SECOND, defects=2, blocks_merge=True, classes=blockers))
+    yield "classes-first-blocker", comment(payload(defects=1, classes=dict(todos, merge_blocker=1)))
+    yield "classes-defects-differ", comment(payload(SECOND, defects=1, blocks_merge=True, classes=blockers))
+    one = dict(todos, merge_blocker=1)
+    yield "classes-flag-differs", comment(payload(SECOND, defects=1, blocks_merge=False, classes=one))
+    yield "classes-key-missing", comment(payload(classes={"merge_blocker": 0, "task_todo": 1}))
+    yield "classes-key-extra", comment(payload(classes=dict(todos, other=0)))
+    yield "classes-negative", comment(payload(classes=dict(todos, hint=-1)))
+    yield "classes-bool", comment(payload(classes=dict(todos, task_todo=True)))
+    yield "classes-text", comment(payload(classes=dict(todos, merge_blocker="0")))
+    yield "classes-not-object", comment(payload(classes=[0, 2, 1]))
+    yield "classes-v1", comment(payload(schema="a38-review/v1", set_aside=None, classes=todos))
 
 
 def main() -> None:

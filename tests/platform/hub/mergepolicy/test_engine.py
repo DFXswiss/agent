@@ -19,7 +19,7 @@ import pytest
 
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
-from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -57,11 +57,12 @@ def row(
     built_head: str = HEAD,
     failure: str | None = None,
     built_at: Any = None,
+    open_blockers: int = 0,
 ) -> tuple[Any, ...]:
     """A row of `engine._ROW`."""
     built = NOW - timedelta(minutes=1) if built_at is None else built_at
     return (origin, "develop", head_ref, HEAD, built_head, facts, True, failure, built, built, None, "ok", None, None,
-            REPO_ID, 42)  # fmt: skip
+            REPO_ID, 42, open_blockers)  # fmt: skip
 
 
 class FakePool:
@@ -113,6 +114,31 @@ def test_the_read_is_one_statement_by_the_requests_key() -> None:
     pool = FakePool(row(stored(feature_facts(APP))))
     engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held).assess(request())
     assert pool.asked == [(engine._ROW, ("01a28a0c-0000-7000-8000-0000000000aa",))]
+
+
+@pytest.mark.parametrize(("classes", "blockers", "passes"), [(False, 2, True), (True, 0, True), (True, 2, False)])
+def test_an_open_merge_blocker_holds_the_merge_only_with_the_switch_on(
+    classes: bool, blockers: int, passes: bool
+) -> None:
+    """Switch `finding_classes` (ADR-2294): off, `p.open_blockers` changes nothing; on, an open merge blocker refuses
+    the request with `merge_blockers`, and none lets it pass as before."""
+    pool = FakePool(row(stored(feature_facts(APP)), open_blockers=blockers))
+    found = engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held, classes=classes).assess(
+        request()
+    )
+    assert found.passes is passes
+    assert found.reasons == (() if passes else ("merge_blockers",))
+    assert "p.open_blockers" in pool.asked[0][0]
+
+
+def test_the_count_of_open_blockers_is_read_only_with_the_switch() -> None:
+    """`inputs_of` hands the count to the assessment only with the switch on; a row without it is `unknown`."""
+    off, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW)
+    on, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW, classes=True)
+    short, _origin = engine.inputs_of(row(stored(feature_facts(APP)))[:16], request(), NOW, classes=True)
+    assert (off.classes, off.open_blockers) == (False, None)
+    assert (on.classes, on.open_blockers) == (True, 3)
+    assert (short.classes, short.open_blockers) == (True, None)
 
 
 @pytest.mark.parametrize(
@@ -279,6 +305,14 @@ def test_install_puts_the_assessor_in_place_and_keeps_the_writer() -> None:
     engine.uninstall()
     assert isinstance(policy.current(), policy.Unassessed)
     assert policy.writer() is writer
+
+
+def test_install_takes_the_switch_finding_classes_from_the_hubs_features() -> None:
+    assert engine.install(context(MERGE_EXECUTOR)) is True
+    assert cast(engine.HubAssessor, policy.current()).classes is False
+    assert engine.install(context(MERGE_EXECUTOR, FINDING_CLASSES)) is True
+    assert cast(engine.HubAssessor, policy.current()).classes is True
+    engine.uninstall()
 
 
 def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None:

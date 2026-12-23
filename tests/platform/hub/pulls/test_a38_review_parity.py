@@ -158,6 +158,44 @@ def test_a_review_2_keeps_the_model_of_its_pass_lanes() -> None:
     assert all(answer.model is None for answer in answers if answer.run == 1 or answer.result == "invalid")
 
 
+CLASSES = {
+    "classes-first": ((1, "no_defect", 0), []),
+    "classes-second-todos": ((2, "no_defect", 0), []),
+    "classes-second-blocking": ((2, "defects", 2), []),
+    "classes-first-blocker": ((1, "invalid", None), ["review defects must be 0"]),
+    "classes-defects-differ": ((2, "invalid", None), ["review classes do not match the defects"]),
+    "classes-flag-differs": ((2, "invalid", None), ["review classes do not match blocks_merge"]),
+    "classes-key-missing": ((1, "invalid", None), ["review classes are malformed"]),
+    "classes-key-extra": ((1, "invalid", None), ["review classes are malformed"]),
+    "classes-negative": ((1, "invalid", None), ["review classes are malformed"]),
+    "classes-bool": ((1, "invalid", None), ["review classes are malformed"]),
+    "classes-text": ((1, "invalid", None), ["review classes are malformed"]),
+    "classes-not-object": ((1, "invalid", None), ["review classes are malformed"]),
+    "classes-v1": ((1, "invalid", None), ["review declaration has unknown keys"]),
+}
+"""The answer and the reasons of the declaration of each comment with the optional `classes` (ADR-2294)."""
+
+
+@pytest.mark.parametrize("name", sorted(CLASSES))
+def test_the_classes_of_a_v2_block_count_the_merge_blockers_as_defects(name: str) -> None:
+    """A v2 block may count its findings per class (ADR-2294): its merge blockers are its `defects`, a second run's
+    `blocks_merge` is true exactly when one is counted, and anything else of the key makes the record invalid - in the
+    hub's copy and in the guard alike, whatever the switch `finding_classes` (the parsers read the comment alone)."""
+    body = (FIXTURES / f"{name}.txt").read_text(encoding="utf-8")
+    (run, result, defects), reasons = CLASSES[name]
+    answer = hub.read_comment(body)
+    assert answer is not None
+    assert (answer.run, answer.result, answer.defects) == (run, result, defects)
+    found = hub.declaration_reasons(body)
+    assert all(reason in found for reason in reasons)
+    if not reasons:
+        assert found == []
+    class_reasons = [reason for reason in found if reason.startswith("review classes")]
+    assert class_reasons == [reason for reason in reasons if reason.startswith("review classes")]
+    assert answer == guard_answer(body)
+    assert found == guard_reasons(body)
+
+
 def test_no_body_is_no_review() -> None:
     assert hub.read_comment(None) is None
     assert not hub.mixes_report_and_review(None)

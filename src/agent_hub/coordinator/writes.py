@@ -75,6 +75,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import identity, shared
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.features import FINDING_CLASSES
 from agent_hub.jobs import Job
 from agent_hub.modes import store as modes
 from agent_hub.pulls import a38_reviews
@@ -339,14 +340,15 @@ def _checked(state: machine.State, write: machine.Write, pull: tuple[Any, ...] |
     return True
 
 
-def _text(write: machine.Write, repo: str, number: int, base: str | None) -> str | None:
+def _text(write: machine.Write, repo: str, number: int, base: str | None, classes: bool = False) -> str | None:
     """The text of a comment write, None for one the hub's copy of the guard's parser does not read as a clean
-    review of the run and head (module docstring, `run_pass` step 1); the label has none."""
+    review of the run and head (module docstring, `run_pass` step 1); the label has none. `classes` is the switch
+    `finding_classes`: the record names the prompt the job gave (`texts.review_record`, ADR-2294)."""
     if write.kind == machine.CLOSING_COMMENT:
         return texts.hub_closing_comment(write, repo, number)
     if write.kind != machine.REVIEW_COMMENT:
         return ""
-    body = texts.review_record(write, repo, number, base)
+    body = texts.review_record(write, repo, number, base, classes=classes)
     read = a38_reviews.read_comment(body)
     if read is None or (read.run, read.head, read.result) != (write.run, write.head, machine.NO_DEFECT):
         return None
@@ -367,7 +369,7 @@ def _ended(state: machine.State, write_id: UUID, now: datetime, outcome: str | N
 Claimed = tuple[machine.Write, Target, str]
 
 
-def _claim(connection: Connection, task_id: UUID, now: datetime) -> Claimed | str | None:
+def _claim(connection: Connection, task_id: UUID, now: datetime, classes: bool = False) -> Claimed | str | None:
     """Step 1 for the task's first open write: the claimed write with its target and text, the outcome of a write
     ended at once (`stale`, `UNAVAILABLE`, `refused:record_invalid`), or None when nothing is to do (another
     transaction holds the row, the mode is off, no open write)."""
@@ -379,7 +381,7 @@ def _claim(connection: Connection, task_id: UUID, now: datetime) -> Claimed | st
     if write is None:
         return None
     pull = _pull(connection, task_id, state)
-    text = _text(write, cast(str, state.repo), cast(int, state.number), None if pull is None else pull[4])
+    text = _text(write, cast(str, state.repo), cast(int, state.number), None if pull is None else pull[4], classes)
     writer, repo = WRITER[0], cast(str, state.repo)
     outcome: str | None = None
     if not _checked(state, write, pull):
@@ -421,11 +423,11 @@ def _record(connection: Connection, task_id: UUID, write_id: UUID, outcome: str,
     modes.keep_hub_driver(connection, task, store.MODE, store.with_others(row[0], after.json(now)), now=now)
 
 
-def _one(pool: Any, task_id: UUID, now: datetime, writer: Any) -> str | None:
+def _one(pool: Any, task_id: UUID, now: datetime, writer: Any, classes: bool = False) -> str | None:
     """Steps 1 to 3 for the task's first open write; the name it is counted by, None when nothing was done."""
     try:
         with transaction(pool) as connection:
-            claimed = _claim(connection, task_id, now)
+            claimed = _claim(connection, task_id, now, classes)
         if not isinstance(claimed, tuple):
             return claimed
         write, target, text = claimed
@@ -439,10 +441,10 @@ def _one(pool: Any, task_id: UUID, now: datetime, writer: Any) -> str | None:
     return outcome
 
 
-def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
+def run_pass(pool: Any, now: datetime, writer: Any, *, classes: bool = False) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. A write the executor cannot make is ended visibly
     (`UNAVAILABLE`) and given back to the session (`machine._given_back`), so no task waits for a write nobody
-    makes."""
+    makes. `classes` is the switch `finding_classes` (`_text`)."""
     now = store.in_ms(now)
     with transaction(pool) as connection:
         rows = connection.execute(_OPEN, (store.MODE, Jsonb([{"claimed_at": None}]), _after[0], LIMIT)).fetchall()
@@ -455,7 +457,7 @@ def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
     _after[0] = tasks[-1] if tasks else store.FIRST
     counted: dict[str, int] = {}
     for task_id in tasks:
-        name = _one(pool, task_id, now, writer)
+        name = _one(pool, task_id, now, writer, classes)
         if name is not None:
             counted[name] = counted.get(name, 0) + 1
     return counted
@@ -463,7 +465,8 @@ def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
 
 def sweep(context: Any) -> dict[str, int]:
     """The job: one pass with the executor's writer (module docstring)."""
-    return run_pass(context.pool, context.clock(), WRITER[0])
+    classes = context.config.features.enabled(FINDING_CLASSES)
+    return run_pass(context.pool, context.clock(), WRITER[0], classes=classes)
 
 
 JOBS = (Job("coordinator.writes", INTERVAL_SECONDS, sweep),)

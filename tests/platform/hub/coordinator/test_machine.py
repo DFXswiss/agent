@@ -1602,3 +1602,32 @@ def test_the_review_1_subagent_answers_and_the_session_posts_its_comment() -> No
     assert texts.REVIEW2_ANSWER.format(run=1) in texts.run_prompt(1, REPO, 7, HEAD, None)
     assert texts.answers(1, REPO, None)
     assert not texts.answers(2, REPO, None)  # a Review 2 outside the policy keeps the job before it
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_the_review_prompts_name_the_classes_of_finding_only_with_the_switch(run: int) -> None:
+    """Switch `finding_classes` (ADR-2294): off, every review prompt is exactly as before; on, the fixed prompt of each
+    run ends with `CLASSES_PROMPT` - the to-do list first, the to-dos claimed done, the three classes, the closed list
+    of harms, the doubt rule, defects from before as tasks of their own and the review record - in the job, its scoped
+    Review 1, and the record the hub posts, which the guard copy still reads clean."""
+    order = _order("review_1", run=1) if run == 1 else _order("review_2", run=2, comments=(101,))
+    off, on = texts.text(order, REPO, 7), texts.text(order, REPO, 7, classes=True)
+    assert texts.CLASSES_PROMPT not in off
+    assert off == texts.text(order, REPO, 7, classes=False)
+    assert texts.run_prompt(run, REPO, 7, order.head, order.base) in off
+    assert texts.run_prompt(run, REPO, 7, order.head, order.base, classes=True) in on
+    assert on.count(texts.CLASSES_PROMPT) == 1
+    for word in ("task.todo_list", "merge_blocker", "task_todo", "hint", "false_rule", "security, data and money"):
+        assert word in texts.CLASSES_PROMPT
+    if run == 1:
+        scoped_on = texts.text(_order("review_1", run=1, scope=scoped()), REPO, 7, classes=True)
+        assert scoped_on.count(texts.CLASSES_PROMPT) == 1
+    write = machine.Write(make_id(), machine.REVIEW_COMMENT, HEAD, NOW, run=run, passes=1, model=_MODEL)
+    record_off = texts.review_record(write, REPO, 7, "develop")
+    record_on = texts.review_record(write, REPO, 7, "develop", classes=True)
+    assert texts.CLASSES_PROMPT.strip() not in record_off
+    assert record_on.count(texts.CLASSES_PROMPT.strip()) >= 2  # both lanes' prompts
+    for body in (record_off, record_on):
+        found = a38_reviews.read_comment(body)
+        assert found is not None
+        assert (found.run, found.head, found.result, found.defects) == (run, HEAD, "no_defect", 0)

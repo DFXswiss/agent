@@ -5,7 +5,8 @@ needs. The hub may not import `agent_cli` (00-overview.md section 5, `tests/plat
 the hub keeps its own copy, as the usage parsers of `agent_cli.usage` were copied for the platform. So the copy cannot
 drift, `tests/platform/hub/pulls/test_a38_review_parity.py` runs every comment of the shared fixture set
 `tests/platform/fixtures/a38_review_comments/` through this module and through `agent_cli.a38_review` and requires
-equal answers; `src/agent_cli/a38_review.py` is a protected path and nothing in it changes.
+equal answers; `src/agent_cli/a38_review.py` is a protected path and changes only together with this copy (the
+optional `classes` of a v2 block, ADR-2294, came to all three copies at once).
 
 `read_comment(body)` answers for one comment whether it is an A38 review comment and, if so, its run (1 or 2), the
 head it names and its result: `no_defect`, `defects` with their count, or `invalid` for a record the guard would not
@@ -70,8 +71,11 @@ _PASS_KEYS = frozenset({"id", "result", "status"})
 _PASS_KEYS_V2 = _PASS_KEYS | {"provider", "model", "model_number", "prompt"}
 _NA_KEYS = frozenset({"id", "result", "evidence"})
 _OBJECT_KEYS = frozenset({"schema", "head", "passes", "defects", "lanes"})
-_OBJECT_KEYS_V2 = _OBJECT_KEYS | {"set_aside", "blocks_merge"}
+_OBJECT_KEYS_V2 = _OBJECT_KEYS | {"set_aside", "blocks_merge", "classes"}
 _SCHEMA_V2 = "a38-review/v2"
+CLASS_KEYS = ("merge_blocker", "task_todo", "hint")
+"""The keys of the optional `classes` of a schema v2 block (docs/a38.md, "Review completion"; ADR-2294): the count of
+the findings of each class, `merge_blocker` equal to `defects`."""
 COMPLIANCE_PROMPT = (
     "Read CONTRIBUTING.md and REVIEW.md at the base revision. "
     "Review this pull request against those files and against the linked issue. "
@@ -549,7 +553,30 @@ def _defect_reasons(payload: Mapping[str, Any]) -> list[str]:
         _add(reasons, "review defects must be 0")
     if has_flag and not second:
         _add(reasons, "review blocks_merge is only for the second run")
+    if payload.get("schema") == _SCHEMA_V2:
+        reasons.extend(_class_reasons(payload))
     return reasons
+
+
+def _class_reasons(payload: Mapping[str, Any]) -> list[str]:
+    """The optional `classes` of a v2 block (ADR-2294): an object of exactly `CLASS_KEYS`, each an integer >= 0, whose
+    merge blockers are the block's `defects`, and for a second run `blocks_merge` true exactly when one is counted."""
+    if "classes" not in payload:
+        return []
+    found = payload.get("classes")
+    if (
+        not isinstance(found, Mapping)
+        or set(found) != set(CLASS_KEYS)
+        or not all(_is_int(found[key]) and found[key] >= 0 for key in CLASS_KEYS)
+    ):
+        return ["review classes are malformed"]
+    defects = payload.get("defects")
+    if not _is_int(defects) or defects != found["merge_blocker"]:
+        return ["review classes do not match the defects"]
+    flag = payload.get("blocks_merge")
+    if type(flag) is bool and flag != (defects > 0):
+        return ["review classes do not match blocks_merge"]
+    return []
 
 
 def validate_declaration(payload: Mapping[str, Any], *, head: str) -> list[str]:
