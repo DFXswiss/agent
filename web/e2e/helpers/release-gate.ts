@@ -233,18 +233,6 @@ function psql(connection: string, statement: string): string {
 }
 
 const q = (value: string): string => `'${value.replace(/'/g, "''")}'`;
-
-/** A UUIDv7, as the hub gives its rows (`new_id`): the hub's audit details of a pull request's row require one (the
- *  open-pull sweep's `pr.unattended` names the row's ID as `pull_id`), so a row written here never fails them. */
-function uuid7(): string {
-  const bytes = randomBytes(16);
-  const now = Date.now();
-  for (let index = 0; index < 6; index += 1) bytes[index] = Math.floor(now / 2 ** (8 * (5 - index))) % 256;
-  bytes[6] = (bytes[6]! & 0x0f) | 0x70;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = bytes.toString('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 const lanes = new Map<string, string>();
 
 /** The lane's database: of the test hubs' throwaway databases, the one that holds the deploy target `target`. */
@@ -271,7 +259,8 @@ function laneDatabase(target: string): string {
 export const sql = (target: string, statement: string): string => psql(laneDatabase(target), statement);
 
 /** The release pull request staging -> main of dfxswiss/agent as the hub's reader keeps it, open, with its merge facts
- *  (in the lane of the deploy target `target`). */
+ *  (in the lane of the deploy target `target`). Both rows take a UUIDv7 as the hub gives its rows (`new_id`): the
+ *  open-pull sweep audits the pull request's row as `pr.unattended` with its ID as `pull_id`, which must be one. */
 export function releasePull(target: string, org: string, head: string, tree: string = TREE): void {
   sql(
     target,
