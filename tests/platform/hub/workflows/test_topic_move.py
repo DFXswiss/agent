@@ -293,36 +293,57 @@ def test_a_status_whose_archive_is_taken_back_leaves_the_move(desk: Desk, monkey
     assert _held(desk, late) == [a1]
 
 
-NO_FIGURES = {"moved": None, "pending": None, "pending_more": None}
-"""The counts of a move as a caller who does not read every workgroup of the organization gets them (invariant 2)."""
-
-
-def test_a_member_who_reads_no_workgroup_learns_the_state_but_no_figure(desk: Desk) -> None:
-    """Invariant 2 (ADR-906 section 12): no count tells of a task a person cannot read. A member of the organization
-    without access to its workgroup reads the move's state, times, attempts and reason - the configuration is the
-    members' - but not how many tasks it moved or has left, which are tasks of that workgroup."""
+def test_a_member_who_reads_no_workgroup_learns_nothing_of_the_move(desk: Desk) -> None:
+    """Invariant 2 (ADR-906 section 12): nothing tells of a task a person cannot read. A move exists only when a change
+    left a task to move, so a member of the organization without access to its workgroup reads no move at all - null,
+    as for a topic that never had one, in the move's read and in the topic's `move_state` -, while a reader of the
+    workgroup, which holds every task of the topic, reads the move with its figures."""
     subject, tasks, _new, _own = _changed(desk, count=3)
     outsider = desk.scene.world.user()
     desk.scene.world.join(desk.scene.draft, outsider)
     assert outsider.browser.get(f"/v1/tasks/{tasks[0]}").status_code == 404
-    read = _read(desk, subject, outsider)["move"]
-    assert {name: read[name] for name in NO_FIGURES} == NO_FIGURES
-    assert (read["state"], read["attempts"], read["reason"]) == ("running", 0, None)
-    # a reader of the workgroup, which holds every task of the topic, gets the figures
-    assert _read(desk, subject)["move"]["pending"] == 3
+    assert _read(desk, subject, outsider) == {"topic_id": subject, "move": None}
+    assert _work(desk, subject, outsider)["move_state"] is None
+    read = _read(desk, subject)["move"]
+    assert (read["state"], read["pending"]) == ("running", 3)
+    assert _work(desk, subject, desk.scene.reader)["move_state"] == "running"
 
 
-def test_a_reader_of_one_of_two_workgroups_learns_no_figure(desk: Desk) -> None:
-    """A topic's tasks may stand in every workgroup of the organization; a reader of one of two workgroups gets no
-    figure, an admin who reads both gets them (invariant 2)."""
+def test_a_reader_of_one_of_two_workgroups_learns_nothing_of_the_move(desk: Desk) -> None:
+    """A topic's tasks may stand in every workgroup of the organization; a reader of one of two workgroups reads no
+    move, an admin who reads both reads it with its figures (invariant 2)."""
     subject = _changed(desk, count=2)[0]
     hidden = second_wg(desk)
     capture(desk, actor=desk.scene.admin, wg=hidden)
-    read = _read(desk, subject)["move"]
-    assert {name: read[name] for name in NO_FIGURES} == NO_FIGURES
-    assert read["state"] == "running"
+    assert _read(desk, subject)["move"] is None
+    assert _work(desk, subject, desk.scene.reader)["move_state"] is None
     both = _read(desk, subject, desk.scene.admin)["move"]
-    assert (both["moved"], both["pending"], both["pending_more"]) == (0, 2, False)
+    assert (both["state"], both["moved"], both["pending"], both["pending_more"]) == ("running", 0, 2, False)
+
+
+def test_the_retry_tells_an_admin_nothing_the_read_withholds(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The retry tells as much as the read - `404` for a topic without a move, a retry for a failed one -, and it needs
+    `org:admin`: an admin reads every workgroup of the organization (ADR-058), also one that joins after a workgroup
+    the founder alone created, so every caller of the retry reads the move (invariant 2)."""
+    old, (a1, _a2) = _flow(desk)
+    new, (b1, _b2) = _flow(desk)
+    empty, holding = topic(desk), topic(desk)
+    for subject in (empty, holding):
+        assert assign(desk, subject, old.id).status_code == 200
+    hidden = second_wg(desk)
+    task = capture(desk, actor=desk.scene.admin, wg=hidden)
+    assert fields(desk, task, {"topic_id": holding, "status_id": a1}, actor=desk.scene.admin).status_code == 200
+    for subject in (empty, holding):
+        assert assign(desk, subject, new.id, {a1: b1}).status_code == 200
+    _exhausted(desk, monkeypatch, holding)
+    later = desk.scene.world.user()
+    desk.scene.world.join(desk.scene.draft, later, role="admin")
+    assert later.browser.get(f"/v1/tasks/{task}").status_code == 200
+    assert _read(desk, holding, later)["move"]["state"] == "failed"
+    assert refusal(_retry(desk, empty, later))[:2] == (404, "not_found")
+    response = _retry(desk, holding, later)
+    assert response.status_code == 200, response.text
+    assert (response.json()["move"]["state"], response.json()["move"]["pending"]) == ("running", 1)
 
 
 def _work(desk: Desk, subject: str, actor: Any) -> Json:
