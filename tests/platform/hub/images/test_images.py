@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.centralbuilds.loop import MAX_PLACEMENTS
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.images import jobs, store
@@ -426,10 +427,10 @@ def test_a_late_report_of_an_ended_build_answers_its_state(bench: Bench) -> None
 
 def test_a_refused_build_waits_without_the_refusing_device_until_its_fourth_placement(bench: Bench) -> None:
     build_id = bench.order()["build"]["id"]
-    for placement in range(1, store.MAX_PLACEMENTS + 1):
+    for placement in range(1, MAX_PLACEMENTS + 1):
         bench.place(build_id)
         answer = bench.report(build_id, "failed", reason="refused").json()
-        if placement < store.MAX_PLACEMENTS:
+        if placement < MAX_PLACEMENTS:
             assert answer == {"state": "waiting"}
             assert bench.state(build_id) == ("waiting", "refused", bench.device.id, placement)
     assert bench.state(build_id)[:2] == ("failed", "refused")

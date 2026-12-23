@@ -398,7 +398,7 @@ class Scene:
             "checked": (store._CHECKED, (now, build)),
             "claim": (store._CLAIM, (build, "placed", 1)),
             "one build of its device, claimed": (store._MINE_LOCKED, (build, device, device)),
-            "kind lock": (store._KIND_LOCK, (store.PUBLISH_LOCK, "golden")),
+            "kind lock": (centralbuilds.TRY_BUILD_LOCK, (store.PUBLISH_LOCK, "golden")),
             "same kind and commit": (store._SAME, ("golden", "0" * 40)),
             "supersede": (store._SUPERSEDE, (now, "work", build)),
             "tasks of builds": (store._TASKS, (tasks,)),

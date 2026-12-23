@@ -39,6 +39,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
+from agent_hub.centralbuilds.loop import MAX_PLACEMENTS
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -79,7 +80,7 @@ class ReportRequest(Closed):
     refused - with the attempt it reports on (`placements`, `store.Report`)."""
 
     event: Literal["started", "built", "failed", "stored", "refused"]
-    placements: Annotated[StrictInt, Field(ge=1, le=store.MAX_PLACEMENTS)]
+    placements: Annotated[StrictInt, Field(ge=1, le=MAX_PLACEMENTS)]
     reason: Literal["exit", "timeout", "oversized", "refused", "image_mismatch", "image_incomplete"] | None = None
     sha256: Annotated[StrictStr, Field(pattern=SHA256_PATTERN)] | None = None
     size_bytes: Annotated[StrictInt, Field(ge=1, le=store.MAX_BYTES_BOUNDS[1])] | None = None

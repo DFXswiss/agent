@@ -113,6 +113,7 @@ import psycopg
 
 from agent_hub import vm_size
 from agent_hub.audit.recorder import unchanged
+from agent_hub.centralbuilds.loop import MAX_PLACEMENTS  # placements of one build at most, as a central build's
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError, busy
@@ -139,8 +140,6 @@ DEVICE_FEATURE = "vm.image_build"
 """Announced by a runner device that carries out the builds of `GET /v1/device/images` (ML-05, second part)."""
 EXECUTOR_FEATURE = "central.images"
 """Announced by a central executor that keeps images and serves them on its archive channel (ML-05, second part)."""
-MAX_PLACEMENTS = 4
-"""Placements of one build at most, as a central build's (ADR-538 section 4c point 3)."""
 KEPT = 2
 """The published images of a kind that are not retired: the current one and the one before (the golden clean-up of
 today's runner keeps the same two, `agent_runner.vm.golden_cleanup`)."""
@@ -195,8 +194,6 @@ _MINE = _ONE + " AND (device_id = %s OR executor_id = %s)"
 """The build only for its device or its executor: every other caller learns nothing of it (`404`)."""
 _MINE_LOCKED = _MINE + " FOR UPDATE SKIP LOCKED"
 """A report's claim of its build, never waiting: a row another transaction holds is not returned (`report`)."""
-_KIND_LOCK = "SELECT pg_try_advisory_xact_lock(%s::int4, hashtext(%s))"
-"""The transaction lock of a kind's orders (`ORDER_LOCK`) or publications (`PUBLISH_LOCK`), only when free."""
 _SAME = (
     f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE kind = %s AND source_commit = %s"
     " AND state NOT IN ('failed', 'superseded')"
@@ -471,7 +468,9 @@ def serves(connection: Connection, executor: UUID, root_key: bytes, now: datetim
 
 def _kind_lock(connection: Connection, key: int, kind: str) -> bool:
     """The kind's transaction lock `key` (`ORDER_LOCK`, `PUBLISH_LOCK`) when it is free; False while it is held."""
-    return bool(cast(tuple[Any, ...], connection.execute(_KIND_LOCK, (key, kind)).fetchone())[0])
+    from agent_hub.centralbuilds.store import TRY_BUILD_LOCK  # noqa: PLC0415 - the build loop imports the scheduler
+
+    return bool(cast(tuple[Any, ...], connection.execute(TRY_BUILD_LOCK, (key, kind)).fetchone())[0])
 
 
 # -- the order ------------------------------------------------------------------------------------------------------
