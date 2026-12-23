@@ -35,9 +35,10 @@ from pydantic import ValidationError
 
 from agent_core import signing
 from agent_core.signing import HubSigner
-from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_encode, format_time
 from agent_hub.launcher import models, orders
 from agent_hub.launcher.models import PARAMS
+from agent_runner import identity as runner_identity
 from agent_runner.sync.http import RETRY_AFTER_MAX_S
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -347,8 +348,11 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     assert found_sizes
     assert set(found_sizes) == {launcher_size}
     assert _go_value(source, "BootMax") == str(models.BOOT_MAX)
+    boot_short = re.search(r"len\(bootText\) < (\d+)", source)
     boot_text = re.search(r"len\(bootText\) > (\d+)", source)
+    assert boot_short, "orders.go bounds no boot text from below"
     assert boot_text, "orders.go bounds no boot text"
+    assert int(boot_short.group(1)) == definitions["boot"]["minLength"]
     assert int(boot_text.group(1)) == definitions["boot"]["maxLength"]
     state = (ROOT / "launcher/internal/state/state.go").read_text(encoding="utf-8")
     report = definitions["report"]["properties"]
@@ -439,6 +443,118 @@ def test_the_launchers_names_and_patterns_are_their_sources() -> None:
     )
     for path, name, definition in copies:
         assert _go_pattern(source[path], name) == definition["pattern"], (path, name)
+
+
+def _go_routes(agent: str) -> set[tuple[str, str]]:
+    """The method and the path of every call of the hub in agent.go, a Go variable in a path as `{<variable>}`."""
+    targets = {name: _go_value(agent, name).strip('"') for name in ("ReportTarget", "OrdersTarget")}
+    found: set[tuple[str, str]] = set()
+    for method, expression in re.findall(r'\.Hub\.Call\(ctx, "([A-Z]+)", ([^,]+),', agent):
+        path = ""
+        for raw in expression.split("+"):
+            part = raw.strip()
+            if part in targets:
+                path += targets[part]
+            elif part.startswith('"'):
+                path += part.strip('"')
+            else:
+                path += "{" + part + "}"
+        found.add((method, path))
+    return found
+
+
+def test_the_launchers_calls_of_the_hub_are_the_hubs() -> None:
+    """What the launcher copies of the hub's API: the method and path of its three routes (`contracts/api/INDEX.json`,
+    the path parameter by its name there), the fields of their answers it reads, the signature headers and the time
+    forms (`agent_core.signing`, `agent_hub.crypto.encoding`), the largest integer of the canonical form, the code it
+    puts in place of an unreadable error code (`error_code` of `contracts/common.json`) and its version before the
+    release build sets one (the report's `version`)."""
+    launcher = ROOT / "launcher/internal"
+    agent = (launcher / "agent/agent.go").read_text(encoding="utf-8")
+    client = (launcher / "hub/client.go").read_text(encoding="utf-8")
+    index = json.loads((ROOT / "contracts/api/INDEX.json").read_text(encoding="utf-8"))["endpoints"]
+    routes = {(row["method"], row["path"]) for row in index if row["path"].startswith("/v1/device/launcher/")}
+    assert _go_routes(agent) == routes
+    answers = (
+        ("device-launcher-report.response", "open_orders"),
+        ("device-launcher-orders.response", "orders"),
+        ("device-launcher-orders.response", "report_s"),
+        ("device-launcher-result.response", "state"),
+    )
+    for schema, field in answers:
+        assert f'json:"{field}"' in agent, field
+        api = json.loads((ROOT / "contracts/api" / f"{schema}.json").read_text(encoding="utf-8"))
+        assert field in api["properties"], (schema, field)
+    sent = re.findall(r'request\.Header\.Set\("(Agent-[\w-]+)"', client)
+    read = re.findall(r'header\.Values\("(Agent-[\w-]+)"\)', client)
+    assert [name.lower() for name in sent] == [
+        signing.HEADER_KEY,
+        signing.HEADER_TIME,
+        signing.HEADER_NONCE,
+        signing.HEADER_SIGNATURE,
+    ]
+    assert [name.lower() for name in read] == [
+        signing.HEADER_HUB_KEY,
+        signing.HEADER_HUB_TIME,
+        signing.HEADER_HUB_SIGNATURE,
+    ]
+    # Go's layouts are its reference time written in the form; the hub writes that time in its own form
+    reference = datetime(2006, 1, 2, 15, 4, 5, tzinfo=UTC)
+    assert set(re.findall(r'"(2006-01-02T[^"]*)"', client)) == {signing.format_time(int(reference.timestamp()))}
+    contract_times = {
+        layout
+        for name in ("orders/orders.go", "report/report.go", "watchdog/evidence.go")
+        for layout in re.findall(r'"(2006-01-02T[^"]*)"', (launcher / name).read_text(encoding="utf-8"))
+    }
+    assert contract_times == {format_time(reference)}
+    canonical_go = (launcher / "orders/canonical.go").read_text(encoding="utf-8")
+    canonical = re.search(r"^const maxSafe = 1<<(\d+) - 1$", canonical_go, re.M)
+    assert canonical, "canonical.go names no maxSafe"
+    assert (1 << int(canonical.group(1))) - 1 == MAX_SAFE_INTEGER
+    common = json.loads((ROOT / "contracts/common.json").read_text(encoding="utf-8"))["$defs"]
+    unknown = re.search(r'refused\.Error = "(\w+)"', client)
+    assert unknown, "client.go names no code for an unreadable error"
+    assert re.fullmatch(common["error_code"]["pattern"], unknown.group(1))
+    main = (ROOT / "launcher/cmd/agent-launcher/main.go").read_text(encoding="utf-8")
+    version = re.search(r'^var version = "([^"]+)"$', main, re.M)
+    report = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["report"]["properties"]
+    assert version, "main.go names no version"
+    assert re.fullmatch(report["version"]["pattern"], version.group(1))
+
+
+def test_the_launchers_files_are_the_runners_and_the_installations() -> None:
+    """The files the launcher shares: the identity files in the runner's format (`agent_runner.identity`: the file
+    names, the platform kind, the key ID of a device), and what `images/launcher/install.sh` writes and creates (the
+    configuration's path, schema and fields, the directories of the home) and `stall-rehearsal.sh` reads (the log)."""
+    config = (ROOT / "launcher/internal/config/config.go").read_text(encoding="utf-8")
+    assert f'filepath.Join(dir, "{runner_identity.DEVICE_FILE}")' in config
+    assert f'filepath.Join(dir, "{runner_identity.KEYS_DIR}", "{runner_identity.KEY_FILE}")' in config
+    kind = re.search(r'device\.Kind != "(\w+)"', config)
+    assert kind, "config.go checks no device kind"
+    assert kind.group(1) in runner_identity.DEVICE_KINDS
+    go_key = re.search(r'KeyID:\s+"([^"]+)" \+ strings\.ReplaceAll\(device\.DeviceID, "-", ""\)', config)
+    runner_source = inspect.getsource(runner_identity)
+    runner_key = re.search(r'return "([^"]+)" \+ uuid\.UUID\(self\.device_id\)\.hex', runner_source)
+    assert go_key, "config.go builds no key ID"
+    assert runner_key, "agent_runner.identity builds no key ID"
+    assert go_key.group(1) == runner_key.group(1)
+    install = (ROOT / "images/launcher/install.sh").read_text(encoding="utf-8")
+    settings = re.search(r'^settings="([^"]+)"$', install, re.M)
+    written = re.search(r'^(\{"schema":"([^"]+)",.*\})$', install, re.M)
+    fields = re.search(r"^type Config struct \{(.*?)\n\}", config, re.M | re.S)
+    assert settings, "install.sh names no settings directory"
+    assert written, "install.sh writes no configuration"
+    assert fields, "config.go has no Config"
+    assert _go_value(config, "Path") == f'"{settings.group(1)}/config.json"'
+    assert _go_value(config, "Schema") == f'"{written.group(2)}"'
+    assert re.findall(r'"(\w+)":', written.group(1)) == re.findall(r'json:"(\w+)"', fields.group(1))
+    made = set(re.findall(r'"\$root\$home/([\w/]+)"', install))
+    joined = set(re.findall(r'filepath\.Join\(c\.Home, "([\w.]+)"\)', config))
+    assert made == (joined - {"launcher.log"}) | {f"identity/{runner_identity.KEYS_DIR}"}
+    rehearsal = (ROOT / "images/launcher/stall-rehearsal.sh").read_text(encoding="utf-8")
+    log = re.search(r"^log=\$home/(\S+)$", rehearsal, re.M)
+    assert log, "stall-rehearsal.sh reads no log"
+    assert log.group(1) in joined
 
 
 def test_the_contract_names_where_the_boot_data_land() -> None:
