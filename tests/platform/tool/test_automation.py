@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automation import catalog
+from agent_hub.automation import catalog, store
 from agent_platform import automation, taskhistory
 from agent_platform import work as platform_work
 from agent_platform.account import Account
@@ -261,8 +261,35 @@ def test_the_list_prints_the_hub_s_number_of_live_rules_and_null_from_a_hub_of_b
 
     assert listed({**told, "live": 345}) == {**told, "live": 345}
     assert listed(told) == {**told, "live": None}
-    for odd in (-1, 1.5, "9", True, None):
+    for edge in (0, 2001):
+        assert listed({**told, "live": edge}) == {**told, "live": edge}
+    for odd in (-1, 2002, 1.5, "9", True, None):
         assert listed({**told, "live": odd}) == {**told, "live": None}
+
+
+def test_each_figure_is_bounded_as_the_contract_bounds_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every figure of `automation list` is a count from 0 to the contract's maximum, the hub's `STORED_MAX` + 1 (its
+    count reads at most that many rows); one out of form is null, the other figures stay as the hub names them."""
+    contract = Path(__file__).resolve().parents[3] / "contracts" / "api" / "org-rules.response.json"
+    schema = json.loads(contract.read_text(encoding="utf-8"))
+    bounds = schema["properties"]["figures"]["properties"]
+    assert automation.FIGURE_MAX == store.STORED_MAX + 1
+    assert {name: bounds[name]["maximum"] for name in automation.FIGURES} == dict.fromkeys(
+        ("enabled", "disabled", "archived", "live"), automation.FIGURE_MAX
+    )
+    _events(monkeypatch, [])
+    told = {"enabled": 7, "disabled": 2, "archived": 30, "live": 9}
+
+    def listed(figures: dict[str, Any]) -> Any:
+        page: dict[str, Any] = {"rules": [], "next_before": None, "figures": figures}
+        page.update(full=False, full_reason=None)
+        return automation.rule_list(Hub({"GET /v1/orgs/": page}), ORG)["figures"]  # type: ignore[arg-type]
+
+    for name in ("enabled", "disabled", "archived"):
+        for edge in (0, 2001):
+            assert listed({**told, name: edge}) == {**told, name: edge}
+        for odd in (-1, 2002, 1.5, "9", True, None):
+            assert listed({**told, name: odd}) == {**told, name: None}
 
 
 def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> None:
