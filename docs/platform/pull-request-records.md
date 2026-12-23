@@ -171,11 +171,10 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
 - The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.
 - The decision keeps what the record check decided (the detail `review_record` of the decision's audit row), and a repetition of the registration answers exactly that: a reason only where the record check decided it, never one derived anew from later facts.
-- The first step writes no row of `hub.core_review` and no review column of `hub.core_pull`.
-  From the step "The record decides" on, and only while `records_decide` is on, the record writes them and the reader no longer parses review comments (DFXswiss/agent#2296).
-  Without that switch an accepted record writes only `hub.pull_record`, `hub.pull_finding` and the counts.
-  Every read that names review comments reads only rows with a comment ID (`reviews` of the pull request's answer, the findings of the coordinator's Review 1 scope), so a row with a record as its source is never taken for a comment.
-  The step in which the record decides is a change of its own (DFXswiss/agent#2296); `agent_hub.operations.review_records.record` names the place where it is called.
+- While the switch `records_decide` is on, the record decides in the transaction that stores it: right after `agent_hub.records.store.insert_record`, `agent_hub.operations.review_records.record` calls `agent_hub.records.store.decide_review` (DFXswiss/agent#2296).
+  It writes the row of `hub.core_review` with the record as its source and the review columns of `hub.core_pull` (section "What follows a record instead of a comment"); the frame `pulls` goes out after the commit when the columns changed.
+  Off, the record writes no row of `hub.core_review` and no review column of `hub.core_pull`: the review comment alone keeps writing them; an accepted record then writes only `hub.pull_record`, `hub.pull_finding` and the counts.
+  Every read that names review comments reads only rows with a comment ID (`reviews` of the pull request's answer, the reviewed head and the findings of the coordinator's Review 1 scope), so a row with a record as its source is never taken for a comment.
 - Nothing compares a comment with a record (the owner's hard switch, section "The order").
   The first step built such a comparison where the second of the two arrived, with the counters `record_agreed` and `record_differed` of `hub.core_pull` and the field `counts.agreement` of the Agent API.
   It ends in the repository's way for ending code and contract fields: its code goes, the field leaves the contract with a record of the change under `contracts/changes/`, and the page shows no agreement.
@@ -215,7 +214,7 @@ The hub's notices for cancelled and hand-started runs of the guard's workflow ar
 
 ### What follows a record instead of a comment
 
-- The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction that stores it; the reader parses no review comment into them any more.
+- The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction of the registration that stores it (`agent_hub.records.store.decide_review`, called by check H3f); the reader parses no review comment into them any more.
   A comment without a record counts for nothing; rows of comments parsed before stay as history and authorize nothing.
   Each run counts the record of the current head, so a pull request that returns to an earlier head counts that head's records again; the counts of the review columns count every record of the pull request.
 - The light checks of a head start when the hub stored the Review 1 record of that head without a merge blocker: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
