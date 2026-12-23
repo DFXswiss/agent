@@ -41,8 +41,10 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan
   request, (6) a ban of all change or work; everything else is work. A question sentence counts as a request for
   work only in the listed request forms: "can/could/would/will you", "would you mind / do you mind / would you be able
-  to", a German verb in the second person with "du" or "ihr" that is no auxiliary or modal, "kannst/könntest/würdest/
-  magst du", a tag question after an imperative, and a work clause after "then/dann/danach/anschliessend". A request
+  to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte,
+  ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
+  That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`)
+  and no verb that asks for an answer. A request
   for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
   fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued -
   this is the one place where the rule leans to answer-only, because every question would otherwise count as work.
@@ -185,8 +187,10 @@ _DE_ANSWER = (
 )
 """A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen",
 "empfehlen", "prüfen, ob ...", "schau, ob ...")."""
-_TAG = r",\s(?:ok|okay|alright|right|please|bitte|ja|oder)\?"
-"""A tag that closes a sentence with a question mark without making it a question ("fix the login bug, ok?")."""
+_TAG = r",\s(?:ok|okay|alright|please|bitte|ja)\?"
+"""A tag that closes an imperative with a question mark without making it a question ("fix the login bug, ok?"): ok,
+okay, alright, please, bitte, ja. "oder" and "right" close statements and questions ("passt das so, oder?", "looks good,
+right?") and are no such tag."""
 _NO_QUESTION = rf"(?:(?![^.;!?]{{0,4000}}\?)|(?=[^.;!?]{{0,4000}}?{_TAG}))"
 """After the start of a clause: its sentence does not end with a question mark, or its question mark only closes a tag
 (`_TAG`). A question sentence asks for no work whatever opens it and whatever conjunctions or commas it holds; only a
@@ -196,8 +200,9 @@ _DE_AUXILIARY = (
     r"|meinst|findest|glaubst|denkst|verstehst|kennst|habt|seid|werdet|wollt|müsst|könnt|sollt|dürft|wisst|kennt"
     r"|meint|findet|glaubt|denkt|seht)\s"
 )
-"""German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of an opinion
-("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "meinst du ...?")."""
+"""German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of perception, opinion
+or need ("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "siehst du ...?", "meinst du ...?", "brauchst du
+...?")."""
 _FILLER = (
     r"(?:(?:please|just|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst"
     r"|erst|mal|kurz|und|aber|sowie|danach)\s){0,3}"
@@ -215,7 +220,7 @@ _NOT_WORK = (
     r"|du|ihr|sie|er|mein\w*|unser\w*|dein\w*|kein\w*|nicht|nichts|nie|danke|ja|nein|weil|da|wenn|falls|mit|ohne"
     r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|brich|warte|prüf\w*|überprüf\w*|lies|analysier\w*"
     r"|has|have|had|hasn't|haven't|hadn't|that's|enough|hast|habt|wird|wirst|werden|woran|worum|wofür|womit|wozu"
-    r"|woher|wohin|wieviel|alright|right|oder)\b|(?:please|bitte)\?"
+    r"|woher|wohin|wieviel|alright|oder)\b|(?:please|bitte)\?"
     f"|{_ANSWER}|{_DE_ANSWER}\\b"
     f"|(?:make|write|create|draft|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
     f"|\\w+\\snichts\\b|\\w+{_NOT_YET}"
@@ -233,7 +238,7 @@ _WORK_CLAUSE = (
     r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
     f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
     r"|(?:^|[.;:!?,]\s)(?:bitte\s)?"
-    f"(?!{_DE_AUXILIARY})\\w+(?:st\\sdu|t\\sihr)\\b(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
+    f"(?!{_DE_AUXILIARY}|{_DE_ANSWER})\\w+(?:st\\sdu|t\\sihr)\\b(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
     r")"
 )
 """A clause of the instruction that asks for work, decided the strict way:
@@ -248,7 +253,8 @@ _WORK_CLAUSE = (
   "..., would you?" are one), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that
   asks for an answer in its sentence (`_DE_ANSWER`);
 - a German question that opens with a verb in the second person with "du" or "ihr" ("behebst du ...?", "übernimmst du
-  das?") that is no auxiliary, modal or verb of an opinion (`_DE_AUXILIARY`), without a verb that asks for an answer.
+  das?") that is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks
+  for an answer (`_DE_ANSWER`: "erklärst du ...?", "schaust du, ob ...?"), without such a verb later in its sentence.
 
 A sentence whose question mark only closes a tag (`_TAG`: "fix the login bug, ok?") is no question: its clauses count
 as usual. Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or

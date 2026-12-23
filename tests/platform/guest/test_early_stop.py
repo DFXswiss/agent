@@ -353,6 +353,17 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         # ... and a request in the third person or the passive is read as a question (the stated limit)
         ("Is someone going to fix this?", True),
         ("Wird das noch behoben?", True),
+        # Review 1 at 7ad055e: a German verb in the second person that asks for an answer is no request for work, and
+        # "oder" / "right" close a question, not an imperative
+        ("Erklärst du mir den Fehler?", True),
+        ("Zeigst du mir, wo der Fehler liegt?", True),
+        ("Sagst du mir, ob der Build grün ist?", True),
+        ("Empfiehlst du Postgres?", True),
+        ("Schaust du, ob der Build grün ist?", True),
+        ("Passt das so, oder?", True),
+        ("Looks good, right?", True),
+        ("Fix it, ok?", False),
+        ("Mach das, ja?", False),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
