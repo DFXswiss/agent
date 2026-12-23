@@ -36,6 +36,7 @@ jobs:
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       AGENT_HUB_VOLUME_REPORT: volume-report.json
+      AGENT_HUB_V39_REPORT: v39-report.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,11 +77,22 @@ jobs:
             python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
           fi
           pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
-      - run: make platform-volume
-      # also after a failed or timed-out test: the report names every call's figures and the machine baseline
+      # The report names the measured commit from GITHUB_SHA (`head()` of test_hub_calls_at_volume.py). In a dispatched
+      # run that is the newest commit of the branch the run was dispatched from, not the checked-out `ref`, so the step
+      # sets it to the commit it checked out.
+      - name: The volume tests
+        run: GITHUB_SHA="$(git rev-parse HEAD)" make platform-volume
+      # also after a failed or timed-out test: the reports name every call's figures and the machine baseline
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: hub-volume-report
-          path: volume-report.json
+          path: |
+            volume-report.json
+            v39-report.json
           if-no-files-found: warn
+      # The test database's log, with what scripts/ci_postgres_observe.sql made it record (flush times, lock waits,
+      # statements of 50 ms or more); the container runs outside GitHub's service handling, so nothing prints it else.
+      - name: The log of the test database
+        if: always()
+        run: docker logs postgres 2>&1 | tail -n 5000
