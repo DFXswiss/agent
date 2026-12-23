@@ -15,6 +15,8 @@ and a request without an admin get nothing. No central executor and no relay exi
 
 from __future__ import annotations
 
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -1466,3 +1468,47 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{first}").json()
     assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "deleted")]
     assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
+
+
+ONE_PENDING = (
+    Path(__file__).resolve().parents[4]
+    / "src/agent_hub/db/migrations/20261223194021_subscription_transfer_item_one_pending.sql"
+).read_text(encoding="utf-8")
+
+
+def test_the_reservation_migration_keeps_the_newest_pending_item_and_counts_the_ended_ones(desk: Any) -> None:
+    """Review 2 of #2334 at 0246740c, finding 5: the backfill of `20261223194021_subscription_transfer_item_one_pending`
+    on the real store. Before its unique index, a further subscription could be reserved by several pending items of
+    several jobs; the migration keeps the newest one (`updated_at`, then `transfer_id`), ends every older one as a start
+    releases it (`failed`, `released`) and counts each in its own job (`failed`), so the index can be built. Run here on
+    a store whose index is dropped first and whose record has three pending items in three jobs."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    newest = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    now = studio.hub.clock()
+    older = [(UUID(uuid7()), now - timedelta(hours=1)), (UUID(uuid7()), now - timedelta(hours=2))]
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DROP INDEX hub.subscription_transfer_item_one_pending")
+        for job, at in older:
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+                " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'older', 1, 0, 0, %s, %s)",
+                (job, UUID(studio.org), UUID(admin.id), at, at),
+            )
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
+                (job, UUID(record_id), UUID(admin.id), UUID(studio.org), at),
+            )
+        connection.execute(ONE_PENDING)
+    items = "SELECT state, reason FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s"
+    jobs = "SELECT failed, done FROM hub.subscription_transfer WHERE id = %s"
+    assert studio.rows(items, newest, record_id) == [("pending", None)]
+    assert studio.rows(jobs, newest) == [(0, 0)]
+    for job, _at in older:
+        assert studio.rows(items, str(job), record_id) == [("failed", "released")]
+        assert studio.rows(jobs, str(job)) == [(1, 0)]
+    index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
+    assert studio.rows(index, "subscription_transfer_item_one_pending") == [(1,)]

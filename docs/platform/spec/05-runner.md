@@ -3538,7 +3538,7 @@ Otherwise the runner provisions the direct form:
   `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with a further
   family's record, never a secret.
   Every delivery - the start's, the resume's, a renewal, a reprovisioning - writes ahead
-  (`model.access.before_delivery`): a delivery of the same holder leaves it, one while the guest provably holds
+  (`model.access.before_delivery`): a delivery of the same holder and kind leaves it, one while the guest provably holds
   nothing (empty, after a withdrawal it took) keeps the new holder, and every other change keeps none known (NULL) and
   drops the gateway's stamp until the guest confirms it; once the guest took it, its holder is kept.
   So a lost answer, a stop of the daemon or a store failure between the delivery and its record never leaves the former
@@ -3558,6 +3558,25 @@ Otherwise the runner provisions the direct form:
   An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
   further family's session with it keeps its credential without an order until its next delivery - a one-time limit
   of the roll-out, which ends with the next delivery of each session.
+  A reprovisioning after `credential_missing` that cannot deliver now (`KEEP`) while the holder is not known withdraws
+  the access (`holder_unknown`, `model.gateways.reprovision`): a main session with an order is paused and its resume
+  provisions under the start protocol, any other session fails `model_access_unavailable`; so the unknown state always
+  ends - by a delivery or by that withdrawal (ADR-1882 amendment, Review 1 of #2334).
+  The row keeps the access kind with the holder in the same statement (`runner.session.held_access`, runner migration
+  `20261223201504_session_held_access`): a subagent's switch in place between `subscription` and `api_key` of the
+  same owner keeps the holder and writes no known kind ahead, so a purge decides such a subagent without a stamp on
+  both kinds of its gateway until the guest confirmed one (`model.gateways._kinds_now`).
+  A start or resume installs nothing before its guest confirms: the stamp it resolved is only proposed
+  (`model.access.Provisions.proposed`, `model.ordered._resolved`), published as installed once the delivery was
+  confirmed and its holder kept, and dropped on every other exit; without a proposed stamp nothing is sent and the start
+  fails `model_access_unavailable` (`sessions.start.Starter._provision`).
+  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery):
+  without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps -,
+  keeps an unknown holder of a bound session (`KEEP`), and never delivers the bound entry on a guess
+  (`model.gateways._installed_entry`); a purge decides on the installed holder alone, so a matching or unknown holder is
+  withdrawn despite a binding.
+  A withdrawal or a purge that waited for the session's lock reads the session's row again under it
+  (`model.gateways._current`): its credential and its stop reach the VM a resume moved the session to meanwhile.
   A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
   delivers nothing: under the session's lock it checks the withdrawal first, stops the new guest session and keeps
   the cause `model_access_unavailable` (`prompts.resume.Resumer._withdrawn`).

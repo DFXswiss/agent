@@ -445,9 +445,12 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
 
 
 async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -> Resolved:
-    """Keep what was provisioned (`access.Provisions`, the label and the access key of the session) and the order it
-    was provisioned under; a main session whose order waits gets its pause (`_waits`). A provisioning is a new one: a
-    withdrawal of the session's former access (`model.gateways`) no longer applies to it."""
+    """Keep what was resolved (`access.Provisions.proposed`, the label and the access key of the session) and the order
+    it was resolved under; a main session whose order waits gets its pause (`_waits`). The stamp is proposed only: the
+    start or resume publishes it as installed once its guest confirmed the delivery
+    (`sessions.start.Starter._provision`) and drops it on every other outcome, and the stamp of a former guest session
+    no longer says what this one holds - until then the holder the session's row keeps decides (`access.held`). A
+    provisioning is a new one: a withdrawal of the session's former access (`model.gateways`) no longer applies to it."""
     if order.until is not None and desired.depth == 0:
         found = replace(found, wait=Wait(until=order.until, choice=order.choice))
     context = env.context
@@ -455,8 +458,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     if context is None:
         return found
     kept = access.provisions(context)
-    kept.stamps[desired.session_id] = found.stamp
-    orders.provisioned(context, desired.session_id, found.stamp.operator, env.wall())
+    kept.stamps.pop(desired.session_id, None)
+    kept.proposed[desired.session_id] = found.stamp
     kept.withdrawn.discard(desired.session_id)
     if found.stamp.grant is None:
         # through the relay the central executor reports what the provider answered (ADR-538 section 3a step 7)
