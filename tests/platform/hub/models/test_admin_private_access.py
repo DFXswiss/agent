@@ -1832,6 +1832,52 @@ def test_above_the_volume_bound_every_reader_withholds_the_admins_organizations(
     assert isinstance(found, review2_fallback.Fallback), found
 
 
+def test_a_record_found_by_two_branches_counts_once_at_the_volume_bound(keys: Keys, bound: None) -> None:
+    """A record whose use names the scene's organization and puts it into the operator's pool is found by two branches
+    of the count (`shared.CANDIDATES`) and counted once: at 180 candidates with such records the private organization is
+    served, and one more candidate withholds it."""
+    private, record, session = _scene(keys)
+    fillers = _fillers(keys, LIMIT - 1)
+    keys.execute("UPDATE hub.subscription_use SET pool = true WHERE credential_id = ANY(%s::uuid[])", fillers[:5])
+    keys.execute("UPDATE hub.subscription_use SET pool = true WHERE credential_id = %s", record)
+    assert _counted(keys, private) == LIMIT
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    _fillers(keys, 1)
+    assert _counted(keys, private) == LIMIT + 1
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+
+
+def _plan_rows(node: dict[str, Any], found: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Every node of a plan of `EXPLAIN (ANALYZE, FORMAT JSON)` with the rows it returned over all its loops."""
+    found.append((str(node["Node Type"]), int(node["Actual Rows"]) * int(node.get("Actual Loops", 1))))
+    for child in node.get("Plans", []):
+        _plan_rows(child, found)
+    return found
+
+
+def test_the_count_reads_a_bounded_number_of_rows_above_the_volume_bound(keys: Keys, bound: None) -> None:
+    """At 600 candidates - 300 releases named for the scene's organization and 300 other records in the operator's pool
+    only, more than three times the bound - the count stops early: each branch returns at most `LIMIT` + 1 rows, so no
+    node of its plan returns more than three times that, apart from the index's bitmap of matching entries (`Bitmap
+    Index Scan`), which holds entries and no rows; the two branches find different records, and the result is the
+    cap."""
+    private, _record, _session_id = _scene(keys)
+    _fillers(keys, 300)
+    pooled = _fillers(keys, 300)
+    keys.execute(
+        "UPDATE hub.subscription_use SET pool = true, orgs = '[]'::jsonb WHERE credential_id = ANY(%s::uuid[])", pooled
+    )
+    names = {"orgs": [private], "kinds": shared.PROGRAM_KINDS, "over": LIMIT + 1}
+    with keys.hub.pool.connection() as connection:
+        row: Any = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + shared.CANDIDATES, names).fetchone()
+        found = next(iter(row.values())) if isinstance(row, dict) else row[0]
+        assert shared.candidates_of(connection, [private]) == {private: LIMIT + 1}
+    plan = json.loads(found) if isinstance(found, str) else found
+    rows = _plan_rows(plan[0]["Plan"], [])
+    assert [(kind, count) for kind, count in rows if kind == "Limit" and count > LIMIT + 1] == []
+    assert [(kind, count) for kind, count in rows if kind != "Bitmap Index Scan" and count > 3 * (LIMIT + 1)] == []
+
+
 def test_the_volume_bound_reads_nothing_while_the_switch_is_off_or_for_any_other_organization(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

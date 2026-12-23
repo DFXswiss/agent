@@ -347,29 +347,43 @@ withheld (`withheld`): it gets only its own accesses, as while the switch is off
 (the decision's cost grows with its candidates) and bounds nothing a person creates: releases stay as many as their
 owners make, and every one keeps serving the organization it names."""
 PROGRAM_KINDS = sorted(ORG_PROGRAM_FAMILIES)
+FURTHER = (
+    "(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind = 'claude_subscription'"
+    " AND NOT f.is_primary LIMIT 1)"
+)
+"""Over a use `u` (`CANDIDATES`): its record when it is a further `claude_subscription`, with its owner - one probe of
+the primary key of `hub.credential` per use, so a branch that stops at its `LIMIT` reads no further record (a join the
+planner could build as a hash over every record would read them all)."""
 SERVED = "ARRAY(SELECT q.org::text UNION SELECT a.org_id::text" + PAIRS + " AND o.id = q.org)"
 """Over a private organization `q.org`: it and every organization of its pairs by the rule alone (`PAIRS`, no device
 condition) - the organizations whose releases and records its candidates are counted over (`CANDIDATES`)."""
 CANDIDATES = (
-    "SELECT q.org::text, (SELECT count(*) FROM ("
-    "SELECT c.id FROM hub.subscription_use u JOIN hub.credential c ON c.id = u.credential_id"
-    " AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+    "SELECT q.org::text, LEAST((SELECT count(*) FROM ("
+    "(SELECT u.credential_id FROM hub.subscription_use u CROSS JOIN LATERAL " + FURTHER + " c"
     " WHERE u.orgs ?| s.served AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) n(value)"
     " WHERE n.value = ANY(s.served) AND " + OWNER_IN_ORG.format(owner="c.owner_id", org="n.value") + ")"
-    " UNION SELECT c.id FROM hub.subscription_use u JOIN hub.credential c ON c.id = u.credential_id"
-    " AND c.kind = 'claude_subscription' AND NOT c.is_primary WHERE u.pool"
-    " UNION SELECT c.id FROM hub.credential c WHERE c.owner_id = ANY(s.served::uuid[])"
-    " AND c.kind = ANY(%(kinds)s::text[]) AND c.owner_kind = 'org' AND c.is_primary"
-    " LIMIT %(over)s) found)"
+    " LIMIT %(over)s)"
+    " UNION (SELECT u.credential_id FROM hub.subscription_use u CROSS JOIN LATERAL " + FURTHER + " c"
+    " WHERE u.pool LIMIT %(over)s)"
+    " UNION (SELECT c.id FROM hub.credential c WHERE c.owner_id = ANY(s.served::uuid[])"
+    " AND c.kind = ANY(%(kinds)s::text[]) AND c.owner_kind = 'org' AND c.is_primary LIMIT %(over)s)"
+    ") found), %(over)s)"
     " FROM unnest(%(orgs)s::uuid[]) q(org) CROSS JOIN LATERAL (SELECT " + SERVED + " AS served) s"
 )
 """The candidates of each private organization `q.org`, counted up to `over` and no further: the counting statement
 of ADR-1907 (Consequences) per organization - every further `claude_subscription` record whose use names one of the
 served organizations its owner is an active member of (or is), every record whose use puts it into the operator's
 pool (counted whether or not the pool is granted, so at least as many as any decision sees), and the served
-organizations' own records of the second program (`access.ORG_RECORDS`, at most one each), each record once. The named
-releases are found by the index `subscription_use_orgs`, the records of the second program by
-`credential_owner_primary`; `LIMIT` bounds what one count reads past the bound."""
+organizations' own records of the second program (`access.ORG_RECORDS`, at most one each), each record once.
+
+What one count reads: each of the three branches stops at `over` records (its own `LIMIT`), so the heap rows it
+reads, the rows the `UNION` removes duplicates from (at most three times `over`) and the result stay bounded whatever
+the volume; the count is capped at `over` (`LEAST`). It is exact up to `over`: the records of one branch are distinct,
+so a branch cut at `over` already reaches the cap, and with no branch cut the union is the whole set, a record found by
+two branches counted once. The named releases are found by the index `subscription_use_orgs` - its bitmap collects the
+matching index entries of the served organizations before the heap is read, entries and not rows -, the pool's records
+by a scan of `hub.subscription_use` that stops at `over` of them (with fewer it reads the table, one row per further
+record), the records of the second program by `credential_owner_primary`."""
 _NOTED: dict[str, bool] = {}
 """The verdict of `withheld` this process logged last per private organization (`_note`): only a change is logged,
 never one per request. It decides nothing: every reading counts again (module docstring)."""

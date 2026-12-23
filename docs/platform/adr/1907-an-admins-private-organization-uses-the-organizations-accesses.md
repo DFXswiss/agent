@@ -204,7 +204,11 @@ They read the session's own organization; for a session of P they also read the 
   `admin_orgs_of`: the figure, the job `urgency.sweep` and the occasions; `admin_private_of`: the occasions.
   So no path serves P more than was measured.
 - The count is one statement for the asked private organizations, read at every call like the membership and never kept across calls; in a pass of `decide_again` it is read once per private organization (`Pass.shared`).
-  It is made only while the switch is on and the rule names an organization for P, and it stops one candidate past the bound (`LIMIT`); the named releases are found by the index `subscription_use_orgs`, the records of the second program by `credential_owner_primary`.
+  It is made only while the switch is on and the rule names an organization for P.
+  Each of its three branches (the named releases, the pool's records, the records of the second program) stops at 181 records with a `LIMIT` of its own, each record found by one probe of the primary key of `hub.credential`, so the rows it reads and the rows whose duplicates its `UNION` removes stay at most 543, whatever the volume.
+  The count is capped at 181 and is exact up to it: the records of one branch are distinct, so a branch cut at 181 already reaches the cap, and with no branch cut the union is the whole set, a record of two branches counted once.
+  Two reads do not stop early: the bitmap of the index `subscription_use_orgs`, where the planner uses it for the named releases, collects every matching index entry (entries, not rows), and while fewer than 181 records are in the pool its branch scans `hub.subscription_use`.
+  At 1,000 and 3,000 candidates the count read 181 records and executed in 0.62 and 0.66 ms (0.54 ms at 179).
   With the switch off every reader runs the former statements, the count included in none.
 - The accounting of a use the hub already ordered (`admin_orgs` without `devices`, section 5) applies no verdict: it keeps the use a runner admitted, whatever the volume is now.
 - The runner and the central relay read no count: they admit only what the hub orders, and the hub orders nothing of a withheld P's admin organizations; their admission check (section 4) is unchanged.
