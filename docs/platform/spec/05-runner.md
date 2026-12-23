@@ -5203,7 +5203,7 @@ GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) add
 daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute, opens each
 event's routed fields with the platform key of its `epoch` it holds (`04-crypto.md` §4.15; an event that does not open
 here changes nothing and is logged `open_failed`, the slow fallback covers it); each event ends
-exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
+exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository but its own answer) and wakes the
 waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
 (three minutes after its last answer, and only while the device holds the key of the epoch the answer names and every
 event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
