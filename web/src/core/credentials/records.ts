@@ -317,7 +317,9 @@ export const isDfxDebugBody = (value: unknown): value is DfxDebugBody =>
   API_URL_RE.test(value.api_url);
 
 /** The login of the user's KAS account at the mail provider (`subscriptions mailbox --from-kas` of the agent tool,
- *  11-agent-access.md section 8.4): written by the agent tool only; the web lists, rotates and deletes it. */
+ *  11-agent-access.md section 8.4): a user's record is written by the agent tool only; the web lists, rotates and
+ *  deletes it. While the hub has `org_kas` on, the login belongs to the organization, whose admins store it in the web
+ *  too (`orgkas.ts`). */
 export interface KasBody {
   readonly login: string;
   readonly password: string;

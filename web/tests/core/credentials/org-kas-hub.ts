@@ -1,0 +1,162 @@
+// The world of the organization's KAS login (ADR-418 and ADR-1892 as amended on 2026-12-23): the credential world of
+// an admin (`member`: a plain member) of a shared organization with a second admin (`cara`), the organization's key
+// with the user's own wrap, the switches `org_subscriptions` and `org_kas` (`on`, default on), and an in-memory hub of
+// the routes `/v1/orgs/{org}/kas` that answers like `agent_hub.credentials.orgkas` (version checks, `exists`, the move
+// of the user's record with its ID) and records every reveal. The user's own `kas` record is served by
+// `GET`/`DELETE /v1/me/credentials/kas`. No real login, password or address: the values are made up.
+import type { PlatformConfig } from '../../../src/core/config/check';
+import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { bodyJson } from '../../../src/core/encoding/json';
+import { newHeader, sealCredential } from '../../../src/core/crypto/credential';
+import { Secret } from '../../../src/core/crypto/secret';
+import type { Sealed } from '../../../src/core/crypto/signed';
+import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { setConfig } from '../../../src/core/store/slices/config';
+import { setProfile } from '../../../src/core/store/slices/me';
+import { setLog } from '../../../src/core/store/slices/orgs';
+import { actor, type Actor, TS } from '../log/world';
+import { credWorld, type CredWorld } from './world';
+
+export const KAS = { login: 'w0000001', password: 'made-up-kas-password-1' };
+export const OTHER_KAS = { login: 'w0000002', password: 'made-up-kas-password-2' };
+export const ORG_RECORD_ID = '0190f000-0000-7000-8000-0000000000d1';
+export const OWN_RECORD_ID = '0190f000-0000-7000-8000-0000000000d2';
+const UPDATED = '2026-12-23T08:00:00.000Z';
+
+interface Stored {
+  record: Sealed;
+  version: number;
+}
+
+/** The organization's part of the hub (`agent_hub.credentials.orgkas`), in memory. */
+export class OrgKasHub {
+  stored: Stored | null = null;
+  readonly reveals: number[] = [];
+
+  constructor(readonly t: CredWorld) {}
+
+  private header(record: Sealed): Record<string, unknown> {
+    return record.header as Record<string, unknown>;
+  }
+
+  get(): unknown {
+    if (this.stored === null) throw new HubError('not_found', 404);
+    return { record: this.stored.record, updated_at: UPDATED };
+  }
+
+  put(body: { record: Sealed; expected_version: number }): unknown {
+    const header = this.header(body.record);
+    if (header.owner !== this.t.org || header.kind !== 'kas') throw new HubError('request_invalid', 400);
+    if (header.epoch !== 1) throw new HubError('epoch_stale', 409);
+    const current = this.stored?.version ?? 0;
+    if (body.expected_version !== current) throw new HubError('version_conflict', 409, { expected: current });
+    if (header.version !== current + 1) throw new HubError('request_invalid', 400);
+    if (this.stored !== null && this.header(this.stored.record).id !== header.id)
+      throw new HubError('request_invalid', 400);
+    this.stored = { record: body.record, version: current + 1 };
+    return { version: current + 1 };
+  }
+
+  delete(): unknown {
+    if (this.stored === null) throw new HubError('not_found', 404);
+    this.stored = null;
+    return {};
+  }
+
+  reveal(body: { version: number }): unknown {
+    if (this.stored === null) throw new HubError('not_found', 404);
+    if (body.version !== this.stored.version)
+      throw new HubError('version_conflict', 409, { expected: this.stored.version });
+    this.reveals.push(body.version);
+    return {};
+  }
+
+  move(body: { record: Sealed; expected_version: number }): unknown {
+    const own = this.t.hub.records.get('kas');
+    if (own === undefined) throw new HubError('not_found', 404);
+    if (body.expected_version !== own.version) throw new HubError('version_conflict', 409, { expected: own.version });
+    if (this.stored !== null) throw new HubError('conflict', 409, { reason: 'exists' });
+    const header = this.header(body.record);
+    if (header.id !== this.header(own.record).id || header.version !== own.version + 1 || header.owner !== this.t.org)
+      throw new HubError('request_invalid', 400);
+    this.t.hub.records.delete('kas');
+    this.stored = { record: body.record, version: own.version + 1 };
+    return { version: own.version + 1 };
+  }
+}
+
+export interface KasWorld {
+  readonly t: CredWorld;
+  readonly kas: OrgKasHub;
+  /** The organization's credential key (epoch 1). */
+  readonly key: Secret;
+  /** A second active admin of the organization. */
+  readonly cara: Actor;
+}
+
+/** The world of an admin of a shared organization (module comment). */
+export async function kasWorld(options: { member?: boolean; on?: boolean } = {}): Promise<KasWorld> {
+  const t = await credWorld({ private: false, ...(options.member === true && { member: true }) });
+  const cara = await actor('cara');
+  await t.world.admitUser(t.ada, cara, 'admin');
+  setLog(t.store, t.org, t.world.log!);
+  setProfile(t.store, {
+    orgs: [{ org_id: t.org, role: options.member === true ? 'member' : 'admin', private: false, default_wg: t.wg }],
+    settings: { model_access: 'auto', model_id: null, locale: 'en' },
+  });
+  setConfig(t.store, {
+    features: { org_subscriptions: true, org_kas: options.on ?? true },
+  } as unknown as PlatformConfig);
+  const key = Secret.random();
+  const slot = { scope: 'cred', scope_id: t.org, epoch: 1, recipient: t.me.id };
+  const wrap = await wrapKey(b64uDecode(t.me.identity.public().kem), slot, key);
+  t.hub.wraps.push({
+    scope: 'cred',
+    scope_id: t.org,
+    epoch: 1,
+    recipient_id: t.me.id,
+    wrap,
+    sig: await signWrap(t.me.identity.sig.privateKey, slot, wrap),
+    wrapped_by: t.me.id,
+  });
+  const kas = new OrgKasHub(t);
+  const base = `/v1/orgs/${t.org}/kas`;
+  t.client.on(`GET ${base}`, () => kas.get());
+  t.client.on(`PUT ${base}`, (body) => kas.put(body as never));
+  t.client.on(`DELETE ${base}`, () => kas.delete());
+  t.client.on(`POST ${base}/reveal`, (body) => kas.reveal(body as never));
+  t.client.on(`POST ${base}/move`, (body) => kas.move(body as never));
+  t.client.on('GET /v1/me/credentials/kas', () => {
+    const found = t.hub.records.get('kas');
+    if (found === undefined) throw new HubError('not_found', 404);
+    return { record: found.record };
+  });
+  t.client.on('DELETE /v1/me/credentials/kas', () => {
+    if (!t.hub.records.delete('kas')) throw new HubError('not_found', 404);
+    return {};
+  });
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+  return { t, kas, key, cara };
+}
+
+/** The organization's record sealed under its key by `author` (default the second admin), stored in the hub. */
+export async function seedOrgKas(
+  w: KasWorld,
+  body: unknown = KAS,
+  options: { author?: Actor; version?: number; key?: Secret } = {},
+): Promise<Sealed> {
+  const author = options.author ?? w.cara;
+  const header = newHeader({
+    id: ORG_RECORD_ID,
+    owner: w.t.org,
+    kind: 'kas',
+    version: options.version ?? 1,
+    epoch: 1,
+    author: author.id,
+    ts: TS,
+  });
+  const record = await sealCredential(options.key ?? w.key, header, bodyJson(body), author.identity.sig.privateKey);
+  w.kas.stored = { record, version: options.version ?? 1 };
+  return record;
+}

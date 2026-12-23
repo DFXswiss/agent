@@ -1,0 +1,210 @@
+// U-WEB-credentials-org-kas: the organization's KAS login in the settings section "Credentials" (ADR-418 and
+// ADR-1892 as amended on 2026-12-23, behind the switch `org_kas`). An admin stores it, a second admin's record is
+// revealed only after the hub recorded the reveal and hidden again, an admin deletes it with a confirmation, the user's
+// own record from before says that it must be moved and moves with one click (also when the organization holds one
+// already: `exists`), a member who is no admin sees nothing, and with the switch off the section is as before. The
+// password is never in the page before the reveal or after hiding, and never on the console.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
+import { REVEAL_MS } from '../../src/ui/settings/sections/credentials/OrgKas';
+import { KAS, kasWorld, type KasWorld, OTHER_KAS, OWN_RECORD_ID, seedOrgKas } from '../core/credentials/org-kas-hub';
+import { seed } from '../core/credentials/world';
+import { mount } from './chat-world';
+
+const consoleText: string[] = [];
+
+beforeEach(() => {
+  consoleText.length = 0;
+  for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const)
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      consoleText.push(
+        args.map((item) => (item instanceof Error ? `${item.message} ${item.stack}` : String(item))).join(' '),
+      );
+    });
+});
+
+afterEach(() => {
+  // no secret on the console, whatever happened
+  expect(consoleText.join('\n')).not.toContain(KAS.password);
+  expect(consoleText.join('\n')).not.toContain(OTHER_KAS.password);
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const show = (w: KasWorld) => mount(w.t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+
+const page = (): string => document.body.innerHTML;
+
+describe("the organization's KAS login", () => {
+  it('lets an admin store it, showing the login and never the password', async () => {
+    const w = await kasWorld();
+    show(w);
+    const card = await screen.findByTestId('orgkas.org');
+    expect(await within(card).findByTestId('orgkas.none')).toHaveTextContent('No KAS login is stored.');
+    fireEvent.click(within(card).getByTestId('orgkas.edit'));
+    fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: KAS.login } });
+    fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: KAS.password } });
+    fireEvent.click(screen.getByTestId('orgkas.form.save'));
+    expect(await screen.findByTestId('orgkas.saved')).toBeInTheDocument();
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, changed`);
+    expect(w.kas.stored).not.toBeNull();
+    expect(screen.queryByTestId('orgkas.form')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('says what a login must look like and sends nothing for a broken one', async () => {
+    const w = await kasWorld();
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.edit'));
+    fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: 'Not Valid' } });
+    fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: KAS.password } });
+    fireEvent.click(screen.getByTestId('orgkas.form.save'));
+    expect(await screen.findByTestId('orgkas.form.invalid')).toBeInTheDocument();
+    expect(w.t.client.of(`PUT /v1/orgs/${w.t.org}/kas`)).toEqual([]);
+  });
+
+  it("reveals a second admin's password only after the hub recorded it, and hides it again", async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS, { author: w.cara });
+    let recorded = false;
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/kas/reveal`, (body) => {
+      // the password is not on the page while the hub records the reveal
+      expect(page()).not.toContain(KAS.password);
+      recorded = true;
+      return w.kas.reveal(body as never);
+    });
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}`);
+    expect(page()).not.toContain(KAS.password);
+    fireEvent.click(screen.getByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.password')).toHaveTextContent(KAS.password);
+    expect(recorded).toBe(true);
+    expect(w.kas.reveals).toEqual([1]);
+    expect(screen.getByTestId('orgkas.copy')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('orgkas.hide'));
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('hides a revealed password after a short time', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    await screen.findByTestId('orgkas.password');
+    act(() => {
+      vi.advanceTimersByTime(REVEAL_MS - 1000);
+    });
+    expect(screen.getByTestId('orgkas.password')).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('hides a revealed password when the page is hidden', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    await screen.findByTestId('orgkas.password');
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    state.mockRestore();
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('shows nothing of the password when the hub refuses the reveal', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/kas/reveal`, () => {
+      throw new HubError('forbidden', 403, { reason: 'human_only' });
+    });
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.reveal-failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('deletes it after a confirmation', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.delete'));
+    expect(w.kas.stored).not.toBeNull();
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
+    expect(w.kas.stored).toBeNull();
+    expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toHaveLength(1);
+  });
+});
+
+describe("the user's own KAS login from before", () => {
+  it('says that it must be moved and moves it with one click, without losing it', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    const row = await screen.findByTestId('credentials.item.kas');
+    expect(within(row).getByTestId('credentials.item.kas.move-needed')).toHaveTextContent(
+      'This KAS login belongs to the organization now: move it there.',
+    );
+    expect(within(row).getByTestId('credentials.item.kas.delete')).toBeInTheDocument();
+    // one organization: no choice to make
+    expect(within(row).queryByTestId('credentials.item.kas.move.org')).toBeNull();
+    fireEvent.click(within(row).getByTestId('credentials.item.kas.move'));
+    await waitFor(() => expect(screen.queryByTestId('credentials.item.kas')).toBeNull());
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}`);
+    expect((w.kas.stored!.record.header as Record<string, unknown>).id).toBe(OWN_RECORD_ID);
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('keeps it and says why when the organization holds one already', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    await seedOrgKas(w, OTHER_KAS);
+    show(w);
+    fireEvent.click(await screen.findByTestId('credentials.item.kas.move'));
+    const failed = await screen.findByTestId('credentials.item.kas.move-failed');
+    expect(failed).toHaveAttribute('data-code', 'kas_exists');
+    expect(failed).toHaveTextContent('This organization already has a KAS login, so nothing was moved.');
+    expect(w.t.hub.records.has('kas')).toBe(true);
+    expect(screen.getByTestId('credentials.item.kas')).toBeInTheDocument();
+  });
+
+  it('is listed as today with the switch off: no notice, no move, no organization card', async () => {
+    const w = await kasWorld({ on: false });
+    await seed(w.t, 'kas', KAS);
+    await seedOrgKas(w, OTHER_KAS);
+    show(w);
+    expect(await screen.findByTestId('credentials.item.kas.detail')).toHaveTextContent(`Login ${KAS.login}`);
+    expect(screen.queryByTestId('credentials.item.kas.move-needed')).toBeNull();
+    expect(screen.queryByTestId('orgkas')).toBeNull();
+    expect(w.t.client.calls.some((call) => call.target.includes('/kas') && call.target.startsWith('/v1/orgs/'))).toBe(
+      false,
+    );
+  });
+});
+
+describe('a member who is no admin', () => {
+  it("sees nothing of the organization's KAS login", async () => {
+    const w = await kasWorld({ member: true });
+    await seedOrgKas(w);
+    await seed(w.t, 'kas', KAS);
+    show(w);
+    await screen.findByTestId('credentials.item.kas');
+    expect(screen.queryByTestId('orgkas')).toBeNull();
+    expect(screen.queryByTestId('credentials.item.kas.move')).toBeNull();
+    expect(screen.getByTestId('credentials.item.kas.move-needed')).toHaveTextContent(
+      'Only an admin of the organization can move it there',
+    );
+    expect(w.t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${w.t.org}/kas`))).toBe(false);
+  });
+});

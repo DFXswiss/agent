@@ -1,0 +1,232 @@
+// The organization's KAS login of the mail provider (ADR-418 and ADR-1892 as amended on 2026-12-23, behind the hub's
+// switch `org_kas`; 03-api.md section 4.8; twin of `agent_hub.credentials.orgkas`). The login belongs to the company:
+// an organization owns at most one `kas` record, sealed under the organization's credential key (`orgkeys.ts`), and
+// every active admin stores, replaces, reads, reveals and deletes it. A user stores no new `kas` record while the switch
+// is on; a user's record from before stays readable and deletable and its owner moves it to an organization.
+//
+// - `kasAdminOrgs`: the organizations whose KAS login the signed-in user manages - those it is an active admin of
+//   (`adminOrgIds`, which needs the switch `org_subscriptions`) while `org_kas` is on; none otherwise, so with the
+//   switch off nothing of this module is shown or called.
+// - `loadOrgKas`: `GET /v1/orgs/{org}/kas`, opened with the organization's key: the login, version and time of the last
+//   change - never the password, which this function drops. `none` without a record, `unverifiable` with its code
+//   when it does not open here (its delete stays possible).
+// - `putOrgKas`: seals a body under the organization's newest epoch (author the user, version + 1, the stored record
+//   ID kept), `PUT /v1/orgs/{org}/kas` with `expected_version`; one retry after a concurrent write.
+// - `deleteOrgKas`: `DELETE /v1/orgs/{org}/kas` (`404` counts as done).
+// - `revealOrgKas`: opens the stored record, reports the reveal (`POST /v1/orgs/{org}/kas/reveal` with the opened
+//   version: the hub writes `credential.reveal` without the value) and only after its answer returns the password to
+//   the caller, which shows it on the page alone. A refused report returns nothing.
+// - `moveKasToOrg`: the user's own `kas` record opened with the user's `CK` and the same body sealed again under the
+//   organization's newest epoch with the same record ID and the version + 1, `POST /v1/orgs/{org}/kas/move`; no
+//   password is typed again. `409 conflict` with reason `exists` (the organization holds one already) is `KAS_EXISTS`,
+//   and the user's record stays as it is.
+//
+// No password leaves this module except the return value of `revealOrgKas`; errors carry codes only.
+import { uuid7 } from '../encoding/ids';
+import { parseJson } from '../encoding/json';
+import { formatTime } from '../encoding/time';
+import { openCredential, verifyCredential } from '../crypto/credential';
+import type { Fields } from '../crypto/fields';
+import type { Identity } from '../crypto/keys';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import { RequestError, requestErrorCode, type RequestsContext } from '../requests/client';
+import type { StoreState } from '../store';
+import { adminOrgIds } from '../subscriptions/orgs';
+import { featureOn } from '../work/features';
+import { type OrgKey, orgAuthorKey, orgKeys } from './orgkeys';
+import { fetchRecord, isKasBody, type KasBody, listCredentials, listOwnKeys, openRecord, sealRecord } from './records';
+
+export const ORG_KAS = 'org_kas';
+const KIND = 'kas';
+/** The code of a move to an organization that holds a KAS login already (`409 conflict`, reason `exists`). */
+export const KAS_EXISTS = 'kas_exists';
+/** The code of an organization whose credential key the user cannot open (an admin rotates it first). */
+export const ORG_KEY_MISSING = 'org_key_missing';
+const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
+
+function refuse(code: string): never {
+  throw new RequestError(code);
+}
+
+/** Whether the hub has the organization's KAS login switched on. */
+export const orgKasOn = (state: StoreState): boolean => featureOn(state.config.config, ORG_KAS);
+
+/** The organizations whose KAS login the user manages (module comment), sorted. */
+export function kasAdminOrgs(state: StoreState): string[] {
+  return orgKasOn(state) ? adminOrgIds(state) : [];
+}
+
+export type OrgKas =
+  | { readonly status: 'none'; readonly org: string }
+  | {
+      readonly status: 'stored';
+      readonly org: string;
+      readonly login: string;
+      readonly version: number;
+      readonly updatedAt: string;
+    }
+  | { readonly status: 'unverifiable'; readonly org: string; readonly code: string; readonly updatedAt: string };
+
+const path = (org: string, rest = ''): string => `/v1/orgs/${encodeURIComponent(org)}/kas${rest}`;
+
+/** `GET /v1/orgs/{org}/kas`, or null without a record. */
+async function fetchOrgKas(context: RequestsContext, org: string): Promise<Record<string, unknown> | null> {
+  try {
+    const body = await context.client.request('GET', path(org));
+    if (!isRecord(body) || !isRecord(body.record)) throw new HubError('unavailable', 200);
+    return body;
+  } catch (error) {
+    if (error instanceof HubError && error.code === 'not_found') return null;
+    throw error;
+  }
+}
+
+/** Verifies and opens the organization's record: owner the organization, kind `kas`, written by a reader of its key,
+ *  opened with its key of the record's epoch, a body of `contracts/credentials/kas.json`. */
+async function openOrgKas(
+  context: RequestsContext,
+  org: string,
+  record: unknown,
+  keys: readonly OrgKey[],
+): Promise<{ readonly header: Fields; readonly body: KasBody }> {
+  const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
+  if (header.owner !== org || header.kind !== KIND) refuse('header_invalid');
+  const sigKey = orgAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
+  const checked = await verifyCredential(record, sigKey);
+  const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
+  const body = parseJson(await openCredential(key, record, sigKey));
+  if (!isKasBody(body)) refuse('params_invalid');
+  return { header: checked, body };
+}
+
+/** The organization's KAS login as an admin sees it (module comment): never the password. */
+export async function loadOrgKas(context: RequestsContext, org: string): Promise<OrgKas> {
+  const found = await fetchOrgKas(context, org);
+  if (found === null) return { status: 'none', org };
+  const updatedAt = typeof found.updated_at === 'string' ? found.updated_at : '';
+  try {
+    const opened = await openOrgKas(context, org, found.record, await orgKeys(context, org));
+    return {
+      status: 'stored',
+      org,
+      login: opened.body.login,
+      version: opened.header.version as number,
+      updatedAt,
+    };
+  } catch (error) {
+    return { status: 'unverifiable', org, code: requestErrorCode(error), updatedAt };
+  }
+}
+
+/** The organization's newest key, which new versions are sealed under. */
+async function newestKey(context: RequestsContext, org: string): Promise<OrgKey> {
+  return (await orgKeys(context, org))[0] ?? refuse(ORG_KEY_MISSING);
+}
+
+function signer(context: RequestsContext): {
+  readonly userId: string;
+  readonly identity: Identity;
+  readonly key: CryptoKey;
+} {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  return { userId, identity, key: identity.sig.privateKey };
+}
+
+async function putOnce(context: RequestsContext, org: string, body: KasBody): Promise<number> {
+  const me = signer(context);
+  const stored = await fetchOrgKas(context, org);
+  // the stored ID and version as the hub holds them: the hub checks both (an update keeps the record ID)
+  const header =
+    stored !== null && isRecord(stored.record) && isRecord(stored.record.header) ? stored.record.header : {};
+  const expected = stored === null ? 0 : Number.isSafeInteger(header.version) ? (header.version as number) : 0;
+  const latest = await newestKey(context, org);
+  const record = await sealRecord({
+    id: typeof header.id === 'string' ? header.id : uuid7(context.now()),
+    owner: org,
+    kind: KIND,
+    version: expected + 1,
+    epoch: latest.epoch,
+    author: me.userId,
+    ts: formatTime(context.now()),
+    key: latest.key,
+    body,
+    signer: me.key,
+  });
+  const answer = await context.client.request('PUT', path(org), { body: { record, expected_version: expected } });
+  if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
+  return expected + 1;
+}
+
+/** Stores or replaces the organization's KAS login (module comment); returns the new version. */
+export async function putOrgKas(context: RequestsContext, org: string, body: KasBody): Promise<number> {
+  if (!isKasBody(body)) refuse('invalid_argument');
+  try {
+    return await putOnce(context, org, body);
+  } catch (error) {
+    if (!(error instanceof HubError) || !CONCURRENT.has(error.code)) throw error;
+    return putOnce(context, org, body);
+  }
+}
+
+/** `DELETE /v1/orgs/{org}/kas` (`404` counts as done). */
+export async function deleteOrgKas(context: RequestsContext, org: string): Promise<void> {
+  try {
+    await context.client.request('DELETE', path(org));
+  } catch (error) {
+    if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
+  }
+}
+
+/** The password of the organization's KAS login, returned only after the hub recorded its reveal (module comment). */
+export async function revealOrgKas(
+  context: RequestsContext,
+  org: string,
+): Promise<{ readonly login: string; readonly password: string }> {
+  const found = (await fetchOrgKas(context, org)) ?? refuse('not_found');
+  const opened = await openOrgKas(context, org, found.record, await orgKeys(context, org));
+  await context.client.request('POST', path(org, '/reveal'), { body: { version: opened.header.version } });
+  return { login: opened.body.login, password: opened.body.password };
+}
+
+/** Moves the user's own KAS login to `org` without typing the password again (module comment); returns the version
+ *  of the organization's record. */
+export async function moveKasToOrg(context: RequestsContext, org: string): Promise<number> {
+  const me = signer(context);
+  const listed = (await listCredentials(context)).find((item) => item.kind === KIND);
+  const record = listed === undefined ? null : await fetchRecord(context, KIND);
+  if (record === null) refuse('not_found');
+  const own = await listOwnKeys(context, me.userId, me.identity);
+  const opened = await openRecord(context, KIND, record, own.opening);
+  const version = opened.header.version as number;
+  const latest = await newestKey(context, org);
+  const sealed = await sealRecord({
+    id: opened.header.id as string,
+    owner: org,
+    kind: KIND,
+    version: version + 1,
+    epoch: latest.epoch,
+    author: me.userId,
+    ts: formatTime(context.now()),
+    key: latest.key,
+    body: opened.body,
+    signer: me.key,
+  });
+  try {
+    const answer = await context.client.request('POST', path(org, '/move'), {
+      body: { record: sealed, expected_version: version },
+    });
+    if (!isRecord(answer) || !Number.isSafeInteger(answer.version)) throw new HubError('unavailable', 200);
+    return answer.version as number;
+  } catch (error) {
+    if (
+      error instanceof HubError &&
+      error.code === 'conflict' &&
+      isRecord(error.detail) &&
+      error.detail.reason === 'exists'
+    )
+      refuse(KAS_EXISTS);
+    throw error;
+  }
+}

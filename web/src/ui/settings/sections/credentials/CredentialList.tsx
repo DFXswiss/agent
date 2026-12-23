@@ -4,13 +4,17 @@
 // code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). An expired
 // subscription token says why the platform cannot renew it (the section's login then reads "Log in again"). The Telegram
 // bot is named only, with a link to its one place, the section "Telegram" on "Connections", which disconnects it.
+// While the hub has `org_kas` on, the KAS login belongs to the organization (ADR-418 and ADR-1892 as amended on
+// 2026-12-23): a user's record from before says that it must be moved and offers the move (`KasMove`).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { orgKasOn } from '../../../../core/credentials/orgkas';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
 import { relativeTime } from '../../../../core/calm/time';
 import { formatClock } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
+import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { DialogActions } from '../../../responsive/Sheet';
@@ -19,6 +23,7 @@ import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
 import { section as telegram } from '../telegram';
 import { BUTTON } from './DevicePicker';
+import { KasMove } from './OrgKas';
 import { useUnverifiable } from './unverifiable';
 // the texts of the Telegram bot's row (`telegram-bot.list.*`) load with the list, not with the first load
 import '../../../../core/i18n/lazy/telegram-bot';
@@ -142,14 +147,19 @@ function SubscriptionOrigin({
 export function CredentialList({
   entries,
   onChanged,
+  onMoved = onChanged,
   now,
 }: {
   readonly entries: readonly CredentialEntry[];
   readonly onChanged: () => void;
+  /** The user's KAS login moved to an organization (`KasMove`); default `onChanged`. */
+  readonly onMoved?: () => void;
   /** The section's running clock (ms): an expiry turns into "Expired" while the page is open. */
   readonly now: number;
 }) {
   const { app } = useAppEnv();
+  // the KAS login belongs to the organization while the hub has `org_kas` on: the user's record from before says so
+  const kasOrgOwned = useStore((state) => orgKasOn(state), app.store);
   const { t, locale } = useI18n();
   const reason = useReason();
   const detail = useDetail();
@@ -199,6 +209,7 @@ export function CredentialList({
                   <SubscriptionOrigin summary={entry.summary} now={now} />
                 )}
                 {entry.summary?.kind === 'openai_subscription' && <ProgramExpiry summary={entry.summary} now={now} />}
+                {entry.kind === 'kas' && entry.status === 'verified' && kasOrgOwned && <KasMove onMoved={onMoved} />}
                 {entry.status === 'unverifiable' && (
                   <span
                     role="alert"
