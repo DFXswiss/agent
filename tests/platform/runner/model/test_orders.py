@@ -19,6 +19,7 @@ from agent_runner.credentials import cache
 from agent_runner.model import access, fallback, gateways, limits, operator, ordered, orders, pauses, revocation, served
 from agent_runner.model.operator import Entry, Use
 from agent_runner.model.orders import Order
+from agent_runner.model.provision import OPENAI
 from agent_runner.prompts.resume import desired_of
 from agent_runner.quota import after_limit
 from agent_runner.reconcile import wire as reconcile_wire
@@ -47,6 +48,7 @@ from .kit import (
     subscription_body,
 )
 from .test_operator import pool_dir, put, token
+from .test_program_provision import OWNER, _purge_world
 
 RECORD = "01930060-0000-7000-8000-000000000060"
 SHARED = orders.SHARED_PREFIX + RECORD
@@ -2647,3 +2649,75 @@ def test_the_size_of_a_child_is_forgotten_once_the_state_lists_it_or_it_ended() 
     orders.forget(context, {"running"}, {"sessions": [{"session_id": "starting"}]})
     assert (orders.remembered(context, "starting"), orders.remembered_cpus(context, "starting")) == (None, None)
     assert orders.remembered_cpus(context, "running") == 8
+
+
+def renewal_of_all(monkeypatch: pytest.MonkeyPatch, env: Any, sessions: list[Any], done: list[Any]) -> list[Any]:
+    """`gateways.refresh_all` over `sessions` without the hub and the pool (`orders.forget`, `operator.prune`): each
+    session's renewal (`refresh`) is replaced by a record of the withdrawals made before it; returns those records."""
+    renewed: list[Any] = []
+
+    async def live(*_args: Any) -> list[Any]:
+        return list(sessions)
+
+    async def prune(*_args: Any) -> None:
+        return None
+
+    async def refresh(_env: Any, session: Any) -> None:
+        renewed.append((session.id, list(done)))
+
+    env.desired = None
+    monkeypatch.setattr(gateways, "live_sessions", live)
+    monkeypatch.setattr(orders, "forget", lambda *_args: None)
+    monkeypatch.setattr(operator, "prune", prune)
+    monkeypatch.setattr(gateways, "refresh", refresh)
+    return renewed
+
+
+@pytest.mark.parametrize("holder", ["kept", "changed"])
+def test_a_deferred_purge_that_failed_is_decided_by_the_next_renewal_of_all_sessions(
+    monkeypatch: pytest.MonkeyPatch, holder: str
+) -> None:
+    """Review 2 of #2266 at 7b4bf2a0, finding 9: a purge left to a task of its own (`gateways._later`) fails before it
+    decided the session - here its read of the session's row under the lock (`gateways._current`) fails once, as a
+    store error would. The cache deleted the record already, so no second deletion calls the listener again: the
+    failed purge stays as the session's obligation (`Provisions.purges`), and the next `refresh_all` decides it under
+    the session's lock before its renewal (`retry_purges`), with the real `_purge_one`. A gateway that still holds the
+    purged owner's record is withdrawn (`kept`); one whose holder changed before the retry - the organization's record
+    installed meanwhile - keeps what it holds now (`changed`). Either way the obligation is gone afterwards, and no
+    cache deletion happens again."""
+    owner, org = OWNER, "01930001-0000-7000-8000-0000000000a1"
+    session: Any = SimpleNamespace(id="s1", owner_id=owner, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=owner), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    real_current, failures = gateways._current, [RuntimeError("store")]
+
+    async def current(env: Any, found: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real_current(env, found)
+
+    async def no_second_deletion(*_args: Any) -> bool:
+        raise AssertionError("the record was deleted once")
+
+    monkeypatch.setattr(gateways, "_current", current)
+    monkeypatch.setattr(cache, "purge", no_second_deletion)
+    monkeypatch.setattr(gateways, "_line", lambda *_args: None)
+    purged = (owner, OPENAI, "subscription")  # the owner and `(family, access kind)` the listener names
+
+    async def scene() -> list[Any]:
+        gateways._later(context, service.env, session, owner, purged[1:])
+        await asyncio.gather(*access.provisions(context).later, return_exceptions=True)
+        await asyncio.sleep(0)
+        assert (done, access.provisions(context).purges) == ([], {"s1": {purged}})
+        if holder == "changed":
+            access.provisions(context).stamps["s1"] = access.Stamp(access="subscription", owner_id=org)
+        renewed = renewal_of_all(monkeypatch, service.env, [session], done)
+        await gateways.refresh_all(service.env, set())
+        return renewed
+
+    renewed = asyncio.run(scene())
+    withdrawn = [("s1", "credential_deleted")] if holder == "kept" else []
+    assert done == withdrawn
+    assert renewed == [("s1", withdrawn)]  # decided before the session's renewal
+    assert access.provisions(context).purges == {}

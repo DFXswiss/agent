@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner drops a purge left to a task of its own when that task fails before it decided the session, although the cache already deleted the record and calls no listener for it again, so a deleted login can stay live"}

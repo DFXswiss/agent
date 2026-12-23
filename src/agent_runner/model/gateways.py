@@ -986,7 +986,8 @@ async def live_sessions(env: SessionEnv, busy: set[str], states: frozenset[str] 
 async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     """Renew or withdraw the credential of every live session; the state kept for other sessions is dropped. A
     session whose start runs (`busy`) is renewed - or withdrawn when its record was deleted meanwhile - on the first
-    run after its start ended."""
+    run after its start ended. A purge a failed task left for a session (`Provisions.purges`) is decided before its
+    renewal (`retry_purges`)."""
     live = await live_sessions(env, busy, CHECKED)
     found = provisions(env.context)
     keep = {s.id for s in await live_sessions(env, set())} | busy
@@ -1004,10 +1005,14 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     for stale in [sid for sid in found.locks if sid not in keep and not found.locks[sid].locked()]:
         del found.locks[stale]
     found.withdrawn &= keep
+    for stale in [sid for sid in found.purges if sid not in keep]:
+        del found.purges[stale]
     orders.forget(env.context, keep, env.desired)
     await operator.prune(env.context, keep)
     for session in live:
         try:
+            # a purge a failed task left is decided first (`retry_purges`): the renewal alone may keep the credential
+            await retry_purges(env, session)
             await (refresh if session.state in RENEWED else check_binding)(env, session)
         except Exception as exc:
             _line(env, f"refresh_failed session_id={session.id} error={type(exc).__name__}")
@@ -1071,7 +1076,10 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
 
 def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
     """The purge of `session`, left by a listener that holds another session's lock, to a task of its own - started
-    in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself."""
+    in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself.
+    A task that fails before it decided the session (a store error, for example) leaves the purge as an obligation of
+    the session (`Provisions.purges`): the cache deleted the record already and calls no listener for it again, so the
+    next `refresh_all` decides it under the session's lock (`retry_purges`, Review 2 of #2266, finding 9)."""
     held = provisions(context)
     loop = asyncio.get_running_loop()
     task = loop.create_task(_purge_one(context, env, session, owner, found), context=contextvars.Context())
@@ -1080,9 +1088,23 @@ def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, fou
     def done(finished: asyncio.Task[None]) -> None:
         held.later.discard(finished)
         if not finished.cancelled() and finished.exception() is not None:
-            _line(env, f"purge_failed session_id={session.id} error={type(finished.exception()).__name__}")
+            held.purges.setdefault(session.id, set()).add((owner, *found))
+            _line(env, f"purge_failed session_id={session.id} error={type(finished.exception()).__name__} retry=true")
 
     task.add_done_callback(done)
+
+
+async def retry_purges(env: SessionEnv, session: LocalSession) -> None:
+    """Decide the purges of `session` a failed task left (`_later`, `Provisions.purges`) as the listener does
+    (`_purge_one`: under the session's lock, on the holder and access kinds installed now), so a session whose holder
+    changed meanwhile keeps what it holds now; each is dropped once decided, and one that fails again stays for the
+    next run of `refresh_all`."""
+    held = provisions(env.context)
+    for owner, family, kind in sorted(held.purges.get(session.id, set())):
+        await _purge_one(env.context, env, session, owner, (family, kind))
+        held.purges[session.id].discard((owner, family, kind))
+    if not held.purges.get(session.id, True):
+        del held.purges[session.id]
 
 
 async def _purge_one(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
