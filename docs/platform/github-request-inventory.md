@@ -231,6 +231,34 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Which run is "the latest check run of a name" after a re-run is not documented by GitHub; the mirror takes the newest run of one App and one name on a commit, and package S4 fixes the rule by comparing with both `filter=latest` and `filter=all` before any consumer uses it.
 - The CI state of a head, the class of a pull request, `merge_ready`, "behind its base" and the open counts are derived columns, computed when a row they depend on is written, as `hub.core_pull` does today.
 - The task link of a pull request (`hub.core_pull_task`) and the one stored decision per pull request of E-93 point 6 stay where they are and read the mirror.
+- Amended on 2026-12-22, because the code is the fact (S3a, #2110): the tables written only from deliveries keep no row of `hub.row_history`; they are of the class `projection` of `agent_hub.storage.history`, rebuilt from the append-only `hub.github_delivery_raw`, and each row names the delivery that wrote it in `seq`.
+  A trigger of `hub.keep_row()` selects a row of no organization as `hub`, and every organization's export carries such rows (`agent_hub.backup.tables`), so it would put one owner's facts into every organization's export; it would also cost every overwrite a second insert.
+  Rows the import or the synchronizer write (`source` `import` or `read`) are in no delivery; S3c decides how they are kept when it writes the first of them.
+- Amended on 2026-12-22 (S3a, #2110): a label object carries no time, so `gh_label` follows the order of the deliveries: `created` keeps a label only when none of that ID is held, `edited` replaces it, `deleted` is final.
+  Of two renames of one label delivered out of order the later delivery wins; the import of S3c and the anchor of S7 correct it.
+- Amended on 2026-12-22 (S3a, #2110): two facts of one object with the same order key and different content keep the larger digest of the facts (`fact_digest`), so every order of the deliveries ends in the same row, and the object gets the reason `tie`.
+- Amended on 2026-12-22 (S3a, #2110): the position of the projector is the table `gh_position`, not `gh_projection`, because no name of the hub's schema may hold the word `project` (`tests/platform/hub/test_schema.py`); it also holds the positions of the comparison.
+- Amended on 2026-12-22 (S3a, #2110): a pull request's title is a text like its body, so neither is a column of `gh_pull`; `text_seq` and `text_digest` stand for both.
+- Amended on 2026-12-23 (S3a, #2110): GitHub restores a deleted repository under the same ID, so `deleted` is not final in `gh_repo`: a newer fact that is no deletion opens the repository again, and at the same time a deletion wins; `deleted` stays final for `gh_comment` and `gh_label`.
+- Amended on 2026-12-23 (S3a, #2110): a tie opens its reason once; while the object has an open reason `tie`, a further copy of either fact opens none and counts none, so every order of the deliveries over both hooks ends in one reason and one count.
+- Amended on 2026-12-23 (S3a, #2110): `gh_pull_event` keeps one row per pull request, action, time, actor and detail, so an identical action of the same actor in the same second is one row; GitHub's times are whole seconds, and the second action is lost to the mirror until the import of S3c reads the timeline.
+- Amended on 2026-12-23 (S3a, #2110): the newest fact by GitHub's time wins whatever hook brought it, so every order of the deliveries ends in the same rows, a transfer, a rename, a deletion through an `app` hook alone and a restore among them.
+  A fact whose time lies more than five minutes after its delivery's arrival writes no row and gets the reason `future` instead, since such a time would block the row against every true fact; at exactly five minutes it is taken.
+- Amended on 2026-12-23 (S3a, #2110), the limit of the mirror until S3b: a delivery is authenticated by its hook's secret alone, so an owner who holds a hook's secret can send facts that name objects of another owner, and the mirror takes them like any other.
+  Therefore nothing may be served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it; until then the mirror is only compared, and the comparison shows such rows as differences.
+  A check by the hook was built and removed again: it could not tell a forged takeover from a real transfer or rename without asking GitHub, and it froze rows that a lost or late delivery never freed.
+- Amended on 2026-12-23 (S3a, #2110): a reason for a delivery whose object cannot be read (kind `delivery`) names the repository where the payload does and is a recorded event, closed as it is recorded and counted with the delivery's outcome; the reasons of objects stay open until a newer fact closes them, one per object and cause.
+- Amended on 2026-12-23 (S3a, #2110): the tables of the class `projection` are rebuilt by their own projector on an operator's request (`agent-hub ghmirror rebuild`, `agent_hub.ghmirror.rebuild`), not by `agent-hub rebuild-projections`, whose one transaction would hold every hub write for the whole replay (ADR-2032 section 3.10, amendment of the same day).
+  The projector empties the tables in batches, each a transaction of its own, then replays the stored deliveries from the start in its normal steps up to the position it had, and the comparison pauses until then.
+  Each row's `written_at` is its delivery's `received_at`, so the replay writes the rows the projector wrote.
+  Amended on 2026-12-23 (S3a, #2110, after the second review): the replay also writes each pull request's event, and a second copy is nothing (the unique index `gh_pull_event_once`), so a delivery whose first projection failed gets its event now and a second rebuild writes none.
+  The replay opens no reason of any kind, also none of kind `delivery` (amended below the same day: a delivery that fails again keeps or opens its object's reason); when it writes an object's fact it closes the object's open `failed` and `field_missing` reasons of that delivery and earlier ones, never a `tie` reason, which stays open through a rebuild.
+  `gh_count` keeps each delivery's count as its first projection counted it, also as `failed`; a rebuild is idempotent.
+  The clearing goes forward by the primary key from the last cleared ID, which the projector's row of `gh_position` keeps, so no batch passes over the rows deleted before, also while another transaction's snapshot keeps them.
+  A page of the comparison share-locks the projector's row, so a rebuild's start waits for the page in flight and no page reads tables being cleared.
+  Amended on 2026-12-23 (S3a, #2110, after the second review's fourth pass): a reason of a failed delivery names the newest failing delivery of its object and cause - a later failure supersedes the open one, which is closed and replaced by one at the later delivery -, so a replay's repair of an earlier delivery never closes it.
+  A delivery that fails again in the replay keeps its object's reason open or opens one when the object has none of that cause; only a reason of kind `delivery` is not recorded again.
+  A replayed delivery that applies without error repairs its object's reasons up to its own `seq` when its fact is new, newer or no change, and a `label` `created` repairs its label's; a tie repairs nothing.
 
 ### 4.2 The projector
 
@@ -724,6 +752,18 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: differences per day by cause; the projector's lag.
 - Removes: nothing; the mirror is used for nothing yet.
 - Switch: `github_mirror`.
+- Amended on 2026-12-22: S3 is built in three pull requests, each behind `github_mirror`.
+  S3a (#2110): the projector, its position (`gh_position`), `gh_sync_reason`, the tables of repositories, pull requests, pull events, labels, comments and A38 review records from deliveries, the comparison with `hub.core_pull` and `hub.core_review` counted by cause (`gh_compare`, `gh_count`), and the figures in the textfile.
+  Amended on 2026-12-23 (#2110): S3a projects every hooked owner's deliveries, as O-2 recommended and the owner decided yes on 2026-12-23; the mirror is compared only, and nothing is served from it before S3b binds each row to the owner whose hook may speak for it (the limit of section 4.1, a precondition of the build).
+  S3b: reviews, review comments, review threads and issues, and the owner mapping of section 4.5 with the route of an organization's administrator that creates it.
+  S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
+- Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.
+  The causes of S3a are `repository_unknown`, `not_projected` (no delivery of the object since the hook; the import of S3c brings them), `mirror_behind`, `core_behind`, `projection` and, for a review record, `ended`.
+  Amended on 2026-12-23 (#2110): a difference of a row whose object has an open reason `tie` has the cause `tie` of its own, so a known tie is not counted as a defect of a projection.
+  S1's list of deliveries tells `delivery_missing` from `delivery_late` once both are on `develop`.
+- Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
+  Amended on 2026-12-23 (#2110): #2090 merged first, so #2110 adds them: the route answers them as `mirror` while `github_mirror` is on, and leaves the key out while it is off (03-api.md section 4.17).
+  Amended on 2026-12-23 (#2110, after Review 1): no figure counts rows that grow with the data; the route and the textfile read running totals (`hub.gh_total`, at most 303 rows) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and `agent-hub ghmirror totals` checks them against the rows.
 
 ### S4: checks, statuses, workflow runs and jobs
 
@@ -842,14 +882,21 @@ What the packages add before anything is removed:
   At 250 000 open gaps of one hook, 4 000 open `failed` and `unstored` gaps of the same hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 4.1 ms and its route at most 7.2 ms in three runs on one core, measured on the code of commit 6855157a of #2090 (`hub-call-inventory/M-PR2090.md`).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
+  Amended on 2026-12-23 (S3a, #2110): no route and no figure counts rows that grow with the data.
+  The mirror's figures on `GET /v1/platform/github-mirror` are read from running totals (`hub.gh_total`, at most 303 rows, all read) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and its position by key.
+  The route is measured with 1 000 000 compared rows, 300 000 reasons and a year of counts.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.
 - A wait holds no request and no connection: it is a row, and the notice of the finished operation ends it.
 - A replay of the stored deliveries runs into shadow tables, so it never delays the live projection and writes no history of overwritten rows.
+  Amended on 2026-12-23 (S3a, #2110), because the code is the fact: the rebuild of S3a replays into the live tables, not into shadow tables (`agent_hub.ghmirror.rebuild`).
+  It empties them in batches and replays every stored delivery up to the position it had, one transaction each within 100 ms; deliveries stored after its start wait for the replay's end - about six minutes at 160 000 stored deliveries - and the comparison pauses until then.
+  It writes no history of overwritten rows (the tables are of the class `projection`); a replay beside the live tables, for a projector that reads more fields, stays the plan of section 4.1 for a later package.
 - The frontend reads only these routes; no page and no live view calls GitHub.
 - A replay needs the disk of one more copy of the tables it rebuilds; the table it replaces is kept under an archive name and no longer written, because the hub deletes nothing (E-66).
 - Growth of the stored deliveries: the measured hour stored 6 417 rows; the bytes per day are figure F7.
 - How many more rows every event and a second hook per owner bring is not known before S2 is released; S0's measurement of bytes per day and event shows it, and no figure is assumed here.
 - Growth of the mirror: a row holds no text, and every write of an existing row adds one row to the history; the bytes per day of both are measured per table (`agent_hub_table_bytes`) from S3 on and are part of each package's measurement.
+  Amended on 2026-12-23 (S3a, #2110): the tables written from deliveries keep no history (section 4.1, amendment of 2026-12-22): an overwrite replaces its row, and the growth is that of the rows themselves, of `gh_pull_event` and of `gh_sync_reason`, measured the same way.
 - Bound: the alarm of W4 fires before the disk fills, and the operator sizes the disk from seven days of measured bytes, as ADR-1937 section 4.8 decided; the hub deletes nothing.
   Amended on 2026-12-22: the alarm is `agent-hub-github-deliveries-fill-disk` of S0 (#2065), beside `agent-hub-data-volume-warning` and `-critical`: it fires while the free bytes of the data volume last fewer than 30 days at the deliveries' bytes per day of the last six hours.
 
@@ -866,6 +913,9 @@ What the packages add before anything is removed:
   Reason: the stored bodies hold more than the facts, in the clear, since the decision of 2026-12-21, and ADR-1137 section 8 already reads so for the core repositories.
   What it widens: a member then reads facts of a repository that GitHub itself would not show that person; it changes E-83 from the core repositories to every hooked repository.
   The other choice: the mirror serves only the core and overview repositories, and every session read of another repository stays a request to GitHub.
+  Amended on 2026-12-23 (S3a, #2110): the owner decided O-2 yes on 2026-12-23.
+  The limit of section 4.1 stays a precondition of the build, not a decision: a delivery is authenticated by its hook's secret alone, so an owner who holds a hook's secret can send facts naming objects of another owner and the mirror takes them.
+  Nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it; until then the mirror is only compared, behind the switch `github_mirror`, with the seven clean days of section 8 before a reader moves.
 - **O-3, organization permissions for the App, and who sends a redelivery.**
   Recommended: yes: the permissions of section 7, among them "Webhooks" at write, so the hub lists and redelivers the deliveries of an organization webhook; the hub's own executor sends the redelivery.
   What it changes: ADR-1759 says no operation asks for an organization permission, administration, members or hooks, and ADR-1937 section 4.7 calls the organization-webhook credential a new exception to E-62 and KM-36; both are the owner's to decide here.

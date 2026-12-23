@@ -696,6 +696,27 @@ def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: dict[str,
     assert build(world()).facts[hubfacts.READY_HOLD] == hold
 
 
+def test_a_pull_request_whose_task_fell_back_asks_the_guard_to_count_the_base_model(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 amendment of 2026-12-23: `build` with `fell_back` asks the guard to count a Review 2 of the base's
+    model as well (`rules.guard.guarded`, `fell_back`), the facts of the merge executor, auto-merge and Ready; without
+    it the guard is asked as before, so the facts of every other pull request are unchanged."""
+    asked: list[dict[str, Any]] = []
+
+    async def guarded(*_: Any, **named: Any) -> Any:
+        asked.append(named)
+        return SimpleNamespace(
+            draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+        )
+
+    modules = rules.modules()
+    monkeypatch.setattr(hubfacts, "_rules", lambda: {**modules, "guard": SimpleNamespace(guarded=guarded)})
+    asyncio.run(hubfacts.build(world(), REPO, NUMBER, protected=(".github/workflows/**",), now=NOW, fell_back=True))
+    build(world())
+    assert asked == [{"fell_back": True}, {}]
+
+
 def test_the_kept_fact_whether_the_review_2_model_was_decided(rules: Rules) -> None:
     """Review 2 of #1939: the guard's reader counts a Review 2 of any model while the approval policy does not load
     (`rules.guard._model`); the build keeps that, so the Ready rule refuses `review_unreadable`."""

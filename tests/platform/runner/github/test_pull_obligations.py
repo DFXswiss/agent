@@ -294,6 +294,30 @@ def test_the_kept_answer_carries_out_only_what_the_hub_orders() -> None:
     assert obligations.kept(env) is obligations.kept(env)
 
 
+def test_the_fallback_model_the_hub_names_reaches_the_read_of_the_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1882 amendment of 2026-12-23: the hub's answer names the model a Review 2 may name for a link whose task fell
+    back (`review2_fallback`); the device keeps it with the answer and reads the facts with it, decides nothing of it,
+    and keeps nothing out of form."""
+    env: Any = type("Env", (), {})()
+    obligations.remember(env, "op", {"read_reviews": True, "review2_fallback": "claude-fable-5-2"})
+    assert obligations.kept(env).owed["op"].fallback == "claude-fable-5-2"
+    order = {"id": OBLIGATION, "state": "review", "instruct": False}
+    obligations.remember(env, "op", {"obligation": order, "read_reviews": True, "review2_fallback": "Bad Model!"})
+    assert obligations.kept(env).owed["op"].fallback is None
+    obligations.remember(env, "op", {"obligation": order, "read_reviews": True, "review2_fallback": "base-1"})
+    assert obligations.kept(env).owed["op"].fallback == "base-1"
+    asked: list[Any] = []
+
+    async def facts_of(client: Any, repo: str, number: int, *, fallback: str | None = None) -> Any:
+        asked.append(fallback)
+        return {"review1": "ok", "review2": "clean"}, "a" * 40, "develop"
+
+    monkeypatch.setattr(obligations, "facts_of", facts_of)
+    asyncio.run(obligations.read(env, "op", object(), "o/r", 1))  # type: ignore[arg-type]
+    assert asked == ["base-1"]
+    assert obligations.kept(env).facts["op"] == {"review1": "ok", "review2": "clean"}
+
+
 @pytest.mark.parametrize(("deliverer", "session"), [(None, TASK), ("deliverer", None)])
 def test_no_deliverer_or_no_session_named_waits(
     deliverer: Any, session: str | None, monkeypatch: pytest.MonkeyPatch

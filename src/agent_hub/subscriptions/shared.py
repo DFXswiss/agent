@@ -26,7 +26,9 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   owner; `workspace()` (ADR-896): the caller's organizations whose sessions may use it, named or through the pool.
   `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
   owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
-  owner).
+  owner). Beside them the list names the subscription login of a further program's family each of the caller's
+  organizations holds (`ORG_PROGRAM`, ADR-1882 as amended on 2026-12-23: held like the organization's first-program
+  subscriptions, `Shared.family`), after the further subscriptions.
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 
 This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
@@ -114,6 +116,18 @@ def released_in(connection: Connection, orgs: Sequence[str], platform: PlatformS
     return found
 
 
+ORG_PROGRAM_FAMILIES = {"openai_subscription": "openai"}
+"""The subscription kind of a further program's family that an organization holds one primary record of
+(`agent_hub.credentials.records.ORG_PRIMARY_KINDS`) -> the family (`agent_hub.subscriptions.store.FAMILY_KINDS`; a test
+keeps them equal; this module imports nothing of the subscriptions area)."""
+ORG_PROGRAM = (
+    "SELECT id, owner_id, kind FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = ANY(%s::text[])"
+    " AND owner_kind = 'org' AND is_primary ORDER BY owner_id, kind"
+)
+"""The organizations' subscription logins of a further program (`usable_by`): one probe of the unique index
+`credential_owner_primary` per organization and kind, at most one record each."""
+
+
 @dataclass(frozen=True)
 class Shared:
     """A subscription of another owner the caller's sessions may use, and how (module docstring)."""
@@ -124,6 +138,9 @@ class Shared:
     orgs: tuple[str, ...]
     pooled: tuple[str, ...] = ()
     """The caller's organizations the operator's pool reaches through it (`Release.pooled`)."""
+    family: str | None = None
+    """The family of a further program whose subscription login of an organization this is (`ORG_PROGRAM`); None for
+    a further subscription of the first program."""
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
@@ -148,6 +165,13 @@ def usable_by(connection: Connection, user: UUID, platform: PlatformState | None
         for release in released_in(connection, orgs, platform)
         if release.owner != user
     ]
+    # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,
+    # released and shown like its first-program subscriptions, so it is one of the organization's for every member
+    if orgs:
+        found += [
+            Shared(UUID(str(record)), UUID(str(org)), False, (str(org),), family=ORG_PROGRAM_FAMILIES[str(kind)])
+            for record, org, kind in connection.execute(ORG_PROGRAM, (orgs, sorted(ORG_PROGRAM_FAMILIES))).fetchall()
+        ]
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found
