@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner decides and writes Ready itself and names no ready_target"}

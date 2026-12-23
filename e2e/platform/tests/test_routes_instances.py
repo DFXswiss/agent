@@ -67,9 +67,9 @@ def ctx(tmp_path: Path) -> Context:
         "AGENT_RUNNER_OPENROUTER_KEY_FILE": "/scratch/platform-openrouter.key",
         "AGENT_RUNNER_HOME": "/scratch/runner-1",
         "AGENT_RUNNER_VM_PREFIX": f"{PREFIX}r1-",
-        "AGENT_RUNNER_TEST_POOL_EMPTY": "1",
     }
-    context.runners["runner-1"] = Runner(node, "runner-1", "/agent/python", env)
+    # runner-1's pool held empty: a device override at the hub (ADR-820)
+    context.runners["runner-1"] = Runner(node, "runner-1", "/agent/python", env, decisions={"pool.session": 0})
     node.alive_names.add("runner-1")
     return context
 
@@ -110,10 +110,11 @@ def test_spawn_copies_runner_1_with_own_home_prefix_and_capacity(ctx: Context) -
     assert "AGENT_RUNNER_SESSIONS_PER_VM" not in env  # no fixed number (ADR-075 addendum 2)
     assert "AGENT_RUNNER_MAX_VMS" not in env
     assert env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] == "0"
-    # pool_size 1: the runner's own fixed pool, so the template's hold is not copied (ADR-009 addendum).
-    assert "AGENT_RUNNER_TEST_POOL_EMPTY" not in env
-    assert "AGENT_RUNNER_POOL_SIZE" not in env
-    assert (env["AGENT_RUNNER_SESSION_IDLE_SECONDS"], env["AGENT_RUNNER_VM_IDLE_SECONDS"]) == ("60", "90")
+    # pool_size 1: the runner's own fixed pool, so the template's hold is not copied (ADR-009 addendum); pool and
+    # idle times are device overrides at the hub, written at the enrollment (ADR-820), never variables of the runner
+    assert ctx.runners["runner-2"].decisions == {"pool.session": 1, "idle.session_s": 60, "idle.vm_s": 90}
+    moved = ("TEST_POOL_EMPTY", "POOL_SIZE", "SESSION_IDLE_SECONDS", "VM_IDLE_SECONDS")
+    assert not any(f"AGENT_RUNNER_{name}" in env for name in moved)
     assert ctx.runners["runner-1"].env["AGENT_RUNNER_HOME"] == "/scratch/runner-1"
     adopt = [argv for argv, _ in node.runs if argv[3:5] == ["image", "adopt"]]
     assert adopt == [["/agent/python", "-m", "agent_runner", "image", "adopt", "cache-golden-abc"]]
@@ -131,13 +132,13 @@ def test_spawn_defaults_without_golden(ctx: Context) -> None:
     assert env["AGENT_RUNNER_OPENROUTER_KEY_FILE"] == "/scratch/platform-openrouter.key"
     assert "AGENT_RUNNER_MEMORY_RESERVE_MIB" not in env
     assert "AGENT_RUNNER_VM_IDLE_SECONDS" not in env
-    assert env["AGENT_RUNNER_TEST_POOL_EMPTY"] == "1"  # runner-1's held pool
+    assert ctx.runners["runner-3"].decisions == {"pool.session": 0}  # runner-1's held pool
     assert node.runs == []
     assert call(ctx, "POST", "/runners/runner-4/spawn", {"device": "org"})[0] == 200
     assert "AGENT_RUNNER_OPENROUTER_KEY_FILE" not in node.spawned["runner-4"]
-    del ctx.runners["runner-1"].env["AGENT_RUNNER_TEST_POOL_EMPTY"]
+    ctx.runners["runner-1"].decisions.clear()
     assert call(ctx, "POST", "/runners/runner-5/spawn", {"pool_size": 0})[0] == 200
-    assert node.spawned["runner-5"]["AGENT_RUNNER_TEST_POOL_EMPTY"] == "1"
+    assert ctx.runners["runner-5"].decisions == {"pool.session": 0}
 
 
 @pytest.mark.parametrize(

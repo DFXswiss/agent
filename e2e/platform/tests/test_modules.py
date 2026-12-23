@@ -174,6 +174,12 @@ def test_golden(tmp_path: Path) -> None:
     assert golden.ensure(agent, "py", tmp_path / "h", locks, run=fake) == name
     assert golden.ensure(agent, "py", tmp_path / "h", locks, run=fake) == name
     assert sum(1 for c in calls if "build" in c) == 1
+    kept = tmp_path / "h" / golden.DECISIONS_FILE  # the hub's vm_size kept before the build (ADR-820)
+    assert json.loads(kept.read_text()) == golden.VM_SIZE
+    assert kept.stat().st_mode & 0o777 == 0o600
+    kept.write_text("{}\n")
+    golden.keep_decisions(tmp_path / "h")  # a kept file stays as it is
+    assert kept.read_text() == "{}\n"
     (build,) = [c for c in calls if "build" in c]
     assert build[-4:] == ["--tag", name.rsplit("-", 1)[1], "--test-model-port", "9"]
     (build_env,) = [e for c, e in zip(calls, envs, strict=True) if "build" in c]

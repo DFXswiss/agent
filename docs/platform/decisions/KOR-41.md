@@ -81,7 +81,7 @@ design; this file names the points it left open.
     The VM area's own `vm/capacity.py` provides one that holds nothing (its
     VMs are counted from `runner.vm`).
     The sum of all providers holds its memory and `max(vms, ceil(memory /
-    VM_MEMORY_MIB))` slots of the budget and is reported as `work_vms_running`; a provider that returns another type
+    decisions.vm_size.memory_mib))` slots of the budget and is reported as `work_vms_running`; a provider that returns another type
     is `registry_invalid`.
 13. **Settings.**
     `AGENT_RUNNER_SESSIONS_PER_VM` (default 16) and `AGENT_RUNNER_MAX_VMS` (default 0), both 0 to

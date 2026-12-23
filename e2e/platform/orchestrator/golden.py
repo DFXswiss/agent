@@ -10,6 +10,10 @@ the hook fault switch (E2E-34) and keeps the root of the Lima default user for t
 image's own rule gives that root only with the runner setting `GUEST_OPERATOR_ROOT=on`, ADR-465 section 6 and its
 addendum; the TEST_MODE grant does not depend on it). The port is the closed port 9: the
 guest reaches the doubles through the tunnel on its loopback (ADR-034).
+The build home has no hub: before the build the harness keeps the hub's decision of the golden's size in it
+(`decisions.json`, `VM_SIZE`: the seeded platform default of migration `20261221211500_device_decision` for class M6),
+as a daemon does after its first device state (ADR-820); `image build` refuses without it (`decision_missing`). A file
+that is there already is left as it is.
 
     python -m orchestrator.golden --agent <checkout> --python <agent venv python> --home <scratch> [--lock-dir DIR]
 """
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -36,6 +41,9 @@ EXIT_NOT_YET = 3
 LOCK_WAIT_S = 5.0
 # Written to stderr when `ensure` had to build the cache (the run refuses that, see `run.Run.ensure_golden`).
 BUILT_MARK = "golden: built"
+DECISIONS_FILE = "decisions.json"
+VM_SIZE = {"vm_size.cpus": 4, "vm_size.memory_mib": 8192, "vm_size.disk_gib": 60}
+"""The hub's seeded `vm_size` of a platform device of class M6 (module docstring), the size of the golden."""
 
 Run = Callable[[list[str], dict[str, str] | None], "subprocess.CompletedProcess[str]"]
 
@@ -91,6 +99,17 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def keep_decisions(home: Path) -> None:
+    """Keep `VM_SIZE` in the build home (module docstring), 0600 in a 0700 home; a kept file stays."""
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = home / DECISIONS_FILE
+    if path.exists():
+        return
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+        out.write(json.dumps(VM_SIZE, sort_keys=True) + "\n")
+
+
 def ensure(
     agent: Path, python: str, home: Path, lock_dir: Path, *, run: Run = _run, alive: Callable[[int], bool] = pid_alive
 ) -> str:
@@ -103,6 +122,7 @@ def ensure(
             return name
         if run([python, "-m", "agent_runner", "image", "--help"], None).returncode != 0:
             raise GoldenError("agent-runner image build does not exist yet (VM-01)")
+        keep_decisions(home)
         env = dict(
             os.environ, AGENT_RUNNER_HOME=str(home), AGENT_RUNNER_VM_PREFIX=CACHE_PREFIX, AGENT_RUNNER_TEST_MODE="1"
         )

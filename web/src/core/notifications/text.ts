@@ -53,6 +53,7 @@
 // generic text. The names come from verified events only (`core/tasks/directory.ts`): `org.profile`, `wg.profile`,
 // `member.profile`, `device.profile` and the task's `task.meta`; an agent's name from the user's own sealed agent
 // labels (`core/agents/list.ts`).
+import '../i18n/lazy/notifications';
 import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';

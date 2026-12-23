@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["hook", "text"],
+    ["delivery_id", "text"],
+    ["event", "text"],
+    ["action", "text"],
+    ["http_status", "integer"],
+    ["reason", "text"],
+    ["delivered_at", "timestamp with time zone"],
+    ["listed_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["closed_by", "text"]
+  ],
+  "unique": [
+    "hook, delivery_id"
+  ],
+  "indexes": [
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'failed'::text))",
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text))",
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'unstored'::text))",
+    "(hook, listed_at) WHERE ((closed_at IS NULL) AND (reason = ANY (ARRAY['failed'::text, 'unstored'::text])))"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "every listed GitHub delivery the hub did not hold, per webhook (ADR-2032 S1a, migration",
+      "20261222182000_github_delivery_ledger): keys, GitHub's delivery ID, times and codes"
+    ],
+    "unique": [
+      "one gap per webhook and delivery (ADR-2032 S1a, migration 20261222182000_github_delivery_ledger)"
+    ],
+    "indexes": [
+      "the open gaps of one hook by reason and the failed ones by their listing: every read of the ledger's job and",
+      "route goes by hook (ADR-2032 S1a)"
+    ],
+    "writer": [
+      "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1a): the writer updates only",
+      "closed_at and closed_by, by a column grant, which has_table_privilege does not count as UPDATE"
+    ]
+  }
+}

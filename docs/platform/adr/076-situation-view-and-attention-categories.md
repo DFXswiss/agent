@@ -253,6 +253,8 @@ The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
 - Cut-off: the rule takes no question asked before the instant the migration `20261214195512_open_questions` stored for every task that had a record then (`hub.task_attention.asked_since`), except the question the record still shows.
   So the deploy re-opens no question that the earlier rule had already closed, sends no new `task.attention` for it and turns no failed task from `blocked` to a question; a task created later has no cut-off.
 - Cost: the open question is read through the partial index `operation_task_asked` (the succeeded questions and approvals of a task), and the typed turns through the partial index `session_transition_typed`, so a refresh reads only a task's questions and typed turns, never all of its operations or transitions.
+  Whether the task has an open link of a session or a running operation, and its main session's newest `working` transition, are each asked as one row in the order of an index that leads with the key (the partial indexes `pr_link_task_open` and `operation_task_running` of migration `20261222232441_attention_inputs_open`, and the transitions' primary key).
+  A correlated lookup is planned from the column's distinct values, not from the task, so an `EXISTS` scanned all 1,000,000 links of another task (120.2 ms on develop 57db10d, ADR-1191); an ordered lookup reads at most one index entry.
 
 `task wait` of the agent tool names `agent_state` and `next_action` as `task show` does.
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`) has settled at once, without the grace it waits for the final message of a turn.
@@ -302,7 +304,7 @@ No wake-up other than the prompt, the conflict notice and the monitor's run star
 - the continuation of a turn a model error ended (`agent_runner.model.retry`): the task stays `failed`, and whether ADR-371 repeats such a turn needs a decision;
 - the continuation after a credit pause (`agent_runner.billing.pause`): it belongs to a session `suspended` with `credit_exhausted`, which never rests by this rule;
 - a terminal request: the hub refuses the terminal of an ended session, and starting a session from it needs a contract change;
-- the answer to a moved target branch (`agent_runner.github.moved_target`): detected only for a live session on its device;
+- the answer to a moved target branch: since ADR-1316 P9b the hub decides it (`agent_hub.movedtarget`) and lists it as a notice of the kind `moved_target` only for a live session on its device (before, `agent_runner.github.moved_target` detected it there);
 - the wake of a working-mode driver (`agent_runner.modes.drivers`): it waits on the device for the task's next main session and is not carried to another device;
 - the answer to a `person.request` (`agent_hub.notifications.rules.ping_asker`): it pings only a live asking session;
 - a whiteboard entry for the task (`whiteboard.entry`, above): it is not handed over to the next session.

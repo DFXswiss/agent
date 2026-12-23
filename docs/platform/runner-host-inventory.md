@@ -123,7 +123,7 @@ Pull request #2031 (ML-02) removes every launchd limit key of the platform's pli
 | Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (ADR-2020 section 3, no process) |
 | Test run poll | `workvm/testrun.py` `POLL_SECONDS` | every 5 s per running test run one `limactl shell` through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
-| CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 |
+| CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 placed the check on any device with room, the poll runs on that device |
 | VM pool, health and idle | `vm/tasks.py` `POOL_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | pool pass every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
 | Golden clean-up | `vm/golden_cleanup.py` `INTERVAL_S` | at most every 600 s in `vm-pool`, `limactl delete` per retired golden | hub orders the delete (ML-05) |
 | Golden switch | `vm/golden_switch.py`, inside the `vm-pool` pass | no period of its own; its decisions are VM-32 to VM-35 of runner-logic-inventory.md | hub, by those items' packages |
@@ -275,10 +275,11 @@ They take up the open pull requests of ADR-1774 instead of repeating them (Work 
 Texts and code comments that still state the binding as a rule; each is corrected with the package named, or marked here as today's state:
 
 - [05-runner.md](spec/05-runner.md) section 3.7, [13-work-vm.md](spec/13-work-vm.md) (note at its head, section 12.2a), [03-api.md](spec/03-api.md) (`test.run`) and [16-ci-runners.md](spec/16-ci-runners.md) (note at its head: sections 6.6, 17.3, 18.1 and 18.6, "no check is handed to another device"): marked in this pull request as today's state, an open deviation.
+  ML-20 (#2098) corrected spec 16 into the new state (its section 18.1a).
 - ADR-059, ADR-471 ("Work, browser and test VMs of a session run on the session's device"), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21, "the reviewer never starts on its parent's device"): marked the same way by a line of their status.
 - The docstring of `agent_hub.capacity.starts` and its comment of `pinned` in `_admit`: rewritten by #2097 (the first part of ML-18) as today's state, not a rule ("Room elsewhere").
-- `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
-- `agent_runner/workvm/testrun.py` (line 61, "A run executes on the device of its session"): ML-19.
+- `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18; #2142 names it as the state while the switch `work_vm_anywhere` is off or the device lacks `work.placed`, and places such a stuck start anew otherwise.
+- `agent_runner/workvm/testrun.py` (line 65, "Without `placed` a run executes on the device of its session as before"): ML-19, whose #1776 rewrote the text and places a run where the runner takes part in placed runs, only while the hub's switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`, where ML-19 stays open).
 - The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device: [key-model.md](key-model.md) (subagent), [03-api.md](spec/03-api.md) (the closed parent device and the hub's terms of room), [05-runner.md](spec/05-runner.md) section 13 and [device-certification.md](runbooks/device-certification.md) ("What does not change").
   They are marked in this pull request as today's state, ended by ML-17 (and by ML-18 and ML-19 for the work VMs, test runs and browsers that stay).
 - The comments of `agent_hub/operations/placement.py` (module docstring line 8, `_bound`, `device_for` lines 182 to 190, "the child stays with its parent"): ML-17.
@@ -396,24 +397,37 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Code, hub: `agent_hub/capacity/starts.py` (`_admit`, `pinned`, `_move`, `dispatch`, the answer with the placement), `agent_hub/runplace/` of #1776 (a placement of kind `work`), `agent_hub/scheduler/load.py`, the desired state of the target
   - Code, runner: `agent_runner/workvm/service.py` (`HubLink.start_request`), `agent_runner/workvm/manager.py` (`_central_start`, `Deps.shell_for`), `agent_runner/runplace/` of #1776, a new `agent_runner/workvm/remote.py`; the brief follows the packages
   - Covered by, first part: pull request #2097 (open): the record `hub.work_start.room_elsewhere` at every judgement without a grant (migration `20261222190010_work_start_room_elsewhere`, `agent_hub/capacity/starts.py` `_room_elsewhere`), so the figure of the acceptance has its value before the placement; the bookings it reads share the bound `WEIGHED` with the move
-  - Left, second part: the placement elsewhere itself (the order in `_admit` without `stay()` and `stays`, `pinned` without `depth`, the placement of kind `work`, the answer `placed`, the call frames, `RemoteShell` and `RemoteServer`, the end-to-end test on two devices)
-  - It builds on the placement store and the stream of #1776, which is open and waits for a person's decision on its acceptance run, so it is not repeated here
-  - Until then the docstring of `agent_hub.capacity.starts` and the comment of `_admit` name the binding as today's state; `agent_hub/capacity/stuck.py` line 58 stays with the second part
-  - Depends on: ML-01 and ML-19 (its placement store and stream); takes up #1894 (the device state's children)
+  - Covered by, second part: pull request #2142 (draft, stands on develop alone), behind the switch `work_vm_anywhere` (off in every environment until the calls reach a placed VM)
+    - a start of the kind `work` of a caller that announced `work.placed` is placed on the first eligible device with room, without `stay()`, `stays`, `pinned` by `depth` or `rebalance.consider`
+    - `agent_hub/workplace/`: the placements in their own table `hub.work_placement`, the answer `placed`, the routes `POST /v1/device/work-placements/report` and `cancel`, the section `work_placements` of the desired state
+    - `agent_hub/capacity/stuck.py` places such a stuck start anew instead of moving the session
+    - `agent_runner/workvm/remote.py` (`RemoteShell`, `RemoteServer`, the sealed and numbered call records over an abstract `Link`) with the acceptance test on one device and two (`tests/platform/runner/workvm/test_remote_shell.py`)
+  - Left, after the second part:
+    - the stream that carries the call records between the devices: the `Link` of `agent_runner.workvm.remote` over #1776's stream (its phase `calls` in `agent_hub.runplace.stream`, its contract and `agent_runner.runplace.stream`)
+    - the runner's wiring: `HubLink.start_request` taking `placed`, `_central_start` without a local `attempt()`, `Deps.shell_for` returning a `RemoteShell`, the target carrying out `work_placements` through `WorkVms._obtain`, the announcement of `work.placed`
+    - the screencast and the SSH agent relay of a placed VM (long-lived processes, outside the closed list)
+    - the end-to-end test of real runners on the hub over the device sockets
+  - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
+  - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
   - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the feature
   - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13, D-2020-14)
 - Package: ML-19
   - Title: Every test run starts on the least loaded eligible device, and its sealed workspace and result pass between the devices as frames on their device sockets with credit flow control, nothing kept at the hub (ADR-1774 V2, V3 for runs, V9)
   - Covered by: #1776 (open, draft): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
-  - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776); its P1 findings over 100 ms (`POST /v1/device/run-placements/cancel` and `report`, violation V60, and a `COMMIT` of `POST /v1/device/work-start`, V23); a merge of the newest develop and its reviews
+  - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776); its P1 findings over 100 ms (`POST /v1/device/run-placements/cancel` and `report`, violation V66, and a `COMMIT` of `POST /v1/device/work-start`, V23); a merge of the newest develop and its reviews
   - Depends on: ML-01
   - Release first: yes, the hub first, then the runners
   - Owner: no; the physical acceptance needs a person's decision of an environment
 - Package: ML-20
-  - Title: A CI check starts on any eligible device with room: its head archive reaches the CI VM through the stream of ML-19 and its calls through the remote shell of ML-18, never only on its controller's device (ADR-1774 V6)
-  - Code: runner `agent_runner/ci/area.py` (`_execute`, `_copy_image` through the remote shell), `agent_runner/ci/controller.py`; hub `agent_hub/capacity/starts.py` (the kind `ci`, which `_admit` pins to the controller today)
-  - Depends on: ML-18; with P11a and P11b, which take the controller off the devices
-  - Release first: yes, the runner and the hub
+  - Title: A CI check starts on any eligible device with room, never only on its controller's device (ADR-1774 V6)
+  - Covered by: pull request #2098 (open, draft), spec 16 §18.1a: the hub places a check its controller's device has no room for on an eligible device of the workgroup with room (`agent_hub.ciplace`, `hub.ci_placement`, behind the switch `ci_check_anywhere`).
+    That device's CI VM fetches the head from GitHub itself, from inside the VM, through the short-lived codeload link the controller names (sealed under the workgroup key, no code at the hub), and runs the whole check, so neither the stream of ML-19 nor the remote shell of ML-18 is needed; the result comes back sealed through the hub
+  - Decision D-2020-14 of the task (2026-12-22): macOS gets nothing new; the runner on macOS neither downloads the archive nor creates a spool directory for it; it passes the sealed order's link into the CI VM's start, the VM (inside Lima) downloads it with the network it has for everything else, and the runner relays the reports over its existing connection
+  - Note of 2026-12-22: the package's text above named the stream of ML-19 for the head archive; ML-20 no longer needs it, because the target's CI VM downloads the archive itself (the package itself is unchanged)
+  - Left: the room is judged by the room rules of the central builds (a free slot and 2 GiB per core, a claimed check counted until the device's capacity sample shows its VM); among devices of equal occupancy the placement orders like every other since ML-22 (#2139): by the stored free figure while the switch `placement_free_figure` is on and every device with room has one, else by the load score.
+    Only a device with a CI area announces `ci.placed_check`; the kind `ci` of `agent_hub/capacity/starts.py` stays pinned, now to the device the hub placed the check on
+  - Depends on: none on the base branch; with P11a and P11b, which take the controller off the devices
+  - Release first: yes, the hub first (the routes behind the switch), then the runners (one raise file of the runner version, `PR-2098.json`); the switch is switched on after both
   - Owner: no
 
 - Package: ML-21
@@ -456,7 +470,7 @@ Hub:
 - `agent_hub/capacity/starts.py` `_admit`, kind `work`: the caller's device is one candidate of `judge(load.refreshed(...))` like every other, without the preference of `stay()` and of `stays` in `_move`.
 - The first candidate by that order that offers the size and holds no open grant (`_offering`), has room by `room.has_room` with `room.booked_mib` and whose disk fits by `disk.judge` with `disk.reservations` of that device gets the grant; at most `WEIGHED` devices are weighed, as today.
 - No work start calls `rebalance.consider` any more: no session or task moves to place one of its VMs (ADR-1774 section 3); `agent_hub/capacity/stuck.py` places a stuck start anew instead of moving the session.
-- `pinned` keeps only the kind `ci` until ML-20; `depth != 0` goes, so a subagent's work VM is placed like any other.
+- `pinned` keeps only the kind `ci`, which since ML-20 is the device the hub placed the check on (`agent_hub.ciplace`); `depth != 0` goes, so a subagent's work VM is placed like any other.
 - A grant on another device than the caller creates a placement of kind `work` in the store of #1776 (`agent_hub/runplace/store.py`: source, target, ticket, lease, state) and sets `hub.work_start.target` to the target.
 - The answer is `{state: "placed", placement, target}`, and only to a runner that announced the feature `work.placed`; every other runner keeps today's answers, and the hub places no start on a target without the feature.
 - Every judgement without a grant records `room_elsewhere` on the ticket, true when another candidate passed the tests of size, room and disk: a new column, its migration made with `scripts/new_migration.py`.

@@ -33,6 +33,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
+from agent_hub import vm_size
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import enroll as enroll_text
@@ -148,6 +149,19 @@ def _same_keys(known: tuple[str, str | None, bytes, bytes], body: EnrollRequest)
     return known[2] == b64u_decode(body.pub.kem, 32) and known[3] == body.sig_public()
 
 
+def enrolled_capacity(capacity: Capacity) -> dict[str, int]:
+    """The capacity the hub keeps for a device just enrolled: its reported memory, with the slots counted by the hub in
+    its size of a new session VM (`vm_size.DEFAULT_SESSION_CPUS` of the class sold) - a runner of WP-00 (ADR-820)
+    counts none before the hub named `vm_size`, and the heartbeats after it replace the figures. The signed request
+    stays as the device sent it (`hub.device_enrollment`)."""
+    found = capacity.model_dump()
+    size = vm_size.memory_mib(vm_size.DEFAULT_SESSION_CPUS)
+    room = max(found["vm_memory_budget_mib"] - found["vm_memory_used_mib"], 0)
+    found["vm_slots_total"] = found["vm_memory_budget_mib"] // size
+    found["vm_slots_free"] = room // size
+    return found
+
+
 def _insert_device(connection: Connection, body: EnrollRequest, *, kind: str, org: UUID | None, now: datetime) -> None:
     state = "active" if kind == "org" else "pending_certification"
     inserted = connection.execute(
@@ -171,7 +185,7 @@ def _insert_device(connection: Connection, body: EnrollRequest, *, kind: str, or
             body.agent_version,
             body.os,
             body.arch,
-            Jsonb(body.capacity.model_dump()),
+            Jsonb(enrolled_capacity(body.capacity)),
             now,
         ),
     )

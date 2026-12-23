@@ -129,8 +129,9 @@ OWN_FLOOR_RECHECK_S = 60.0
 a view with lower floors."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
-"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch and the
-moved-target check kept from an older runner's branch keeper, the reads of the pull requests' outcome, and the
+"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch kept from an older
+runner's branch keeper (the moved-target check, which used it too, runs on the hub since ADR-1316 P9b,
+`agent_hub.movedtarget`), the reads of the pull requests' outcome, and the
 auto-merge facts of the conflict watch's rounds (`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they
 ran as `other` in the read lane); a device carries out no auto-merge attempt any more (RG-04, WP-29a). Not the CI
 controller's polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the
@@ -157,10 +158,11 @@ WRITE_KINDS = frozenset(
 )
 """Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the
 first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for. With them
-the hub's orders a device carries out for a finished pull request (`automerge.READY_TYPE`, `automerge.DISPATCH_TYPE`,
-set as the caller by `automerge.ready` and `automerge.dispatch`): their reads of the head, the draft and the reviews
-are the pre-checks of the Ready mutation and of the start of the light checks (incident of 2026-12-22: in the read
-lane, a held read lost the hub's order of the head)."""
+the hub's orders a device carries out for a finished pull request (`automerge.DISPATCH_TYPE`, set as the caller by
+`automerge.dispatch`): its reads of the head are the pre-checks of the start of the light checks (incident of
+2026-12-22: in the read lane, a held read lost the hub's order of the head). `github.ci_ready` was the type of the
+device's Ready, which WP-29b of ADR-1932 removed (the hub marks a draft ready itself, `agent_hub.prflow.ready`); it
+stays in the write lane, so the lanes of ADR-1051's addendum are unchanged."""
 LANES = ("write", "read", "background")
 UNFRESH_KINDS = frozenset({"github.merge"})
 """Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now - those of

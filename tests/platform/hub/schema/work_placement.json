@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["work_start", "bigint"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["source", "uuid"],
+    ["target", "uuid"],
+    ["cpus", "integer"],
+    ["memory_mib", "integer"],
+    ["disk_mib", "integer"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["accepted_at", "timestamp with time zone"],
+    ["started_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(work_start) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))",
+    "(work_start, created_at)",
+    "(target, created_at) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))"
+  ],
+  "closed": [
+    ["state", ["placed", "accepted", "running", "ended", "refused", "lost", "cancelled"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the placements of a work VM start on a device, the caller's own one of the candidates (ML-18, migration",
+      "20261222222426_work_placement)"
+    ],
+    "indexes": [
+      "ML-18, migration 20261222222426_work_placement: one live placement per ticket, a ticket's placements and the",
+      "live placements of a target (`work_placements` of the desired state), each one probe"
+    ],
+    "writer": [
+      "an ended placement stays (E-66, migration 20261222222426_work_placement)"
+    ]
+  }
+}

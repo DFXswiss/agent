@@ -41,6 +41,30 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "scope_id": {"uuid": "new"},
+    "scope_seq": 1,
+    "id": {"uuid": "new"},
+    "scope": "wg",
+    "org_id": {"uuid": "new"},
+    "wg_id": null,
+    "task_id": null,
+    "session_id": null,
+    "author_id": {"uuid": "new"},
+    "author_kind": "user",
+    "kind": "prompt",
+    "ref": "",
+    "epoch": 1,
+    "ts": {"time": "now"},
+    "lh": 0,
+    "header_text": "{}",
+    "ct": {"bytes": "6374"},
+    "sig": {"bytes": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+    "size": 2,
+    "origin_device_id": null,
+    "origin_seq": null,
+    "received_at": {"time": "now"}
+  },
   "notes": {
     "indexes": [
       "the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)"

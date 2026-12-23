@@ -83,6 +83,7 @@ Callers of E1 (`request`, `items`, `graphql`, `graphql_read`, `graphql_try`) in 
 - `checks_rule.py` holds two more call sites of E1 that no code reaches (R-115, R-117).
   Removed by #2106 (2026-12-22): `checks_rule.py` is gone from the runner, and with it R-115 and R-117.
 - `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `reach.py`, `ready_rule.py`, `rebase.py`, `repos.py`, `review_once.py`, `revoke.py`, `text_gate.py`.
+  `ready_rule.py` (R-057) and the Ready write of `pull_update.py` (R-066) name no call site since WP-29b (#1939): the hub decides and writes Ready.
 
 Callers of E1 in the background modules:
 
@@ -99,13 +100,13 @@ Shared helpers of this part that background modules call:
 
 | Helper | Background callers |
 |---|---|
-| `pulls.read_pull` | `watch`, `moved_target` |
+| `pulls.read_pull` | `watch` (`moved_target` until ADR-1316 P9b) |
 | `merge_base._tip` (through `pullbatch.ref`, REST only as fallback) | `watch` |
 | `merge_base.tree_files`, `fill`, `_merge_base`, `blob` | `ci/github` |
 | `pull_text.*` | `watch` |
 | `review_rule.*` | `contexts/obligations` |
 | `merge.app_runs_of`, `migration_numbers.read_*`, `app.mint` | `ci/github`, `ci/migrations`, `central/buildrun` |
-| `ops.identity_client` | `watch`, `automerge`, `moved_target`, `contexts/outcomes` |
+| `ops.identity_client` | `watch`, `automerge`, `contexts/outcomes` (`moved_target` until ADR-1316 P9b) |
 
 Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brief`, `connect_store.identity_record`, the reports of `watch`, `autofix` and `budgets.exchange`.
 
@@ -204,16 +205,16 @@ A write is marked **WRITE** in the endpoint column.
 | R-054 | src/agent_runner/github/label_ci.py | read_facts | REST | `GET /repos/{r}/pulls/{n}` or `GET /repos/{r}/issues/{n}` | Pre-check of update_pull_request or update_issue whose labels name `ci` | Once per pre-check. | write, calling type, core | The labels now and the head, for the hub. | Now. |
 | R-055 | src/agent_runner/github/label_ci.py | _reviews | REST | `GET /repos/{r}/issues/{n}/comments` (at most 10 pages) | Same, pull requests only | Per page of 100. | write, `github.update_pull_request`, core | Whether a defect-free Review 1 names the head. | Now. |
 | R-056 | src/agent_runner/github/automerge.py | may_write | REST | `GET /repos/{r}/collaborators/{login}/permission` | `label_ci._reviews` for a person's Review 1 comment | Once per matching comment. | write, `github.update_pull_request`, core | The poster may write the repository. | Minutes. |
-| R-057 | src/agent_runner/github/ready_rule.py | check | REST | `GET /repos/{r}/issues/{n}/timeline` (paginated) | Ready rule: pre-check and executor of `draft: false` | Per page of 100, twice per operation. | write, `github.update_pull_request`, core | A person's draft hold. | Now. |
-| R-058 | src/agent_runner/github/automerge.py | _branches | REST | `GET /repos/{r}` | Ready rule and the hub's `ready` (B-030) and `dispatch` (B-028) orders, if the pull request names no default branch | Rarely; the fresh window applies. | write, calling type, core | The default branch. | Minutes. |
-| R-059 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}` | Review rule requirement (Ready rule; review facts of a merged pull request) | Once per check; the fresh window applies. | write, calling type, core | The default branch for the policy override. | Minutes. |
+| R-057 | src/agent_runner/github/ready_rule.py | none | - | names no call site since WP-29b (#1939); was the Ready rule's `GET /repos/{r}/issues/{n}/timeline` | - | - | - | - | - |
+| R-058 | src/agent_runner/github/automerge.py | _branches | REST | `GET /repos/{r}` | The hub's `dispatch` order (B-028) without a default branch; the Ready rule's use: none since WP-29b (#1939) | Rarely; the fresh window applies. | write, calling type, core | The default branch. | Minutes. |
+| R-059 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}` | Review rule requirement (review facts of a merged pull request; no Ready rule since WP-29b, #1939) | Once per check; the fresh window applies. | write, calling type, core | The default branch for the policy override. | Minutes. |
 | R-060 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}/contents/{override path}?ref={default}` | Same | Once per check; ETag only. | write, calling type, core | The repository's override of the approval policy. | The default branch's current file. |
-| R-061 | src/agent_runner/github/approval_gate.py | request | REST | The guard reads of `review_rule.read_sync`, notes 6 and 7 | Ready rule and the review facts of a merged pull request (`review_rule.facts`) | Once per check, plus the cached reads named by a SHA. | write, calling type, core | Review 1 and Review 2 of exactly the head. | Now; the newest review comment and head must show. |
+| R-061 | src/agent_runner/github/approval_gate.py | request | REST | The guard reads of `review_rule.read_sync`, notes 6 and 7 | Review facts of a merged pull request (`review_rule.facts`); no Ready rule since #1939 | Once per check, plus the cached reads named by a SHA. | write, calling type, core | Review 1 and Review 2 of exactly the head. | Now; the newest review comment and head must show. |
 | R-062 | src/agent_runner/github/pull_update.py | update_pull_request | REST | `GET /repos/{r}/pulls/{n}` (before and after) | `github.update_pull_request` executor | Twice per operation; the second follows the writes. | write, `github.update_pull_request`, core | Node ID and draft before; the result after. | Now. |
 | R-063 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/pulls/{n}` | Title or body given | At most once. | write, `github.update_pull_request`, core | Changes the title and the text. | A write. |
 | R-064 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/issues/{n}` with `labels` | Labels given | At most once. | write, `github.update_pull_request`, core | Replaces the labels. | A write. |
 | R-065 | src/agent_runner/github/pull_update.py | update_pull_request | GraphQL | **WRITE** mutation `convertPullRequestToDraft` | `draft: true` on a pull request that is no draft | At most once. | write, `github.update_pull_request`, graphql | Sets the draft state. | A write. |
-| R-066 | src/agent_runner/github/pull_update.py | ready | GraphQL | **WRITE** mutation `markPullRequestReadyForReview` | `draft: false` after the Ready rule passed | At most once, under the rule's permit. | write, `github.update_pull_request`, graphql | Takes the pull request out of draft. | A write. |
+| R-066 | src/agent_runner/github/pull_update.py | none | - | names no call site since WP-29b (#1939); was the **WRITE** `markPullRequestReadyForReview`, now hub H-73 | - | - | - | - | - |
 | R-067 | src/agent_runner/github/pull_update.py | start_gate | REST | **WRITE** `POST /repos/{r}/actions/workflows/ci-after-review-1.yml/dispatches` | The labels added `ci` to an open draft | At most once. | write, `github.update_pull_request`, core | Starts the gate of the light checks. | A write. |
 | R-068 | src/agent_runner/github/issues.py | list_issues | REST | `GET /repos/{r}/issues?state&sort&direction&labels&per_page=100&page` | `github.list_issues` executor | Up to `SCAN_PAGES` pages. | read, `github.list_issues`, core | The page of issues. | The current listing. |
 | R-069 | src/agent_runner/github/issues.py | get_issue | REST | `GET /repos/{r}/issues/{n}` | `github.get_issue` executor | Once; ETag only. | read, `github.get_issue`, core | Issue fields, body, comment count. | Seconds. |
@@ -311,7 +312,7 @@ Notes:
     R-116 lives in such a file too and is reached by no code.
 17. R-137 to R-139 leave through `install/system.py:fetch_url` and `vaultuse/web.py:send`, not through `GitHubClient`; R-139 is a session's own request with a released credential and lies outside the plan.
 18. The pre-check of `github.merge` (`merge.merge_check`) calls `_decide`, `migration_refusal` and `text_refusal` only; since WP-29c it runs neither the review rule nor the light-check rule, which the hub judges.
-    `review_rule` is called by `ready_rule` and by `contexts/obligations` (the review facts of a merged pull request, background work); `checks_rule` is named by no other module.
+    `review_rule` is called by `contexts/obligations` (the review facts of a merged pull request, background work); `ready_rule` names no call site of it since WP-29b (#1939); `checks_rule` is named by no other module.
 19. 2026-12-22 (ADR-2032): R-090 answers the commits between both ends with their `verification` and `parents`, which `brought` takes instead of R-092, so R-092 is sent only for a brought commit the compare did not list.
     A listed commit is not read by the push, so the first later read of a pushed head by SHA on the same daemon and cache key (R-045, R-079, R-081) is the counted one instead.
 
@@ -470,10 +471,10 @@ Counts that depend on data are per page or per item, as the code says.
   - Fact reads: R-037, R-038, R-054, R-055, R-062.
   - Content reads: R-035.
 - `github.update_pull_request`, `draft: false`
-  - Pre-check: as above, and R-037, R-057, [R-058], R-059, R-060, R-061.
-  - Executor: R-062, the Ready rule again (R-057, [R-058], R-059, R-060, R-061), R-066, R-062.
-  - Fact reads: R-037, R-057, [R-058], R-059, R-061 (the pull request, its comments and files), R-062.
-  - Content reads: R-060 and the guard's reads named by a SHA.
+  - Pre-check: as above, and R-037; the Ready rule (R-057, [R-058], R-059, R-060, R-061) names no call site since WP-29b (#1939): the device names the head in `ready_target` and the hub decides (H3e).
+  - Executor: R-062, [R-064], R-062; no Ready write: R-066 names no call site since WP-29b (#1939), the hub's job `prflow.ready` writes Ready (hub.md).
+  - Fact reads: R-037, R-062.
+  - Content reads: as for text or labels.
 - `github.create_branch`
   - Pre-check: P, and the fork route when the identity may not push.
   - Executor: R-075, [R-019, R-020, R-021], [R-077, R-078], R-076 (a write).
@@ -589,7 +590,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-063, patch the title or the text: before R-037, R-035, [R-038], R-062; after R-062.
 - R-064, patch the labels: before [R-054, R-055, R-056], R-062; after R-062.
 - R-065, convert to draft: before R-062; after R-062.
-- R-066, mark ready: before R-037, R-057, [R-058], R-059, R-060, R-061, then the whole Ready rule again and R-062; after R-062.
+- R-066, mark ready: names no call site since WP-29b (#1939); before it were R-037, R-057, [R-058], R-059, R-060, R-061, the whole Ready rule again and R-062, after it R-062.
 - R-067, dispatch the gate: before the second R-062; after none.
 - R-071, create an issue: before P; after none.
 - R-073, patch an issue: before [R-054], R-072; after none.
@@ -882,7 +883,7 @@ The reads the hub keeps by key or by event are the hub's, once per key or event 
 - `github.comment`, a local CI report: 1 write and for a person's token `GET /user` remain; R-043, R-044, R-045, R-046, R-048 and R-049 end.
 - `github.create_pull_request`: 1 write remains (R-034); R-033, R-035 and R-036 end, and a head in a fork keeps R-012 to R-016.
 - `github.update_pull_request`, text or labels: 1 to 3 writes remain (R-063, R-064, R-067); R-035, R-037, R-038, R-054, R-055, R-056 and both R-062 end.
-- `github.update_pull_request`, `draft: false`: 1 write remains (R-066); both runs of the Ready rule (R-057, R-058, R-059, R-060, R-061) and R-037 and R-062 end.
+- `github.update_pull_request`, `draft: false`: no write remains on the device since WP-29b (#1939) (R-066 and both runs of the Ready rule, R-057, R-058, R-059, R-060, R-061, name no call site; the hub writes Ready); R-037 and R-062 end.
 - `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end.
 - `github.checkout`: the tarball remains, none for a kept commit (R-080); R-079 ends, except for a tag without a held delivery.
 - `github.bundle`: 1 pack fetch remains (R-082); R-081 ends, except for a tag without a held delivery.

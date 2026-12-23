@@ -58,15 +58,18 @@ def _situation_when(code: str) -> str:
 
 
 _CLOSED = f"WHEN a.category = {_text(DONE)} AND a.reason = {_text(CLOSED)} THEN NULL"
-ATTENTION = (
-    "att",
+ATTENTION_CODES = (
     # the reasons of a situation leave `done/closed` out already (`situation_reasons`); the categories of an
     # overview do not, so the closed record is named first there
     f"SELECT CASE {' '.join(_situation_when(code) for code in SITUATIONS)} END AS situation,"
     f" CASE {_CLOSED} "
     + " ".join(f"WHEN a.category IN ({_texts(categories)}) THEN {_text(code)}" for code, categories in OVERVIEW.items())
-    + " END AS overview FROM hub.task_attention a WHERE a.task_id = t.id",
+    + " END AS overview"
 )
+"""The two codes of `ATTENTION` over an attention record `a`: a statement that joins the record of each task as `a`
+itself (`LEFT JOIN hub.task_attention a ON a.task_id = t.id`) reads them from its own join
+(`agent_hub.tasks.query.joined_condition`); without a record both are null, as `ATTENTION` answers them."""
+ATTENTION = ("att", f"{ATTENTION_CODES} FROM hub.task_attention a WHERE a.task_id = t.id")
 """The derived source of `overview` and `situation` (`QueryField.derived`): the attention record of the task as its
 two codes - what `agent_hub.attention.derive.overview_of` and `situation_of` answer for it, null for a closed task
 (it is in no overview and no situation) and for a task without a record. A test keeps the three equal for every
@@ -115,16 +118,53 @@ def _linked(reader: Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
     The sub-select names no task of the row, so the database runs it once per request. A handle names the task of
     that number in a workgroup the caller reads; a link joins two tasks of one organization
     (`agent_hub.tasks.links.create`), so a task of the list is linked to the task of that number in its own
-    organization - the number of a handle is one of the row's organization - also where the caller reads several."""
+    organization - the number of a handle is one of the row's organization - also where the caller reads several.
+
+    A handle is looked up through the organizations of the readable workgroups (`hub.wg`): the number is unique per
+    organization (`task_org_number`, `(org_id, number)`), so the task of a handle is one probe of that key, not a walk
+    through all of it (ADR-1191: forty-nine handles in one group read about 10,000 index pages that way, 0.2 to 2 ms
+    each)."""
     ref = args[0]
-    named, value = ("x.id = %s", ref.id) if ref.id is not None else ("x.number = %s", ref.number)
+    if ref.id is not None:
+        source, named, value = "hub.task x", "x.id = %s AND x.wg_id = ANY(%s)", ref.id
+    else:
+        source = "hub.wg w JOIN hub.task x USING (org_id)"
+        named, value = "x.number = %s AND w.id = ANY(%s) AND x.wg_id = w.id", ref.number
     kind = " AND l.kind = %s" if len(args) > 1 else ""
     sql = (
         "SELECT CASE WHEN l.from_task_id = x.id THEN l.to_task_id ELSE l.from_task_id END"
-        " FROM hub.task x JOIN hub.task_link l ON x.id IN (l.from_task_id, l.to_task_id)"
-        f" WHERE {named} AND x.wg_id = ANY(%s){kind}"
+        f" FROM {source} JOIN hub.task_link l ON x.id IN (l.from_task_id, l.to_task_id)"
+        f" WHERE {named}{kind}"
     )
     return sql, [value, reader.readable(), *args[1:]]
+
+
+_OTHER_END = "SELECT CASE WHEN l.from_task_id = x.id THEN l.to_task_id ELSE l.from_task_id END"
+_LINK_OF = "JOIN hub.task_link l ON x.id IN (l.from_task_id, l.to_task_id) AND (r.kind IS NULL OR l.kind = r.kind)"
+
+
+def _linked_batch(reader: Reader, calls: list[tuple[Any, ...]]) -> tuple[str, list[Any]]:
+    """The tasks linked to any of several named ones (`QueryFunction.batch`): what `_linked` answers for each call,
+    as one select of two parts - the tasks named by ID and those named by handle, each with the kind of its call or
+    none - so that forty-nine calls are planned as two parts, not as forty-nine sub-selects (ADR-1191)."""
+    by_id = [(call[0].id, call[1] if len(call) > 1 else None) for call in calls if call[0].id is not None]
+    by_number = [(call[0].number, call[1] if len(call) > 1 else None) for call in calls if call[0].id is None]
+    sql = (
+        f"{_OTHER_END} FROM unnest(%s::uuid[], %s::text[]) AS r(id, kind) JOIN hub.task x ON x.id = r.id"
+        f" {_LINK_OF} WHERE x.wg_id = ANY(%s)"
+        f" UNION ALL {_OTHER_END} FROM hub.wg w JOIN hub.task x USING (org_id)"
+        f" JOIN unnest(%s::bigint[], %s::text[]) AS r(number, kind) ON x.number = r.number"
+        f" {_LINK_OF} WHERE w.id = ANY(%s) AND x.wg_id = w.id"
+    )
+    readable = reader.readable()
+    return sql, [
+        [ref for ref, _kind in by_id],
+        [kind for _ref, kind in by_id],
+        readable,
+        [number for number, _kind in by_number],
+        [kind for _number, kind in by_number],
+        readable,
+    ]
 
 
 def _day_function(edge: Any, unit: str) -> QueryFunction:
@@ -140,5 +180,7 @@ FUNCTIONS = {
     "endOfDay": _day_function(days.end_of, days.DAY),
     "startOfWeek": _day_function(days.start_of, days.WEEK),
     "endOfWeek": _day_function(days.end_of, days.WEEK),
-    "linkedTasks": QueryFunction(TASK, args=(TASK, CODE), optional=1, codes=KINDS, members=_linked),
+    "linkedTasks": QueryFunction(
+        TASK, args=(TASK, CODE), optional=1, codes=KINDS, members=_linked, batch=_linked_batch
+    ),
 }
