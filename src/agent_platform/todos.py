@@ -38,7 +38,7 @@ from agent_platform.customfields import posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
 from agent_platform.hub import segment
-from agent_platform.reader import scope_events
+from agent_platform.reader import scope_pages
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 
@@ -128,15 +128,17 @@ def _header_ref(item: object) -> object:
 
 def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The text of each to-do of the page (module docstring): one read of the task's events of both text kinds - a
-    person's `task.todo`, a session's `operation.params` - for the whole page (pages of `reader.PAGE`), as the web
-    client reads them, not one read per to-do; only the events whose `ref` is a to-do of the page are opened, each
-    must be of its to-do's own kind, and the newest verified event decides."""
+    person's `task.todo`, a session's `operation.params` - for the whole page, as the web client reads them, not one
+    read per to-do. The read goes page by page (`reader.scope_pages`, `reader.PAGE` events a page, ascending), and each
+    page is passed over before the next is asked for, so only the to-dos' results are kept, never the task's other
+    events; only the events whose `ref` is a to-do of the page are opened, each must be of its to-do's own kind, and
+    the newest verified event decides."""
     org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
     wanted = {str(todo["id"]): todo.get("origin") == "session" for todo in todos}
     ring = account.keys(org)
     found: dict[str, dict[str, Any]] = {}
     query = {"kinds": f"{KIND},{SESSION_KIND}", "task": task}
-    for item in scope_events(account, wg, query):
+    for item in (item for page in scope_pages(account, wg, query) for item in page):
         ref = _header_ref(item)
         if not isinstance(ref, str) or ref not in wanted:
             continue

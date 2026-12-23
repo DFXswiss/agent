@@ -7,7 +7,7 @@ arguments checked before a request."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -253,17 +253,24 @@ def test_list_opens_the_text_of_each_todo_of_its_page_in_one_read(monkeypatch: p
     ]
     asked: list[tuple[str, dict[str, str]]] = []
     opened: list[Any] = []
+    # Review 2 of #2380 at c874080, D1: the read goes page by page, and each page is passed over before the next is
+    # asked for, so the task's other events are never all held at once; the newest verified event of a later page wins
+    pages = [items[:9], items[9:16], items[16:]]
+    log: list[Any] = []
 
-    def scope_events(_account: Any, wg: str, query: dict[str, str]) -> list[Any]:
+    def scope_pages(_account: Any, wg: str, query: dict[str, str]) -> Iterator[list[Any]]:
         asked.append((wg, query))
-        return items
+        for number, page in enumerate(pages):
+            log.append(("page", number))
+            yield page
 
     def open_item(_account: Any, org: str, scope: tuple[str, str], item: Any, ring: Any) -> Any:
         assert (org, scope, ring) == (ORG, (WG, WG_ID), RING)
         opened.append(item)
+        log.append(("open", next(number for number, page in enumerate(pages) if any(i is item for i in page))))
         return item["opened"]
 
-    monkeypatch.setattr(todos, "scope_events", scope_events)
+    monkeypatch.setattr(todos, "scope_pages", scope_pages)
     monkeypatch.setattr(todos, "open_item", open_item)
     listed = [{"id": todo, "origin": origin, "state": "open"} for todo, origin in origins.items()]
     hub = Hub(TASK_ROW, {"todos": listed, "next_after": 8, "open_todos": 8})
@@ -272,6 +279,12 @@ def test_list_opens_the_text_of_each_todo_of_its_page_in_one_read(monkeypatch: p
     assert asked == [(WG_ID, {"kinds": "task.todo,operation.params", "task": TASK})]
     on_page = [item for item in items if isinstance(item["event"], dict) and item["event"]["header"]["ref"] != outside]
     assert opened == on_page
+    # every event of a page is opened after that page came and before the next one is asked for
+    assert [entry for entry in log if entry[0] == "page"] == [("page", 0), ("page", 1), ("page", 2)]
+    for position, entry in enumerate(log):
+        if entry[0] == "open":
+            came = [earlier[1] for earlier in log[:position] if earlier[0] == "page"]
+            assert came[-1] == entry[1], (position, entry)
     assert {todo["id"]: (todo["text"], todo["text_state"]) for todo in found["todos"]} == {
         person: ("a person's", "available"),
         newer: ("newer", "available"),
@@ -290,7 +303,7 @@ def test_list_pages_by_position_and_an_empty_page_reads_no_event(monkeypatch: py
     def unread(*_args: Any) -> list[Any]:
         raise AssertionError("an empty page read events")
 
-    monkeypatch.setattr(todos, "scope_events", unread)
+    monkeypatch.setattr(todos, "scope_pages", unread)
     hub = Hub(TASK_ROW, {"todos": [], "next_after": None, "open_todos": 0})
     found = todos.todo_list(hub, TASK, after=50)  # type: ignore[arg-type]
     assert hub.asked[1] == ("GET", f"/v1/tasks/{TASK}/todos?after=50", None)
