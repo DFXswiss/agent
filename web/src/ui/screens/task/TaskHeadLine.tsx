@@ -58,7 +58,13 @@ const LINK = 'inline-flex min-h-11 items-center font-medium text-blue-800 hover:
 function PullLink({ pull, to, last }: { readonly pull: Pull; readonly to: string; readonly last: boolean }) {
   return (
     <span className="inline-flex items-center">
-      <Link className={LINK} to={to} title={`${pull.repo}#${pull.number}`} data-testid="task.subline.pull">
+      {/* a short number is still a 44 px target below `md` (06-web.md section 12.3) */}
+      <Link
+        className={`${LINK} max-md:min-w-11 max-md:justify-center`}
+        to={to}
+        title={`${pull.repo}#${pull.number}`}
+        data-testid="task.subline.pull"
+      >
         {`#${pull.number}`}
       </Link>
       {!last && ','}

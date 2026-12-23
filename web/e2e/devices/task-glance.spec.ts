@@ -176,11 +176,14 @@ test('the tab "Pull requests" shows the cards of the pull requests and where eac
   await openTask(page, user.org, task.develop);
   const develop = page.getByTestId('glance.pull');
   await expect(develop).toHaveAttribute('data-state', 'merged');
-  expect(await stagesOf(develop)).toEqual([
-    ['develop', 'reached'],
-    ['staging', 'outstanding'],
-    ['main', 'outstanding'],
-  ]);
+  // the stages of the card once the page of the task shows it (`evaluateAll` waits for nothing)
+  await expect
+    .poll(() => stagesOf(develop))
+    .toEqual([
+      ['develop', 'reached'],
+      ['staging', 'outstanding'],
+      ['main', 'outstanding'],
+    ]);
   await expect(develop.getByTestId('glance.stage.release')).toHaveText(/^Release #\d+ open$/);
   await expect(develop.getByTestId('glance.stage').nth(2).getByTestId('glance.stage.none')).toHaveText(
     'No release open',
@@ -192,21 +195,25 @@ test('the tab "Pull requests" shows the cards of the pull requests and where eac
   // on staging with the merged release, main outstanding
   await openTask(page, user.org, task.staging);
   const staging = page.getByTestId('glance.pull');
-  expect(await stagesOf(staging)).toEqual([
-    ['develop', 'reached'],
-    ['staging', 'reached'],
-    ['main', 'outstanding'],
-  ]);
+  await expect
+    .poll(() => stagesOf(staging))
+    .toEqual([
+      ['develop', 'reached'],
+      ['staging', 'reached'],
+      ['main', 'outstanding'],
+    ]);
   await expect(staging.getByTestId('glance.stage').nth(1).getByTestId('glance.stage.word')).toHaveText('Contained');
 
   // on production
   await openTask(page, user.org, task.production);
   const production = page.getByTestId('glance.pull');
-  expect(await stagesOf(production)).toEqual([
-    ['develop', 'reached'],
-    ['staging', 'reached'],
-    ['main', 'reached'],
-  ]);
+  await expect
+    .poll(() => stagesOf(production))
+    .toEqual([
+      ['develop', 'reached'],
+      ['staging', 'reached'],
+      ['main', 'reached'],
+    ]);
   await expect(production.getByTestId('glance.stage.word')).toHaveText(['Contained', 'Contained', 'Contained']);
 
   // reverted: the pull request that took it back

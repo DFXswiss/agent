@@ -2226,7 +2226,7 @@ Below the field stand the saved filters of the organization (`filter.profile`): 
 Choosing one applies its query; "Save query as filter" saves the applied query under a name, private or shared with the organization.
 It is offered only for a query without a refusal whose keys the hub has resolved (anything else is refused `query_invalid`, as by the agent tool); the reader's own applied filter can be renamed, shared or made private and deleted after a confirmation, a named alert dialog.
 A name is 1-100 characters on one line, and one person's filters never share a name in the rule of case of the query language.
-The query in the header search follows with WM-11b.
+The header search takes a query as well and leads it here, with the text in the fragment (WM-11b, §12.1a).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -5315,6 +5315,28 @@ there.
   the title search.
   The arrow keys move between the options, Enter opens the chosen one, Escape closes the listbox, the field keeps the
   focus, and a polite live region says the state of a search once the typing rests.
+  **A query** of the query language (WM-11b, ADR-906 §6) is the fifth kind of text: one the parser takes, or one it
+  refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own; any
+  other text the parser refuses is a title.
+  The header search resolves a query with the organization's sealed names, the same reads as the query field of the task
+  overview (§5.1a, "The query field"), each shared with it, and runs no query itself: a marked query the resolver takes
+  is the one option, "Find the tasks of this query on the task overview", which leads it to that query field with the
+  text in the fragment (`/o/:org/tasks#query=<text>`), the one place that applies a query; no request names the text.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`) may as well be a title: the title
+  search of the text is its first option at once, so Enter searches the titles as before, and the query is the second
+  option once the resolver takes it ("2 results"); a text the resolver refuses is simply a title and is never said as a
+  refused query, and names that could not be read leave the title search alone.
+  A refused marked query is said in the status with the character or the field it concerns ("This is no query: …"), the
+  field is marked invalid, the polite live region says it, and the one option is the title search of the same text: a
+  refused query is never led to the query field.
+  While the names are read or the keys a query writes are resolved, the status of a marked query says the search is
+  running and no query is offered; the title search of an unmarked text is offered at once and the status counts it, so
+  the status never says "Searching" beside an option; names that could not be read - a failed read,
+  or a log of the organization the browser refused - end the wait: they are said for a marked query, with the title
+  search; a log not verified yet once the names are read ends it as well ("The names of the organization are still
+  being checked, so the query cannot be checked yet."), and the query is offered once the log is verified.
+  The names are read only while the text is a query the parser takes, also an unmarked one; the field at rest, a title,
+  a key and a number read none of the organization's profiles.
 - **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
   The prominent button of the header opens the one capture form (§5.1a, `CaptureForm.tsx`) in the dialog, preset from
   the page it was opened on: the workgroup of a workgroup's pages, the topic of a topic's pages or of the overview's
