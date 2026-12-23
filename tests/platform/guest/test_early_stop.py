@@ -309,6 +309,32 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Could you explain why the build fails?", True),
         ("Can you tell me which tests fail?", True),
         ("Would you summarize the review findings?", True),
+        # Review 1 at 72ce867: a question sentence asks for no work unless it is a request for work or holds a clause
+        # of work after "then" - whatever opens it, and its conjunctions and commas, do not count
+        ("Has the deploy finished?", True),
+        ("Have you pushed the fix?", True),
+        ("Hast du den Test laufen lassen?", True),
+        ("Wird der Build grün?", True),
+        ("Woran liegt der Fehler?", True),
+        ("What is the difference between merge and rebase?", True),
+        ("Why is the deploy slow and flaky?", True),
+        ("Which is better, postgres or sqlite?", True),
+        ("Was ist der Unterschied zwischen Merge und Rebase?", True),
+        ("Läuft der Build?", True),
+        ("Is the PR ready, and are the checks green?", True),
+        ("What would you recommend?", True),
+        ("Was würdest du empfehlen?", True),
+        ("Why does the test fail? Fix it.", False),
+        ("Was ist der Stand? Mach dann weiter.", False),
+        # ... and a stop counts with an adverb inside or after it, and after a clause that asks for nothing
+        ("Hör sofort auf.", True),
+        ("Hör jetzt auf.", True),
+        ("Bitte hör sofort auf.", True),
+        ("Halt.", True),
+        ("Stopp bitte.", True),
+        ("Brich ab.", True),
+        ("Please stop here.", True),
+        ("That's enough, stop.", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:

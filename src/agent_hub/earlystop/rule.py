@@ -36,8 +36,10 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
 - `only` is strict. Reading an instruction of work as answer-only silently switches the check off for that
   instruction, which is the standstill the owner's order removes, while reading an answer-only instruction as work
   costs at most two audited continuations (one after a turn that did nothing). So an instruction counts as
-  answer-only only when it is that as a whole: no clause of it asks for work (`_WORK_CLAUSE`), whatever else it says;
-  when unsure, it is work.
+  answer-only only when it is that as a whole: no clause of it asks for work (`_WORK_CLAUSE`), whatever else it says,
+  and it is one of six classes - (1) a question sentence that is no request for work, (2) a request whose verb asks for
+  an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan
+  request, (6) a ban of all change or work; everything else is work.
 - The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
   phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
   (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
@@ -166,12 +168,18 @@ _PLAN = r"(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}
 _NOT_YET = r"\s(?:es|das|ihn|sie|dies)\snoch\snicht\b"
 """"noch nicht" bound to a German verb ("implementiere es noch nicht", "setze es noch nicht um"): no work."""
 _ANSWER = (
-    r"(?:(?:explain|tell|describe|show|list|summari[sz]|clarif|say|answer|outlin|compar)\w*"
-    r"|give\sme|walk\sme\sthrough|(?:check|confirm)\w*\s(?:whether|if))\b"
+    r"(?:(?:explain|tell|describe|show|list|summari[sz]|clarif|say|answer|outlin|compar|recommend|suggest|advis"
+    r"|think|prefer|propos)\w*|give\sme|walk\sme\sthrough|(?:check|confirm)\w*\s(?:whether|if))\b"
 )
-"""A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize")."""
-_DE_ANSWER = r"(?:erklär|beschreib|sag|zeig|nenn|fass)\w*"
-"""A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen")."""
+"""A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize",
+"recommend")."""
+_DE_ANSWER = r"(?:erklär|beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
+"""A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen",
+"empfehlen")."""
+_NO_QUESTION = r"(?![^.;!?]{0,4000}\?)"
+"""After the start of a clause: its sentence does not end with a question mark. A question sentence asks for no work
+whatever opens it and whatever conjunctions or commas it holds; only a request in it (`_WORK_CLAUSE`) or a clause after
+"then" / "dann" / "danach" / "anschliessend" in it asks for work."""
 _FILLER = (
     r"(?:(?:please|just|also|now|then|first|maybe|mind|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst|erst|mal|kurz"
     r"|und|aber|sowie|danach)\s){0,3}"
@@ -187,7 +195,9 @@ _NOT_WORK = (
     r"|report\w*|plan\w*|was|warum|wieso|weshalb|wie|wann|wo|welche\w*|wer|wen|wem|ob|ist|sind|war|gibt|gab|hat"
     r"|haben|kann|kannst|könntest|würdest|magst|könnt|soll|sollen|darf|der|die|das|den|dem|des|ein\w*|es|ich|wir"
     r"|du|ihr|sie|er|mein\w*|unser\w*|dein\w*|kein\w*|nicht|nichts|nie|danke|ja|nein|weil|da|wenn|falls|mit|ohne"
-    r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|warte|prüf\w*|überprüf\w*|lies|analysier\w*)\b"
+    r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|brich|warte|prüf\w*|überprüf\w*|lies|analysier\w*"
+    r"|has|have|had|hasn't|haven't|hadn't|that's|enough|hast|habt|wird|wirst|werden|woran|worum|wofür|womit|wozu"
+    r"|woher|wohin|wieviel)\b"
     f"|{_ANSWER}|{_DE_ANSWER}\\b"
     f"|(?:make|write|create|draft|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
     f"|\\w+\\snichts\\b|\\w+{_NOT_YET}"
@@ -196,7 +206,9 @@ _NOT_WORK = (
 verb that asks for an answer, a review, a plan or a stop, a verb whose object is a plan, and a German verb bound to
 "nichts" or "noch nicht". Every other opening asks for work (module docstring, "Which way the detection leans")."""
 _WORK_CLAUSE = (
-    r"(?:(?:^|[.;:!?,]\s|\b(?:and|then|but|also|plus|und|dann|danach|aber|sowie)\s)"
+    r"(?:(?:^|[.;:!?,]\s|\b(?:and|but|also|plus|und|aber|sowie)\s)"
+    f"{_NO_QUESTION}(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    r"|\b(?:then|dann|danach|anschliessend)\s"
     f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
     r"|\b(?:can|could|would|will)\syou\s"
     f"(?!{_FILLER}{_ANSWER})"
@@ -204,18 +216,26 @@ _WORK_CLAUSE = (
     f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
     r")"
 )
-"""A clause of the instruction that asks for work, decided the strict way: a clause - the start of the instruction, or
-after a punctuation mark, "and", "then", "but", "und", "dann", "aber" - whose opening word (after "please", "just",
-"bitte", "nur" and the like) is none of `_NOT_WORK`; or a request "can / could / would / will you ..." whose verb does
-not ask for an answer (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?" is one); or a request
-"kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that asks for an answer in its sentence
-(`_DE_ANSWER`). A work clause after an answer ("can you explain the bug and then fix it?") counts on its own."""
+"""A clause of the instruction that asks for work, decided the strict way:
+
+- a clause of a sentence that does not end with a question mark (`_NO_QUESTION`) - the start of the instruction, or
+  after a punctuation mark, "and", "but", "und", "aber" - whose opening word (after "please", "just", "bitte", "nur"
+  and the like) is none of `_NOT_WORK`;
+- a clause after "then" / "dann" / "danach" / "anschliessend", also inside a question ("can you explain the bug and
+  then fix it?"), whose opening word is none of `_NOT_WORK`;
+- a request "can / could / would / will you ..." whose verb does not ask for an answer (`_ANSWER`: "could you explain
+  ...?" is none, "could you look into ...?" is one), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..."
+  without a verb that asks for an answer in its sentence (`_DE_ANSWER`).
+
+Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or sqlite?")."""
 _ONLY = re.compile(
     r"^(?!.*?"
     f"{_WORK_CLAUSE}"
-    r").*?(?:\?$"
-    r"|^(?:(?:please|bitte)\s)?(?:stop|halt|stopp|cancel|abbrechen|hör\s(?:bitte\s)?auf)"
-    r"(?:\s(?:now|here|please|immediately|bitte|jetzt|sofort|hier)){0,2}\s?(?:[.!,;]|$)"
+    r").*?(?:\?(?=\s|$)"
+    r"|(?:^|[.;:!?,]\s)(?:(?:please|bitte|so|ok|okay)\s)?"
+    r"(?:stop|halt|stopp|cancel|abbrechen|brich\s(?:(?:bitte|jetzt|sofort|hier|damit|das)\s){0,2}ab"
+    r"|hör\s(?:(?:bitte|jetzt|sofort|hier|damit)\s){0,2}auf)"
+    r"(?:\s(?:now|here|please|immediately|right\snow|bitte|jetzt|sofort|hier)){0,2}\s?(?:[.!,;]|$)"
     r"|\b(?:only|just)\s+"
     r"(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\b"
     r"|\b(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
@@ -243,14 +263,21 @@ _ONLY = re.compile(
 )
 """An instruction that asks only for an answer, a plan or a stop - strict (module docstring, "Which way the detection
 leans"): no clause of the instruction asks for work (`_WORK_CLAUSE`, checked over the whole instruction first), and it
-ends with a question mark; is a stop that ends its clause ("stop", "please stop now", "bitte hör auf", not "stop
-waiting for develop and finish the pull request"); asks to answer, explain, plan, review or read only; asks for a plan
-("make a plan", "bitte erstelle zuerst einen Plan"); or forbids all change or all work ("do not change anything",
-"don't implement it yet", "setze es noch nicht um", "no code changes", "ändere nichts"). A restriction of a part ("no
-changes needed to the docs", "ändere nichts an den Tests", `_PART`, `_TEIL`) is no such instruction, and any clause
-that asks for work makes the instruction one of work - a clause whose opening word is not known to ask for none, or a
-request whose verb does not ask for an answer: "fix the bug, but do not change the tests", "write a plan, then start
-with part one", "can you take care of the flaky test?", "kannst du das bitte übernehmen?"."""
+is one of the six recognised classes:
+
+1. a question sentence that is no request for work ("has the deploy finished?", "which is better, postgres or
+   sqlite?", "could you explain why the build fails?");
+2. a request whose verb asks for an answer ("can you tell me which tests fail?", "kannst du mir den Fehler erklären?");
+3. a stop that ends its clause ("stop", "please stop here", "hör sofort auf", "brich ab", "that's enough, stop", not
+   "stop waiting for develop and finish the pull request");
+4. only/just with answer, explain, plan, review or read ("just explain the failure", "analysiere nur den Fehler");
+5. a plan request ("make a plan", "bitte erstelle zuerst einen Plan");
+6. a ban of all change or work ("do not change anything", "don't implement it yet", "setze es noch nicht um", "no code
+   changes", "ändere nichts").
+
+Everything else is work: a restriction of a part ("no changes needed to the docs", "ändere nichts an den Tests",
+`_PART`, `_TEIL`), and any instruction with a clause that asks for work ("fix the bug, but do not change the tests",
+"write a plan, then start with part one", "can you take care of the flaky test?", "why does the test fail? fix it.")."""
 
 CLOSING_SENTENCES = 4
 """The closing sentences of a final text the guest reads, from the last one backwards: where a turn says how it ends
