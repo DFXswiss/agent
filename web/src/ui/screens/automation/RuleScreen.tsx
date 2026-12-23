@@ -7,8 +7,9 @@
 // archived rule is read only. Changing what a rule does is left to the agent tool until the editor of WM-15b.
 //
 // Every read of the page is the hub's at this visit (`GET /v1/orgs/{org}/rules/{rule}`, the runs) and the names to the
-// start. A write is followed by a read of the page, and the actions wait for that read (`held`). A switch reads the rule
-// right before its write and sends it whole with only the switch changed (`switchRule`).
+// start. A write is followed by a read of the page, and the actions - the name too - wait for that read (`held`); an
+// open dialog closes when the rule is held or no longer editable. A switch reads the rule right before its write and
+// sends it whole with only the switch changed (`switchRule`).
 import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -311,6 +312,10 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   const [acting, setActing] = useState(false);
   // a write is on its way or its re-read has not answered: the rule shown is the old read
   const held = acting || page.read.status === 'loading';
+  // an admin changes a rule that is read and not archived; a dialog is open only while it is so and nothing is held
+  const editable = page.admin && readable && value !== null && value.state !== 'archived';
+  const open = editable && !held;
+  if (!open && dialog !== null) setDialog(null);
   const say = (tone: Notice['tone'], text: string, focus = false) =>
     setNotice((before) => ({ tone, text, focus, seq: (before?.seq ?? 0) + 1 }));
   const switchTo = async (enabled: boolean) => {
@@ -344,7 +349,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   // the switch beside the menu, the name and description in it, the archive - it cannot be undone - in its destructive
   // group (calm pages C13, ADR-796: a destructive action never stands side by side with a harmless one)
   const tools =
-    page.admin && readable && value !== null && value.state !== 'archived' ? (
+    editable && value !== null ? (
       <ActionGroup
         primary={{
           id: 'switch',
@@ -357,6 +362,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
           {
             id: 'rename',
             label: t('automation.rule.rename'),
+            disabled: held,
             onSelect: () => setDialog('profile'),
             testId: 'automation.rule.rename',
           },
@@ -438,7 +444,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
           <RunsSection org={org} rule={rule} readable={readable} />
         </>
       )}
-      {dialog === 'profile' && (
+      {open && dialog === 'profile' && (
         <ProfileDialog
           org={org}
           rule={rule}
@@ -451,7 +457,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
           }}
         />
       )}
-      {dialog === 'archive' && (
+      {open && dialog === 'archive' && (
         <ArchiveDialog label={label} onClose={() => setDialog(null)} onArchive={() => void archive()} />
       )}
     </Page>
