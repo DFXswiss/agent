@@ -69,9 +69,10 @@ SPEC_GUEST = {
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
         # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
-        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76)
+        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76); question_rule and
+        # early_stop_rule: src/agent_guest/contract_changes/WORK-THROUGH.json
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
-        " initial_prompt limits profile fs_key tools",
+        " initial_prompt limits profile fs_key tools moved_target_rule question_rule early_stop_rule",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -237,8 +238,10 @@ SPEC_JOURNAL = {
 }
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
-    # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended)
-    "session.state": "harness_version stop_error details",
+    # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
+    # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md;
+    # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310)
+    "session.state": "harness_version stop_error details moved_target early_stop question_rule",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
@@ -862,10 +865,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "browser.close": ("", "closed browser_id actions reason", "", None),
     # KOR-39 (ADR-076 section 3)
-    "human.question": ("question", "", "", None),
-    "human.approval": ("question", "", "", None),
+    # ADR-2194: `reason`, what only a person can do (contracts/changes/QUESTION-RULE.md)
+    "human.question": ("question reason", "", "", None),
+    "human.approval": ("question reason", "", "", None),
     # ADR-351: another person, through a task the hub captures for that person
-    "person.request": ("person title text urgency", "task_id", "", None),
+    "person.request": ("person title text urgency reason", "task_id", "", None),
     # ADR-078 (contracts/changes/KOR-47.md)
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (
@@ -1020,6 +1024,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "milestone.show": ("milestone_id", "milestone prs items hidden", "", None),
     "milestone.link_pr": ("milestone_id repo number", "milestone_id link_id created state", "", None),
     "milestone.link_task": ("milestone_id", "milestone_id link_id created state", "", None),
+    # pull-request-records.md, "The to-do list of a task": the hub does the work when it accepts the registration
+    "task.todo_list": ("after", "todos next_after open_todos", "", None),
+    "task.todo_add": ("text", "todo open_todos", "", None),
+    "task.todo_done": ("todo_id repo number head_sha", "todo open_todos", "", None),
+    "task.todo_drop": ("todo_id", "todo open_todos", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

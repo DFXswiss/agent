@@ -69,6 +69,8 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     let live = true;
     openSubscriptions(app.tasks, list).then(
       (found) => {
+        // no address is sealed for the members from here (`subscription.address`): its writes are stopped until their
+        // design is settled, because its events are permanent (ADR-1892 section 6b, stop of 2026-12-23)
         if (!live) return;
         setRows(found);
         setError(null);

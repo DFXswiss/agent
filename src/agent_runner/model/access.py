@@ -24,14 +24,14 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   (`platform_budget` of `GET /v1/device/state`, plus what the hub has not counted yet);
 - `serves(env, desired, step)`: the catalog of an access kind allows the session's required model
   (`Desired.model_required`, ADR-641 section 2) - a required model is never replaced by another one;
-- `logs_read(env, desired)` and `anthropic(kind, family)`: **production logs stay with Anthropic** (ADR-775 section
-  3). An access is Anthropic's only when it is an access kind of the first program's family `claude` - the second
-  program's family `openai` has access kinds of the same names (owner decision of 2026-12-14), and an unknown family
-  is never Anthropic's. The hub leaves an access outside Anthropic out of its decision once the task has read
-  production logs (`agent_hub.models.access`); the runner's check of a start or resume on an ordered access outside
-  Anthropic (`model.ordered.outside`: DFX access, and every own access of the second program's family, on the direct
-  path and in the relay form) refuses it as well when the task read them - by the hub's mark or a query on this
-  device - or when the hub refuses its claim
+- `logs_read(env, desired)` and `logs_permitted(kind, family)`: **production logs stay with the permitted provider
+  families** (ADR-775 section 3 as amended on 2026-12-23, `provision.LOG_PROVIDERS`): an access kind of the first
+  program's family `claude` or of the second program's family `openai` (the two are
+  treated alike); DFX access and every other or unknown family are outside (fail closed). The hub leaves an
+  access outside them out of its decision once the task has read production logs (`agent_hub.models.access`); the
+  runner's check of a start or resume on an ordered access outside them (`model.ordered.outside`: DFX access, and an
+  access of a family without a direct path, on the direct path and in the relay form) refuses it as well when the
+  task read them - by the hub's mark or a query on this device - or when the hub refuses its claim
   (`model.ordered`, `loki.claims`), and an unanswered claim ends the try with `ClaimUnanswered`: the start or resume
   is tried again (`CLAIM_UNANSWERED`), never moved outside on a guess.
 
@@ -49,7 +49,7 @@ import asyncio
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, cast
 
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
 from agent_runner.credentials import cache
@@ -106,14 +106,15 @@ async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
     return desired.bound_family, desired.bound_model_id
 
 
-def anthropic(kind: str, family: str | None) -> bool:
-    """The access kind (or label) `kind` of the provider family `family` runs Anthropic's models: the family `claude`
-    and one of its kinds of `provision.CREDENTIAL_KINDS` (`loki.access.ANTHROPIC_ACCESS`); the organization's
-    subscriptions are reported as `subscription`. The second program's family has kinds of the same names, so the
-    family decides first; an unknown family (None) is never Anthropic (fail closed)."""
-    if family != provision.CLAUDE:
+def logs_permitted(kind: str, family: str | None) -> bool:
+    """The access kind (or label) `kind` of the provider family `family` may run once the task has read production
+    logs (module docstring): a family of `provision.LOG_PROVIDERS` and one of its own kinds of
+    `provision.CREDENTIAL_KINDS` (`loki.access.PERMITTED_ACCESS`); the organization's subscriptions are reported as
+    `subscription`. Every family has kinds of the same names, so the family decides first; DFX access (`platform`) and
+    an unknown family (None) are never permitted (fail closed)."""
+    if family not in provision.LOG_PROVIDERS:
         return False
-    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS[provision.CLAUDE]
+    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS[family]
 
 
 async def logs_read(env: Any, desired: Desired) -> bool:
@@ -121,8 +122,8 @@ async def logs_read(env: Any, desired: Desired) -> bool:
     (`policy.logs_read`, from its record of the log queries: it survives the task's close, the wipe of a closed task
     and a move to another device), or a `loki.query` of the task executes or succeeded on this device
     (`loki.reads.task_read`: the mark before the hub has sent its next desired state); without a daemon context only
-    the hub's mark is known. The hub orders no access outside Anthropic for such a task; the runner's check of an
-    order reads this as well (`model.ordered`)."""
+    the hub's mark is known. The hub orders no access outside the permitted provider families for such a task; the
+    runner's check of an order reads this as well (`model.ordered`)."""
     if policy.logs_read(env.desired, desired.task_id):
         return True
     if env.context is None:
@@ -140,7 +141,8 @@ class AccessRefused(Exception):
 
 
 class ClaimUnanswered(AccessRefused):
-    """The hub did not answer the claim of a start outside Anthropic (`loki.claims`, ADR-775 section 3): a start or
+    """The hub did not answer the claim of a start outside the permitted provider families (`loki.claims`, ADR-775
+    section 3): a start or
     resume tries again (`CLAIM_UNANSWERED`); every other caller sees no access (`UNAVAILABLE`)."""
 
     def __init__(self) -> None:
@@ -166,6 +168,10 @@ class Stamp:
     grant: str | None = None
     """The session grant of the central model relay the provisioning carried (ADR-538 section 3a, `model.relay`): a
     provisioning in the relay form holds no secret and is renewed when the hub lists another grant."""
+    record: str | None = None
+    """The ID of the record a direct login of a further program's family was opened from (`ordered._program_own`,
+    `ordered._program_org`, `model.gateways._opened_target`): two records of one owner and version - a login moved away
+    and another one moved in - are two provisionings (ADR-1882 amendment). None for every other access."""
 
 
 @dataclass
@@ -180,6 +186,12 @@ class Provisions:
     refused: set[str] = field(default_factory=set)
     """Sessions whose gateway refused a model of another provider family (`model.usage`, ADR-791 section 5): the
     renewal ends them with `model_not_allowed` (`model.gateways.misbound`)."""
+    put_refused: set[str] = field(default_factory=set)
+    """Sessions whose guest explicitly refused the last credential put to it (`model.gateways.put`, `GuestRefused`):
+    it provably did not take it - unlike a put without an answer (unreachable, a timeout), which it may have taken."""
+    later: set[asyncio.Task[None]] = field(default_factory=set)
+    """The purges of other sessions a purge listener left to tasks of their own (`model.gateways.on_purge` inside a
+    renewal never takes another session's lock), kept until each has taken its session's lock and decided."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -298,12 +310,13 @@ async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str,
 
 @dataclass(frozen=True, repr=False)
 class Opened:
-    """An owner's credential as it opened on this device: the secret, the record version (`owner_status`) and, for an
-    `openai_subscription`, the login's account (`provision.owner_account`)."""
+    """An owner's credential as it opened on this device: the secret, the record version (`owner_status`), for an
+    `openai_subscription` the login's account (`provision.owner_account`) and the ID of the record it opened from."""
 
     secret: str
     version: int
     account: str | None = None
+    record: str | None = None
 
     def __repr__(self) -> str:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
@@ -316,17 +329,37 @@ async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | s
     return await _opened(env, owner, credential_kind)
 
 
+def _by_record(credential_kind: str) -> bool:
+    """A record of a further program's family (`openai_subscription`, `openai_api_key`): its provisioning's stamp names
+    the record (`Stamp.record`), so its ID and version are those of the very record the secret opened from."""
+    found = provision.family_of_kind(credential_kind)
+    return found is not None and found[0] != provision.CLAUDE
+
+
 async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     context = env.context
+    record: str | None = None
     try:
-        async with store_session(context.pool) as conn:
-            before = await cache.cached(conn, owner, credential_kind)
-        async with cache.opened(context, owner, credential_kind) as body:
-            further = provision.further(credential_kind, body)
-            secret = provision.owner_secret(credential_kind, body)
-            account = provision.owner_account(credential_kind, body)
-        async with store_session(context.pool) as conn:
-            found = await cache.cached(conn, owner, credential_kind)
+        if _by_record(credential_kind):
+            # the header of the very record the body was opened from (`cache.opened_header`, as
+            # `ordered._program_org`): a fetch that replaces the cached record meanwhile never lends its ID or version
+            async with cache.opened_header(context, owner, credential_kind) as (header, body):
+                further = provision.further(credential_kind, body)
+                secret = provision.owner_secret(credential_kind, body)
+                account = provision.owner_account(credential_kind, body)
+                record, version = str(header["id"]), int(header["version"])
+        else:
+            async with store_session(context.pool) as conn:
+                before = await cache.cached(conn, owner, credential_kind)
+            async with cache.opened(context, owner, credential_kind) as body:
+                further = provision.further(credential_kind, body)
+                secret = provision.owner_secret(credential_kind, body)
+                account = provision.owner_account(credential_kind, body)
+            async with store_session(context.pool) as conn:
+                found = await cache.cached(conn, owner, credential_kind)
+            # the cached version before and after the opening: a new version stored meanwhile is no known version
+            same = found is not None and (before is None or before[0] == found[0])
+            version = found[0] if same and found is not None else UNKNOWN_VERSION
     except cache.CredentialUnavailable as exc:
         if exc.reason == "missing":
             return MISSING
@@ -342,9 +375,13 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         if not further:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
-    if found is None or (before is not None and before[0] != found[0]):
-        return Opened(secret, UNKNOWN_VERSION, account)
-    return Opened(secret, found[0], account)
+    return Opened(secret, version, account, record)
+
+
+def record_of(found: tuple[int, dict[str, Any]] | None) -> str | None:
+    """The ID of a cached record (`cache.cached`), None without one."""
+    header = None if found is None else found[1].get("header")
+    return str(header["id"]) if isinstance(header, dict) and header.get("id") is not None else None
 
 
 def _select(env: Any, request: selection.Request) -> Choice | None:
@@ -422,8 +459,8 @@ async def remember(
     ADR-818 section 11) - kept with the session once (`bound_family`, `bound_model_id`), so the check of what this
     device serves (`binding`, `model.gateways.misbound`) knows it without the session's entry; this device binds
     nothing itself. `program`: the agent program the session was provisioned for (`runner.session.agent_program`,
-    kept once; None writes nothing): the Anthropic-only rule of production logs reads it (`loki.reads.task_outside`),
-    since the access kinds of every provider family have the same names."""
+    kept once; None writes nothing): the rule of production logs reads it (`loki.reads.task_outside`,
+    `provision.LOG_PROGRAMS`), since the access kinds of every provider family have the same names."""
     family, model = bound
     async with store_session(env.context.pool) as conn:
         await conn.execute(
@@ -432,6 +469,38 @@ async def remember(
             " agent_program = COALESCE(agent_program, %s) WHERE id = %s",
             (label, key, family, model, program, session_id),
         )
+
+
+HELD_NONE = ""
+"""`runner.session.held_holder` of a session whose guest provably holds no credential (`keep_held`)."""
+
+
+def holder_of(stamp: Stamp) -> str:
+    """The holder a provisioning names, as the session's row keeps it (`keep_held`, never a secret): an entry of the
+    organization's pool by its name, the relay form (no secret on the device), else the owner and - for a further
+    family's login - its record."""
+    if stamp.grant is not None:
+        return "relay"
+    if stamp.operator is not None:
+        return "entry:" + stamp.operator[0]
+    return "owner:" + stamp.owner_id + ("" if stamp.record is None else ":" + stamp.record)
+
+
+async def keep_held(env: Any, session_id: str, holder: str) -> None:
+    """Keep the holder of the credential the session's guest holds (`runner.session.held_holder`, the runner migration
+    `20261223180457_session_held_holder`): `holder_of` of a delivery, written once the delivery succeeded and, while
+    the value is `HELD_NONE`, also before it (`model.gateways._deliver`); `HELD_NONE` only when the guest provably holds
+    nothing. It survives a restart of the daemon, whose stamps live in memory only."""
+    async with store_session(env.context.pool) as conn:
+        await conn.execute("UPDATE runner.session SET held_holder = %s WHERE id = %s", (holder, session_id))
+
+
+async def held(env: Any, session_id: str) -> str | None:
+    """The holder `keep_held` kept for the session; None when it is unknown (a session provisioned before it)."""
+    async with store_session(env.context.pool) as conn:
+        cur = await conn.execute("SELECT held_holder FROM runner.session WHERE id = %s", (session_id,))
+        row = await cur.fetchone()
+    return None if row is None else cast(str | None, row[0])
 
 
 async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:

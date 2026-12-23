@@ -9,7 +9,17 @@
 // - any other text: a title, which the hub cannot search (titles are sealed, D-906-11 case 1), so the search leads to
 //   the title search of the task overview (06-web.md section 5.1a) with the text in its fragment (`#q=`), the one place
 //   that searches titles - the header search jumps, the overview's search filters its list, and both stay.
-// A query (`status = "In progress" AND …`) is the fourth kind, added by the query field of WM-11 (`SearchText`).
+// - a query of the query language (`status = todo AND assignee = currentUser()`; ADR-906 section 6, work package WM-11b):
+//   a text the parser of WM-11a takes, or one it refuses that holds an operator of the language or one of its keywords
+//   written in capitals as a word of its own (`queryMarked`) - any other text the parser refuses is a title. A text the
+//   parser takes without such a mark (`urgency is empty`, `order by urgency`) may as well be a title: it stays a title
+//   first, and the query is only offered beside it (`marked` false). The header search does not run the query: it leads
+//   it to the query field of the task overview, the one place that applies a query, with the text in the fragment
+//   (`#query=`, `overviewQueryPath`), which a browser never sends; a refused marked query is said and never led there.
+import { QUERY_TEXT_KEY } from '../calm/query';
+import { COMPARE, tokens } from '../query/parse';
+import { isProblem, parsedQuery, type QueryProblem } from '../query/search';
+import type { Tree } from '../query/parse';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TaskRow } from '../store/slices/tasks';
@@ -23,10 +33,39 @@ export type SearchText =
   | { readonly kind: 'empty' }
   | { readonly kind: 'key'; readonly prefix: string; readonly number: number }
   | { readonly kind: 'number'; readonly number: number }
-  | { readonly kind: 'title'; readonly text: string };
+  | { readonly kind: 'title'; readonly text: string }
+  | {
+      readonly kind: 'query';
+      readonly text: string;
+      readonly parsed: Tree | QueryProblem;
+      /** The text holds an operator or a keyword in capitals (`queryMarked`); else it may as well be a title. */
+      readonly marked: boolean;
+    };
 
 /** The most characters of a search text (the overview's search field takes the same). */
 export const SEARCH_MAX = 200;
+
+/** The keywords of the query language that mark a refused text as a query when written in capitals. */
+const MARK_WORDS: ReadonlySet<string> = new Set(['AND', 'OR', 'NOT', 'IN', 'IS', 'EMPTY', 'ORDER', 'BY']);
+
+/**
+ * Whether a text the parser refused was meant as a query (module comment): it holds an operator of the language
+ * (`=`, `!=`, `<`, `<=`, `>`, `>=`, `~`, `!~`) or a keyword written in capitals as a word of its own. A text whose
+ * characters the tokenizer refuses (an open quote, a character of no query) is read word by word.
+ */
+export function queryMarked(text: string): boolean {
+  const operators: readonly string[] = COMPARE;
+  let found: readonly (readonly [string, string, number])[];
+  try {
+    found = tokens(text);
+  } catch {
+    // the words between the separators of the language, an operator among them as written
+    found = text.split(/[ \t\r\n]+/).map((word) => [operators.includes(word) ? 'symbol' : 'word', word, 0] as const);
+  }
+  return found.some(
+    ([kind, value]) => (kind === 'symbol' && operators.includes(value)) || (kind === 'word' && MARK_WORDS.has(value)),
+  );
+}
 
 /** What `text` is (module comment); `keys` false for a reader to whom a key is text (invariant 16). */
 export function classifySearch(text: string, keys: boolean): SearchText {
@@ -36,12 +75,20 @@ export function classifySearch(text: string, keys: boolean): SearchText {
   if (key !== null) return { kind: 'key', ...key };
   const number = typedNumber(trimmed);
   if (number !== null) return { kind: 'number', number };
+  const parsed = parsedQuery(trimmed);
+  const marked = queryMarked(trimmed);
+  if (!isProblem(parsed) || marked) return { kind: 'query', text: trimmed, parsed, marked };
   return { kind: 'title', text: trimmed };
 }
 
 /** The title search of the task overview of `org` with `text` (module comment). */
 export function overviewSearchPath(org: string, text: string): string {
   return `/o/${encodeURIComponent(org)}/tasks#${new URLSearchParams({ q: text.trim().slice(0, SEARCH_MAX) })}`;
+}
+
+/** The query field of the task overview of `org` with the query `text`, in the fragment (module comment). */
+export function overviewQueryPath(org: string, text: string): string {
+  return `/o/${encodeURIComponent(org)}/tasks#${new URLSearchParams({ [QUERY_TEXT_KEY]: text.trim().slice(0, SEARCH_MAX) })}`;
 }
 
 /** The form of the search status for `count` options (`worknav.search.options.*`): `none` for no option - no count and

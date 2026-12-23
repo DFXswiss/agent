@@ -188,6 +188,8 @@ def test_the_executor_maps_refusals(
     assert (failed.value.code, failed.value.retryable) == (code, retryable)
     if code == "mode_needs":
         named = "a38" if isinstance(failure, HubRefusal) and failure.detail else "another mode"
-        assert (
-            failed.value.message == f"The mode needs {named} to be on first; ask the person whether to switch on both."
+        # ADR-2194: the session works on without the mode and names the point instead of asking
+        assert failed.value.message == (
+            f"The mode needs {named} to be on first: switch it on only where the instruction asks for it too; otherwise"
+            " work on without the mode and name in your last answer which modes a person switches on together."
         )

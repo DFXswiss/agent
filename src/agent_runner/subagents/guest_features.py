@@ -58,6 +58,10 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   hand-over of a registration, ADR-538 section 4b; nothing ran): `without_lost_codes(answer)` and `code_for` name it
   `upstream_error` with the same message (`LOST_CODES`). Such a guest is never handed over itself, but it may read the
   operation of another session of its task or workgroup (`list_operations`, `list_workgroup_operations`).
+- A guest without `QUESTION_RULE` (`WORK-THROUGH`, ADR-2194) knows no operation error code `question_needs_reason` (a
+  question or approval of a main session without a reason only a person can give): `without_question_codes(answer)`
+  and `code_for` name it `params_invalid` with the same message (`QUESTION_CODES`). Such a guest's own questions are
+  never checked, but it may read the refusal of another session of its task or workgroup.
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -223,7 +227,8 @@ async def answer_for(
     `RUN_LIFETIME`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
-    `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
+    `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_question_codes` without
+    `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
     without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`), in the order of
     `older_forms`; `without_outdated_codes` names
@@ -254,6 +259,7 @@ def older_forms(
         (RELEASES, without_release_codes),
         (OUTDATED, without_outdated),
         (LOST, without_lost_codes),
+        (QUESTION_RULE, without_question_codes),
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
         (RUN_LIFETIME, without_lifetime),
@@ -357,12 +363,14 @@ def code_for(
     releases: bool = True,
     outdated: bool = True,
     lost: bool = True,
+    questions: bool = True,
     op_type: str | None = None,
 ) -> Any:
     """An operation error code of an operation of `op_type` in the form a guest accepts: `older_code` before `FORKS`,
     `move_code` without `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without
     `REVIEWS`, `size_code` without `VM_CPUS`, `release_code` without `RELEASES`, `outdated_code` without `OUTDATED`,
-    `lost_code` without `LOST` (`list_operations`, `list_workgroup_operations`)."""
+    `lost_code` without `LOST`, `question_code` without `QUESTION_RULE` (`list_operations`,
+    `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
@@ -371,6 +379,7 @@ def code_for(
     found = found if reviews else review_code(found)
     found = found if releases else release_code(found)
     found = found if outdated else outdated_code(found, op_type)
+    found = found if questions else question_code(found)
     return found if lost else lost_code(found)
 
 
@@ -652,6 +661,45 @@ def _names_long_id(value: Any, field: str | None = None) -> bool:
     return field in SHA_FIELDS and isinstance(value, str) and _LONG_ID.fullmatch(value) is not None
 
 
+MOVED_TARGET_RULE = Change("MOVED-TARGET-RULE")
+"""The guest change that takes the hub's moved-target rule with a session's start and applies it to the final text of
+each turn (`sessions-create.request.json#/properties/moved_target_rule`, ADR-1316 P9b): an older guest refuses the
+field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.rules.moved_target`)."""
+WORK_THROUGH = Change("WORK-THROUGH")
+"""The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
+question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is
+closed), so each is sent only to a guest with this change; `QUESTION_RULE` and `EARLY_STOP_RULE` name it for each
+rule."""
+EARLY_STOP_RULE = WORK_THROUGH
+"""The gate of the early-stop rule: the guest applies it to the last instruction of a person and the final text of each
+turn (`sessions-create.request.json#/properties/early_stop_rule`, `agent_runner.rules.early_stop`)."""
+QUESTION_RULE = WORK_THROUGH
+"""The gate of the question rule (`sessions-create.request.json#/properties/question_rule`): the guest refuses
+`AskUserQuestion` of the session with the text of `question_needs_reason` instead of passing it on, knows `reason` of
+`human.question`, `human.approval` and `person.request` and the operation error code `question_needs_reason`; only the
+operations of such a guest's sessions are checked (`agent_runner.rules.questions`): an older guest's session asks as
+before."""
+QUESTION_CODES = {"question_needs_reason": "params_invalid"}
+"""The operation error code of `QUESTION_RULE` -> the code a guest without it knows (the message stays). Such a guest's
+own questions are never refused with it; it may read the refusal of another session of its task or workgroup
+(`list_operations`, `list_workgroup_operations`)."""
+
+
+def question_code(code: Any) -> Any:
+    """The code a guest without `QUESTION_RULE` knows; any other value as it is."""
+    return QUESTION_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_question_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `QUESTION_RULE` accepts: `question_needs_reason` named
+    `params_invalid`, with its message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": question_code(error.get("code"))}
+    return out
+
+
 MERGE_REQUESTS = Change("ADR-1905")
 """The guest change that knows the hub's merge request as the result of `github.merge` (`result_github_merge_requested`,
 ADR-1905)."""
@@ -748,6 +796,17 @@ async def _guest(conn: AsyncConnection[Any], vm_id: str) -> tuple[str, list[str]
     cursor = await conn.execute(_QUERY, (vm_id,))
     row = await cursor.fetchone()
     return None if row is None else (str(row[0]), [str(name) for name in row[1]])
+
+
+async def holds_change(db_or_conn: Any, vm_id: str | None, name: str) -> bool:
+    """Whether the guest of `vm_id` holds the guest contract change `name` that the hub named (not a gate of this
+    tree: `decisions.model_guest_changes`, decisions/CLI-355.md decision 9, amendment of 2026-12-23). A name this tree
+    has no change file for is held by no golden of this device - a golden holds exactly the names of the tree it was
+    built from - so it is False, also for a new VM (`vm_id` None); every other name is `current_guest` of its `Change`.
+    `name` has the contract's form (`agent_runner.decisions`), so it names a file of the directory or none."""
+    if not (contract_version.DIRECTORY / f"{name}.json").is_file():
+        return False
+    return await current_guest(db_or_conn, vm_id, Change(name))
 
 
 async def current_guest(db_or_conn: Any, vm_id: str | None, version: Feature = CURRENT) -> bool:

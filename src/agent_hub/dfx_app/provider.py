@@ -37,7 +37,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` is never one), refuses a commit status named like the approval check outside the role `approval`
-  (`approval_forgery`), and sends GraphQL only for an operation that allows it, a mutation only from the fixed texts of
+  (`approval_forgery`), sends the text write of `pull.text` with exactly the field `body` (`TEXT_ONLY`, `body_refused`
+  otherwise), and sends GraphQL only for an operation that allows it, a mutation only from the fixed texts of
   its operation (`MUTATIONS`); a protected operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha`
   the authorized head) and the two queue mutations of ADR-1471.
 - **One quota**: every token of the installation shares one rate limit at GitHub, so the provider keeps one
@@ -68,6 +69,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   verification is at most `VERIFY_SECONDS` old (`head_read_stale`). Any refusal - also a removed authorization or a
   refusal of the provider's own binding - ends it and drops its tokens at once; no other operation, role or writer
   ever reaches it.
+- **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
+  which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
+  reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
+  and only while the provider is verified (`agent_hub.deliveryledger.sources`).
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -88,7 +93,8 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from agent_hub import github_calls
+from agent_hub import github_calls, github_echo
+from agent_hub.deliveryledger import listing as ledger_listing
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
@@ -141,9 +147,14 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
     ),
+    # the text of one pull request with the address of its page first (PR-2319, `agent_hub.pulls.page_link`): only the
+    # field `body` (`TEXT_ONLY`), never its title, state, base or anything else of the pull request
+    "pull.text": (("PATCH", re.compile(r"pulls/[0-9]{1,10}")),),
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
+TEXT_ONLY = frozenset({"pull.text"})
+"""The operations whose write carries exactly the one field `body` (`ScopedClient._check_write`, `body_refused`)."""
 ENQUEUE = (
     "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head})"
     " { mergeQueueEntry { id } } }"
@@ -299,6 +310,15 @@ def _account(value: object) -> Account | None:
     return Account(account_id, login)
 
 
+def _reading(headers: httpx.Headers, now: float) -> tuple[int, float] | None:
+    """The remaining points and the reset (at most `MAX_WAIT_SECONDS` ahead) an answer names, None without both."""
+    remaining, reset = headers.get("x-ratelimit-remaining", ""), headers.get("x-ratelimit-reset", "")
+    found = remaining + reset
+    if not (remaining.isdigit() and reset.isdigit() and found.isascii() and len(found) <= 30):
+        return None
+    return int(remaining), _bounded(float(reset), now)
+
+
 def _repo_parts(repo: str) -> tuple[str, str]:
     owner, separator, name = repo.partition("/")
     if (
@@ -360,6 +380,10 @@ class DfxAppProvider:
             github_calls.DFX_APP,
         )
         self.guard = RateGuard()
+        self._ledger_hold = 0.0
+        """Until when a rate limit answer to a request of the ledger holds the ledger's requests (`_send`)."""
+        self._ledger_reading: tuple[int, float] | None = None
+        """The remaining points and the reset of the App's JWT limit as the ledger's own last answer named them."""
         self.meter_identity = hub_meter.identity_of(self._app.installation_id)
         """The installation as the hub's meter names it (`hub_meter`, ADR-1914 section 2a)."""
         self.app_meter_identity = hub_meter.app_identity_of(self._app.app_id)
@@ -502,7 +526,9 @@ class DfxAppProvider:
                         raise DfxAppError("invalid_answer", answer.status_code)
                     if time.monotonic() > deadline:
                         raise DfxAppError("timeout")
-                return answer.status_code, answer.headers, bytes(body)
+                read = bytes(body)
+                github_echo.ECHO.read(answer, read)  # a write's answer, read, to the echo of ADR-2032 S1b; never raises
+                return answer.status_code, answer.headers, read
         except httpx.TimeoutException:
             raise DfxAppError("timeout") from None
         except httpx.TransportError:
@@ -521,23 +547,37 @@ class DfxAppProvider:
         etag: str | None = None,
         app: bool = False,
         installation: int | None = None,
+        ledger: bool = False,
     ) -> tuple[int, httpx.Headers, bytes]:
         """One request; `app` marks one with the App's JWT, whose answer the meter takes as the App's own bucket, and
-        `installation` the installation whose token it carries when that is not the provider's own (`_meter_of`)."""
+        `installation` the installation whose token it carries when that is not the provider's own (`_meter_of`). A
+        request of the ledger (`ledger`, `hook_page`) waits also for the ledger's own hold; its answer goes to the meter
+        and to the ledger's own reading of the App's JWT limit (`_ledger_reading`), never to the guard, and a rate limit
+        answer to it holds only the ledger (`_ledger_hold`) (ADR-2032 S1a, the App's budget)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
         self._admitted(resource, app=app, installation=installation)
+        if ledger and self._ledger_hold > self._clock():
+            raise DfxAppError("throttled", reset_at=self._ledger_hold)
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
         status, answer_headers, body = self._exchange(
             method, path, headers, json, params, identity=self._meter_of(app, installation)
         )
-        self._observe(answer_headers, resource=resource, app=app, installation=installation, status=status)
         now = self._clock()
         until = _hold_until(status, answer_headers, body, now)
-        if until is not None and status in (403, 429):
-            self.guard.hold(until)
-            self.held(resource, until, now, app=app, installation=installation)
+        limited = until is not None and status in (403, 429)
+        if ledger:
+            hub_meter.METER.headers(self._meter_of(app, installation), answer_headers, default=resource, status=status)
+            self._ledger_reading = _reading(answer_headers, now) or self._ledger_reading
+        else:
+            self._observe(answer_headers, resource=resource, app=app, installation=installation, status=status)
+        if until is not None and limited:
+            if ledger:
+                self._ledger_hold = max(self._ledger_hold, until)
+            else:
+                self.guard.hold(until)
+                self.held(resource, until, now, app=app, installation=installation)
             raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
         return status, answer_headers, body
 
@@ -806,6 +846,38 @@ class DfxAppProvider:
         del token
         return frozenset(found)
 
+    # --- the App's own webhook (ADR-2032 S1) -----------------------------------------------------------------------
+
+    def hook_page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
+        """One page of the list of deliveries of the App's own webhook, with the App's JWT, which needs no permission
+        (`agent_hub.deliveryledger.listing`): GitHub's status, body and `Link` header. Under the provider's rate guard
+        and bounds like every request of it, and its own hold (`_send` with `ledger`); a failed request raises its
+        `DfxAppError`. Used by the job `deliveryledger.compare` only, never in a request (ADR-1191)."""
+        params: dict[str, str | int] = {"per_page": ledger_listing.PER_PAGE}
+        if cursor is not None:
+            params["cursor"] = cursor
+        status, headers, body = self._send(
+            "GET",
+            ledger_listing.DELIVERIES_PATH,
+            f"Bearer {app_jwt(self._app, self._clock())}",
+            params=params,
+            app=True,
+            ledger=True,
+        )
+        return status, body, headers.get("link")
+
+    def hook_budget(self, now: float) -> int | None:
+        """The points of the App's own JWT limit the ledger's last answer left at `now` (`listing.Source.budget`): 0
+        while the guard or the ledger's own hold holds, None without a reading of the current window. Only the ledger's
+        own answers make the reading (`_send` with `ledger`); the guard's, fed by every other answer of the provider,
+        is never it."""
+        if not self.guard.admits(now) or self._ledger_hold > now:
+            return 0
+        reading = self._ledger_reading
+        if reading is None or now >= reading[1]:
+            return None
+        return reading[0]
+
     # --- the head read installation --------------------------------------------------------------------------------
 
     def _refuse_head(self, code: str, status: int | None = None) -> DfxAppError:
@@ -1035,6 +1107,10 @@ class ScopedClient:
                 break
         else:
             raise DfxAppError("path_refused")
+        if name in TEXT_ONLY and (
+            not isinstance(body, dict) or set(body) != {"body"} or not isinstance(body["body"], str)
+        ):
+            raise DfxAppError("body_refused")
         if self.operation.protected:
             authorization = self._authorization
             if (

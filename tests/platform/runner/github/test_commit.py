@@ -76,12 +76,11 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         assert op.result is not None
         assert SCHEMAS.errors("ops/github.commit.result.json", op.result) == []
         assert (op.result["parent_sha"], op.result["files_changed"]) == (main, 3)
-        parent_tree = repo(github).objects.commit(main).tree
-        # ADR-798: the repository is still fresh from the checkout, and both texts go inline into the tree
+        # ADR-798: the repository is still fresh from the checkout, and both texts go inline into the tree; ADR-2032:
+        # the parent's tree and files come from one listing of the commit, no `GET /git/commits/{parent}` before it
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}/git/ref/heads/work",
-            f"GET /repos/{REPO}/git/commits/{main}",
-            f"GET /repos/{REPO}/git/trees/{parent_tree}",
+            f"GET /repos/{REPO}/git/trees/{main}",
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
@@ -209,12 +208,10 @@ def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
         (root / README).write_text("on topic\n")
         start = len(r.journal())
         made = await committed(r, sid, "topic", topic)
-        tree = repo(github).objects.commit(topic).tree
         # the parent's listing read again after the commit is the client's kept answer of the pre-check: no request
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}/git/ref/heads/topic",
-            f"GET /repos/{REPO}/git/commits/{topic}",
-            f"GET /repos/{REPO}/git/trees/{tree}",
+            f"GET /repos/{REPO}/git/trees/{topic}",
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
@@ -601,17 +598,26 @@ def test_a_revoked_token_and_an_unusable_credential(store_dsn: str, start_github
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path) -> None:
-    parent, tree = "a" * 40, "b" * 40
+PARENT = "a" * 40
+BAD_ENTRY = [{"path": "../x", "mode": "100644", "type": "blob"}]
 
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        {"sha": "b" * 40, "tree": BAD_ENTRY},  # an entry outside the git format
+        {"sha": PARENT, "tree": []},  # the commit's own ID: no tree (ADR-2032, `merge_base.commit_tree`)
+        {"sha": "b" * 64, "tree": []},  # a tree of another object format than the parent
+        {"tree": []},  # no tree named at all
+    ],
+)
+def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, listing: dict[str, Any]) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/git/ref/heads/work"):
-            return httpx.Response(200, json={"object": {"sha": parent}})
-        if path.endswith(f"/git/commits/{parent}"):
-            return httpx.Response(200, json={"tree": {"sha": tree}})
-        if path.endswith(f"/git/trees/{tree}"):
-            return httpx.Response(200, json={"tree": [{"path": "../x", "mode": "100644", "type": "blob"}]})
+            return httpx.Response(200, json={"object": {"sha": PARENT}})
+        if path.endswith(f"/git/trees/{PARENT}"):  # the one listing of the parent commit's tree
+            return httpx.Response(200, json=listing)
         return httpx.Response(200, json={"default_branch": "main"})
 
     async def body(r: R10) -> None:

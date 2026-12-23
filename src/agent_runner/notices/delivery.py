@@ -11,19 +11,61 @@ from typing import Any
 from agent_runner.github import events
 from agent_runner.modes import drivers
 from agent_runner.prompts import speaker
+from agent_runner.prompts.deliver import deliverer_for
+from agent_runner.prompts.wake import instruction_waits
+from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/notices"
 ATTRIBUTE = "hub_notices"
 WAKE_ATTRIBUTE = "hub_notices_wake"
-CAUSES = {"monitor": "monitor", "coordinator": "mode", "pull": "mode", "supervision": "branch"}
+CAUSES = {
+    "monitor": "monitor",
+    "coordinator": "mode",
+    "pull": "mode",
+    "supervision": "branch",
+    "moved_target": "branch",
+    "early_stop": "branch",
+}
 """The kinds this device hands, each with the cause of its stored platform prompt (a job of the working mode
 `coordinator` is a mode's prompt, as a driver's wake; so is a notice of the guard of open pull requests, ADR-1517; a
 wake of the hub's supervision of a task's pull requests is a notice about its branches, as the conflict watch's,
-ADR-1490)."""
+ADR-1490; so is the hub's answer of the moved-target check, ADR-1316 P9b, as the runner's own answer was before, and
+the hub's continuation of an early stop, #2194, which continues the same instruction as that answer does)."""
+REPORT_UNLISTED = frozenset({"moved_target", "early_stop"})
+"""The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
+hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
+lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub: the session's audit would
+lack the delivery, and the hub's bound of two answers in a row would hold a next case for `DELIVERY_HOLD_MAX` before it
+counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). The hub's continuation of an early
+stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. Every other kind is
+forgotten with its listing, as before."""
+TURN_BOUND = frozenset({"moved_target", "early_stop"})
+"""The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b, and its continuation of an
+early stop, #2194): handed only while the
+session still rests at a turn's end - its record `idle` or `suspended` and no instruction of a person waiting for it
+(`prompts.wake.instruction_waits`) - else `held`. The wake of the working modes would hand a waiting person's
+instruction first and then the notice anyway (`modes.drivers.deliver`), so an answer to a turn the person's prompt
+already followed would reach the session after that prompt; held instead, the hub stops listing it once it learns of
+the new turn (Review 2 of b188234). The continuation of an early stop is handed more narrowly still (`IDLE_ONLY`)."""
+RESTING = frozenset({"idle", "suspended"})
+IDLE_ONLY = frozenset({"early_stop"})
+"""The kinds of `TURN_BOUND` handed only to a session that is `idle` - never resumed from `suspended` for it - and only
+while, under the session's delivery lock, it is still idle at the very turn the notice answers: the turn the hub's case
+names (`Notice.turn`, the runner's count of the session's turns, #2310) is still its newest, and no instruction of a
+person waits, also none handed to the guest and not accepted yet (`at_turn`): the hub's continuation of an early stop
+(#2194, Review 2 at 60f3a92 and Review 2 of #2194 finding 1). A paused session is the hub's `paused`, never continued;
+a newer turn makes the continuation obsolete (`held`, the hub stops listing it)."""
+UNREPORTED_TRIES = 30
+"""How many fetches a handed notice of `REPORT_UNLISTED` is reported again after the hub no longer lists it, while the
+hub keeps refusing it with another answer than `404`: about an hour at the tick of `events.TICK_S`; then it is given up
+(`report_given_up`), so `Memory.unreported` stays bounded (the hub counts the answer as delivered after its own hold,
+`agent_hub.movedtarget.store.DELIVERY_HOLD_MAX`)."""
 DELIVERED, HELD = "delivered", "held"
 TEXT_MAX = 16_384
+TURN_MAX = 2_147_483_647
+"""The largest `turn` of a notice (`contracts/api/device-notices.response.json`)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 
@@ -38,6 +80,9 @@ class Notice:
     text: str
     line: str
     covers: tuple[str, ...]
+    turn: int | None = None
+    """Only a notice of the kind `early_stop` whose case names it (#2310): the turn the continuation answers, in this
+    runner's count of the session's turns (`records.turn_of`); None when the hub names none."""
 
     @property
     def key(self) -> tuple[str, str]:
@@ -58,6 +103,12 @@ class Memory:
     notice the hub lists for another session is handed and reported anew."""
     delivered: set[Key] = field(default_factory=set)
     """Notices and sessions handed whose `delivered` the hub has not taken yet: reported again, not handed again."""
+    unreported: dict[Key, Notice] = field(default_factory=dict)
+    """The handed notices of `REPORT_UNLISTED` whose `delivered` the hub has not taken yet, kept also after the hub no
+    longer lists them, and reported with every fetch until the hub takes it or answers `404` (`report`), at most
+    `UNREPORTED_TRIES` fetches after the listing ended (`tries`)."""
+    tries: dict[Key, int] = field(default_factory=dict)
+    """Notice and session -> the fetches its `delivered` was reported again after the hub no longer listed it."""
     not_before: dict[Key, float] = field(default_factory=dict)
     """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
     own `Retry-After` of a refusal that holds (`429`, `5xx`)."""
@@ -86,6 +137,11 @@ def _ids(value: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
+def _turn_valid(turn: object) -> bool:
+    """A notice's `turn` in the contract's form (#2310): absent, or an integer of 1 to `TURN_MAX` (a bool is none)."""
+    return turn is None or (type(turn) is int and 1 <= turn <= TURN_MAX)
+
+
 def notice_of(value: object) -> Notice | None:
     """A notice as the hub sends it (package docstring, "Fetch"), None when any field is missing or malformed."""
     if not isinstance(value, Mapping):
@@ -98,9 +154,10 @@ def notice_of(value: object) -> Notice | None:
         return None
     if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
         return None
-    if not isinstance(line, str) or not line.strip() or "\n" in line:
+    turn = value.get("turn")
+    if not isinstance(line, str) or not line.strip() or "\n" in line or not _turn_valid(turn):
         return None
-    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers)
+    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn)
 
 
 async def fetch(context: Any) -> list[Notice] | None:
@@ -132,12 +189,54 @@ async def fetch(context: Any) -> list[Notice] | None:
     return found
 
 
+async def rests(context: Any, session_id: str) -> bool:
+    """The session still rests at the end of its turn (`TURN_BOUND`): its record is `idle` or `suspended` and no
+    instruction of a person waits for it; False without a deliverer."""
+    deliverer = deliverer_for(context)
+    if deliverer is None or await instruction_waits(deliverer, session_id):
+        return False
+    async with deliverer.env.transaction() as conn:
+        session = await records.get(conn, session_id)
+    return session is not None and session.state in RESTING
+
+
+async def at_turn(context: Any, session_id: str, turn: int) -> bool:
+    """The session is `idle` at the turn `turn` (`IDLE_ONLY`, #2310): its record is `idle`, the newest turn its guest
+    began is that one (`records.turn_of`: every `prompt_accepted` counts one more, an instruction of a person, text
+    typed into its pane and a prompt of the platform alike), and no instruction of a person waits for it, also none
+    handed to the guest and not accepted yet (`instruction_waits` with `handed`). False without a deliverer."""
+    deliverer = deliverer_for(context)
+    if deliverer is None or await instruction_waits(deliverer, session_id, handed=True):
+        return False
+    async with deliverer.env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        newest = await records.turn_of(conn, session_id)
+    return session is not None and session.state == "idle" and newest == turn
+
+
 async def hand(context: Any, notice: Notice) -> str:
     """Hand the notice to its session (package docstring, "Hand-over"): `delivered`, or `held` while the session cannot
-    take it now (the hub lists only sessions this device runs)."""
+    take it now (the hub lists only sessions this device runs), for a kind of `TURN_BOUND` while the session no longer
+    rests at its turn's end (`rests`), and for a kind of `IDLE_ONLY` unless the session is idle at the very turn the
+    notice answers (`Notice.turn`) before and again under its lock (`at_turn`, `drivers.deliver` with `still`); such a
+    notice without a turn (a case an older runner reported) is `held`: nothing tells which turn it answers."""
+    bound: dict[str, Any] = {}  # `still` only for `IDLE_ONLY`: the other kinds' hand-over is as before
+    if notice.kind in IDLE_ONLY:
+        if notice.turn is None:
+            return HELD
+        answered: int = notice.turn
+        if not await at_turn(context, notice.session_id, answered):
+            return HELD
+
+        async def still() -> bool:
+            return await at_turn(context, notice.session_id, answered)
+
+        bound["still"] = still
+    elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
+        return HELD
     line = speaker.check(speaker.PLATFORM + notice.line)
     handed = await drivers.deliver(
-        context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind]
+        context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind], **bound
     )
     return DELIVERED if handed else HELD
 
@@ -170,22 +269,26 @@ async def report(context: Any, notice: Notice, outcome: str) -> None:
         return
     kept.reported[key] = outcome
     kept.delivered.discard(key)
+    kept.unreported.pop(key, None)
+    kept.tries.pop(key, None)
     kept.not_before.pop(key, None)
 
 
 async def run_once(context: Any) -> int:
     """One fetch: every notice handed and its outcome reported; the number of notices the hub listed. A notice handed
-    whose `delivered` the hub has not taken yet is only reported again, never handed again. A failure of one notice is
-    logged and ends only that notice's round."""
+    whose `delivered` the hub has not taken yet is only reported again, never handed again; one of `REPORT_UNLISTED`
+    also after the hub no longer lists it (`Memory.unreported`). A failure of one notice is logged and ends only that
+    notice's round."""
     notices = await fetch(context)
     if notices is None:
         return 0
     kept = memory(context)
     listed = {notice.key for notice in notices}
+    keep = listed | set(kept.unreported)
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
-    kept.delivered &= listed
-    for gone in [key for key in kept.not_before if key not in listed]:
+    kept.delivered &= keep
+    for gone in [key for key in kept.not_before if key not in keep]:
         del kept.not_before[gone]
     for notice in notices:
         try:
@@ -195,10 +298,33 @@ async def run_once(context: Any) -> int:
                 outcome = await hand(context, notice)
                 if outcome == DELIVERED:
                     kept.delivered.add(notice.key)
+                    if notice.kind in REPORT_UNLISTED:
+                        kept.unreported[notice.key] = notice
             await report(context, notice, outcome)
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
+    await _report_unlisted(context, kept, listed)
     return len(notices)
+
+
+async def _report_unlisted(context: Any, kept: Memory, listed: set[Key]) -> None:
+    """The `delivered` of every handed notice of `REPORT_UNLISTED` the hub no longer lists and has not taken, at most
+    `UNREPORTED_TRIES` fetches after its listing ended. A failure of one ends only its report."""
+    for key, notice in list(kept.unreported.items()):
+        if key in listed:
+            continue
+        kept.tries[key] = kept.tries.get(key, 0) + 1
+        if kept.tries[key] > UNREPORTED_TRIES:
+            # the hub keeps refusing it: given up, so the memory stays bounded (`UNREPORTED_TRIES`)
+            del kept.unreported[key], kept.tries[key]
+            kept.delivered.discard(key)
+            kept.not_before.pop(key, None)
+            _line(context, f"report_given_up id={notice.id}")
+            continue
+        try:  # no longer listed (the session took the prompt and works): the delivery still reaches the hub
+            await report(context, notice, DELIVERED)
+        except Exception as exc:
+            _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
 
 
 def _wake(context: Any) -> asyncio.Event:

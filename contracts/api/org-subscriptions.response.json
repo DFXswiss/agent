@@ -37,6 +37,28 @@
       "minItems": 0,
       "maxItems": 1
     },
+    "records": {
+      "description": "only with the query records=sealed (ADR-1892 section 6b): every claude_subscription record of the organization sealed under its credential key, by ID, in one answer, instead of one request per record; no client asks it while the writes of subscription.address are stopped",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "record": {
+            "$ref": "../common.json#/$defs/credential_record"
+          }
+        },
+        "required": [
+          "id",
+          "record"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
     "rotation_due": {
       "type": "boolean"
     },

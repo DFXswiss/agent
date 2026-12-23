@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-todos.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos response",
+  "description": "The to-dos the pull request left, with their state, newest first (at most 50; pull-request-records.md, The Agent API), members of the organization only, also for a public repository.",
+  "type": "object",
+  "properties": {
+    "todos": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "../ops/objects.json#/$defs/task_todo"
+      }
+    },
+    "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "todos",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

@@ -240,8 +240,24 @@ append-only sources; `--check` only compares (exit 1 on differences).
 Use it after a suspected projection bug; it
 never changes source rows.
 While the hub keeps running, its one transaction holds an EXCLUSIVE lock on every table that is not append-only, also with `--check`, so every request that writes to one of these tables waits until it ends (`agent_hub.backup.rebuild`).
-The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_read_wait`): no rebuilder derives them, so the rebuild neither locks nor compares them, and a read that stores its waiting first row does not wait for it.
+The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_read_wait`, `hub.gh_delivery_gap`, `hub.session_open_count` and `hub.session_open_delta`): no rebuilder derives them, so the rebuild neither locks nor compares them; a read that stores its waiting first row does not wait for it, and the hub's writer, which may not lock the last three, still runs the rebuild.
 The wait of these writers is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+
+### 4a. The GitHub mirror (ADR-2032 S3a)
+
+The mirror's tables (`gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review`) are no projection of `agent-hub rebuild-projections`: their own projector rebuilds them, so no hub write waits for it (ADR-2032 section 3.10, amendment of 2026-12-23).
+Since ADR-2032 S4 the tables `gh_check_run`, `gh_status` and `gh_workflow_run` are among the mirror's tables and rebuilt the same way.
+`agent-hub ghmirror rebuild` (hub environment, like `agent-hub consumption price add`) sets the request on the projector's position and prints one JSON line with the position the projector had; it is audited `ghmirror.rebuild`.
+While the switch `github_mirror` is on, the job `ghmirror.project` then empties the mirror's tables in batches of 2,000 rows, forward by key, and replays every stored delivery from the start, one transaction each, up to that position; deliveries after it are projected as new ones.
+It empties S4's three tables only while the switch `github_mirror_checks_model` is on as well.
+The replay writes the rows and each pull request's event (a copy the first projection wrote stays the one row) and counts nothing.
+A replayed delivery that now applies without error closes the `failed` and `field_missing` reasons its object holds up to that delivery - also when its fact is older than the stored one or it is a `label` `created` -, so a rebuild after a fixed error of the projector repairs what that error left; a delivery that still fails keeps its object's reason open, and an open `tie` stays open.
+The comparison `ghmirror.compare` pauses until the replay ends, and deliveries stored after the rebuild's start wait for the replay's end too: the replay runs in the live tables, not beside them.
+Progress: `agent_hub_github_mirror_rebuild` names the state (`requested`, `clearing`, `replaying`, then `none`); `agent_hub_github_mirror_behind` jumps to every stored delivery when the clearing ends and falls again to 0 as the replay walks.
+`agent_hub_github_mirror_lag_seconds` (and the route's `lag_seconds`) jumps at the same moment to the age of the oldest stored delivery and falls with the replay, back to 0 at its end; `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
+No alert rule reads these gauges; one that comes later is held while `agent_hub_github_mirror_rebuild` names a state other than `none`.
+Duration, measured on a work VM with 1 core and PostgreSQL 16 with fsync on (#2110, three runs): a replayed delivery of the sizes GitHub sends (pull requests 25 KB, comments 12 KB) 0.58 to 0.67 ms on average as one step with its commit, slowest 3.3 ms; the clearing of the timing volume (about 400,000 rows) 204 steps, slowest 4.2 ms, about 400 ms in all, while another transaction holds a snapshot.
+For 160,000 stored deliveries that is about 107 s of steps; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within 100 ms.
 
 ## 5. Runner store wipe
 

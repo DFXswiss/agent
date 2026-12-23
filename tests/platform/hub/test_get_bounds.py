@@ -101,6 +101,8 @@ BOUNDS: dict[str, str] = {
     "/v1/device/fix-orders": "capped:100",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
+    # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)
+    "/v1/device/guest-links": "capped:128",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
@@ -255,6 +257,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
+    # ADR-108 section 1b: the job and the readable workgroups of the org (`agent_hub.tasks.kept.WORKGROUPS_MAX`)
+    "/v1/orgs/{org}/tasks/counts/status": "capped:1000",
     "/v1/orgs/{org}/main-agents": "paged",
     "/v1/orgs/{org}/session-starts": "capped:5000",  # agent_hub.sessions.starts: 200 tasks, 5000 sessions (ADR-715)
     "/v1/orgs/{org}/people/agents": "paged",
@@ -338,6 +342,9 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
+    # ADR-2032 S1: at most 50 hooks and the newest 50 open gaps; S3a: the mirror's outcomes by name at most 100
+    # (`ghmirror.figures.MAX_DELIVERIES`), its other lists closed by the contract's enums
+    "/v1/platform/github-mirror": "capped:100",
     "/v1/platform/github-budgets": "structural: one row per GitHub identity and resource the executors report",
     # ADR-1914: at most 168 hours (capacity.MAX_HOURS) of each GitHub identity and resource the executors report
     "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",

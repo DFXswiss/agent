@@ -14,6 +14,7 @@ Three findings shape the plan:
   Amended on 2026-12-22: package S0 (#2065) counts every request of the clients of E1 to E5 on each client's own `send` (`agent_hub.github_calls`, `agent_hub_github_requests_total{exit,identity,caller,resource,endpoint,outcome,status}`).
   E6 counts under the client its call is built on, E7 to E9 stay uncounted outside the hub.
   The label `identity`, the credential a request spends, came with ADR-1914, whose capacity view takes its counted requests from this one counter.
+  Amended on 2026-12-23: package S1b (#2177) takes the writes among those requests at the same `send` and matches each to its webhook delivery in memory (`agent_hub.github_echo`), sending nothing and counting no request a second time.
 - **The live-write job is not wired.**
   Nothing in `src/` constructs `prflow.live.GitHubWriter` or registers it on `live.WRITER`, so no code binds the path.
   H-71 to H-82 send nothing at this commit, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
@@ -83,6 +84,9 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   - `HubTokens.token` → `writer_token` → `_token`, called by E4 and E5.
   - `installed_repositories` ← `Scope.refresh_installed` ← the passes of the reader, `glance.stages`, `centralbuilds.loop` and `merging.execute`.
 - **E3:** `Scope.refresh_installed` (the same four jobs) and `InstallationTokens.token` ← `AppWriter._token`, only with a provisioning record `writer=yes`.
+- Amended on 2026-12-22: package S1a (#2090) adds one caller to E2 and E3 each, the job `deliveryledger.compare`: `DfxAppProvider.hook_page` (E2) and `AppHookDeliveries.page`, a subclass of `_AppHttp` (E3), list the deliveries of the App's own webhook with its JWT (`GET /app/hook/deliveries`); no new exit.
+  The redelivery (`POST /app/hook/deliveries/{id}/attempts`) comes with S1c.
+- Amended on 2026-12-23: #2319 adds one caller to E2, the job `pulls.page_link` (`agent_hub.pulls.page_link.TextWriter`), behind the switch `pull_page_link`: the role `coordinator` with the operation `pull.text` reads one pull request (`GET /repos/{o}/{r}/pulls/{n}`) right before it writes its text with the page line first (`PATCH /repos/{o}/{r}/pulls/{n}` with exactly the field `body`, `provider.TEXT_ONLY`); a delivery `pull_request` `opened` or `edited` whose text does not have the line first triggers it, at most one read and one write per judgement and at most `RETRY_MAX` 16 judgements; no new exit (the hub call inventory F-PR2319).
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
 - **E5:** job `release.facts` → `collect` → `read_facts`.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.
@@ -235,6 +239,7 @@ Notes:
     The code is complete, but nothing in these trees says whether it is still deployed.
 14. The provider's roles `coordinator` and `approval` (`status.hub`, `actions.*`, `pull.lifecycle`, `pull.comment`, `approval.check`) have no caller in `src/agent_hub`.
     Only `reader`, `heads.read` and the writer role are used.
+    Amended on 2026-12-23: #2319 gives the role `coordinator` its first caller, the job `pulls.page_link` with the operation `pull.text` (section 1, callers of E2).
 
 ## 3. Timers and constants
 
@@ -444,6 +449,7 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
 
 No call site in these trees writes a comment on a pull request, a label, a check run or a webhook redelivery.
 The provider's allow-list (`WRITES` in `dfx_app/provider.py`) names `pull.comment` and `approval.check`, but nothing calls them.
+Amended on 2026-12-23: #2319 adds the write `PATCH …/pulls/{n}` of the text of a pull request with exactly the field `body` (operation `pull.text`, job `pulls.page_link`, behind the switch `pull_page_link`), after one read of the same pull request (section 1, callers of E2).
 
 ## 7. Verdict per row
 

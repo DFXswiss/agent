@@ -59,6 +59,8 @@ DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
 """The ID of the estate's direct message (ADR-1050)."""
 LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
 """The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
+GUEST_LINK = "01930028-0000-7000-8000-0000000000d3"
+"""The ID of the estate's link of a work VM's guest to the hub (ML-06)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -299,6 +301,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        pull_record, todo_item = new_id(), new_id()
         merge_obligation, release_id = new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
@@ -539,6 +542,39 @@ class Estate:
                 "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
                 " author, at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 0, 'someone', %s, %s)",
                 (new_id(), org, core_repo, "b" * 40, now, now),
+            ),
+            (
+                # the review record of that pull request's head, the to-do its finding opened for the task and the
+                # finding (docs/platform/pull-request-records.md)
+                "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id,"
+                " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 7, 'review', %s, %s, %s, %s,"
+                " 2, 1, '{model-x,model-y}', 0, 1, 0)",
+                (pull_record, org, wg, core_repo, "b" * 40, self.session, self.task, now),
+            ),
+            (
+                "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
+                " record_position, repo_id, number, session_id, created_at, state, state_at, done_repo_id,"
+                " done_number, done_head_sha, done_session_id)"
+                " VALUES (%s, %s, %s, %s, 1, 'review', %s, 1, %s, 7, %s, %s, 'done', %s, %s, 8, %s, %s)",
+                (
+                    todo_item,
+                    org,
+                    wg,
+                    self.task,
+                    pull_record,
+                    core_repo,
+                    self.session,
+                    now,
+                    now,
+                    core_repo,
+                    "c" * 40,
+                    self.session,
+                ),
+            ),
+            (
+                "INSERT INTO hub.pull_finding (record_id, position, org_id, class, harm, todo_id)"
+                " VALUES (%s, 1, %s, 'task_todo', NULL, %s)",
+                (pull_record, org, todo_item),
             ),
             (
                 # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
@@ -965,6 +1001,23 @@ class Estate:
                 (new_id(), wg, new_id(), writer.id, "a" * 40, "A" * 43, '{"error": "not_found"}', now),
             ),
             (
+                # a case of the moved-target check, as the guest's report stored it (ADR-1316 P9b), with the `seq` of
+                # the turn's end the table's check asks of a `found` row
+                "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule,"
+                " turn_at, turn_seq, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, %s, 1, %s"
+                " FROM (SELECT %s::uuid AS c) k",
+                (org, wg, new_id(), new_id(), now, now, new_id()),
+            ),
+            (
+                # a case of the early-stop check, as the guest's report stored it (#2194), with the kind of the early
+                # stop, the `seq` of the turn's end and the reporting device the table's check asks of a `found` row,
+                # and the runner's number of the reported turn (#2310)
+                "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
+                " turn_at, turn_seq, device_id, at, turn) SELECT c, c, %s, %s, %s, %s, 'found', 1, 'question', %s, 1,"
+                " %s, %s, 4 FROM (SELECT %s::uuid AS c) k",
+                (org, wg, new_id(), new_id(), now, new_id(), now, new_id()),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
@@ -1150,6 +1203,24 @@ class Estate:
                     Jsonb({"cpus": 8, "memory_mib": 16384}),
                     Jsonb({"ok": True}),
                     Jsonb([]),
+                ),
+            ),
+            # the guest's own link to the hub of a work VM of the device, enrolled and heard once (ML-06, migration
+            # 20261223113814_guest_link)
+            (
+                "INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, public_key,"
+                " created_at, enrolled_at, seen_at, seq, heard_at, uptime_s, jobs_running, helper_ok)"
+                " VALUES (%s, %s, 'work', 'wvm-0a1b2c3d', %s, %s, %s, %s, %s, %s, 1, %s, 120, 0, true)",
+                (
+                    GUEST_LINK,
+                    device.id,
+                    bytes(range(32)),
+                    now + timedelta(minutes=5),
+                    bytes(range(32, 64)),
+                    now,
+                    now,
+                    now,
+                    now,
                 ),
             ),
             (
@@ -1789,6 +1860,18 @@ class Estate:
                 " VALUES (%s, 1, 'tag', %s, %s, %s, %s)",
                 (wg, self.task, "K" * 42 + "Q", "sealed", now),
             ),
+            # the hub's own outcome of it beside the booked one and the day's count of that kind (ADR-1316 P8)
+            (
+                "INSERT INTO hub.pr_link_outcome_compare (wg_id, epoch, tag, task_id, kind, covered, left_reason,"
+                " hub_outcome, hub_at, booked_outcome, booked_at, booked_seen_at, hub_changed_at, hub_since,"
+                " kind_since, changed_at) VALUES (%s, 1, 'tag', %s, 'time', true, NULL, 'merged', %s,"
+                " 'merged', %s, %s, %s, %s, %s, %s)",
+                (wg, self.task, now, now, now, now, now, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_outcome_compare_day (day, kind, changes) VALUES (%s, 'time', 1)",
+                (now.date(),),
+            ),
             # its auto-merge setting and the hub's decision on it (ADR-695)
             (
                 "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
@@ -1889,6 +1972,12 @@ class Estate:
                 "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind,"
                 " model_id, created_at) VALUES (%s, 'codex-app-server', 'openai', 'api_key', 'gpt-5.2-codex', %s)",
                 (self.session, now),
+            ),
+            (
+                # a fallback of the task's Review 2 to the base's model (ADR-1882 amendment of 2026-12-23)
+                "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+                " VALUES (%s, %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota', %s)",
+                (new_id(), self.task, now),
             ),
             *self._deploy(now),
             (

@@ -237,11 +237,11 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
 
 ### WP-19  Checks of work VM content: the declared size and the test-run holds are reported as metadata
 - items: WV-03, WV-38, WV-39, WV-42
-- files: `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/workvm/op_prechecks.py`, `src/agent_runner/workvm/public_ci.py`, `src/agent_runner/workvm/resources.py`, `src/agent_runner/workvm/sync.py`, `src/agent_hub/operations/holds.py` (new)
-- hub decides: the checks run where the content may be read (the guest, ADR-538 P7) and hand their outcome as metadata: the size of a script's `agent-resources` declaration, `public_repository` (the refusal of test runs and A38 runs), `review1_posted` (the hold of the full suite) and the workspace mirror's merge outcome;
+- files: `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/workvm/op_prechecks.py`, `src/agent_runner/workvm/a38_command.py`, `src/agent_runner/workvm/resources.py`, `src/agent_runner/workvm/sync.py`, `src/agent_hub/operations/holds.py` (new)
+- hub decides: the checks run where the content may be read (the guest, ADR-538 P7) and hand their outcome as metadata: the size of a script's `agent-resources` declaration, `review1_posted` (the hold of the full suite) and the workspace mirror's merge outcome;
   the hub decides from that metadata and sends the result with the operation (`operation.workvm.size`, `operation.hold`)
 - depends on: WP-00, WP-03, ADR-538 P7
-- acceptance: the device parses no script, keeps no `public` flag and reads no comment record to decide a hold; the same script gets the same size and the same hold on every device; an operation without the metadata is refused with `decision_missing operation.hold`;
+- acceptance: the device parses no script and reads no comment record to decide a hold; the same script gets the same size and the same hold on every device; an operation without the metadata is refused with `decision_missing operation.hold`;
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-19.json` and its `ceiling` is lowered by the same count
 
 ### WP-20  CI: the central side holds the open heads and hands a device single jobs
@@ -322,9 +322,9 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   `src/agent_runner/github/joblogs.py`, `src/agent_runner/github/merge3.py`, `src/agent_runner/github/merge_base.py`, `src/agent_runner/github/merge_commit.py`, `src/agent_runner/github/merge_prep.py`, `src/agent_runner/github/pages.py`, `src/agent_runner/github/pull_list.py`, `src/agent_runner/github/pulls.py`, `src/agent_runner/github/push.py`, `src/agent_runner/github/rebase.py`,
   `src/agent_runner/github/repos.py`, `src/agent_runner/github/snapshot.py`, `src/agent_runner/github/tarsafe.py`, `src/agent_hub/github/limits.py` (new), `src/agent_hub/github/operation_decisions.py` (new)
 - hub decides: the central executor of ADR-538 P4 builds trees, merges and pushes; E-76 adds that every rule and bound is one central version sent as parameters, not release content of a device:
-  commit limits, secret patterns, protected names and artefact lists, author, committer and co-authors, the signing identity, archive and export bounds, the three-way merge rules and their time and read limits, the fast-forward rule, paging and result cuts, the `public` flag of a repository (kept by the hub's link, not per device),
+  commit limits, secret patterns, protected names and artefact lists, author, committer and co-authors, the signing identity, archive and export bounds, the three-way merge rules and their time and read limits, the fast-forward rule, paging and result cuts,
   and one clock - the central executor's - for everything written to GitHub and into records
-- depends on: WP-00, WP-26, WP-28, WP-29, ADR-538 P4, ADR-538 P7 (GA-10)
+- depends on: WP-00, WP-26, WP-28, WP-29, ADR-538 P4
 - acceptance: the device executes none of these operations and keeps no archive cache, merge preparation or checkout facts; a commit refused for a secret or a limit is refused the same way for every session; a merge prepared in a session that moved continues;
   the guest's part (snapshot, import) takes its bounds from the operation and refuses with `decision_missing operation.<field>` when one is absent; a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own;
   the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-27.json` and its `ceiling` is lowered by the same count
@@ -332,7 +332,7 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
 ### WP-28  Branch keeper, conflict watch, moved-target check, outcomes and pull-request links run centrally
 - items: GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44, GA-45, GB-04, GB-05, GB-06, GB-07, GB-08, GB-12, GB-40, GB-44, GB-45, GB-46, GB-47, GB-48, GB-49, CT-21, CT-22, CT-23, CT-44, DW-04
 - files: `src/agent_runner/contexts/involvement.py`, `src/agent_runner/contexts/obligations.py`, `src/agent_runner/contexts/outcomes.py`, `src/agent_runner/contexts/prlinks.py`, `src/agent_runner/contexts/tasks.py`, `src/agent_runner/github/events.py`,
-  `src/agent_runner/github/migration_note.py`, `src/agent_runner/github/migration_numbers.py`, `src/agent_runner/github/moved_target.py`, `src/agent_runner/github/operator_audit.py`,
+  `src/agent_runner/github/migration_note.py`, `src/agent_runner/github/migration_numbers.py`, `src/agent_runner/github/moved_target.py` (removed with ADR-1316 P9b), `src/agent_runner/github/operator_audit.py`,
   `src/agent_runner/github/tasks.py`, `src/agent_runner/github/watch.py`, `src/agent_hub/contexts/involvement.py`, `src/agent_hub/contexts/watch.py`, `src/agent_hub/contexts/outbox.py`, `src/agent_hub/tasks/completion.py`, `src/agent_hub/tasks/links.py`, `contracts/api/device-pr-links-post.request.json`,
   `contracts/api/device-pr-involvement-post.request.json`, `contracts/api/device-pr-outcomes-post.request.json`, `contracts/api/device-pr-watch-post.request.json`
 - hub decides: the central executor of ADR-538 P4 makes the reads and the merge; E-76 adds that the hub owns the schedule and the selection:
@@ -450,7 +450,7 @@ Items that name a file another package owns (the item's package makes the edit a
 - WP-11 -> WP-06: DV-04 in `sessions/events.py`
 - WP-15 -> WP-07: AR-05 in `terminal/attached.py`
 - WP-17 -> WP-11: CT-10 in `contexts/checkpoint.py`
-- WP-19 -> WP-03: WV-03, WV-38, WV-39, WV-42 in `workvm/manager.py`; WV-03 in `workvm/testrun.py`
+- WP-19 -> WP-03: WV-03, WV-39, WV-42 in `workvm/manager.py`; WV-03 in `workvm/testrun.py`
 - WP-21 -> WP-06: DV-02 in `sessions/desired.py`; MI-09 in `sessions/service.py`
 - WP-21 -> WP-22: MQ-32 in `model/revocation.py`; MQ-38 in `model/tasks.py`
 - WP-21 -> WP-25: MI-09 in `login/requests.py`

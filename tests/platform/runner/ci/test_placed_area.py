@@ -652,13 +652,15 @@ def _target(world: World, body: Target, keys: placed.Keys = _keys, hub: Hub | No
 
 
 async def _until_settled(hub: Hub, kept: placed.TargetState, orders: list[dict[str, Any]], ident: str = "p1") -> None:
-    """Passes of the reconcile step until the check's carrier ended (a report of its end, or none to make)."""
-    for _ in range(2000):
-        await placed.step(hub, _keys if kept.keys is None else kept.keys, orders, kept)
+    """Passes of the reconcile step until the check's carrier ended (a report of its end, or none to make). Checked
+    before each pass after the first: a pass after the carrier ended sends its kept end again (`placed.step`: "again,
+    until the hub no longer lists it"), which a test asks for with a pass of its own."""
+    for count in range(2000):
         task = kept.tasks.get(ident)
-        if task is None or task.done():
+        if count > 0 and (task is None or task.done()):
             await asyncio.sleep(0)
             return
+        await placed.step(hub, _keys if kept.keys is None else kept.keys, orders, kept)
         await asyncio.sleep(0.005)
     raise AssertionError("the placed check did not end")
 

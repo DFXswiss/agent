@@ -390,6 +390,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_mirror",
+      "group": "read"
+    },
+    {
       "action": "read.platform.github_capacity",
       "group": "read"
     },
@@ -482,6 +486,14 @@
       "group": "runner"
     },
     {
+      "action": "session.target_moved",
+      "group": "runner"
+    },
+    {
+      "action": "session.stopped_early",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -518,6 +530,14 @@
       "group": "pr"
     },
     {
+      "action": "session.moved_target",
+      "group": "session"
+    },
+    {
+      "action": "session.early_stop",
+      "group": "session"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -531,6 +551,10 @@
     },
     {
       "action": "pr.assignee",
+      "group": "pr"
+    },
+    {
+      "action": "pr.same",
       "group": "pr"
     },
     {
@@ -934,6 +958,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks.counts.status",
+      "group": "read"
+    },
+    {
       "action": "read.org.audit",
       "group": "read"
     },
@@ -1122,7 +1150,19 @@
       "group": "read"
     },
     {
+      "action": "read.device.guest_links",
+      "group": "read"
+    },
+    {
       "action": "read.device.notices",
+      "group": "read"
+    },
+    {
+      "action": "read.device.moved_target_rule",
+      "group": "read"
+    },
+    {
+      "action": "read.device.early_stop_rule",
       "group": "read"
     },
     {
@@ -1308,6 +1348,10 @@
     {
       "action": "read.platform.waiting",
       "group": "read"
+    },
+    {
+      "action": "ghmirror.rebuild",
+      "group": "platform"
     },
     {
       "action": "github.default",
@@ -2170,6 +2214,10 @@
       "group": "read"
     },
     {
+      "action": "task.follow_retry",
+      "group": "task"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2315,6 +2363,26 @@
     },
     {
       "action": "read.deploy_target.entries",
+      "group": "read"
+    },
+    {
+      "action": "task.todo_add",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_done",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "read.task.todos",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_todos",
       "group": "read"
     }
   ]

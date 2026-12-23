@@ -64,6 +64,20 @@ SPA_ROUTES = (
     "/o/{org}/topics",
     "/o/{org}/topics/all",
     "/o/{org}/topics/{topic}",
+    # a topic's view "Timeline" and its full list (ADR-906 sections 5 and 10, WM-22); the view is a child route of the
+    # topic shell (`web/src/ui/screens/timeline/topic-views.ts`), the full list a route of its own
+    "/o/{org}/topics/{topic}/timeline",
+    "/o/{org}/topics/{topic}/timeline/all",
+    # a topic's view "Settings" and the full list of the types it offers (ADR-906 section 10, WM-19b); the view is a
+    # child route of the topic shell (`web/src/ui/screens/topic-settings/topic-views.ts`), the full list a route of
+    # its own
+    "/o/{org}/topics/{topic}/settings",
+    "/o/{org}/topics/{topic}/settings/types",
+    # the organization's configuration of work management (ADR-906 section 10, WM-19a): issue types and resolutions
+    "/o/{org}/settings/issue-types",
+    "/o/{org}/settings/issue-types/all",
+    "/o/{org}/settings/resolutions",
+    "/o/{org}/settings/resolutions/all",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
@@ -160,6 +174,10 @@ SPA_ROUTES = (
     # the GitHub-shaped deep link of one pull request (PR-DEEP-LINK): the path of its address on github.com
     "/github/{owner}/{repo}/pull/{number}",
     "/github/{owner}/{repo}/pull/{number}/all",
+    # the approval page of a production deploy request (ADR-849 section 7), the link the people of a target receive
+    "/deploy/{target}/{request}",
+    # its sub-page of every approval key of the person (calm pages C3 and C4)
+    "/deploy/{target}/{request}/keys",
 )
 DEEP_LINK = re.compile(r"/github/[^/]+/[^/]+/pull/[^/]+(?:/all)?/?", re.IGNORECASE)
 """Every spelling of the deep link of a pull request and of its sub-page the web client opens: its routes match the

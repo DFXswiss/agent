@@ -52,9 +52,10 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import github_access
+from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.automerge.rules.read import is_holding
-from agent_hub.automerge.rules.review import model_named
+from agent_hub.automerge.rules.review import models_named
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY
 from agent_hub.modes import store as modes
@@ -174,6 +175,9 @@ class Due:
     runs: tuple[Candidate, ...]
     org_id: UUID | None = None
     """The task's organization: only its own installation reads for it (`judge_due`, ADR-1778)."""
+    fell_back: bool = False
+    """A task of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pull`): a Review 2 of that model counts as well (`review2_counts`)."""
 
 
 def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> tuple[list[Due], UUID]:
@@ -191,8 +195,22 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
             if run not in own and judged.judged(run) is None
         )
         if runs:
+            # ADR-1882 amendment of 2026-12-23: read only for a run of Review 2 to judge
+            fell_back = any(found_run.run == 2 for found_run in runs) and review2_fallback.for_pull(
+                connection, cast(UUID, repo_id), int(number)
+            )
             found.append(
-                Due(cast(UUID, task_id), str(repo), cast(UUID, repo_id), int(number), str(base), head, runs, org_id)
+                Due(
+                    cast(UUID, task_id),
+                    str(repo),
+                    cast(UUID, repo_id),
+                    int(number),
+                    str(base),
+                    head,
+                    runs,
+                    org_id,
+                    fell_back,
+                )
             )
     return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
 
@@ -243,7 +261,8 @@ class Reads:
         if named.lower() != found.head.lower():
             return False
         model = _model(self.item.repo, self.item.base)
-        return model is None or model_named(payload, model)
+        fallback = _fallback(self.item.repo, self.item.base) if self.item.fell_back else None
+        return model is None or models_named(payload, model, fallback)
 
 
 def _model(repo: str, base: str) -> str | None:
@@ -251,6 +270,15 @@ def _model(repo: str, base: str) -> str | None:
     does not load."""
     try:
         return policy.load().review2_model(repo, base)
+    except ValueError:
+        return None
+
+
+def _fallback(repo: str, base: str) -> str | None:
+    """The model a Review 2 may name instead of `_model` for a pull request whose task fell back (ADR-1882 amendment
+    of 2026-12-23, `policy.Policy.review2_fallback`); None when there is none or the policy does not load."""
+    try:
+        return policy.load().review2_fallback(repo, base)
     except ValueError:
         return None
 

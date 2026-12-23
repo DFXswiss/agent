@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "first_program_defaults": {
+    "opus": "claude-opus-5-6",
+    "sonnet": "claude-sonnet-5-5"
+  },
   "access": {
     "platform": {
       "default": "deepseek/deepseek-v4.1-flash-1017",
@@ -88,6 +92,7 @@
     },
     "claude-opus-5-6": {
       "label": "Claude Opus 5.6",
+      "requires_guest_change": "CLI-355-default-models",
       "context_window": 1000000,
       "max_output": 128000,
       "price_per_mtok": {
@@ -99,6 +104,7 @@
     },
     "claude-sonnet-5-6": {
       "label": "Claude Sonnet 5.6",
+      "requires_guest_change": "CLI-355-default-models",
       "context_window": 1000000,
       "max_output": 128000,
       "price_per_mtok": {

@@ -23,3 +23,31 @@ Roll-out: update the hub first, then the runners, then the agent tool.
 - The runner version rises by one raise file (`agent_runner.sync.ws.RUNNER_VERSION`, recorded as `runner_raises/PR-1979.json` of both packages with the kind `rule`, ADR-1299 amendment of 2026-12-22): a central executor of the version before refuses both forms above.
   The hub's `MINIMUM` stays 6 (ADR-1932: the minimum rises for VM operation only), so an older runner keeps its work and the two refusals above hold for it.
 - A central executor of the runner version before this raise that holds the organization's key gets the change notice of the organization's record, but never reads the record, and repeats its refresh until it is updated; this ends with the roll-out.
+
+## Amendment of 2026-12-23: the rule of the first-program subscriptions
+
+ADR-1882 as amended on 2026-12-23 (owner decision: the stored subscription of the second program is held exactly like the organization's first-program subscriptions).
+No body, field or form of any contract changes; who may call changes:
+
+- `program.login` naming the organization goes to every device that holds the organization's credential key, as `claude.login`; `GET /v1/me/devices?purpose=program_login&org=` lists every such device.
+- `GET` and `PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the organization's key; the renewal without a request stays the elected device's.
+- The change notice and the hint `credentials {org}` of the record go to every holder of the organization's key.
+- The hub orders the record (`access_order` `shared` with its `subscription_id`) to a session whose device holds the organization's key, as the organization's first-program subscriptions, without a relay.
+- `POST /v1/orgs/{org}/subscription-transfers` and its items also move a person's one primary `openai_subscription` record to the organization's one record of the kind and back; a job towards an owner that holds one already is `409 conflict` with the reason `exists`.
+  A second job of a login whose item is pending is `409 conflict` with the reason `duplicate` and that job's `transfer_id` (a new optional field of the error `detail` in `common.json`), and an item written over a renewal is `409 version_conflict`.
+  A start releases a pending item of the login that can no longer finish (an hour old, its starter no admin, or a job towards another organization): it ends `failed` with the reason `released`, a client's reason as before.
+- `common.json`: the error `detail` reason `transfer_item_moved`, which the hub answered for an item whose record changed owner since `#1892` without the contract naming it, is now listed.
+- `GET /v1/me/subscriptions/summary` names the organization's record to every member as a row of source `shared` with the provider `openai`, no longer the person's own row of source `program`.
+
+Roll-out: update the hub and the runners together, then the agent tool.
+
+- An older runner (below the raise `runner_raises/PR-2227.json`) refuses the order `shared` of the family on its direct path (`order_invalid`); the hub then orders the owner's own record of the family, else a wait.
+- An older runner refuses an admin's `program.login` for the organization unless it is a central executor, and re-reads the organization's record only as one; the hub's `MINIMUM` stays as it is.
+- The hub now notices every holder of the organization's key of a change of the record (`credentials.notices.note_change`, `records.put_record`, the rotation).
+  A holder below the raise that is no central executor never reads the record (its `identities.refresh` reads it only as a central executor).
+  So it keeps the notice, lists the organization in `credentials_changed` and refreshes it at every reconcile until it is updated; this ends with the roll-out of the runners and changes nothing it serves.
+- An older agent tool has no `subscriptions transfer --program`; nothing else of it changes.
+- A runner below the raise `runner_raises/PR-2266.json` keeps the token of the organization's record under an order of the owner's own record of the same version, and withdraws on a purge by the session's owner outside the session's lock, so the move withdraws the sessions already on the organization's record: the move waits until every runner of the organization's devices carries that raise.
+- An older tool reads no `transfer_id` of the `duplicate` refusal and answers it as a hub refusal; the job is still resumed with `--job`.
+- A runner below the raise `runner_raises/PR-2311.json` keeps another record of the same owner at the same version in its gateway (its stamp names no record), and refuses a record of another ID at a lower version than the cached one (`version_conflict`).
+- Such a runner also keeps the former owner's, record's or pool entry's token when the guest refuses the credential of a change of holder, so the organization's login is moved only once every runner of the organization's devices carries that raise as well.

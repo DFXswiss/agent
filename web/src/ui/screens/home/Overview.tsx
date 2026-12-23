@@ -16,6 +16,7 @@
 // They are loaded when shown, after every batch of `attention` frames of the shown org's live channel, after every
 // reconnect and every `OTHER_ORGS_MS` for the other orgs (the live channel runs for one org at a time, 03-api.md
 // section 5) – at most once a second (`refreshAcross`).
+import '../../../core/i18n/lazy/home';
 import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';

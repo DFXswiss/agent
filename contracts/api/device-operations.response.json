@@ -261,6 +261,59 @@
             "accepted"
           ],
           "additionalProperties": false
+        },
+        "pull_page": {
+          "type": "object",
+          "description": "github.create_pull_request and github.update_pull_request (PR-2279), only to a registration that named pull_page, while the hub's switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization: the address of the pull request page without its number (the hub's public address, /github/, the repository as the hub keeps it, /pull/). The device appends the pull request's number and puts that line first in the text it writes; absent: the device writes the text as before",
+          "properties": {
+            "prefix": {
+              "type": "string",
+              "pattern": "^https?://[a-z0-9.-]{1,253}(:[0-9]{1,5})?/github/[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}/pull/$",
+              "maxLength": 600
+            }
+          },
+          "required": [
+            "prefix"
+          ],
+          "additionalProperties": false
+        },
+        "todo": {
+          "description": "task.todo_list, task.todo_add and task.todo_done (pull-request-records.md, switch task_todos): the hub's answer, computed when it accepted the registration; the executor returns it as the result, or fails with its error. task.complete with task_todo: the refusal while the task has open to-dos (params_invalid, reason open_todos, with their count), absent otherwise",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_task_todo_list"
+            },
+            {
+              "$ref": "../ops/objects.json#/$defs/result_task_todo"
+            },
+            {
+              "type": "object",
+              "description": "the work was refused: no such to-do of the task or no listed and coordinated core repository of the organization (not_found), a pull request that is not the task's as the hub knows it (not_found, reason pull), a head that is not the pull request's head the hub keeps (params_invalid, reason head), on a repetition a work first refused for facts that hold now (params_invalid, reason first_refused), the to-do is not open (params_invalid, reason todo_state), 200 open to-dos (limit_exceeded, reason open_todos_limit), or the parameters do not fit (params_invalid); for task.complete params_invalid with reason open_todos and open_todos",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "not_found",
+                    "limit_exceeded",
+                    "params_invalid"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z_]{0,31}$"
+                },
+                "open_todos": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [

@@ -126,6 +126,12 @@ fails with `combination_unavailable` detail `credential`, a record the device ca
 once the task has read production logs the step is left out.
 The relay is no condition of it.*
 
+*Amended 2026-12-23 (ADR-775 section 3 amendment of 2026-12-23: the first and the second agent
+program's provider families are treated alike): the step of `openai` is
+no longer left out once the task has read production logs - `openai` is a permitted provider family like `claude`
+(`agent_hub.agents.combinations.LOG_PROVIDERS`, `agent_hub.models.access._logs_bar`); a pinned family outside the list
+is still left out, fail closed.*
+
 *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of
 2026-12-21: the organization's subscription"): for the subscription kind a session of `openai` first takes the
 organization's `openai_subscription` record (`agent_hub.models.access.org_program_step`, `source` `shared` with the
@@ -298,6 +304,15 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   setting is denied with `model_not_allowed`, and a child placed on another device goes only to a device that
   announced it (the rule of the task's model, ADR-641 amendment 2026-12-12): such a runner gets no `child_model` and
   would start the child on another model.*
+
+  *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
+  the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of
+  a preferred one it cannot use -, and `child_model` then names the hub's model.
+  The runner starts the child on the model of `child_model` whenever it names one, also against the request's
+  `model_id`, keeps it with the child's first instruction, and its resume, a stalled start set up again and a new
+  order of its gateway take that one (`agent_runner.prompts.resume.child_model`); a child placed on another device
+  takes the required model its entry lists.
+  Only an answer without a model (an older hub, a forgotten answer) leaves the request's model to count.*
 - **The runner checks, and never chooses** (ADR-090 §3).
   For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the
@@ -792,8 +807,9 @@ Each is applied in its simplest reading until the owner decides otherwise.
    `subscriptions.api` 6; an order for a device that announced the feature is recorded as applied and counts as a
    placement, any other as not applied (`access.applies`); when a device announces the feature for the first time
    the hub decides again for its live sessions (`access.adopt`, trigger `runner`), so their orders count from then
-   on; a child's decision uses the model its request asked for (`child_model` of the registration,
-   `hub.session.requested_model`, a required model); the outbox item `access_refused {session_id, seq, reason}`
+   on; a child's decision uses the model its request asked for, or the one the hub put in its place (`child_model`
+   of the registration, `hub.session.requested_model`, a required model; section 5, amendment of 2026-12-23); the
+   outbox item `access_refused {session_id, seq, reason}`
    makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
    `platform:<device>`, and for a session whose task is pinned to a further program's family (ADR-1027) its own

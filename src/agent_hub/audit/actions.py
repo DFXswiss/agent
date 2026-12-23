@@ -94,6 +94,7 @@ AUDIT_ACTIONS = frozenset(
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
+        "read.platform.github_mirror",  # ADR-2032 S1
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
@@ -194,6 +195,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.topic.types",
         "read.org.topic.key",
         "read.task.follow",
+        "task.follow_retry",
         "board.put",
         "board.archive",
         "board.unarchive",
@@ -234,6 +236,12 @@ AUDIT_ACTIONS = frozenset(
         "task.worklog",
         "task.worklog_void",
         "read.task.worklogs",
+        # the to-do list of a task (pull-request-records.md, switch `task_todos`)
+        "task.todo_add",
+        "task.todo_done",
+        "task.todo_drop",
+        "read.task.todos",
+        "read.org.pull_todos",
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -243,6 +251,8 @@ AUDIT_ACTIONS = frozenset(
         "org.ai_value_settings",
         "read.org.task_handling",
         "session.model_switched",
+        "session.moved_target",
+        "session.early_stop",
         "session.continued",
         "session.skills",
         "session.interrupted",
@@ -256,6 +266,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.quotas",
         "read.org.models",
         "github.primary",
+        "ghmirror.rebuild",
         "github.default",
         "github.enablement",
         "github.installation",
@@ -398,6 +409,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.linked",
         "pr.outcome",
         "pr.involved",
+        "pr.same",
         "pr.unlinked",
         "prompt.withdraw",
         "read.agent.handover",
@@ -408,7 +420,10 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
+        "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
         "read.device.notices",  # ADR-1316 P4
+        "read.device.moved_target_rule",  # ADR-1316 P9b
+        "read.device.early_stop_rule",  # #2194
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
@@ -459,6 +474,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.session_starts",
         "read.org.people.agents",
         "read.org.tasks.counts",
+        "read.org.tasks.counts.status",
         "read.org.audit",
         "read.org.audit.verify",
         "read.org.billing",
@@ -560,6 +576,8 @@ AUDIT_ACTIONS = frozenset(
         "session.context_fallback",
         "session.pr_missing",
         "session.context_fact",
+        "session.target_moved",
+        "session.stopped_early",
         "session.context_refused",
         "session.pr_linked",
         "session.pr_resealed",

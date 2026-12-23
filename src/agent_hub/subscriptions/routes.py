@@ -89,6 +89,8 @@ UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 Uuid = Annotated[str, Field(pattern=UUID7)]
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 KIND = records.SUBSCRIPTION
+_org_program_records = records.org_program_records
+"""The module's function under a name the query parameter `records` of `get_org_subscriptions` does not shadow."""
 
 
 class UseBody(BaseModel):
@@ -513,26 +515,34 @@ async def put_device_subscription(
     read_resource="org.subscriptions",
     feature=ORG_SUBSCRIPTIONS,
 )
-async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, org: str) -> Response:
+async def get_org_subscriptions(
+    context: Context, principal: CurrentPrincipal, org: str, *, records: str | None = None
+) -> Response:
     """The organization's subscriptions with reading, state and need, as the owner's list shows its own
     (`store.rows_for`), its subscription of the second agent program (`program_records`, ADR-1882 as amended on
     2026-12-21: the sealed record itself, at most one per kind, which an admin's client opens with the organization's
     key and seals again with every rotation of it), whether its credential key waits for a rotation (`rotation_due`)
     and which of them wait for an admin's login or check (`owner_requests`, the rule of the tile "Needs a decision",
     `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every active admin reads the same;
-    anybody else `404 not_found`."""
+    anybody else `404 not_found`. With `records=sealed` also every subscription record sealed as stored (`records`,
+    `orgowned.org_sealed`, ADR-1892 section 6b), all in one answer; no client asks it while the writes of
+    `subscription.address` are stopped."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root = context.config.platform_root_key
+    if records not in (None, "sealed"):
+        raise HubError("request_invalid", detail={"pointers": ["/records"]})
+    sealed = records == "sealed"
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, root)
-        program = records.org_program_records(connection, found)
+        program = _org_program_records(connection, found)
         asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
         return {
             "subscriptions": rows,
             "program_records": program,
+            **({"records": orgowned.org_sealed(connection, found)} if sealed else {}),
             "rotation_due": due,
             "owner_requests": {"count": len(asking), "subscriptions": asking},
         }
@@ -652,11 +662,21 @@ async def put_subscription_transfer_item(
     if (body.failed is None) == (body.record is None) or (body.record is None) != (body.expected_version is None):
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     effects = Effects()
+    ended: list[str] = []
 
     def work(connection: Any) -> tuple[records.Change | None, UUID | None]:
         if body.failed is not None:
-            orgowned.fail_item(
-                connection, org=found, user=user, transfer_id=transfer, record_id=record_id, reason=body.failed, now=now
+            # the item's state: `failed`, or that of an item that was no longer pending (`orgowned.fail_item`)
+            ended.append(
+                orgowned.fail_item(
+                    connection,
+                    org=found,
+                    user=user,
+                    transfer_id=transfer,
+                    record_id=record_id,
+                    reason=body.failed,
+                    now=now,
+                )
             )
             return None, None
         change = orgowned.put_item(
@@ -671,16 +691,23 @@ async def put_subscription_transfer_item(
             now=now,
             root_key=context.config.platform_root_key,
         )
-        owner = records.load_identity(connection, record_id, KIND)
-        if owner is not None and change.stored:
+        owner = orgowned.moved_record(connection, record_id)
+        if change.stored and owner.kind == KIND:
             _decide_again(connection, effects, owner.owner.id, record_id, now)
-        return change, None if owner is None else owner.owner.id
+        elif change.stored:
+            # the primary subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
+            # 2026-12-23): the sessions of the person who held it are decided again right after the answer, as after
+            # any change of an own record; the organization's sessions take it with their next decision
+            # (`agent_hub.models.occasions`), as after a login of the organization's record
+            # (the job's starter is the person whose own record it was or becomes again, `orgowned.put_item`)
+            pending.credential(connection, effects, user, owner.kind, now)
+        return change, owner.owner.id
 
     change, owner_id = await _in_transaction(context, work)
     if change is None:
-        return {"state": "failed"}
-    if owner_id is not None:
-        await _after(context, change, owner_id, [])
+        return {"state": ended[-1]}
+    assert owner_id is not None  # a stored or repeated item names its record's owner
+    await _after(context, change, owner_id, [])
     effects.flush()
     return {"state": "done", "version": change.version}
 

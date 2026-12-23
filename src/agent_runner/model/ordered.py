@@ -18,7 +18,8 @@ This is the only way a session of this device gets a model access:
   * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
-    organization's subscription, `shared`, only in the relay form, KONZEPT E-95);
+    organization's subscription, `shared`, opened with the organization's key on this device like the organization's
+    first-program subscriptions, `_program_org`, ADR-1882 amendment of 2026-12-23);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
     those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
@@ -28,7 +29,8 @@ This is the only way a session of this device gets a model access:
     (the checks of `operator.Pool.scan`);
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
     start with `budget_exceeded` as before; a start or resume there is refused (`logs_read`) once the task has read
-    production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3);
+    production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3: DFX access
+    is outside the permitted provider families, `provision.LOG_PROVIDERS`);
   * and the catalog of the ordered access serves the session's model (a required model is never replaced).
   A failed check raises `Refused`: nothing is provisioned, the refusal is reported once (`access_refused`) and no
   other access is taken in its place. The session then takes the hub's next order, for up to `NEXT_S` - the hub
@@ -55,6 +57,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import Any
 
+from agent_runner.credentials import cache
 from agent_runner.loki import claims as log_claims
 from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
@@ -142,32 +145,76 @@ async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choic
 async def _program_own(env: Any, desired: Desired, order: Order, choice: selection.Choice, *, start: bool) -> Resolved:
     """The owner's own record of a further program's family on the direct path (owner decision of 2026-12-14): opened
     under the owner's `CK` like the first program's (`access.owner_opened`), provisioned with the family's upstream,
-    wire and the hub's allow-list (`access.own_body`). Only an own record exists for such a family on this path - no
-    token file and no DFX access, and the organization's subscription of the family (an order `shared`, ADR-1882 as
-    amended on 2026-12-21) only in the relay form, which a central executor opens (`_relay`; KONZEPT E-95: no runner
-    device reads an organization's key) -, so any other order is `order_invalid`. Its models are not
-    Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`, ADR-775
-    section 3). Its access key is none: the first program's own limits (`limits.own_key`) do not measure it."""
+    wire and the hub's allow-list (`access.own_body`). No token file and no DFX access exists for such a family on this
+    path; the organization's subscription of the family (an order `shared` of the kind `subscription`, ADR-1882 as
+    amended on 2026-12-21 and 2026-12-23) is opened here as well, with the organization's credential key, exactly as
+    this device opens the organization's first-program subscriptions (`_program_org`); any other order is
+    `order_invalid`. Its family is one of the permitted provider families (`provision.LOG_PROVIDERS`, ADR-775 section 3
+    as amended on 2026-12-23): a start makes no check of production logs, exactly as a start on the first program's own
+    access; a family outside the list would make it as a start on DFX access does (`outside`). Its access key is none:
+    the first program's own limits
+    (`limits.own_key`) do not measure it; the hub keeps the limits of either record."""
     family = provision.family_of(desired.agent_program)
-    if family is None or order.kind not in provision.ACCESS_KINDS or order.source != orders.OWN:
+    shared = order.source == orders.SHARED and order.kind == "subscription"
+    if family is None or order.kind not in provision.ACCESS_KINDS or (order.source != orders.OWN and not shared):
         raise Refused(orders.ORDER_INVALID)
     kind = str(order.kind)
-    if start and not access.anthropic(kind, family):
+    if start and not access.logs_permitted(kind, family):
         await outside(env, desired)
+    if shared:
+        return await _program_org(env, desired, order, choice, family)
     found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version)
+    # the record it opened from: another record of the owner at the same version is a new provisioning
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.record)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 
+async def _program_org(env: Any, desired: Desired, order: Order, choice: selection.Choice, family: str) -> Resolved:
+    """The organization's subscription of a further program's family on the direct path (ADR-1882 amendment of
+    2026-12-23: held, released and opened like the organization's first-program subscriptions): the session's
+    organization's primary record of the family's subscription kind, opened with the organization's credential key
+    this device holds (`cache.opened_header`), only when it is exactly the ordered record (`subscription_id`); else
+    `unreadable` - never another record and never the owner's own. Without an organization or a record ID the order is
+    `order_invalid`."""
+    org = getattr(desired, "org_id", None)
+    record = order.subscription_id
+    if not org or record is None:
+        raise Refused(orders.ORDER_INVALID)
+    kind = provision.credential_kind(family, "subscription")
+    context = env.context
+    if context is None:
+        raise Refused(orders.ABSENT)
+    try:
+        async with cache.opened_header(context, str(org), kind) as (header, opened):
+            if header.get("id") != str(record):
+                raise Refused(orders.UNREADABLE)
+            secret = provision.owner_secret(kind, opened)
+            account_id = provision.owner_account(kind, opened)
+            version = int(header.get("version", access.UNKNOWN_VERSION))
+    except cache.CredentialUnavailable as exc:
+        raise Refused(orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE) from None
+    if secret is None:
+        raise Refused(orders.UNREADABLE)
+    found = access.Opened(secret, version, account_id)
+    body = access.own_body(env, desired, "subscription", found, family)
+    # the stamp names the organization as the owner and the record: a move between the owner's own record and the
+    # organization's is a new provisioning, whatever their versions, and so is another record of the organization at
+    # the same version (a login moved back and another one moved in before this device renewed)
+    stamp = Stamp(access="subscription", owner_id=str(org), version=version, record=str(record))
+    return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
+
+
 async def outside(env: Any, desired: Desired) -> None:
-    """The check of a start or resume on an access outside Anthropic (DFX access; ADR-775 section 3): `Refused` with
+    """The check of a start or resume on an access outside the permitted provider families (DFX access, a family
+    without a direct path; ADR-775 section 3 as amended on 2026-12-23, `access.logs_permitted`): `Refused` with
     `logs_read` when the session's task has read production logs (`access.logs_read`: the hub's mark, or a query of
     the task on this device) or when the hub refuses the claim of the start (`loki.claims`: a query on another device
     this device has not heard of yet); `access.ClaimUnanswered` when the hub does not answer the claim - the start or
-    resume is tried again, nothing leaves Anthropic on a guess. Nothing is asked without `outside_claims`."""
+    resume is tried again, nothing leaves the permitted families on a guess. Nothing is asked without
+    `outside_claims`."""
     if await access.logs_read(env, desired):
         raise Refused(orders.LOGS_READ)
     answer = await log_claims.claim(env.context, env.desired, desired.session_id)
@@ -247,14 +294,15 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
     """The ordered access in the relay form: nothing is opened and no secret is built - the check of the order (the
     sealed use, the record, the token) is the central executor's, which reports `access_refused` itself. The
     provisioning carries the policy of the access (`relay.placeholder`); the start or renewal puts the hub's grant in
-    (`relay.ready`). A start on an access outside Anthropic (`access.anthropic`: DFX access, and every access of a
-    further program's family, also its own API key or login) still makes the check of production logs, and a start
-    on DFX access the check of the budget, which need no credential (ADR-775 section 3)."""
+    (`relay.ready`). A start on an access outside the permitted provider families (`access.logs_permitted`: DFX
+    access, and every access of a family outside `provision.LOG_PROVIDERS`, such as the relayed third program's) still
+    makes the check of production logs, and a start on DFX access the check of the budget, which need no credential
+    (ADR-775 section 3 as amended on 2026-12-23)."""
     kind = str(order.kind)
     policy: dict[str, Any] = {"models_allowed": models_allowed(env, desired, kind)}
-    if start and not access.anthropic(kind, provision.family_of(getattr(desired, "agent_program", None))):
-        # outside Anthropic: DFX access, and every access of a further program's family (an own API key or login of
-        # the second program has the first program's kind names) - the check of production logs, ADR-775 section 3
+    if start and not access.logs_permitted(kind, provision.family_of(getattr(desired, "agent_program", None))):
+        # outside the permitted provider families: DFX access, and every access of a family without a direct path
+        # (the kind names are the same on every family) - the check of production logs, ADR-775 section 3
         await outside(env, desired)
     if kind == "platform":
         found, budget = await access.platform_body(env, desired.org_id, None)

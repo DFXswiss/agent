@@ -37,6 +37,8 @@ from .kit import TASK, WG, Kit, desired, kit, session_id
 CLAUDE_ID = "11111111-2222-4333-8444-555555555555"
 OTHER_CLAUDE_ID = "11111111-2222-4333-8444-666666666666"
 OTHER_SESSION = "01a1ee56-6000-7003-8f1b-3406910000aa"
+TYPED = "01a1ee56-6000-7003-8f1b-3406910000bb"
+"""A prompt ID no delivery of the runner names: text typed into the pane (`journal.TYPED_TURN`, ADR-544)."""
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 AT = "2026-11-21T12:00:05.000Z"
 TERMINAL_TEXT = "frame-of-an-old-terminal-record"
@@ -822,6 +824,131 @@ def test_a_normal_turn_end_is_the_fact_turn_finished(rig: Rig) -> None:
         facts = [item["detail"] for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
         assert [fact["fact"] for fact in facts] == ["turn_finished"]
         assert facts[0]["at"] in {record.ts for record in found.guest.records}
+
+    run(rig, body)
+
+
+def test_a_turn_end_the_guest_matched_against_the_hubs_rule_reaches_the_hub_as_its_version(rig: Rig) -> None:
+    """ADR-1316 P9b: the guest names only the version of the hub's moved-target rule the final text matched; the runner
+    carries it as the outbox audit `session.target_moved {rule, at}` and decides nothing. A failed turn, a repeated
+    idle (an ID update) and a value that is no version carry nothing."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        for ended in (
+            state("idle", moved_target=3),
+            state("idle", stop_error="rate_limit", moved_target=5),
+            state("idle", moved_target=True),
+            state("idle", moved_target=0),
+            state("idle", moved_target=4),
+        ):
+            found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+            found.guest.emit(sid, "session.state", ended)
+        found.guest.emit(sid, "session.state", state("idle", moved_target=6))  # no turn end: the session is idle
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.target_moved"]
+        assert [item["detail"]["rule"] for item in audits] == [3, 4]
+        assert audits[0]["detail"]["at"] in {record.ts for record in found.guest.records}
+        assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
+
+    run(rig, body)
+
+
+def test_an_early_stop_the_guest_found_reaches_the_hub_as_its_rule_and_kind(rig: Rig) -> None:
+    """#2194: the guest names only the version of the hub's early-stop rule and the kind of the early stop; the runner
+    carries it as the outbox audit `session.stopped_early {rule, cause, at}` and decides nothing, `at` the time of the
+    turn end's own `idle` transition. A failed turn, a repeated idle (an ID update) and a value out of the guest's
+    contract carry nothing."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        for ended in (
+            state("idle", early_stop={"rule": 1, "cause": "question"}),
+            state("idle", stop_error="rate_limit", early_stop={"rule": 1, "cause": "open"}),
+            state("idle", early_stop={"rule": 0, "cause": "open"}),
+            state("idle", early_stop={"rule": 1, "cause": "tired"}),
+            state("idle", early_stop=1),
+            state("idle", early_stop={"rule": 2, "cause": "announced"}),
+        ):
+            found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+            found.guest.emit(sid, "session.state", ended)
+        found.guest.emit(sid, "session.state", state("idle", early_stop={"rule": 3, "cause": "open"}))  # no turn end
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.stopped_early"]
+        assert [(item["detail"]["rule"], item["detail"]["cause"]) for item in audits] == [
+            (1, "question"),
+            (2, "announced"),
+        ]
+        # the report names the device time of its own turn end's `idle` transition: the hub binds the case to it
+        idle = [item for item in await found.of_kind("session_transition") if item["state"] == "idle"]
+        assert audits[0]["detail"]["at"] == idle[0]["at"]
+        assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
+        # #2310: and the number of its turn - every accepted prompt counts one, the failed and refused turns as well
+        assert [item["detail"]["turn"] for item in audits] == [1, 6]
+
+    run(rig, body)
+
+
+def test_every_accepted_prompt_of_a_main_session_counts_a_turn(rig: Rig) -> None:
+    """#2310, Review 2 of #2194 finding 1: the runner counts the turns of a main session in its store
+    (`records.turn_began`, `runner.session_turn`) from the guest's `prompt_accepted` alone - a prompt of the queue,
+    text typed into the pane and a prompt of the platform alike - so the count names a typed turn that no queue row
+    knows. A state record that begins no turn counts none, and an early stop on such a record is reported for no turn
+    end."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "session.state", state("idle"))
+        typed = {"state": "prompt_accepted", "prompt_id": TYPED, "at": AT}  # a prompt nobody delivered: typed text
+        found.guest.emit(sid, "session.state", typed)
+        found.guest.emit(sid, "session.state", state("idle"))
+        found.guest.emit(sid, "session.state", state("idle"))  # an ID update: no turn
+        await consume(found, reader)
+        async with env.pool.connection() as conn:
+            assert await records_module.turn_of(conn, sid) == 2
+            assert await records_module.turn_of(conn, OTHER_SESSION) == 0
+        found.guest.emit(sid, "session.state", state("idle", early_stop={"rule": 1, "cause": "open"}))  # no turn end
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.stopped_early"]
+        assert audits == []
+
+    run(rig, body)
+
+
+def test_an_early_stop_at_a_turn_end_the_store_counted_no_turn_of_is_not_reported(rig: Rig) -> None:
+    """#2310, Review 1: a main session's turn end that names an early stop while the runner's store counts no turn of
+    the session (`runner.session_turn` wiped since its prompt was accepted) is reported for no turn
+    (`journal.stopped_early`): nothing names the turn the hub's continuation would answer. The turn end itself is
+    carried, and the next counted turn is reported again."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        early = state("idle", early_stop={"rule": 1, "cause": "question"})
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        await consume(found, reader)
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.session_turn WHERE session_id = %s", (sid,))
+            assert await records_module.turn_of(conn, sid) == 0
+        found.guest.emit(sid, "session.state", early)
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.stopped_early"]
+        assert audits == []
+        idle = [item for item in await found.of_kind("session_transition") if item["state"] == "idle"]
+        assert len(idle) == 1  # the turn ended: only its early stop is left out
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "session.state", early)
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.stopped_early"]
+        assert [(item["detail"]["cause"], item["detail"]["turn"]) for item in audits] == [("question", 1)]
 
     run(rig, body)
 

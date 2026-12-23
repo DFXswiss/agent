@@ -174,6 +174,30 @@ def test_the_answer_is_kept_and_the_scheduler_goes_by_it() -> None:
     assert ctx.log.getvalue() == ""
 
 
+def test_the_hub_s_floor_of_the_fair_share_is_kept_and_an_older_hub_s_answer_still_holds() -> None:
+    """ADR-1051 addendum of 2026-12-23: the hub names `fair` in its floors; an older hub does not, and an executor
+    older than the floor ignores it (it reads `read` and `background`). A `fair` that is no number is left out: the
+    fair share then holds as before, the rest of the view is kept."""
+    hub = Hub()
+    hub.answer = answer(
+        floors={"read": 1500, "fair": 2600, "background": 4000},
+        following={"read": 3000, "fair": 5000, "background": 6000},
+    )
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    asyncio.run(budgets.report(ctx))
+    assert budget.shared is not None
+    assert budget.shared.floors == {"read": 1500, "fair": 2600, "background": 4000}
+    assert budget.shared.following == {"read": 3000, "fair": 5000, "background": 6000}
+    assert budget.floors(6750, NOW) == {"read": 1500.0, "fair": 2600.0, "background": 4000.0}
+    for broken in (-1, "2600", None, True):
+        hub.answer = answer(floors={"read": 1500, "fair": broken, "background": 4000})
+        asyncio.run(budgets.report(ctx))
+        assert budget.shared is not None
+        assert budget.shared.floors == {"read": 1500, "background": 4000}, broken
+        assert budget.floors(6750, NOW) == {"read": 1500.0, "background": 4000.0}
+
+
 @pytest.mark.parametrize(
     "entry",
     [

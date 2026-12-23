@@ -1,8 +1,8 @@
 """Agent tests run in a test VM of `test.run`, never in the development VM (ADR-1594, `workvm.test_rule`): the runner
 applies the rule the hub names in the device state (`test_rule`) and refuses a `workvm_exec` of a test program with
-`params_invalid` before any VM is used or started; a public repository's command, every other command and a device
-state without the rule are untouched, and a malformed rule is a visible failure. Against a migrated store, a fake
-Lima, a fake job helper and a fake guest (`kit.py`)."""
+`params_invalid` before any VM is used or started, for a public repository as for a private one; every other command
+and a device state without the rule are untouched, and a malformed rule is a visible failure. Against a migrated store,
+a fake Lima, a fake job helper and a fake guest (`kit.py`)."""
 
 from __future__ import annotations
 
@@ -18,8 +18,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.workvm import test_rule
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
-from .kit import World, session
-from .test_public_ci import PRIVATE, PUBLIC, fetched, guest
+from .kit import World, guest, session
 
 DESIRED: dict[str, Any] = {"test_rule": hub_rule.rule(Switches("dev", frozenset({TESTS_IN_RUN_VM})))}
 """The device state of a hub with the switch on: the rule exactly as the hub sends it."""
@@ -241,7 +240,6 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> W
     created.workspace = {"repos/example-org/private-api/pytest.ini": b"# agent-resources: cpus=8\n[pytest]\n"}
     for command in (
         "npm run build",
-        "cd repos/example-org/public-app && pytest -q",
         "pytest -q",
     ):
         created.scripts[command] = (b"ok\n", "exited", 0)
@@ -253,14 +251,15 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> W
     return created
 
 
-def test_a_test_in_the_development_vm_is_refused_before_any_vm(world: World) -> None:
-    """The development VM is neither started nor enlarged: the declaration `cpus=8` of `pytest.ini` is not even read."""
+@pytest.mark.parametrize("name", ["private-api", "public-app"])
+def test_a_test_in_the_development_vm_is_refused_before_any_vm(world: World, name: str) -> None:
+    """The development VM is neither started nor enlarged: the declaration `cpus=8` of `pytest.ini` is not even read.
+    A public repository's test is no exception (ADR-552, addendum of 2026-12-23)."""
 
     async def body(vms: WorkVms) -> CallFailed:
         vms.deps.test_rule = lambda: RULE
-        await fetched(vms, PRIVATE, False)
         with pytest.raises(CallFailed) as caught:
-            await vms.call(None, session(), "workvm_exec", {"command": "cd repos/example-org/private-api && pytest -q"})
+            await vms.call(None, session(), "workvm_exec", {"command": f"cd repos/example-org/{name} && pytest -q"})
         return caught.value
 
     failed = world.run(body)
@@ -283,24 +282,6 @@ def test_other_commands_go_on_in_a_development_vm_of_one_core(world: World) -> N
         return result["exit_code"], sizes
 
     assert world.run(body) == (0, [1])
-
-
-def test_a_test_of_a_public_repository_stays_in_the_development_vm(world: World) -> None:
-    """`test.run` refuses a public repository (ADR-552), so its targeted test may still be debugged in the work VM."""
-
-    async def body(vms: WorkVms) -> int:
-        vms.deps.test_rule = lambda: RULE
-        await guest(vms)
-        await fetched(vms, PUBLIC, True)
-        result = await vms.call(
-            None,
-            session(),
-            "workvm_exec",
-            {"cpus": 1, "command": "cd repos/example-org/public-app && pytest -q", "sync": "none"},
-        )
-        return int(result["exit_code"])
-
-    assert world.run(body) == 0
 
 
 def test_without_the_hubs_rule_a_test_still_runs(world: World) -> None:

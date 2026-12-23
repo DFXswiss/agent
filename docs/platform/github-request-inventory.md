@@ -9,7 +9,7 @@ The parts with one line per call site:
 - [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-96).
 - [runner-operations.md](github-request-inventory/runner-operations.md): the runner's client and the session operations `github.*` (rows R-001 to R-139).
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-096).
-- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-238).
+- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-241).
 - [webhook-facts.md](github-request-inventory/webhook-facts.md): which delivery carries which fact, checked against GitHub's documentation and schemas, with every cap and omission.
 
 ## 0. The baseline
@@ -231,6 +231,34 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Which run is "the latest check run of a name" after a re-run is not documented by GitHub; the mirror takes the newest run of one App and one name on a commit, and package S4 fixes the rule by comparing with both `filter=latest` and `filter=all` before any consumer uses it.
 - The CI state of a head, the class of a pull request, `merge_ready`, "behind its base" and the open counts are derived columns, computed when a row they depend on is written, as `hub.core_pull` does today.
 - The task link of a pull request (`hub.core_pull_task`) and the one stored decision per pull request of E-93 point 6 stay where they are and read the mirror.
+- Amended on 2026-12-22, because the code is the fact (S3a, #2110): the tables written only from deliveries keep no row of `hub.row_history`; they are of the class `projection` of `agent_hub.storage.history`, rebuilt from the append-only `hub.github_delivery_raw`, and each row names the delivery that wrote it in `seq`.
+  A trigger of `hub.keep_row()` selects a row of no organization as `hub`, and every organization's export carries such rows (`agent_hub.backup.tables`), so it would put one owner's facts into every organization's export; it would also cost every overwrite a second insert.
+  Rows the import or the synchronizer write (`source` `import` or `read`) are in no delivery; S3c decides how they are kept when it writes the first of them.
+- Amended on 2026-12-22 (S3a, #2110): a label object carries no time, so `gh_label` follows the order of the deliveries: `created` keeps a label only when none of that ID is held, `edited` replaces it, `deleted` is final.
+  Of two renames of one label delivered out of order the later delivery wins; the import of S3c and the anchor of S7 correct it.
+- Amended on 2026-12-22 (S3a, #2110): two facts of one object with the same order key and different content keep the larger digest of the facts (`fact_digest`), so every order of the deliveries ends in the same row, and the object gets the reason `tie`.
+- Amended on 2026-12-22 (S3a, #2110): the position of the projector is the table `gh_position`, not `gh_projection`, because no name of the hub's schema may hold the word `project` (`tests/platform/hub/test_schema.py`); it also holds the positions of the comparison.
+- Amended on 2026-12-22 (S3a, #2110): a pull request's title is a text like its body, so neither is a column of `gh_pull`; `text_seq` and `text_digest` stand for both.
+- Amended on 2026-12-23 (S3a, #2110): GitHub restores a deleted repository under the same ID, so `deleted` is not final in `gh_repo`: a newer fact that is no deletion opens the repository again, and at the same time a deletion wins; `deleted` stays final for `gh_comment` and `gh_label`.
+- Amended on 2026-12-23 (S3a, #2110): a tie opens its reason once; while the object has an open reason `tie`, a further copy of either fact opens none and counts none, so every order of the deliveries over both hooks ends in one reason and one count.
+- Amended on 2026-12-23 (S3a, #2110): `gh_pull_event` keeps one row per pull request, action, time, actor and detail, so an identical action of the same actor in the same second is one row; GitHub's times are whole seconds, and the second action is lost to the mirror until the import of S3c reads the timeline.
+- Amended on 2026-12-23 (S3a, #2110): the newest fact by GitHub's time wins whatever hook brought it, so every order of the deliveries ends in the same rows, a transfer, a rename, a deletion through an `app` hook alone and a restore among them.
+  A fact whose time lies more than five minutes after its delivery's arrival writes no row and gets the reason `future` instead, since such a time would block the row against every true fact; at exactly five minutes it is taken.
+- Amended on 2026-12-23 (S3a, #2110), the limit of the mirror until S3b: a delivery is authenticated by its hook's secret alone, so an owner who holds a hook's secret can send facts that name objects of another owner, and the mirror takes them like any other.
+  Therefore nothing may be served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it; until then the mirror is only compared, and the comparison shows such rows as differences.
+  A check by the hook was built and removed again: it could not tell a forged takeover from a real transfer or rename without asking GitHub, and it froze rows that a lost or late delivery never freed.
+- Amended on 2026-12-23 (S3a, #2110): a reason for a delivery whose object cannot be read (kind `delivery`) names the repository where the payload does and is a recorded event, closed as it is recorded and counted with the delivery's outcome; the reasons of objects stay open until a newer fact closes them, one per object and cause.
+- Amended on 2026-12-23 (S3a, #2110): the tables of the class `projection` are rebuilt by their own projector on an operator's request (`agent-hub ghmirror rebuild`, `agent_hub.ghmirror.rebuild`), not by `agent-hub rebuild-projections`, whose one transaction would hold every hub write for the whole replay (ADR-2032 section 3.10, amendment of the same day).
+  The projector empties the tables in batches, each a transaction of its own, then replays the stored deliveries from the start in its normal steps up to the position it had, and the comparison pauses until then.
+  Each row's `written_at` is its delivery's `received_at`, so the replay writes the rows the projector wrote.
+  Amended on 2026-12-23 (S3a, #2110, after the second review): the replay also writes each pull request's event, and a second copy is nothing (the unique index `gh_pull_event_once`), so a delivery whose first projection failed gets its event now and a second rebuild writes none.
+  The replay opens no reason of any kind, also none of kind `delivery` (amended below the same day: a delivery that fails again keeps or opens its object's reason); when it writes an object's fact it closes the object's open `failed` and `field_missing` reasons of that delivery and earlier ones, never a `tie` reason, which stays open through a rebuild.
+  `gh_count` keeps each delivery's count as its first projection counted it, also as `failed`; a rebuild is idempotent.
+  The clearing goes forward by the primary key from the last cleared ID, which the projector's row of `gh_position` keeps, so no batch passes over the rows deleted before, also while another transaction's snapshot keeps them.
+  A page of the comparison share-locks the projector's row, so a rebuild's start waits for the page in flight and no page reads tables being cleared.
+  Amended on 2026-12-23 (S3a, #2110, after the second review's fourth pass): a reason of a failed delivery names the newest failing delivery of its object and cause - a later failure supersedes the open one, which is closed and replaced by one at the later delivery -, so a replay's repair of an earlier delivery never closes it.
+  A delivery that fails again in the replay keeps its object's reason open or opens one when the object has none of that cause; only a reason of kind `delivery` is not recorded again.
+  A replayed delivery that applies without error repairs its object's reasons up to its own `seq` when its fact is new, newer or no change, and a `label` `created` repairs its label's; a tie repairs nothing.
 
 ### 4.2 The projector
 
@@ -285,13 +313,15 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - The stored deliveries are in the clear for every repository since ADR-1937 section 4.4, so the facts the mirror takes from them reveal nothing the hub does not already hold.
 - The mirror keeps facts in the clear and no text and no code, which is less than the stored bodies hold.
 - The readers of a fact are the members of the platform organization that the GitHub owner is mapped to, the rule of ADR-1137 section 8.
-- That is wider than GitHub in one case: a member of the platform organization reads facts of a repository that GitHub itself would not show that person, and of repositories the App is not installed on but the organization webhook reports; open decision O-2 asks exactly this.
+- That is wider than GitHub in one case: a member of the platform organization reads facts of a repository that GitHub itself would not show that person, and of repositories the App is not installed on but the organization webhook reports; decision O-2 asks exactly this.
+  Amended on 2026-12-23: decision O-2 is yes (section 10).
 - The mapping of a GitHub owner to a platform organization is a row an administrator of that organization creates when the organization connects the owner; a delivery of an unmapped owner is projected and readable by nobody but the operator's counts.
 - A session reads a repository's facts only under an identity that is an App installation holding that repository, which the mirror knows from `gh_installation_repo`.
 - Under a person's account no delivery says what the account may see; what such a session reads is open decision O-6, and until it is taken its reads stay as they are.
 - The device feed keeps its sealed fields while it exists (ADR-798 A1.3a).
 - `04-crypto.md` section 7 and `02-data-model.md` get their rows with the package that creates each table, not with this plan.
 - Rules [E-67](KONZEPT.md#e-67) and [E-83](KONZEPT.md#e-83) are touched by O-2 and O-7 only; their text changes when the owner decides those, not with this proposal.
+  Amended on 2026-12-23: decision O-2 is yes, and E-83 carries a dated line of it; E-67 waits for O-7, which stays open.
 
 ### 4.6 What the import brings, and what a miss means
 
@@ -311,6 +341,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - An owner is healthy when all four signals hold.
 - Signal 1, the list: the list of deliveries of each hook the hub may list was compared within the last 90 seconds, and every listed delivery is stored or recorded in `gh_delivery_gap`.
   A listed delivery the route refused for its owner, its headers or its body is recorded there as settled with that reason and is never asked for again, so the refusals of today keep no owner unhealthy.
+  Amended on 2026-12-22: S1a (#2090) builds signal 1 for the App webhooks (`hub.gh_hook_health.compared_at`, the reasons of `GET /v1/platform/github-mirror`); the redelivery of a gap is S1c's.
 - Signal 2, the projector: its position is at most 10 seconds behind the newest stored row.
 - Signal 3, the lag: the newest deliveries that carry a true event time arrived less than 60 seconds after it.
   Counted are only actions whose payload time is the time of the event itself: `pull_request` `opened` and `synchronize`, `issue_comment` `created`, `pull_request_review` `submitted`, `status`, and `workflow_run` and `check_run` `completed` of GitHub Actions.
@@ -319,7 +350,9 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - The echo in detail: a comment must return as `issue_comment`, a label or a text change as `pull_request`, a ref update as `push`, a status as `status`, a check run as `check_run`, a dispatch as `workflow_run`, a merge as `pull_request` `closed`.
   A write of a Git object, a write in a fork outside the hooked owner and a write that changes nothing expect no echo.
   That is about 650 write methods an hour in the measured hour, each family tested many times a minute at no cost.
-- An owner on which the platform writes nothing has no echo, and a hook kind whose list the hub may not read has no signal 1 (open decision O-3); the anchor at 60 seconds is the bound for both.
+  Amended on 2026-12-23: S1b (#2177) measures signal 4 for the hub's own writes, in comparison only (section 8, S1); a session's write is not measured, since the hub cannot know its object.
+- An owner on which the platform writes nothing has no echo, and a hook kind whose list the hub may not read has no signal 1 (decision O-3); the anchor at 60 seconds is the bound for both.
+  Amended on 2026-12-23: decision O-3 is yes for the permissions of the App; an owner's webhook has no signal 1 while the exception from E-62 and KM-36 for its access stays open, until KONZEPT E-62 names it and S1c lists it.
 - A fact is current when its owner is healthy, its table is complete for its repository, its repository is in the anchor's scope (section 5.4) and the row has no open reason in `gh_sync_reason`.
 - A fact that is not current only because its repository is outside the anchor's scope carries that as a standing reason and starts no read of the synchronizer; its consumers, the sessions and the device's rounds, keep the reads of today.
 - Read your own write: a write registers the object and the version GitHub answered, and a read of that object is answered from the mirror only once the mirror holds that version; after 60 seconds without it the object gets a reason and is read once by the synchronizer.
@@ -372,6 +405,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   An organization hook's `active` flag is read hourly, and the App hook has no such flag in GitHub's interface.
   That a deactivated hook lists nothing is an assumption no source states; S1 verifies it with the double and on the production hooks' lists.
   Where the hub may read both lists (O-3), the two hooks check each other: a delivery of an event and action both kinds bring that one hook's list holds and the other's does not, for more than 5 minutes, makes the owner unhealthy and raises the alarm.
+  Amended on 2026-12-23: decision O-3 is yes for the permissions of the App; the hub reads the lists of the owners' webhooks only once KONZEPT E-62 names the exception from E-62 and KM-36 for that access and S1c lists them.
   The echo of signal 4 does the same within 60 seconds and needs no list.
   Test: deactivate one hook in the double and expect the alarm from the other hook's list and from the first missing echo.
 - **The hook has a wrong secret.**
@@ -575,7 +609,9 @@ Permissions the App "DFX Agent" needs for the events, read level unless named:
 
 - Repository: Metadata (for `repository`, `label`, `public`), Pull requests, Issues, Contents, Commit statuses, Actions, Deployments, and Administration (for `branch_protection_rule` and `repository_ruleset`).
 - Repository, at write: Checks, which the App already holds (ADR-1759), because `check_suite` `requested` and `rerequested` reach only an App with write access to Checks.
-- Organization: Members (for `member`, `organization`, `team`, `membership`), Administration (for organization rulesets), and Webhooks at write for the list and the redelivery of an organization webhook (open decision O-3).
+- Organization: Members (for `member`, `organization`, `team`, `membership`), Administration (for organization rulesets), and Webhooks at write for the list and the redelivery of an organization webhook (decision O-3).
+  Amended on 2026-12-23: decision O-3 is yes; the organization permissions are Members and Administration at read and Webhooks at write.
+  "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until KONZEPT E-62 names it; it is not set before then.
 - `installation` and `installation_repositories` need no permission and no subscription: they reach the App's webhook by themselves.
 - The exact permission per event is the one GitHub's page "Webhook events and payloads" names for it; the runbook of S2 lists them event by event and is checked against that page when it is written.
 - The list and the redelivery of the App's own webhook need no permission: they use the App's JWT, a use the operation catalogue of ADR-1759 gains with S1.
@@ -586,9 +622,11 @@ The steps only the owner can take at GitHub, each with its check:
    Check: `GET /v1/platform/github-mirror` lists the App with no missing event.
 2. In every organization that installed the App, accept the new permissions.
    Check: a delivery `installation` `new_permissions_accepted` is stored for that installation.
+   Amended on 2026-12-23: while the App's webhook is signed with an `owner` hook, the hub refuses that delivery with the reason `owner` and GitHub sends it once, so the check is at GitHub until the App's webhook moves to an `app` hook (runbook hub-operation.md section 2.4, steps 8 and 5 of the order from 2026-12-23).
 3. In every organization, create the webhook with all events, the hub's endpoint and the secret of `agent-platform github webhook create --owner <login>`.
    Check: a `ping` of that hook is stored, and the owner shows two healthy hooks.
-4. Decide O-3; if yes, it is part of step 1.
+4. O-3 is decided yes, so it is part of step 1.
+   Its organization permissions are Members and Administration at read, which the App's owner sets in the App's settings (step 1) and each organization's owner accepts (step 2); Webhooks at write is the credential of the exception from E-62 and KM-36 and is set the same way only once KONZEPT E-62 names that exception.
    Check: the list of the organization hook's deliveries is compared, shown as `compared_through` of that hook.
 5. Decide O-5; if yes, deactivate the webhook of the reader App.
    Check: no delivery with that hook's target arrives for an hour.
@@ -624,6 +662,84 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: deliveries found missing per day, the time from GitHub's listing to the stored redelivery, and the list's requests per hour per hook.
 - Removes: nothing yet; it is the ground of every removal.
 - Switch: `github_delivery_ledger`.
+- Amended on 2026-12-23 (Review 1 of #2090, second pass): S1 is delivered in three parts.
+  S1a (#2090) is the comparison and the hook health: the job `deliveryledger.compare`, the tables `gh_hook_health` and `gh_delivery_gap`, `GET /v1/platform/github-mirror` and the alarms `agent-hub-github-hook-unhealthy` and `agent-hub-github-deliveries-lost` (`agent_hub.deliveryledger`).
+  S1b is the echo of own writes (signal 4).
+  S1c is the redelivery, with O-3's path of the owners' webhooks behind a switch of its own; its code of #2090's first round is kept on the branch `adr-2032-s1c-redelivery`.
+  Its open points are a refused redelivery asked every pass (a `tried_at` with a backoff and a bound of its own) and the bound of a burst against section 5.2's 90 seconds (a dated line here, or more asks per pass while the budget allows).
+  After S1a alone, the cases of section 5.2 are covered so: "never comes" is FOUND and shown within the comparison's bound (an open gap, the reason `missing`, the alarm) but not yet repaired by a redelivery.
+  GitHub sends a delivery once and does not deliver a failed one again by itself, so the gap closes `stored` only when a person redelivers it from GitHub's list, and `expired` after GitHub's three days.
+  Amended on 2026-12-23 (third pass of Review 1 of #2090): what running S1a costs decides where it runs - the activation of the switch `github_delivery_ledger` beyond the development hub follows S1c, because without the redelivery every failed delivery keeps its hook unhealthy until a person redelivers it or three days pass.
+  A listed answer `2XX` the hub does not hold, sent more than 60 seconds before the walk, is an open gap of its own reason `unstored` (the route answers `2XX` only after the delivery is stored, so the hub lost it or another receiver answered), with the hook's reason `unstored`; a younger one is held until a later walk compares it again.
+  Amended on 2026-12-23 (delta review of #2090): an `unstored` gap is a missing delivery like a `failed` one - it counts toward the 2 000 of section 5.2 and an import closes it.
+  "Is refused for its size" and for its owner are settled gaps; "the hook has a wrong secret" is an open `signature` gap and the reason `signature`; "the hub was down" is found by the walk back, every missed delivery an open gap; down for more than three days asks for an import; more than 2 000 missing in one walk asks for an import.
+  In every case the reader's reconciliation of ADR-1137 keeps the listed repositories current as today.
+- The echo of own writes (S1b): the hub records the object and the family of an own write only for some of its own writers, and an echo of every write would add a statement to the write path of a session's operation, which the owner's limits keep out.
+  Until S1b these cases of section 5.2 stay open, each bounded by the reader's reconciliation of ADR-1137 (every listed repository every 60 seconds, 300 while slowed), not by the anchor, which is not built before S7: a hook that sends nothing at all (deactivated, its URL changed, GitHub not sending) and shows no failed attempt, and a delivery GitHub never lists.
+  The writer that already keeps a record of the object of its own writes is the hub's merge executor (`hub.merge_request` with its `merge_sha`).
+  S1b does not start with it: its echo covers one family of one writer, while the writes of session operations, most of the platform's writes, keep no such record, and an echo of some writes only would show a hook healthy whose silence for every other family goes unseen.
+- Hooks listed until O-3 is decided: only the webhook of a GitHub App the hub holds the key of, `app:<App ID>`, with that App's JWT (the reader App's through `github_access.AppHookDeliveries`, exit E3; "DFX Agent"'s through `DfxAppProvider.hook_page`, exit E2, under its rate guard).
+  O-3 blocks the list of the owners' webhooks and the check of section 5.2 that two hooks of one owner make of each other; the one place a "yes" changes is `deliveryledger.sources.organization_hooks`, which holds none today, and the tables and the route take an `owner:` hook as they take an `app:` hook.
+  The kinds are `app` and `owner` everywhere; the key's prefix is the kind, stated in one place, the docstring of `agent_hub.deliveryledger.sources`.
+  Amended on 2026-12-23: decision O-3 is yes for the permissions of the App (section 10), but the list and the redelivery of the owners' webhooks need the exception from E-62 and KM-36 for the access to the organization webhook, which stays open until KONZEPT E-62 names it.
+  Until then nothing that needs it is built, and the two lines above describe the built state; after it they come with S1c, behind a switch of its own, once the permission "Webhooks" is set in the App's settings, accepted by the organization and verified.
+  An App the hub is configured for whose hook is not compared (a refused or unverified provider, an incomplete installation setting) is shown `not_compared` while the switch is on.
+- The late margin: a delivery GitHub lists up to `LATE_SECONDS` = 600 seconds after it sent it is compared - an assumption, not verified before the release.
+  Each pass compares 60 seconds below the newest delivery of the last complete walk; the first walk of each 300 seconds of the hub's clock (a sweep) compares 930 seconds below it and at least 600 seconds below the newest delivery the last complete sweep covered (`swept_through`), so a walk that spans many passes leaves no late delivery behind.
+  The measurement of the assumption: on a sweep's last page, which it fetched anyway, the attempts below its floor are compared too, and one the hub does not hold and had no gap for was listed later than the margin allowed; its gap counts in `agent_hub_github_delivery_gaps_beyond_margin_total`.
+  Only a sweep counts: its floor lies at least 600 seconds below what the last sweep covered, while the floor of any other walk lies only 60 seconds back, and a delivery listed later than that is compared by the next sweep, inside the margin.
+- A hook's first walk starts at the hub's newest stored delivery, or with none at its first pass, less the margin: what GitHub lists below that is not compared, so the first walk reads at most the margin's pages and not GitHub's three days (about 7.7 hours at the measured peak of 6 417 deliveries an hour).
+  The first walk's floor stays on the hook (`first_floor`): no later walk, a sweep included, compares or counts as beyond the margin anything GitHub lists below it.
+- The requests, derived from the code (`ledger` module docstring): one list request per page of 100 attempts; for a hook listing `r` attempts an hour, a pass reads `ceil(r x 90 / 360 000)` pages and a sweep `ceil(r x 960 / 360 000)`, twelve sweeps an hour among the 120 passes.
+  So 120 an hour up to 375 attempts an hour, 108 + 12 x 11 = 240 an hour at 4 000, 216 + 12 x 18 = 432 an hour at the measured peak of 6 417; at most 12 pages a pass while a walk catches up after a stop, and one more after a cursor GitHub refused (13, 1 560 an hour).
+  All carry the App's JWT, which GitHub counts against the App's own limit, not the installation's `core`; S0's counter shows them (`agent_hub_github_requests_total{caller="job deliveryledger.compare"}`, endpoint `GET /app/hook/deliveries`).
+- The App's budget: the ledger is the lowest-priority user of the App's own JWT limit.
+  Before each request it reads its own reading of that limit, taken from its own answers only, and sends nothing while fewer than `BUDGET_FLOOR` = 1 000 are left.
+  The ledger's answers never feed the provider's guard; the guard does hold the ledger: through "DFX Agent"'s provider the ledger reads 0 while the guard admits no request (`hook_budget`), and its request goes through the provider's `_send`, which asks the guard first, so a low window of the provider's own answers stops the ledger as well.
+  The other users of the App's JWT are the token mints - one per kept token key, about once an hour - and the providers' verification.
+  The guard of the App's clients pauses every request below 200 (`PAUSE_BELOW`), and the floor is five times that, 800 points above the pause, which carries 800 mints in the hour of one reading; S0's counter measures the mints (`POST /app/installations/*/access_tokens`).
+  Without a reading (an answer without GitHub's rate headers) no floor applies, so the ledger reads one page a pass and no more and the hook shows `budget_unknown` while the pass's last reading is missing.
+  One page a pass covers about 4 000 listed attempts an hour (100 in the 90 seconds a pass compares); a hook listing more falls behind and shows `not_compared` as well, until a reading comes.
+  A rate limit answer to the ledger's own request holds only the ledger.
+- The import until S3: above 2 000 missing deliveries of one walk (`failed` and `unstored` gaps), above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.
+  What the pass's deadline leaves open stays recorded on the hook (`import_since`, `import_until`, `import_before`), and the next passes close it first; an import closes only the `failed` gaps its own walk listed.
+  Until S3's import exists, the deliveries of that window stay incomplete in `hub.github_delivery_raw`, and the reader's reconciliation keeps the listed repositories current; the hook shows the reason `import` for 600 seconds (twice the reader's slowest period), and the walk that ends after them clears the record, so no alarm stays raised.
+- The lease: each pass claims its hook with its own ID for 200 seconds and checks in every transaction that it still holds it.
+  It sends no request after 60 seconds, its last request lasts at most 100 seconds, and its last statements fit in the remaining 40.
+  The provider's client waits up to its timeout of 20 seconds for each of the pool, the connect, the send, the headers and the first piece of the body.
+  The reader App's list request lasts at most 60 seconds: 10 for each of the pool, the connect, the send and the headers, the body's deadline of 10, checked after each piece, and one read of 10 that began before it.
+  A pass that fails for another cause is logged, and the next hook's pass runs; the passes run one after another.
+- The queries of the measurement: deliveries found missing per day `sum by (hook) (increase(agent_hub_github_delivery_gaps_total{reason="failed"}[1d]))`; deliveries listed beyond the margin `sum by (hook) (increase(agent_hub_github_delivery_gaps_beyond_margin_total[1d]))`;
+  the list's requests per hour per hook `sum by (exit, endpoint) (increase(agent_hub_github_requests_total{caller="job deliveryledger.compare"}[1h]))`, one exit per App; nothing is measured before the release.
+- What S1a does not verify yet: that GitHub lists a delivery within ten minutes (the measurement above), that a deactivated hook lists nothing (the double models it so, production's lists are read after the release) and the two premises of O-10, which stays open.
+  Nor whether GitHub's answer to a request with the App's JWT carries the rate headers the budget is read from: without them the ledger reads one page a pass (above).
+  A listed `413` is recorded as a settled gap, and the read of its repository comes with the synchronizer (S3, S6).
+- Built on 2026-12-23 by #2177: S1b, the echo of own writes (signal 4 of section 5.1), in comparison only, behind a switch of its own, `github_write_echo`; it switches no read off and feeds no health, gate or decision.
+  The writes are every write the hub itself sends, taken where every request of the hub leaves, at the clients of S0's exits (`agent_hub.github_calls.counted`), known by what their request and GitHub's answer name (`agent_hub.github_echo.classify`).
+  An answer its caller reads as a stream (the provider of "DFX Agent" and the reader App) is not read by the echo: the write waits, tied weakly to the answer, until the caller has read the body and hands it over, so nothing is buffered and the caller receives the same bytes; a streamed answer never read to its end leaves its write uncounted.
+  A session's write runs on a device, and its parameters and result travel sealed, so the hub cannot know its object: those writes are not measured, and the cases of section 5.2 they would show stay bounded by the reader's reconciliation of ADR-1137 as before.
+  A write and a delivery are matched by what both name: a comment by the ID of GitHub's answer, a label by its name and action, and a text change by the change its body makes (a label delivery only when it carried labels, never a merge's `closed`).
+  A merge matches by the number with `merged`, Ready and draft by the node, and a ref by the ref and the commit it was set to.
+  A status matches by its ID (else its commit and context), a check run by its ID (else its commit and name), a dispatch by the workflow and branch of a run of the event `workflow_dispatch`, and a re-run or cancel by the run and its action.
+  A label's name is compared without its case, as GitHub matches labels; a write is read from its request's raw path, and the parts that may hold an encoded character, a label's and a ref's name, are decoded exactly once; a comment whose answer names no ID falls back to its issue's number.
+  A delivery settles a write only when its `sender` is the account the write's exit writes as, so another account's action on the same object settles nothing.
+  The hub learns that actor from answers it gets anyway, without a request of its own: the verification's `GET /app` names the App's slug, whose bot `<slug>[bot]` is the actor of the exit `dfx_app`, and a comment's `user` or a status's `creator` in a write's answer names the actor of the exit that wrote it.
+  The sender is not compared in exactly three cases, the first a write of an exit that answered none of these since the hub started: today the merge writer's merges and merge queue mutations (a merge's `closed` with `merged` comes once per pull request) and the writes of `dfx_app` before its first verification.
+  The second is a delivery without a `sender`, and the third a cancel of a run, whose echo, the run `completed` as `cancelled`, may name the run's starter as its sender.
+  A delivery that waits for its write's answer waits beside the deliveries of other senders with the same key, so another account's delivery never pushes the own one out.
+  What S1b does not verify yet: that the echo's sender is the account that wrote, for every family (V13 of [webhook-facts.md](github-request-inventory/webhook-facts.md)).
+  The deliveries are those the job `webhooks.relay` relays: the arrival is built inside the transaction of the relay's step from the payload the step parses anyway, guarded so that a failure is counted and the step goes on, and handed to the echo after the commit and after the step's reads went to the pull reader's queue; every call of the echo in the relay is guarded the same way.
+  The time is that of the webhook route's store, so the relay's lag is not measured; a delivery settles, of the open writes sent before it was stored, the one sent first, and a second copy of a delivery (the same event, action, object and update through an `owner` and an `app` hook) settles nothing more.
+  Each write counts once: `echoed` within 60 seconds, `late` within 300, `missing` after them, `unhooked` when its owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, and `none` for a Git object, the merge queue's mutations and every other write, which expect no echo.
+  The 300 seconds are decided on the relay's frontier (its newest arrival, or a pass that found nothing more to hand on), so a relay that falls behind makes no write `missing`, while a hook that sends nothing does.
+  A second hub process on the same database is handled either way: the echo keeps the `seq` it relayed last, and when the next one does not follow it, every open write sent before that delivery is decided `unseen`, never `missing`.
+  A pass that finds nothing more to hand on compares the relay's position, which the relay's one read of its next delivery returns as well (`store.NEXT_RAW`), with that `seq`: a position past it decides every open write `unseen` too, with no statement added.
+  The owners counted as hooked are those of the deliveries this process relayed since its start, with nothing read for them: a write to a hooked owner that sent nothing since the hub started, or nothing for more than a day, counts `unhooked`.
+  Everything is held in the hub process (no table, no statement, no route), at most 10 000 open writes.
+  The job `storage.textfile` writes `agent_hub_github_echo_writes_total{exit,family,outcome}`, the histogram `agent_hub_github_echo_seconds{family}`, the overdue writes per family `agent_hub_github_echo_overdue{family}` and the echo's failures `agent_hub_github_echo_failures_total{stage}`, every series from zero while the switch is on.
+  The queries of the measurement: echoes missing per day `sum by (family) (increase(agent_hub_github_echo_writes_total{outcome="missing"}[1d]))`, and the time of an echo `histogram_quantile(0.99, sum by (family, le) (rate(agent_hub_github_echo_seconds_bucket[1d])))`.
+  What it does not tell apart: a write that changes nothing (a label held already, a pull request ready already) expects an echo all the same and counts `missing`; a restart of the hub drops the open writes uncounted.
+  No alarm comes with it: a later package that takes a state from the echo instead of a read raises its alarm from these figures.
 
 ### S2: hook kinds and every event
 
@@ -637,6 +753,9 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   The kind is the column `hub.github_hook.kind` (with `app_id` for an `app` hook), which S1's job can filter on; the runbook is section 2.4 of [hub-operation.md](runbooks/hub-operation.md).
 - Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.
   So `hub.github_delivery_count` can reach no refusal with the reason `owner` for an installed and bound owner, and `installation` counts what no public organization bound.
+- Amended on 2026-12-23: decision O-3 is yes (section 10), so the steps of section 7 include the organization permissions Members and Administration at read and Webhooks at write.
+  "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until KONZEPT E-62 names it; it is not set before then.
+  Amended on 2026-12-23: the activation pull request #2185 is merged; the switch is `github_hook_kinds` in `src/agent_hub/features.json`, a running hub reports its value in `features` of `GET /v1/config`, and runbook section 2.4 says what waits for it.
 
 ### S3: the projector and the pull request part of the mirror
 
@@ -646,6 +765,21 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: differences per day by cause; the projector's lag.
 - Removes: nothing; the mirror is used for nothing yet.
 - Switch: `github_mirror`.
+- Amended on 2026-12-22: S3 is built in three pull requests, each behind `github_mirror`.
+  S3a (#2110): the projector, its position (`gh_position`), `gh_sync_reason`, the tables of repositories, pull requests, pull events, labels, comments and A38 review records from deliveries, the comparison with `hub.core_pull` and `hub.core_review` counted by cause (`gh_compare`, `gh_count`), and the figures in the textfile.
+  Amended on 2026-12-23 (#2110): S3a projects every hooked owner's deliveries, as O-2 recommended and the owner decided yes on 2026-12-23; the mirror is compared only, and nothing is served from it before S3b binds each row to the owner whose hook may speak for it (the limit of section 4.1, a precondition of the build).
+  S3b: reviews, review comments, review threads and issues, and the owner mapping of section 4.5 with the route of an organization's administrator that creates it.
+  S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
+- Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.
+  The causes of S3a are `repository_unknown`, `not_projected` (no delivery of the object since the hook; the import of S3c brings them), `mirror_behind`, `core_behind`, `projection` and, for a review record, `ended`.
+  Amended on 2026-12-23 (#2110): a difference of a row whose object has an open reason `tie` has the cause `tie` of its own, so a known tie is not counted as a defect of a projection.
+  S1's list of deliveries tells `delivery_missing` from `delivery_late` once both are on `develop`.
+- Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
+  Amended on 2026-12-23 (#2110): #2090 merged first, so #2110 adds them: the route answers them as `mirror` while `github_mirror` is on, and leaves the key out while it is off (03-api.md section 4.17).
+  Amended on 2026-12-23 (#2110, after Review 1): no figure counts rows that grow with the data; the route and the textfile read running totals (`hub.gh_total`, at most 303 rows) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and `agent-hub ghmirror totals` checks them against the rows.
+  Amended on 2026-12-23 (#2256, S4): the bound is `totals.ROWS_MAX`, 321 rows since S4 adds three tables of ties and three kinds of reasons.
+- Amended on 2026-12-23: with decision O-2 (section 10), the owner mapping of S3b gives every member of the mapped platform organization the facts of every repository whose deliveries the hub stores (section 4.5).
+  It changes no order of this package: nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it (the line of #2110 above), and no reader moves before seven clean days of comparison (ADR section 3.7).
 
 ### S4: checks, statuses, workflow runs and jobs
 
@@ -655,6 +789,25 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: differences per day by cause, and the answers to V1, V4 and V5 of [webhook-facts.md](github-request-inventory/webhook-facts.md) from the stored deliveries.
 - Removes: nothing.
 - Switch: `github_mirror_checks_model`.
+- Built on 2026-12-23 by #2256 (`agent_hub.ghmirror.checks`, `.checkstore`, `.ci`, hub migration `20261223164829_github_mirror_checks`): `gh_check_run`, `gh_status` and `gh_workflow_run`, filled by S3a's projector while `github_mirror` and `github_mirror_checks_model` are on.
+- Amended on 2026-12-23 (#2256): only the fields the hub's readers read today are kept; `gh_check_suite`, `gh_workflow_job` and a table of the derived state are not built, since no reader of the hub reads them.
+- Amended on 2026-12-23 (#2256): a consumer reads a head's checks through `agent_hub.ghmirror.ci.head_checks`, which derives the pull reader's own rollup and answers `unknown` while the data is missing or not current; `unknown` never counts as green (E-93).
+- Amended on 2026-12-23 (#2256): a status is written once, keyed by its ID, and a copy of a status already held is nothing whenever it arrived; a workflow run keeps one row per attempt, keyed by its ID and attempt, so the check suite of every attempt finds its workflow file, and a consumer reads each run at its newest attempt.
+- Amended on 2026-12-23 (#2256): "the latest check run of a name" is the pull reader's rule (`agent_hub.pulls.derive.counted_results`): a newer run supersedes an older one of the same name in the same workflow or where either run's workflow is unknown (empty), the workflow being the file of the run's check suite in `gh_workflow_run`.
+- Amended on 2026-12-23 (#2256): a GitHub Actions run whose workflow run the mirror does not hold makes its commit `unknown`, and a failed delivery of S4's events makes only the commit its payload names `unknown`: its open reason until a newer fact closes it, its closed record for good where its object ID cannot be read.
+- Amended on 2026-12-23 (#2256): not covered is a failed delivery whose body is no JSON object or whose payload names no readable commit or repository ID; it makes no head `unknown`, and the first consumer that gates on `head_checks` lists this gap in KONZEPT part D (E-93 point 9).
+- Amended on 2026-12-23 (#2256): deliveries stored while the switch was off are projected by a rebuild of the mirror with the switch on (`agent-hub ghmirror rebuild`); until then `head_checks` answers `unknown` with the reason `not_projected`, and a rebuild with the switch off leaves S4's tables as they are.
+- Amended on 2026-12-23 (#2256): a replay from the first stored delivery counts as projected only when the rebuild's clearing emptied S4's tables, that is ran to its end with the switch on (`gh_position.checks_cleared`); such a replay also records a delivery whose object ID cannot be read with the commit it names, once.
+- Amended on 2026-12-23 (#2318): S4's comparison is not built, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
+  The lines "Compared" and "Measurement after the release" above are therefore not built for S4.
+  There is no comparison with `hub.core_check`, none of the rollup with the anchor's query, and none of the merge facts' check lists with `filter=latest` and `filter=all`.
+  There is no comparison of a status's sender with its creator.
+  There are no differences per day by cause, no clean days of comparison (ADR section 3.7) and no answers to V1, V4 and V5 of [webhook-facts.md](github-request-inventory/webhook-facts.md).
+  What gates the use of S4's answers, now that the comparison of ADR section 3.7 is not built for S4, is not decided here; it is left to the plan's amendment (task #2596) or to the owner.
+- Amended on 2026-12-23 (#2318): `head_checks` reads the projector's position before and after a commit's rows and answers `unknown` with the reason `moved` when the position changed visibly between the two reads.
+  Under READ COMMITTED each statement reads a snapshot of its own, so a step of the projector committed between the reads is seen by the last read.
+  A caller already in a REPEATABLE READ transaction reads one snapshot, so its answer is of one state, without detecting a later commit.
+  This change must be on develop before any reader uses `head_checks`.
 
 ### S5: refs, commits, installations
 
@@ -715,6 +868,9 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 ### S11: the device's rounds end
 
 - Changes: the conflict watch, the moved-target check, the outcomes and the obligations take their state from the hub, as P3, P8 and P9b plan (the keeper is gone since P9a, #1965); this package removes what those leave: the batches, the device's cache events and the device feed.
+- Status of P8 on 2026-12-23: its first slice (#2178) compares the hub's own outcome of every covered link with the booked one (switch `pr_outcomes_compare`); the device's reads B-032 and B-033 stay until a later slice books from the hub's state.
+- Status of 2026-12-23 (#2262, switch `rounds_from_hub`): the outcome round takes a covered link's merge, or a recent open state, from the `pull` the hub serves the conflict watch (`ended_at` with `served_until`, only from a reader's row at most `FRESH_S` = 120 s old) instead of B-032.
+  A close is read at GitHub as before, and B-033 to B-035 and every uncovered link stay as they are.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.
@@ -743,6 +899,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 What the packages add before anything is removed:
 
 - S1 adds 120 to 240 requests an hour per hook; for the App's hook they are sent with the App's JWT and are expected to count against the App's own identity, not against the installation whose `core` window runs low today.
+  Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 560 while a walk catches up (13 pages a pass with a refused cursor), never below the App's budget floor (section 8, S1); S1a sends no redelivery.
   GitHub's pages do not state the cost of these endpoints (V9 of [webhook-facts.md](github-request-inventory/webhook-facts.md)), so S1 measures it on its first day.
 - The anchor adds nothing before S7: until then the comparisons use the answers of the reconciliation that runs today.
 - S3 adds the import, once per repository, paced in the background lane, which ADR-1051 holds back whenever the steps a person waits for need the budget.
@@ -758,20 +915,33 @@ What the packages add before anything is removed:
 - A `push` is the exception: its commit rows are written 200 per statement for each of the two commit tables, so the largest `push` of 2 048 commits takes 22 such statements beside the fixed ones, each within the bound.
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
 - Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
+  Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted).
+  At 250 000 open gaps of one hook, 4 000 open `failed` and `unstored` gaps of the same hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 4.1 ms and its route at most 7.2 ms in three runs on one core, measured on the code of commit 6855157a of #2090 (`hub-call-inventory/M-PR2090.md`).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
+  Amended on 2026-12-23 (S3a, #2110): no route and no figure counts rows that grow with the data.
+  The mirror's figures on `GET /v1/platform/github-mirror` are read from running totals (`hub.gh_total`, at most 303 rows, all read) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and its position by key.
+  Since S4 (#2256) the bound is `totals.ROWS_MAX`, 321 rows.
+  The route is measured with 1 000 000 compared rows, 300 000 reasons and a year of counts.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.
 - A wait holds no request and no connection: it is a row, and the notice of the finished operation ends it.
 - A replay of the stored deliveries runs into shadow tables, so it never delays the live projection and writes no history of overwritten rows.
+  Amended on 2026-12-23 (S3a, #2110), because the code is the fact: the rebuild of S3a replays into the live tables, not into shadow tables (`agent_hub.ghmirror.rebuild`).
+  It empties them in batches and replays every stored delivery up to the position it had, one transaction each within 100 ms; deliveries stored after its start wait for the replay's end - about six minutes at 160 000 stored deliveries - and the comparison pauses until then.
+  It writes no history of overwritten rows (the tables are of the class `projection`); a replay beside the live tables, for a projector that reads more fields, stays the plan of section 4.1 for a later package.
 - The frontend reads only these routes; no page and no live view calls GitHub.
 - A replay needs the disk of one more copy of the tables it rebuilds; the table it replaces is kept under an archive name and no longer written, because the hub deletes nothing (E-66).
 - Growth of the stored deliveries: the measured hour stored 6 417 rows; the bytes per day are figure F7.
 - How many more rows every event and a second hook per owner bring is not known before S2 is released; S0's measurement of bytes per day and event shows it, and no figure is assumed here.
 - Growth of the mirror: a row holds no text, and every write of an existing row adds one row to the history; the bytes per day of both are measured per table (`agent_hub_table_bytes`) from S3 on and are part of each package's measurement.
+  Amended on 2026-12-23 (S3a, #2110): the tables written from deliveries keep no history (section 4.1, amendment of 2026-12-22): an overwrite replaces its row, and the growth is that of the rows themselves, of `gh_pull_event` and of `gh_sync_reason`, measured the same way.
 - Bound: the alarm of W4 fires before the disk fills, and the operator sizes the disk from seven days of measured bytes, as ADR-1937 section 4.8 decided; the hub deletes nothing.
   Amended on 2026-12-22: the alarm is `agent-hub-github-deliveries-fill-disk` of S0 (#2065), beside `agent-hub-data-volume-warning` and `-critical`: it fires while the free bytes of the data volume last fewer than 30 days at the deliveries' bytes per day of the last six hours.
 
 ## 10. Open decisions of the owner
+
+Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.
+The other decisions stay open and keep their state "until decided".
 
 - **O-1, the anchor's interval.**
   Until decided: 60 seconds, today's value.
@@ -784,12 +954,19 @@ What the packages add before anything is removed:
   Reason: the stored bodies hold more than the facts, in the clear, since the decision of 2026-12-21, and ADR-1137 section 8 already reads so for the core repositories.
   What it widens: a member then reads facts of a repository that GitHub itself would not show that person; it changes E-83 from the core repositories to every hooked repository.
   The other choice: the mirror serves only the core and overview repositories, and every session read of another repository stays a request to GitHub.
+  Decided: yes, as recommended; E-83 carries a dated line of it.
+  Amended on 2026-12-23 (S3a, #2110): the owner decided O-2 yes on 2026-12-23.
+  The limit of section 4.1 stays a precondition of the build, not a decision: a delivery is authenticated by its hook's secret alone, so an owner who holds a hook's secret can send facts naming objects of another owner and the mirror takes them.
+  Nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it; until then the mirror is only compared, behind the switch `github_mirror`, with the seven clean days of section 8 before a reader moves.
 - **O-3, organization permissions for the App, and who sends a redelivery.**
   Recommended: yes: the permissions of section 7, among them "Webhooks" at write, so the hub lists and redelivers the deliveries of an organization webhook; the hub's own executor sends the redelivery.
   What it changes: ADR-1759 says no operation asks for an organization permission, administration, members or hooks, and ADR-1937 section 4.7 calls the organization-webhook credential a new exception to E-62 and KM-36; both are the owner's to decide here.
   The redelivery is a write at GitHub, which E-93 point 7 gives to a central executor; the job of S1 is that executor for webhooks, on the hub.
   Reason: without it only the App's own webhook is proven complete, and the six organization-only events have no proof.
   The other choice: the organization webhook stays a second path without a proof, and its six events are never current.
+  Decided: yes, as recommended; the App "DFX Agent" gets the permissions of section 7, among them the organization permissions Members and Administration at read and Webhooks at write, and the hub's own executor sends the redelivery.
+  O-3 is decided for the permissions of the App; the exception from E-62 and KM-36 which the permission "Webhooks" at write is (ADR-1937 section 7) is not granted by that and stays open until KONZEPT E-62 names it, and until then nothing that needs it is built; the App gets that permission only once KONZEPT E-62 names it.
+  ADR-1759, ADR-1937 and `key-model.md` carry dated lines of it; the App's owner sets the permissions in the App's settings, each organization's owner accepts them, and they are verified afterwards (section 7, step 4).
 - **O-4, the direct read of a session as the fallback.**
   Recommended: keep it until the comparison of S9 passed, then end it, as E-93 point 3 asks.
   For a repository outside the anchor's scope (section 5.4) the direct read stays until the anchor is widened to it; that is part of this decision.
@@ -842,7 +1019,7 @@ Each is a read-only query; none was guessed.
 
 - **F1, the background requests of type `keeper` by endpoint.**
   `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="keeper"}[1h]))` over all platform devices.
-  The type `keeper` counts the conflict watch's and the moved-target check's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965); it splits the background lane into the GraphQL batches and the REST reads of pull requests, branch tips, `CONTRIBUTING.md` and file lists - no compare and no merge preparation is left in it.
+  The type `keeper` counts the conflict watch's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965, and the moved-target check, which read under it too, with P9b); it splits the background lane into the GraphQL batches and the REST reads of pull requests, branch tips, `CONTRIBUTING.md` and file lists - no compare and no merge preparation is left in it.
 - **F2, the CI controller's requests.**
   The installation's read lane of `hub.github_budget_count` minus `sum(increase(agent_runner_github_requests_total{outcome="counted"}[1h]))` of the operation types; the controller has no counter per call until S0.
 - **F3, requests per operation type.**
@@ -870,7 +1047,7 @@ Each is a read-only query; none was guessed.
 
 - **F11, the background lanes by the anchor's scope.**
   `sum by (endpoint) (increase(agent_runner_github_requests_total{type="keeper", outcome="counted"}[1h]))` split by the repository, which the metric does not carry today; S0 adds the label "in the anchor's scope or not".
-  It is the share of the conflict watch's and the moved-target check's reads (type `keeper`; the branch keeper's until ADR-1316 P9a, #1965) that stays for repositories outside the anchor's scope.
+  It is the share of the conflict watch's reads (type `keeper`; the branch keeper's until ADR-1316 P9a, #1965, the moved-target check's too until P9b) that stays for repositories outside the anchor's scope.
   Amended on 2026-12-22, because the code is the fact: S0 (#2065) adds no label "in the anchor's scope or not" - a device does not hold the anchor's scope - but the counter `agent_runner_github_owner_requests_total{type,hooked}` by the owner's live hook, which is not F11:
   `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook;
   the split by the anchor's scope comes with S11 on the hub (section 8, S0).
@@ -914,7 +1091,8 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 Each carries a dated line at its place ("Amended on 2026-12-22", in KONZEPT "Ergänzt am 2026-12-22"); the proposal changes no behaviour, so each line names what the packages will change.
 
 - [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md): its status, section 4.1 (two delivery IDs), section 4.6 (the body limit), section 4.7 (the comparison once a day), section 4.9 (who reads a body) and section 7 (step 2 has no decision).
-- [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md): the sentence that no operation asks for an organization permission (open decision O-3).
+- [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md): the sentence that no operation asks for an organization permission (decision O-3).
+  Amended on 2026-12-23: decision O-3 is yes, and ADR-1759 carries a dated line of it.
 - [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): section 3 (the reads after a delivery, the name of the job, the bound of a lost delivery) and the rejected alternative on payloads.
 - [ADR-798](adr/798-github-limit-never-holds-up-work.md): A1.5 (an event only says that something changed).
 - [ADR-1051](adr/1051-github-budget-shared-across-the-executors.md): section 6 (the CI controller's poll, and what the view does not hold).

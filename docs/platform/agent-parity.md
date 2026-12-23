@@ -48,6 +48,13 @@ sign-in method – passkey, email and password, access key – gets its rows for
 and recovery in the web client and in the tool, a passkey ceremony stays `n/a` for the tool with its reason, and a new
 main orchestrator needs the fresh proof of a sign-in method of the account for every account alike (ADR-563 §10, §14).
 
+**Deploy approvals ([ADR-849](adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md)).**
+The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
+Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
+The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
+The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` (ADR-849 steps 6 to 8) are not built yet, so no row names them.
+The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
+
 ## Actions
 
 - Action: connect-agent
@@ -467,7 +474,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and how many of the two count)
   - State: done
 - Action: release-keys-add
-  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2)
+  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2) and screens/deploy (the same key steps on the approval page of a production deploy request while fewer than two approval keys are active, ADR-849 section 7)
   - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
   - State: n/a
 - Action: release-request-show
@@ -477,6 +484,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
   - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
+  - State: n/a
+- Action: deploy-request-show
+  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
+  - Command: (gap: the agent tool's `deploy pending` is ADR-849 step 7, built in its own pull request)
+  - State: n/a
+- Action: deploy-approve
+  - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
+  - Command: (gap: the agent tool's `deploy sign --key` with an SSH key is ADR-849 step 7, built in its own pull request; a passkey signature is the person's gesture, ADR-1528 section 3)
   - State: n/a
 - Action: deploy-targets-list
   - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)
@@ -927,10 +942,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task operations --task --operation`
   - State: done
 - Action: pr-view
-  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN);
+  - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN; the counted link of each pull request only, PR-LINK-SAME);
     every row takes its state from the hub alone, the hub's row of the core repository (ADR-1137, ADR-1316 work package P2: no device is asked), and names a repository the hub does not keep; the live frame `pr_watch` brings a new kept state to the open page;
     a link with an outcome shows the hub's `outcome`, its row is read only on "Check again", contracts/changes/PR-LINKS.md)
-  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
+  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default - of a workgroup the counted link of each pull request, PR-LINK-SAME -, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
 - Action: pr-stale-by-person
   - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/w/:wg/pulls/people`, PR-STALE-BY-PERSON)
@@ -1257,7 +1272,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task link --task --to --kind`, `task unlink --task --link`, `task links --task`
   - State: done
 - Action: workflows
-  - Screen: – (agent only until the configuration pages of work package WM-19: the workflows of an organization with their statuses, transitions and conditions, its resolutions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1)
+  - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
+    added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
+    screens/topic-settings for the workflow a topic uses (WM-19b: shown on the topic's view Settings with its name and the hub's numbers of its statuses and transitions, `GET /v1/orgs/{org}/topics/{topic}/work`, `GET /v1/orgs/{org}/workflows/{workflow}` and the sealed `workflow.profile`;
+    its change stays the agent tool's `topic workflow` until the hub answers it within 100 ms, hub-call inventory V-PR2182);
+    agent only until the workflow editor of a later part of WM-19 for the workflows of an organization with their statuses, transitions and conditions; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c and §12.1e
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
     `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
   - State: done
@@ -1272,7 +1291,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution`
   - State: done
 - Action: issue-types
-  - Screen: – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2)
+  - Screen: screens/work-config for the issue types of an organization (WM-19a: the built-in and own issue types on their page of the category Organization and its full list,
+    an own type added with its level, icon, colour and name, edited, archived and restored by an admin through `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type_id}`, `POST …/archive`, `POST …/unarchive` and the sealed `type.profile`);
+    screens/topic-settings for the types a topic offers and its key prefix (WM-19b: on the topic's view Settings the first ten types of its list and its full list, a type offered, hidden, moved or added by an admin through `GET` and `PUT /v1/orgs/{org}/topics/{topic}/types`,
+    the prefix set through the sealed `topic.key`, whether the numbers are started from `GET /v1/orgs/{org}/topics/{topic}/work`);
+    the start of the keys with the adoption of an existing number list stays the agent tool's `topic keys-start` until the hub answers it within 100 ms (hub-call inventory V-PR2182-b); behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c and §12.1e
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
@@ -1284,7 +1307,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: work-navigation
   - Screen: screens/topics, shell/header/work, shell/Nav (the navigation of work management, WM-18: the topics of an organization (`/o/:org/topics`, `/o/:org/topics/all`, the sealed `topic.profile` and `topic.key` of `GET /v1/scopes/{scope}/events`) and the shell of a topic with its views (`/o/:org/topics/:topic`);
-    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search);
+    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search),
+    a query (WM-11b: resolved with the sealed names of `GET /v1/scopes/{scope}/events` that the query field reads, then led to the task overview's query field, `#query=`);
     "Create" - the capture form preset from the page (`POST /v1/tasks`) with type and parent (`GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, the task list with `query`, `PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §§2, 10, 06-web.md §12.1a)
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done
@@ -1347,8 +1371,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
 - Action: task-subtasks-follow
-  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39)
-  - Command: `task subtasks-follow --task --wait`
+  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39; on a failed follow "Try again" for a person who may move the task)
+  - Command: `task subtasks-follow --task --wait`, `task subtasks-follow-retry --task --wait`
   - State: done
 - Action: task-mentions
   - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt; the page names them to the hub after it stored the prompt and says who was mentioned and skipped; `@<name>` in a prompt and in Markdown; behind the switch of work management; ADR-906 §9, WM-16a, WM-17; open gap: the web names a prompt's mentions only, not a whiteboard entry's, which `--event` can)
@@ -1362,12 +1386,24 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
+- Action: task-todos
+  - Screen: screens/task (the card "To-dos" of the tab "Details": the hub's count of open to-dos, the first ten with their opened texts, origins and states, "Show all" to the full list `/o/:org/t/:task/todos`;
+    "Add a to-do", "Done" with a pull request and its head, and "Drop" for a writer), screens/github-pull (each task that links the pull request, with the to-dos that pull request left marked);
+    behind the switch `task_todos`; docs/platform/pull-request-records.md; open gap: a person's new to-do needs its text sealed under the workgroup's key first, which the tool does not write yet)
+  - Command: `api GET /v1/tasks/{task}/todos`, `api POST /v1/tasks/{task}/todos/{todo}/done --body -`, `api POST /v1/tasks/{task}/todos/{todo}/drop --body -`
+  - State: done
+- Action: pr-records
+  - Screen: screens/github-pull (the records of the platform of one pull request below its links: the stored decision with its blockers, the reviews of the head with their findings on request, the other records of the head and the earlier heads folded; behind the switch `pull_records`; docs/platform/pull-request-records.md)
+  - Command: `api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `api GET /v1/orgs/{org}/records/{record}/findings`
+  - State: done
 - Action: task-dates
-  - Screen: – (agent only until the web package WM-22 builds the dates on the task page: set or clear the start and the due date of a task and read whether it is overdue on the reader's day, for the time zone the command names - `--tz`, else the machine's; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
+    set or cleared with `PUT /v1/tasks/{task}/fields`, also by moving a bar of the timeline; the web takes the browser's zone, the command `--tz` or the machine's; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `task dates --task --start --due --tz`
   - State: done
 - Action: topic-timeline
-  - Screen: – (agent only until the web package WM-22 builds the timeline page: the epics of a topic by rank or the children of one epic, each with its span, the progress of its children and whether it is overdue, the late `blocks` links between them and the three figures of the summary, page by page; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/timeline (the timeline of a topic, WM-22: `/o/:org/topics/:topic/timeline` with its full list `/o/:org/topics/:topic/timeline/all` and `?parent=`, `GET /v1/orgs/{org}/topics/{topic}/timeline` -
+    the epics by rank or the children of one epic, each with its span as a bar, the progress of its children and whether it is overdue, the `blocks` links as arrows and in words, a late one marked, and the three figures of the summary, by week, month or quarter and page by page; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `timeline show --org --topic --epic --from --to --tz --cursor --limit --all`
   - State: done
 - Action: task-import
@@ -1375,7 +1411,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
   - State: done
 - Action: task-query
-  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search follows with WM-11b)
+  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search takes a query and leads it here since WM-11b)
   - Command: `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter`
   - State: done
 - Action: milestones-overview
@@ -1548,7 +1584,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
   - Actions: step-confirmations-decline
 - Route: `GET /v1/me/approval-passkeys`
-  - Actions: release-keys-list
+  - Actions: release-keys-list, deploy-approve
 - Route: `POST /v1/me/approval-passkeys/register/begin`
   - Actions: release-keys-add
 - Route: `POST /v1/me/approval-passkeys/register/finish`
@@ -1558,15 +1594,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/workgroups/{wg}/deploy-targets`
   - Actions: deploy-target-add
 - Route: `GET /v1/deploy-targets/{id}`
-  - Actions: deploy-targets-list, deploy-target-add
+  - Actions: deploy-targets-list, deploy-target-add, deploy-request-show
 - Route: `PUT /v1/deploy-targets/{id}/ask`
   - Actions: deploy-target-ask
 - Route: `POST /v1/deploy-targets/{id}/retire`
   - Actions: deploy-target-retire
 - Route: `GET /v1/deploy-targets/{id}/entries`
-  - Actions: release-request-show
+  - Actions: release-request-show, deploy-request-show
 - Route: `POST /v1/deploy-targets/{id}/signatures`
-  - Actions: release-approve
+  - Actions: release-approve, deploy-approve
 - Route: `GET /v1/workgroups/{wg}/release-approvals`
   - Actions: release-request-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`
@@ -1695,6 +1731,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `GET /v1/tasks/{task}/follow`
   - Actions: task-subtasks-follow
+- Route: `POST /v1/tasks/{task}/follow/retry`
+  - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`
@@ -1756,7 +1794,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
-  - Actions: pr-view
+  - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/records/{record}/findings`
+  - Actions: pr-records
+- Route: `GET /v1/tasks/{task}/todos`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/done`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/drop`
+  - Actions: task-todos
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`
@@ -1874,7 +1920,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates
 - Route: `GET /v1/orgs/{org}/issue-types`
   - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
@@ -1882,11 +1928,27 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/tasks/{task}/transitions`
   - Actions: task-status
 - Route: `GET /v1/orgs/{org}/resolutions`
-  - Actions: task-status
+  - Actions: task-status, workflows
+- Route: `PUT /v1/orgs/{org}/resolutions/{resolution}`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/resolutions/{resolution}/archive`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/resolutions/{resolution}/unarchive`
+  - Actions: workflows
+- Route: `PUT /v1/orgs/{org}/issue-types/{type_id}`
+  - Actions: issue-types
+- Route: `POST /v1/orgs/{org}/issue-types/{type_id}/archive`
+  - Actions: issue-types
+- Route: `POST /v1/orgs/{org}/issue-types/{type_id}/unarchive`
+  - Actions: issue-types
 - Route: `GET /v1/orgs/{org}/workflows/{workflow}`
-  - Actions: task-status
+  - Actions: task-status, workflows
 - Route: `GET /v1/orgs/{org}/topics/{topic}/types`
-  - Actions: task-hierarchy, work-navigation
+  - Actions: task-hierarchy, work-navigation, issue-types
+- Route: `PUT /v1/orgs/{org}/topics/{topic}/types`
+  - Actions: issue-types
+- Route: `GET /v1/orgs/{org}/topics/{topic}/work`
+  - Actions: workflows, issue-types
 - Route: `POST /v1/tasks/rank`
   - Actions: task-rank
 - Route: `POST /v1/tasks/{task}/links`

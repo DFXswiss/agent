@@ -138,6 +138,10 @@ A turn a person typed into the pane of a main session is a human input of rule 3
   platform notices without the agent's help follows from §2 alone: refused operations, failed sessions and guests, a
   workgroup without a device, an empty balance.
 
+Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23), where the switch `work_through` is on: `human.question`, `human.approval` and `person.request` of a main session name one reason of a closed list (`sign_in`, `missing_access`, `reserved_approval`,
+`order_conflict`) or are refused `question_needs_reason`; `AskUserQuestion`, which carries no reason, is denied by the guest of a session whose start held the hub's question rule and no longer turned into a `human.question`.
+A turn that ends with a question in plain text, an announced next step or open work may now reach the hub as one signal derived from the content in the guest, the kind of the early stop alone (`session.stopped_early {rule, cause, at}`, never the text), and the hub continues such a session within a bound; a turn that ends otherwise is `done/idle` as before.
+
 ### 4. Consistency and volume
 - Every writer that changes an input refreshes the record at the end of its transaction:
   `agent_hub.sessions.taskstate.refresh_task` and `close_task` (session transitions, prompts, scheduling) and the
@@ -304,7 +308,7 @@ No wake-up other than the prompt, the conflict notice and the monitor's run star
 - the continuation of a turn a model error ended (`agent_runner.model.retry`): the task stays `failed`, and whether ADR-371 repeats such a turn needs a decision;
 - the continuation after a credit pause (`agent_runner.billing.pause`): it belongs to a session `suspended` with `credit_exhausted`, which never rests by this rule;
 - a terminal request: the hub refuses the terminal of an ended session, and starting a session from it needs a contract change;
-- the answer to a moved target branch (`agent_runner.github.moved_target`): detected only for a live session on its device;
+- the answer to a moved target branch: since ADR-1316 P9b the hub decides it (`agent_hub.movedtarget`) and lists it as a notice of the kind `moved_target` only for a live session on its device (before, `agent_runner.github.moved_target` detected it there);
 - the wake of a working-mode driver (`agent_runner.modes.drivers`): it waits on the device for the task's next main session and is not carried to another device;
 - the answer to a `person.request` (`agent_hub.notifications.rules.ping_asker`): it pings only a live asking session;
 - a whiteboard entry for the task (`whiteboard.entry`, above): it is not handed over to the next session.

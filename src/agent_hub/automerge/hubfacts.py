@@ -93,7 +93,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import declared
+from agent_hub.automerge import declared, review_columns
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -722,12 +722,22 @@ def fork_approval(
 
 
 async def build(
-    read: Any, repo: str, number: int, *, protected: Sequence[str], now: datetime, triage: bool = False
+    read: Any,
+    repo: str,
+    number: int,
+    *,
+    protected: Sequence[str],
+    now: datetime,
+    triage: bool = False,
+    fell_back: bool = False,
 ) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
     the reader (`rules.read.HOLDING`). `triage`: the pull request of a task in the working mode `coordinator` also gets
-    the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`."""
+    the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`. `fell_back`: a task
+    of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pulls`), so `review2` counts a Review 2 of that model as well - the facts of
+    the merge executor, auto-merge and the Ready rule alike."""
     rules = _rules()
     pull = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
     head = _obj(pull.get("head")).get("sha")
@@ -779,7 +789,8 @@ async def build(
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
     await _gate_holds(rules, read, repo, number, head, facts=facts)
-    guarded = await rules["guard"].guarded(read, repo, number, pull, head)
+    # only named for a fallback, so a guard of another form (a test's) is asked as before
+    guarded = await rules["guard"].guarded(read, repo, number, pull, head, **({"fell_back": True} if fell_back else {}))
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
     # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
     facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
@@ -1030,6 +1041,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     (the reader's repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes
     no place of the pass. The links of the pull requests a build found finished are then decided by the hub at once
     (`agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9). The number of builds kept."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
@@ -1045,6 +1057,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
             repos=org_of.keys(),
             urgent=urgent,
         )
+        # ADR-1882 amendment of 2026-12-23: the due pull requests one of whose tasks fell back, in one statement
+        fell_back = review2_fallback.for_pulls(connection, [(pull.repo_id, pull.number) for pull in found])
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
@@ -1060,7 +1074,13 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         failure: str | None = None
         try:
             built = await build(
-                read, pull.full_name, pull.number, protected=PROTECTED_PATHS, now=now, triage=pull.coordinated
+                read,
+                pull.full_name,
+                pull.number,
+                protected=PROTECTED_PATHS,
+                now=now,
+                triage=pull.coordinated,
+                fell_back=(pull.repo_id, pull.number) in fell_back,
             )
             if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
                 built = await basemerge.with_overlap(read, pull.full_name, built)
@@ -1077,7 +1097,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         with transaction(context.pool) as connection:
             keep(connection, org_id, pull, now, built=built, failure=failure)
         kept += 1
-        if built is not None and hubdecide.finished_of(built):
+        if built is not None and hubdecide.finished_of(built, records=review_columns.records()):
             finished.append((pull.repo_id, pull.number))
     if finished:
         # the hub decides the links of a pull request this pass found finished at once, not at a device's next report
@@ -1113,6 +1133,9 @@ class Kept:
     """When the hub built these facts (`hub.core_pull_facts.built_at`, read with them by `kept_many`): a new build is
     new facts, so a link waiting for the hand-over is decided anew (`agent_hub.automerge.store._settled`); None where a
     caller builds `Kept` itself."""
+    reviews: tuple[Any, ...] | None = None
+    """The review columns of the pull request (`review_columns.COLUMNS`, read with the facts by `kept_many`): with the
+    switch `records_decide` they decide Review 1 and Review 2 (`facts_of`); None where a caller builds `Kept` itself."""
 
 
 _KEPT_MANY = (
@@ -1134,6 +1157,28 @@ _KEPT_MANY = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
     " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
 )
+"""The kept facts of many links (`kept_many`); the statement while the switch `records_decide` is off."""
+_KEPT_MANY_RECORDED = (
+    "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
+    " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
+    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head"
+    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
+    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
+    " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
+    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope, " + review_columns.NAMED + ","
+    # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
+    " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
+    " AND (c.head_sha = p.head_sha OR c.head_sha = f.merge_sha)) AS checks"
+    " FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " JOIN hub.core_repo r ON r.id = ct.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
+    " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
+)
+"""`_KEPT_MANY` with the review columns of each pull request (`review_columns.NAMED`, `Kept.reviews`), read only while
+the switch `records_decide` is on."""
 
 
 def fresh(row: Sequence[Any], now: datetime) -> bool:
@@ -1154,16 +1199,17 @@ def fresh(row: Sequence[Any], now: datetime) -> bool:
 
 
 def kept_many(
-    connection: Connection, keys: Sequence[tuple[str, int, str]], now: datetime
+    connection: Connection, keys: Sequence[tuple[str, int, str]], now: datetime, *, records: bool = False
 ) -> dict[tuple[str, int, str], Kept]:
     """The kept facts of every link of `keys` in one statement (a report of many candidates, ADR-1191), by `(wg_id as
     text, epoch, tag)`; a link whose facts are not `fresh` is absent - the decision then names why
-    (`agent_hub.automerge.reads`)."""
+    (`agent_hub.automerge.reads`). With `records` (the switch `records_decide`) each also carries the review columns of
+    its pull request (`_KEPT_MANY_RECORDED`, `Kept.reviews`); without, none (`_KEPT_MANY`)."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
     rows = connection.execute(
-        _KEPT_MANY,
+        _KEPT_MANY_RECORDED if records else _KEPT_MANY,
         {
             "wgs": [wg for wg, _epoch, _tag in wanted],
             "epochs": [epoch for _wg, epoch, _tag in wanted],
@@ -1187,6 +1233,7 @@ def kept_many(
             str(row[18]),
             bool(row[19]),
             cast(datetime | None, row[10]),
+            tuple(row[20 : 20 + review_columns.COUNT]) if records else None,
         )
     return found
 
@@ -1212,14 +1259,19 @@ def named_checks(names: tuple[str, ...], found: Kept) -> str:
     return checks.named_state(names, runs, statuses)
 
 
-def facts_of(found: Kept, conditions: Conditions) -> Facts:
+def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> Facts:
     """The `conditions.Facts` of the kept facts for a link with its conditions: its named checks (`named_checks`),
     `criteria` true - the hub's merge executor checks it right before its write with the workgroup's kept constraints
     (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7; no device checks it since WP-29a) -, the hub's
-    head key and facts key."""
+    head key and facts key. With `records` (the switch `records_decide`), Review 1 and Review 2 are those of the pull
+    request's review columns (`Kept.reviews`, `review_columns.words`; none read: both missing), never those the build
+    parsed from the comments, and the facts key follows them."""
     facts = dict(found.facts)
     for name in (REVIEW2_MODEL_READ, READY_HOLD):
         facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
+    if records:
+        reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
+        facts["review1"], facts["review2"] = reviewed
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)

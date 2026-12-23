@@ -1194,6 +1194,25 @@
       "owner": "KOR-48"
     },
     {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-links/same",
+      "name": "workgroup-pr-links-same-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-links-same-post.request.json",
+      "response": "api/workgroup-pr-links-same-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-LINK-SAME"
+    },
+    {
       "method": "DELETE",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}",
       "name": "workgroup-pr-link-delete",
@@ -2440,6 +2459,40 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1316"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/moved-target-rule",
+      "name": "device-moved-target-rule",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-moved-target-rule.request.json",
+      "response": "api/device-moved-target-rule.response.json",
+      "read_resource": "device.moved_target_rule",
+      "streaming": false,
+      "owner": "ADR-1316"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/early-stop-rule",
+      "name": "device-early-stop-rule",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-early-stop-rule.request.json",
+      "response": "api/device-early-stop-rule.response.json",
+      "read_resource": "device.early_stop_rule",
+      "streaming": false,
+      "owner": "ADR-2194"
     },
     {
       "method": "POST",
@@ -4510,6 +4563,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/tasks/counts/status",
+      "name": "orgs-tasks-counts-status",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks-counts-status.request.json",
+      "response": "api/orgs-tasks-counts-status.response.json",
+      "read_resource": "org.tasks.counts.status",
+      "streaming": false,
+      "owner": "KEPT-COUNTS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/attention/summary",
       "name": "me-attention-summary",
       "section": "4.6",
@@ -5130,6 +5202,23 @@
       "owner": "ADR-798"
     },
     {
+      "method": "GET",
+      "path": "/v1/platform/github-mirror",
+      "name": "platform-github-mirror",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-mirror.request.json",
+      "response": "api/platform-github-mirror.response.json",
+      "read_resource": "platform.github_mirror",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
       "method": "POST",
       "path": "/v1/platform/github-hooks/{id}/retire",
       "name": "platform-github-hooks-retire",
@@ -5234,6 +5323,91 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/guest-links",
+      "name": "device-guest-link",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-guest-link.request.json",
+      "response": "api/device-guest-link.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/guest-links",
+      "name": "device-guest-links",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-guest-links.request.json",
+      "response": "api/device-guest-links.response.json",
+      "read_resource": "device.guest_links",
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/guest-links/end",
+      "name": "device-guest-link-end",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-guest-link-end.request.json",
+      "response": "api/device-guest-link-end.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/guest/enroll",
+      "name": "guest-enroll",
+      "section": "6.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/guest-enroll.request.json",
+      "response": "api/guest-enroll.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/guest/health",
+      "name": "guest-health",
+      "section": "6.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/guest-health.request.json",
+      "response": "api/guest-health.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
     },
     {
       "method": "POST",
@@ -8408,6 +8582,25 @@
       "owner": "V39"
     },
     {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/follow/retry",
+      "name": "task-follow-retry",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-follow-retry.request.json",
+      "response": "api/task-follow-retry.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "FOLLOW-RETRY"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/issue-types",
       "name": "org-issue-types",
@@ -9431,6 +9624,106 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-2020"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/todos",
+      "name": "task-todos",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-todos.request.json",
+      "response": "api/task-todos.response.json",
+      "read_resource": "task.todos",
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos",
+      "name": "org-pull-todos",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/org-pull-todos.request.json",
+      "response": "api/org-pull-todos.response.json",
+      "read_resource": "org.pull_todos",
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos",
+      "name": "task-todo-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-post.request.json",
+      "response": "api/task-todo-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/done",
+      "name": "task-todo-done",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "todo": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-done.request.json",
+      "response": "api/task-todo-done.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/drop",
+      "name": "task-todo-drop",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "todo": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-drop.request.json",
+      "response": "api/task-todo-drop.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
     }
   ]
 }

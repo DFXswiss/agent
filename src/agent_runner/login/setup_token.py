@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-CHECKED_VERSION = "2.1.330"
+CHECKED_VERSION = "2.1.355"
 """The Claude Code version whose screens the labels below were taken from."""
 PROMPT_LABEL = "Paste code here if prompted"
 """Shown above the input field; a code typed before it appears is lost."""

@@ -10,11 +10,12 @@ clients.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
 from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
-from agent_hub.operations import placement
+from agent_hub.operations import children, placement
 from agent_hub.scheduler import jobs, settings
 from agent_hub.sessions.child_retry import RECONCILE_HINT as RECONCILE
 from agent_hub.stream.publish import MemoryPublisher
@@ -132,6 +133,38 @@ def test_a_refused_child_gets_an_attempt_on_another_device(ops: Ops, published: 
         "SELECT actor_kind, detail->>'reason' FROM hub.audit WHERE action = 'session.requested' AND session_id = %s",
         attempt,
     ) == [("hub", "capacity_exhausted")]
+
+
+def test_a_repeated_registration_names_the_first_child_never_its_attempt(ops: Ops) -> None:
+    """The repetition of the accepted `subagent.request` answers the child it created, the session its parent holds,
+    although the next attempt carries the same `origin_operation_id` (`agent_hub.operations.children.child_of`,
+    #2220)."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _room(ops, ops.device, 2)
+    task, parent = ops.session()
+    ops.occupy(other, 2)
+    body = ops.request(parent, SUBAGENT)
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    child = str(response.json()["child_session_id"])
+    ops.scene.sessions[child] = (task, ops.desk.wg)
+    _refuse(ops, child)
+    operation = str(body["operation_id"])
+    attempt = _attempts(ops, child)[0][0]
+    assert ops.desk.rows("SELECT origin_operation_id::text FROM hub.session WHERE id = %s", attempt) == [(operation,)]
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert again.json()["child_session_id"] == child
+    # independent of the rows' order: once the first child names another operation, only the attempt carries this one,
+    # and `child_of` still answers no attempt (a lookup without `retry_of IS NULL` would answer it)
+    elsewhere = uuid4()
+    ops.desk.execute("UPDATE hub.session SET origin_operation_id = %s WHERE id = %s", elsewhere, child)
+    with ops.hub.pool.connection() as connection:
+        assert children.child_of(connection, UUID(operation)) is None
+        assert str(children.child_of(connection, elsewhere)) == child
 
 
 def test_an_older_runner_keeps_the_refusal_as_the_childs_end(ops: Ops) -> None:

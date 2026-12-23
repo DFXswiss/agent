@@ -134,15 +134,29 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',
+    // the full to-do list of a task (pull request records, behind the switch `task_todos`)
+    '/o/:org/t/:task/todos',
     // the navigation of work management (WM-18): the list of topics and the shell of a topic
     '/o/:org/topics',
     '/o/:org/topics/all',
     '/o/:org/topics/:topic',
+    // the full list of the timeline of a topic (WM-22)
+    '/o/:org/topics/:topic/timeline/all',
+    // the full list of the types a topic offers (WM-19b)
+    '/o/:org/topics/:topic/settings/types',
+    // the organization's configuration of work management (WM-19a): the issue types and the resolutions
+    '/o/:org/settings/issue-types',
+    '/o/:org/settings/issue-types/all',
+    '/o/:org/settings/resolutions',
+    '/o/:org/settings/resolutions/all',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
     '/github/:owner/:repo/pull/:number',
     '/github/:owner/:repo/pull/:number/all',
+    // the approval page of a production deploy request (ADR-849 section 7)
+    '/deploy/:target/:request',
+    '/deploy/:target/:request/keys',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

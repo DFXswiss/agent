@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-22); the decision of step 2 of rule [E-94](../KONZEPT.md#e-94) and the inventory that rule [E-93](../KONZEPT.md#e-93) asks for.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the work packages of section 9.
+Amended on 2026-12-23: the open decisions O-2 and O-3 of section 10 are decided, both yes as recommended; the other open decisions stay open.
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -125,7 +126,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 - What a session under a person's account reads is open decision O-6, because no delivery says what an account may see and only the owner decides an exception to E-93.
 - No route serves a stored delivery as such (ADR-1937 section 4.9 stays).
 - A text is served only as part of its object, through that object's route, to the readers of that object.
-- That the facts of every repository of a hooked owner lie in the clear in the model, readable by every member of the mapped organization, also where GitHub itself would show a member less, is open decision O-2 of section 10.
+- That the facts of every repository of a hooked owner lie in the clear in the model, readable by every member of the mapped organization, also where GitHub itself would show a member less, is decision O-2 of section 10.
+  Amended on 2026-12-23: decision O-2 is yes.
 
 ### 3.10 The limits stay
 
@@ -133,6 +135,10 @@ Completeness is shown by the exit functions: every request leaves through one of
 - Every Agent API call and every statement behind it stays within 100 ms on every request ([E-87](../KONZEPT.md#e-87), ADR-1191); the projector's own statements are held to the same bound.
 - The projector applies one delivery per transaction with a bounded number of indexed statements and never computes over a whole table.
 - The hub deletes nothing ([E-66](../KONZEPT.md#e-66)): the mirror's overwritten rows go to `hub.row_history`, and the plan's section 9 bounds their growth.
+- Amended on 2026-12-22 (S3a, #2110): the tables written only from deliveries are of the class `projection` instead, rebuilt from the append-only `hub.github_delivery_raw`, each row naming its delivery in `seq`; the plan's section 4.1 gives the reason.
+- Amended on 2026-12-23 (S3a, #2110): unlike the other tables of the class `projection`, the mirror's are not rebuilt by `agent-hub rebuild-projections`, whose one transaction holds an EXCLUSIVE lock on every mutable table: a replay of every stored delivery there would hold every hub write for a time without bound.
+  Their own projector rebuilds them on an operator's request (`agent-hub ghmirror rebuild`, `agent_hub.ghmirror.rebuild`): it empties them in batches and replays the stored deliveries in its normal steps, one transaction each within 100 ms, and the comparison pauses meanwhile.
+  The class stays `projection`, the nearest of `agent_hub.storage.history`: the rows are rebuilt from an append-only log, by another rebuilder than the class's others.
 
 ### 3.11 An act that cannot be taken back is confirmed by one read
 
@@ -221,16 +227,41 @@ The plan's section 8 gives for each its change, its tests, the measurement that 
 
 Amended on 2026-12-22: S0 (#2065) measures per call site without #1914, which is not merged: a counter in the hub process per exit, job, resource, endpoint and outcome, and a meter the textfile shows for the CI controller and the central builds;
 #1914 measures each credential per hour and composes with it without a common line ([github-request-inventory.md](../github-request-inventory.md), section 8, S0).
+
+Amended on 2026-12-22: S1 is delivered in three parts (S1a the comparison and the hook health, S1b the echo of own writes, S1c the redelivery); S1a (#2090) builds the comparison, the hook health, the route and the alarms for the webhooks of the GitHub Apps the hub holds the key of, behind the switch `github_delivery_ledger`;
+the organization webhooks wait for O-3, and the echo of own writes is the named second step S1b ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
+
 Amended on 2026-12-22 (#2092, Review 1): S2 narrows its row "so every owner's deliveries arrive" and ADR-1937 section 4.3 ("every owner that installed the App").
 An `app` hook speaks only for an installation a public organization of the platform bound, which is that organization's unverified choice; until S5 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored and fed to the platform devices' sealed feed but never handed to the pull reader (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`).
 With S2 alone the deliveries of owners without a hook of their own are stored for S3's projector and import and feed no reader; S2's measurable effect is that the refusal reason `owner` disappears for bound installations.
+Amended on 2026-12-23 (#2177): S1b measures the echo of the hub's own writes in comparison only, behind the switch `github_write_echo`, in the hub process and without a statement ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
+The missing echoes of section 3's health are measured so for the hub's writes only: a session's write runs on a device with its parameters sealed, so the hub cannot know its object.
+Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are decided, but the list and the redelivery of the organization webhooks need the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; S1c builds nothing that needs it before then.
+Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
+A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
+This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
+Amended on 2026-12-23 (#2318): S4 is built without its comparison, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
+The tables of check suites and jobs and a table of the derived state are not built either ([github-request-inventory.md](../github-request-inventory.md), section 8, S4, #2256).
+S4 (#2256) builds the tables of check runs, statuses and workflow runs and the read function `head_checks`, which answers `unknown` while the data is missing or not current (E-93).
+What the row "in comparison" names for S4 is not built: none of the comparisons and measurements the plan names for S4 ([github-request-inventory.md](../github-request-inventory.md), section 8, S4), and so no clean days of section 3.7.
+Section 3.7 stays as it is: what gates the use of S4's answers, now that its comparison is not built for S4, is not decided here and is left to the plan's amendment (task #2596) or to the owner.
+Amended on 2026-12-23 (#2313): `github.commit`, `github.merge_base` and `github.rebase` read a commit's tree and its files with one request, `GET /repos/{r}/git/trees/{commit}?recursive=1`, whose answer names the root tree.
+The read of the commit before it (R-084, R-095 and the first request of R-103) is no longer sent; the answer is an object named by its SHA and kept as before, so section 3.7 does not apply either.
 
 ## 10. Open decisions of the owner
 
+Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.
+The other decisions of this list stay open, and each keeps the state the plan's section 10 names until it is decided.
+
 - O-1: stretch the anchor reconciliation from 60 to 900 seconds for a healthy owner after seven clean days (recommended), or keep 60 seconds.
 - O-2: keep the facts of every repository of a hooked owner in the clear in the mirror (recommended), or only those of the core and overview repositories.
+  Decided: yes, for every repository whose deliveries the hub stores, readable by every member of the platform organization the GitHub owner is mapped to.
+  A precondition of the build stays: nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it (the plan's section 8, S3).
 - O-3: give the App the organization permissions the events and the list of an organization webhook need, among them "Webhooks" at write, and let the hub's own executor send the redelivery (recommended), or rely on the App's own webhook alone.
   It is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36, as ADR-1937 section 4.7 says, and it changes the sentence of ADR-1759 that no operation asks for an organization permission.
+  Decided: yes; the App "DFX Agent" gets the permissions of the plan's section 7, among them the organization permissions Members and Administration at read and Webhooks at write, and the hub's own executor sends the redelivery.
+  O-3 is decided for the permissions of the App; the exception from E-62 and KM-36 which the permission "Webhooks" at write is (ADR-1937 section 7) is not granted by that and stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; the App gets that permission only once [KONZEPT E-62](../KONZEPT.md#e-62) names it.
+  Until then nothing that needs that exception is built; every capability stays behind its switch, and a replaced read is switched only after seven clean days of comparison (section 3.7).
 - O-4: end the direct read of a session as the fallback once the comparison of S9 passed, as E-93 point 3 asks (recommended), or keep it as the fallback for good; for a repository outside the anchor's scope the direct read stays until the anchor is widened to it.
 - O-5: retire the webhook of the reader App of ADR-1137 once the App "DFX Agent" delivers every event (recommended).
 - O-6: a session under a person's account keeps its direct reads as an exception to E-93 (recommended until the mirror knows what an account may see), or such a session reads no fact at all.

@@ -24,8 +24,15 @@ import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { seedUsage } from '../helpers/monitoring.ts';
 import { onboard } from '../helpers/onboard.ts';
+import { transferToOrg } from '../helpers/orgsubs.ts';
+import { appendPlatform } from '../helpers/platform.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+
+/** An invented address long enough to wrap on a phone (local part 55 characters, `body_subscription_address`). */
+const LONG_ADDRESS = 'a-very-long-team-seat-address-for-the-organization-test@subscriptions.mail.example.com';
+/** An invented address of 94 characters for the organization's own subscription (local part 63, the most is 64). */
+const ORG_ADDRESS = 'a-very-long-organization-seat-address-for-the-member-title-test@subscriptions.mail.example.com';
 
 test('who used how much: the person, the tokens and the estimated share per period', async ({
   page,
@@ -738,14 +745,17 @@ test('the readings show once, in their category on three levels, sorted, with an
   }
 });
 
-test('a member sees the subscription another member released for the organization, with its owner, until it is withdrawn', async ({
+test('a member sees the subscription another member released for the organization, with the sentence of its address, until it is withdrawn', async ({
   page,
   baseURL,
   newContext,
 }) => {
   // ADR-754: the owner releases a further subscription for the organization; a member of that organization sees it on
-  // "My subscriptions" under the organization, named by the owner's member name, without anything to change
-  test.setTimeout(180_000); // two users with passkeys, a login started and withdrawn
+  // "My subscriptions" under the organization, without anything to change. Owner order of 2026-12-23 (ADR-1892
+  // amendment): titled with its e-mail address sealed for the members - while the writes of these addresses are
+  // stopped (stop of 2026-12-23: the events are permanent), the owner's visit seals none, and the row says so with its
+  // ID, never a name.
+  test.setTimeout(240_000); // two users with passkeys, a login finished and withdrawn
   const origin = baseURL!;
   await addAuthenticator(page);
   const device = await newDevice();
@@ -789,12 +799,43 @@ test('a member sees the subscription another member released for the organizatio
   await expect(group.getByTestId('subscriptions.shared.group.title')).toContainText('Shared with the organization');
   const shared = group.getByTestId('subscriptions.account');
   await expect(shared).toHaveAttribute('data-key', record);
-  await expect(shared.getByTestId('subscriptions.account.shared')).toContainText('Subscription of Owner Example');
-  // its ID is not on the page: the copy control beside the name hands it out (ADR-796, C9)
-  await expect(shared.getByTestId('subscriptions.account.shared')).not.toContainText(record);
-  await expect(shared.getByRole('button', { name: 'Copy the ID of Subscription of Owner Example' })).toBeVisible();
+  // the login is not done, its record names no address yet: the row says exactly that, with its ID
+  await expect(shared.getByTestId('subscriptions.account.title')).toHaveText(
+    `Address not stored yet (subscription ${record}) – a coming change stores it.`,
+  );
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Subscription of');
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
+  expect(await layoutProblems(memberPage)).toEqual([]);
+
+  // the device finishes the login with the account's address; the owner's next visit of the page opens the record and
+  // shows its address to the owner, but seals none for the organization's members (no event is written)
+  await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
+  await page.goto('/subscriptions/all');
+  await page.getByTestId('login.submit').click();
+  // the category starts closed without a search: open it, then the owner's row is titled with the address
+  await page.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+  const titled = page.getByTestId('subscriptions.account.title').filter({ hasText: LONG_ADDRESS });
+  await expect(titled.first()).toBeVisible();
+  // the long address wraps within the owner's row on every viewport of the run (desktop and both phones)
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.waitForTimeout(3_000);
+  const events = (await api.request('GET', `/v1/scopes/${owner.org}/events?kinds=subscription.address&limit=10`)) as {
+    events: unknown[];
+  };
+  expect(events.events).toHaveLength(0);
+
+  // the member's page read again after the owner's visit: still exactly the sentence, never the address
+  await memberPage.goto('/subscriptions/all');
+  await memberPage.getByTestId('login.submit').click();
+  await memberPage.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+  await expect(shared).toHaveAttribute('data-key', record);
+  await expect(shared.getByTestId('subscriptions.account.title')).toHaveText(
+    `Address not stored yet (subscription ${record}) – a coming change stores it.`,
+  );
+  expect(await layoutProblems(memberPage)).toEqual([]);
   // its own name stays sealed: the member never reads it
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Team seat');
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
   await shared.getByTestId('subscriptions.account.toggle').click();
   await expect(shared.getByTestId('subscriptions.account.fact.listed')).toHaveText('shared with you');
   await expect(shared.getByTestId('subscriptions.account.manage')).toHaveCount(0);
@@ -817,4 +858,188 @@ test('a member sees the subscription another member released for the organizatio
   await expect(memberPage.getByTestId('subscriptions.all')).toBeVisible();
   await expect(memberPage.getByTestId('subscriptions.shared')).toHaveCount(0);
   await expect(memberPage.locator(`[data-key="${record}"]`)).toHaveCount(0);
+});
+
+test('a subscription the organization owns: a member sees the sentence with its ID, also after an admin visit, and another organization nothing', async ({
+  page,
+  baseURL,
+  newContext,
+}) => {
+  // The row of the bug (owner order of 2026-12-23, ADR-1892 section 6b): a subscription the organization owns showed
+  // "Name not known yet" to a member who may only use it. Now the member sees exactly that its address is not stored
+  // yet, with its ID; while the writes of these addresses are stopped (stop of 2026-12-23: the events are permanent)
+  // an admin's visit of "My subscriptions" seals none, so the sentence stays; a person of another organization sees
+  // neither the row nor the address. The move to the organization goes through the Agent API the agent tool uses
+  // (`helpers/orgsubs.ts`).
+  test.setTimeout(300_000); // three users with passkeys, a login finished, a move to the organization
+  const origin = baseURL!;
+  await addAuthenticator(page);
+  const device = await newDevice();
+  const admin = await onboard(page, { origin, name: 'Admin Example' });
+  const api = await PageUser.open(page, admin.recoveryCode);
+  // a plain member of the organization
+  await page.goto(`/o/${admin.org}/members`);
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('members.invite.open').click();
+  await page.getByTestId('members.invite.name').fill('Member Example');
+  await page.getByTestId('members.invite.submit').click();
+  const code = (await page.getByTestId('members.invite.code').textContent())!;
+  const memberPage = await (await newContext()).newPage();
+  await addAuthenticator(memberPage);
+  const joined = await onboard(memberPage, { origin, name: 'Member Example' });
+  await joinWithCode(await PageUser.open(memberPage, joined.recoveryCode), origin, code, 'Member Example');
+  // the admin logs a subscription in for the organization's sessions, then moves it to the organization; the
+  // admin's browser visits no page that publishes an address before the move (the manage page publishes none)
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('submanage.add-several').click();
+  await page.getByTestId('subbatch.entry.0.name').fill('Team seat');
+  await page.getByTestId('subbatch.entry.1.remove').click();
+  await page.getByTestId(`subbatch.orgs.${admin.org}`).check();
+  await page.getByTestId('subbatch.start').click();
+  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const record = (login.body as { subscription_id: string }).subscription_id;
+  await answer(device, [{ body: { step: 'done', email: ORG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: ORG_ADDRESS } }]); // prettier-ignore
+  await expect
+    .poll(async () => {
+      const found = (await api.request('GET', `/v1/subscriptions/${record}`)) as {
+        record: { header: { version: number } };
+      };
+      return found.record.header.version;
+    })
+    .toBeGreaterThan(1);
+  await transferToOrg(api, admin.org, record);
+  const listed = (await api.request('GET', `/v1/orgs/${admin.org}/subscriptions`)) as {
+    subscriptions: { id: string }[];
+  };
+  expect(listed.subscriptions.map((row) => row.id)).toContain(record);
+
+  const orgRow = async () => {
+    await memberPage.goto('/subscriptions/all');
+    await memberPage.getByTestId('login.submit').click();
+    await memberPage.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+    return memberPage.locator(`[data-testid="subscriptions.account"][data-key="${record}"]`);
+  };
+  // the precise sentence with its ID, never a placeholder or a person's name
+  const sentence = `Address not stored yet (subscription ${record}) – a coming change stores it.`;
+  const unnamed = await orgRow();
+  await expect(unnamed.getByTestId('subscriptions.account.title')).toHaveText(sentence);
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Admin Example');
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
+  expect(await layoutProblems(memberPage)).toEqual([]);
+
+  // the admin's visit of "My subscriptions" seals no address for the members: no event of the organization's scope
+  await page.goto('/subscriptions/all');
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('subscriptions.all')).toBeVisible();
+  await page.waitForTimeout(3_000);
+  const events = (await api.request('GET', `/v1/scopes/${admin.org}/events?kinds=subscription.address&limit=10`)) as {
+    events: unknown[];
+  };
+  expect(events.events).toHaveLength(0);
+  const still = await orgRow();
+  await expect(still.getByTestId('subscriptions.account.title')).toHaveText(sentence);
+  // its own name stays sealed for the admins
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Team seat');
+  expect(await layoutProblems(memberPage)).toEqual([]);
+
+  // a person of another organization: no row, no address, and the organization's events are not theirs to read
+  const strangerPage = await (await newContext()).newPage();
+  await addAuthenticator(strangerPage);
+  const stranger = await onboard(strangerPage, { origin, name: 'Stranger Example' });
+  const strangerApi = await PageUser.open(strangerPage, stranger.recoveryCode);
+  await strangerPage.goto('/subscriptions/all');
+  await strangerPage.getByTestId('login.submit').click();
+  await expect(strangerPage.getByTestId('subscriptions.all')).toBeVisible();
+  await expect(strangerPage.locator(`[data-key="${record}"]`)).toHaveCount(0);
+  await expect(strangerPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
+  await expect(
+    strangerApi.request('GET', `/v1/scopes/${admin.org}/events?kinds=subscription.address&limit=10`),
+  ).rejects.toThrow(/: 40[34] /);
+  expect(await layoutProblems(strangerPage)).toEqual([]);
+});
+
+test("a subscription of the operator's pool: the sentence of its address, also after the operator's visit as a member", async ({
+  page,
+  baseURL,
+  newContext,
+}) => {
+  // ADR-1892 section 6b after Review 1 of the pull request: an organization's scope has no key a non-member could seal
+  // to, so the operator cannot store the address of its pool's subscription in an organization it is no member of -
+  // the row says that it is not stored, with its ID. While the writes of these addresses are stopped (stop of
+  // 2026-12-23: the events are permanent), also the operator's visit as a member seals none.
+  test.setTimeout(240_000); // two users with passkeys, a login finished, an invitation
+  const origin = baseURL!;
+  await addAuthenticator(page);
+  const device = await newDevice();
+  const onboarded = await onboard(page, { origin, name: 'Operator Example' });
+  const operator = await PageUser.open(page, onboarded.recoveryCode);
+  await appendPlatform(origin, [{ type: 'role_grant', subject: operator.userId, role: 'operator' }]);
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('submanage.add-several').click();
+  await page.getByTestId('subbatch.entry.0.name').fill('Pool seat');
+  await page.getByTestId('subbatch.entry.1.remove').click();
+  await page.getByTestId('subbatch.start').click();
+  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const record = (login.body as { subscription_id: string }).subscription_id;
+  await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
+  // into the operator's pool
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  const card = page.getByTestId(`subcard.${record}`);
+  await card.getByTestId('subcard.actions.more').click();
+  await card.getByTestId('subcard.use').click();
+  await card.getByTestId('subuse.pool').check();
+  await card.getByTestId('subuse.save').click();
+  await expect(card.getByTestId('subuse.saved')).toBeVisible();
+
+  // a person of another organization, which the platform grants the operator's pool (ADR-079)
+  const memberPage = await (await newContext()).newPage();
+  await addAuthenticator(memberPage);
+  const member = await onboard(memberPage, { origin, name: 'Member Example' });
+  await appendPlatform(origin, [{ type: 'org_operator_subscriptions', org: member.org, granted: true }]);
+  const poolRow = async () => {
+    await memberPage.goto('/subscriptions/all');
+    await memberPage.getByTestId('login.submit').click();
+    await memberPage.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+    return memberPage.locator(`[data-testid="subscriptions.account"][data-key="${record}"]`);
+  };
+  const outside = await poolRow();
+  await expect(outside.getByTestId('subscriptions.account.title')).toHaveText(
+    `Address not stored (pool subscription ${record}) – the operator is no member of this organization, so its address cannot be stored here.`,
+  );
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
+  expect(await layoutProblems(memberPage)).toEqual([]);
+
+  // the member, the admin of its organization, invites the operator; the operator's next visit seals nothing there
+  await memberPage.goto(`/o/${member.org}/members`);
+  await memberPage.getByTestId('login.submit').click();
+  await memberPage.getByTestId('members.invite.open').click();
+  await memberPage.getByTestId('members.invite.name').fill('Operator Example');
+  await memberPage.getByTestId('members.invite.submit').click();
+  const code = (await memberPage.getByTestId('members.invite.code').textContent())!;
+  await joinWithCode(operator, origin, code, 'Operator Example');
+  await page.goto('/subscriptions/all');
+  await page.getByTestId('login.submit').click();
+  // the category starts closed without a search: open it, then the operator's own row is titled with the address
+  await page.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+  const titled = page.getByTestId('subscriptions.account.title').filter({ hasText: LONG_ADDRESS });
+  await expect(titled.first()).toBeVisible();
+  // the long address wraps within the operator's own row on every viewport of the run (desktop and both phones)
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.waitForTimeout(3_000);
+  const events = (await operator.request(
+    'GET',
+    `/v1/scopes/${member.org}/events?kinds=subscription.address&limit=10`,
+  )) as { events: unknown[] };
+  expect(events.events).toHaveLength(0);
+  const still = await poolRow();
+  await expect(still.getByTestId('subscriptions.account.title')).toHaveText(
+    `Address not stored yet (subscription ${record}) – a coming change stores it.`,
+  );
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Pool seat');
+  expect(await layoutProblems(memberPage)).toEqual([]);
 });

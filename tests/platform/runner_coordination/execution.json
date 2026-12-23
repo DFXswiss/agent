@@ -269,6 +269,12 @@
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"
     },
+    "agent_runner.rules.early_stop": {
+      "/v1/device/early-stop-rule": "execution:session"
+    },
+    "agent_runner.rules.moved_target": {
+      "/v1/device/moved-target-rule": "execution:session"
+    },
     "agent_runner.runplace.source": {
       "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"
@@ -303,6 +309,8 @@
       "/v1/device/sessions/{session}/browser/live": "execution:session"
     },
     "agent_runner.workvm.service": {
+      "/v1/device/guest-links": "execution:VM",
+      "/v1/device/guest-links/end": "execution:VM",
       "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"
     }

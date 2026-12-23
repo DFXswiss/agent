@@ -12,14 +12,21 @@ from agent_runner.crypto.log import catchup, wraps
 from agent_runner.crypto.log import vectors as log_vectors
 
 VECTORS = Path(__file__).resolve().parents[4] / "contracts" / "vectors"
+HUB_ONLY = frozenset({"deploy-mailbox.json"})
+"""Vector files no runner takes part in, written by the hub's generator alone (`agent_hub.crypto.vectors.discover`): the
+deploy mailbox of ADR-849 is between a deploy device, the hub and the web client (`agent_hub.deploy.vectors`)."""
 
 
 def test_every_vector_file_has_a_runner_section() -> None:
+    from agent_hub.crypto import vectors as hub_vectors  # noqa: PLC0415 - the hub's generator, for the hub-only files
+
     sections = vectors.discover()
     assert sorted(f"{section.name}.json" for section in sections) == sorted(
-        path.name for path in VECTORS.glob("*.json")
+        path.name for path in VECTORS.glob("*.json") if path.name not in HUB_ONLY
     )
     assert vectors.stale(VECTORS, sections) == []
+    # a hub-only file is the hub's: its generator has the section, so its currency test compares the file
+    assert {f"{section.name}.json" for section in hub_vectors.discover()} >= HUB_ONLY
 
 
 def test_admin_catch_up_vectors() -> None:

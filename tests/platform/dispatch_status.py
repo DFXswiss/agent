@@ -109,6 +109,24 @@ CALLERS = {
 """Jobs of a heavy suite that call a suite: they grant `PERMISSIONS`, since a called workflow gets no more."""
 
 
+RELEASE_SOURCE = ("platform-release-source.yml", "source")
+"""The release source check, dispatched by the release automation on the head branch of the release pull request it
+opened (ADR-943, addendum): its last step posts the result of a dispatched run as a status."""
+
+RELEASE_SOURCE_CONTEXT = "release source branch"
+"""Its context is, on purpose, the required check `release source branch` itself: GitHub does not evaluate the check run
+of a dispatched run for a required check, but it does evaluate this status. It is no context of `all_contexts`, which
+must stay apart from every required check."""
+
+RELEASE_SOURCE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
+"""The job permissions of the release source check: it reads the pull request's facts and posts its status."""
+
+
+def release_source_final() -> dict[str, Any]:
+    """The last step of the release source check: the result of a dispatched run as the status of the required check."""
+    return status_step("final", RELEASE_SOURCE_CONTEXT)
+
+
 def status_step(kind: str, context: str, *, head_input: bool = False, workdir: bool = False) -> dict[str, Any]:
     """The exact status step of `kind` for `context`, as the YAML loads it."""
     name, condition, result = STEPS[kind]

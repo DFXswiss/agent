@@ -446,7 +446,8 @@
         "vm_size_invalid",
         "merge_release_base",
         "runner_outdated",
-        "params_lost"
+        "params_lost",
+        "question_needs_reason"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -1068,9 +1069,11 @@
         "board.profile",
         "sprint.profile",
         "rule.profile",
+        "subscription.address",
         "milestone.profile",
         "milestone.item",
         "task.worklog",
+        "task.todo",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -1647,6 +1650,10 @@
             "expected": {
               "$ref": "#/$defs/seq"
             },
+            "transfer_id": {
+              "$ref": "#/$defs/uuid",
+              "description": "conflict with reason duplicate of POST /v1/orgs/{org}/subscription-transfers: the job whose pending item holds the program login, which the caller resumes (ADR-1882 amendment of 2026-12-23)"
+            },
             "candidates_available": {
               "type": "boolean"
             },
@@ -1735,6 +1742,7 @@
                 "orchestrator",
                 "device_short",
                 "exists",
+                "transfer_item_moved",
                 "bot_in_use",
                 "record_outdated",
                 "revoked",
@@ -1772,6 +1780,7 @@
                 "hierarchy",
                 "keys_exhausted",
                 "follow_running",
+                "follow_not_failed",
                 "personal_agent_only",
                 "rank",
                 "readers_changed",
@@ -2122,9 +2131,11 @@
             "board.profile",
             "sprint.profile",
             "rule.profile",
+            "subscription.address",
             "milestone.profile",
             "milestone.item",
             "task.worklog",
+            "task.todo",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",
@@ -5620,7 +5631,7 @@
           ]
         },
         "turns": {
-          "description": "ADR-1417 addendum of 2026-12-21 (agent_hub.coordinator.turns): the turn rules the device carries out for a task with a mode whose next turn the hub gives - answer_turn_end false: the turn-end guard answers no turn end of the task; quiet_operations: the end of these operation types wakes no session of the task; wake_on_stopped_child false: the end of a child the session stopped wakes it not. Null for every other mode, and for the mode coordinator while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417 addendum The hand-back: the turn rules of a task without the mode); absent from an older hub, which the device reads as null.",
+          "description": "ADR-1417 addendum of 2026-12-21 (agent_hub.coordinator.turns): the turn rules the device carries out for a task with a mode whose next turn the hub gives - answer_turn_end false: no turn end of the task is answered - since ADR-1316 P9b the hub's own decision (agent_hub.movedtarget.store, final unanswered), the device only keeps the flag; quiet_operations: the end of these operation types wakes no session of the task; wake_on_stopped_child false: the end of a child the session stopped wakes it not. Null for every other mode, and for the mode coordinator while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417 addendum The hand-back: the turn rules of a task without the mode, and the hub answers its turn ends); absent from an older hub, which the device reads as null.",
           "anyOf": [
             {
               "type": "object",

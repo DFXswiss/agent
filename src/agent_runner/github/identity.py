@@ -128,7 +128,8 @@ from agent_runner.sync.runtime import runtime
 FORBIDDEN = (
     "The GitHub identity may not be used for this task (another person's account than the task owner's, or a company"
     " account not enabled for this workgroup). Next step: choose another GitHub account or Automatic for the task on"
-    " its page, or ask an admin of the organization to enable the company account for this workgroup."
+    " its page, or ask an admin of the organization (human.question, reason missing_access) to enable the company"
+    " account for this workgroup."
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."

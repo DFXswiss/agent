@@ -45,10 +45,12 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     await screen.findAllByTestId('orgsubs.row');
     // the hub's set, the longest waiting first; nothing of the measured one
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
-    expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent('Tessa');
-    expect(within(row(A)).getByTestId('orgsubs.row.email')).toHaveTextContent(ORG_MAILBOX.email);
+    // titled with its address, its own name beside it (owner order of 2026-12-23)
+    expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent(ORG_MAILBOX.email);
+    expect(within(row(A)).getByTestId('orgsubs.row.detail')).toHaveTextContent('Tessa');
     expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveAttribute('data-blocker', 'human_check');
-    expect(within(row(B)).getByTestId('orgsubs.row.name')).toHaveTextContent(/^subscription$/);
+    expect(within(row(B)).getByTestId('orgsubs.row.name')).toHaveTextContent(/^team@example\.com$/);
+    expect(within(row(C)).getByTestId('orgsubs.row.name')).toHaveTextContent(`(subscription ${C})`);
     expect(within(row(B)).queryByTestId('orgsubs.row.need')).toBeNull();
     expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'decrypt_failed');
     expect(within(row(C)).queryByTestId('orgsubs.row.login')).toBeNull();

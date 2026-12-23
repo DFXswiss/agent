@@ -40,6 +40,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
   '/o/:org/t/:task/worklogs':
     'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
+  '/o/:org/t/:task/todos':
+    'the full to-do list of a task (switch task_todos, pull-request-records.md), below its task page: "Show all {n}"',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
@@ -48,6 +50,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/deploy/:target/:request':
+    'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
+  '/deploy/:target/:request/keys':
+    'every approval key of the person, below the approval page: "Show all {n}" of its key list',
 };
 
 /** Each view and the one module that renders it. */
@@ -192,6 +198,14 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
+  TodoList: {
+    modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],
+    reason:
+      'the compact to-do list of one task: canonical on the task page (the card "To-dos" of the tab "Details"), and ' +
+      'on the page of a pull request the same list of each task that links it, presented with the to-dos that pull ' +
+      'request left marked; both show the first ten and lead to the one full list, the sub-page /o/:org/t/:task/todos',
+  },
   TaskTable: {
     modules: [
       'src/ui/screens/home/HomeCards.tsx',
@@ -338,12 +352,17 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
   ApprovalKeys: {
-    modules: ['src/ui/release/ReleaseCard.tsx', 'src/ui/release/ReleaseSection.tsx'],
+    modules: [
+      'src/ui/release/ReleaseCard.tsx',
+      'src/ui/release/ReleaseSection.tsx',
+      'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+    ],
     reason:
       "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
       'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page',
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
+      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -606,6 +625,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
   ],
+  // the full to-do list of a task: "Show all" of the compact list, on the task page and on the page of a pull request
+  '/o/:org/t/:task/todos': ['src/ui/records/TodoList.tsx'],
   // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
   // one pull request to the list of its workgroup
   '/o/:org/w/:wg/pulls': [
@@ -796,10 +817,37 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   },
+  // every to-do of a task, page by page (switch task_todos): the card "To-dos" and the page of a pull request show ten
+  '/o/:org/t/:task/todos': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/todos/TodosScreen.tsx',
+  },
   // every topic of the organization by name (WM-18): the landing page and the sidebar show the first ones
   '/o/:org/topics/all': {
     landing: '/o/:org/topics',
     module: 'src/ui/screens/topics/TopicsScreen.tsx',
+  },
+  // every epic of a topic on the timeline, or every child of one epic (WM-22): the timeline - the view `timeline` of the
+  // topic's shell (`screens/timeline/topic-views.ts`), a child of this route - shows the first ten
+  '/o/:org/topics/:topic/timeline/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
+  },
+  // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
+  // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten
+  '/o/:org/topics/:topic/settings/types': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/topic-settings/TopicSettingsScreen.tsx',
+  },
+  // every own issue type and every resolution of the organization, the archived ones too (WM-19a): the landing pages
+  // show the first ten live ones
+  '/o/:org/settings/issue-types/all': {
+    landing: '/o/:org/settings/issue-types',
+    module: 'src/ui/screens/work-config/IssueTypesScreen.tsx',
+  },
+  '/o/:org/settings/resolutions/all': {
+    landing: '/o/:org/settings/resolutions',
+    module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
   },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
@@ -862,6 +910,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  },
+  // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
+  '/deploy/:target/:request/keys': {
+    landing: '/deploy/:target/:request',
+    module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },

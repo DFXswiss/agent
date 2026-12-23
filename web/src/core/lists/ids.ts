@@ -50,8 +50,18 @@ export const LIST_IDS = [
   // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)
   'task.watchers',
   'task.worklogs',
+  // the full to-do list of a task, paged by the hub (pull-request-records.md, "The to-do list of a task"; ADR-796 C4)
+  'task.todos',
   // every topic of an organization by name (work management, WM-18; ADR-796 C4)
   'topics',
+  // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
+  'topic.timeline',
+  // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
+  // ADR-796 C4)
+  'work.types',
+  'work.resolutions',
+  // every type the list of a topic names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
+  'topic.types',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
@@ -64,6 +74,8 @@ export const LIST_IDS = [
   'task.glance.pulls',
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview
   'pulls.deeplink',
+  // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
+  'deploy.keys',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)

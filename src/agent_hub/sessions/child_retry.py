@@ -18,9 +18,15 @@ like the attempt of a main session:
   `requested` carries the reason `capacity_exhausted` (audit `session.requested` by the hub with that reason);
 - a review child of the second program (ADR-1882, `agent_hub.agents.review_child`) keeps what makes it one: its
   attempt takes over its own combination (`hub.session_combination`) in the same transaction, so its access, device
-  state, relay and review scope (`review_child.out_of_scope`) read it as they read the refused child, and it goes only
+  state and relay read it as they read the refused child (its operations are bounded by its `review` profile alone,
+  like those of any review subagent, ADR-1882 as amended on 2026-12-23), and it goes only
   to a device that announced that program's runtime, at its creation and in the sweep. A task that has read production
-  logs meanwhile gets no such attempt (ADR-775 section 3): the refusal ends the child with its reason;
+  logs meanwhile gets such an attempt like any other (ADR-775 section 3 as amended on 2026-12-23: the family of such a
+  child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS` - the only family `hub.session_combination`
+  admits). When no device
+  of that program takes the attempt at its creation, it falls back instead (ADR-1882 amendment of 2026-12-23, reason
+  `no_device`): the attempt is an ordinary child of the task on the base's `review2_model`, without the combination,
+  placed as any child's attempt, and the task keeps the fallback (`agent_hub.agents.review2_fallback`);
 - it is placed through the scheduler's candidates of the task (`agent_hub.scheduler.load.inputs`, judged for the task's
   model and program, and for the subagent setting as `agent_hub.operations.placement.device_for` judges a child): the
   first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
@@ -52,7 +58,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import review_child
+from agent_hub.agents import review2_fallback, review_child
 from agent_hub.agents.combinations import RUNTIME_FEATURES
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.ids import uuid7
@@ -112,9 +118,7 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     if row is None:
         return None
     fresh, first, parent_device, parent_state, setting, program = row
-    # ADR-775 section 3: a task that read production logs gets no session of another program, so a review child of the
-    # second program gets no next attempt either; it ends with its reason
-    if not fresh or parent_state in ENDING or (program is not None and _logs_read(connection, task.id)):
+    if not fresh or parent_state in ENDING:
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
         return None  # an older runner does not follow the chain: the refusal ends the child as before
@@ -135,12 +139,6 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         combined=program is not None,
         runtime=None if program is None else RUNTIME_FEATURES.get(program),
     )
-
-
-def _logs_read(connection: Connection, task_id: UUID) -> bool:
-    """The task has read production logs (`agent_hub.agents.review_child.LOGS_READ`)."""
-    row = connection.execute(review_child.LOGS_READ, (task_id,)).fetchone()
-    return row is not None and bool(row[0])
 
 
 OTHER_DEVICE = (
@@ -210,6 +208,28 @@ def following(connection: Connection, candidates: list[Candidate]) -> list[Candi
     return [item for item in candidates if item.device_id not in outdated]
 
 
+def _fallback(connection: Connection, plan: Plan) -> review2_fallback.Fallback | None:
+    """The fallback of a refused review child of the second program whose attempt no device of its program takes now
+    (ADR-1882 amendment of 2026-12-23, reason `no_device`): its preferred model's base model, None for a model that is
+    no preferred Review 2 model."""
+    row = connection.execute(
+        "SELECT model_id FROM hub.session_combination WHERE session_id = %s", (plan.refused,)
+    ).fetchone()
+    found = None if row is None else review_child.preferred_of(str(row[0]))
+    if row is None or found is None:
+        return None
+    program, base_model = found
+    return review2_fallback.Fallback(
+        model=base_model, preferred=str(row[0]), program=program, reason=review2_fallback.NO_DEVICE
+    )
+
+
+def _operation_of(connection: Connection, session: UUID) -> UUID | None:
+    """The `subagent.request` the refused child was created for."""
+    row = connection.execute("SELECT origin_operation_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+    return None if row is None or row[0] is None else UUID(str(row[0]))
+
+
 def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effects: Effects) -> UUID:
     """Create and place the next attempt of the refused child (after the refusal is stored, so the scheduler sees it);
     its ID. The caller holds the task row."""
@@ -219,19 +239,36 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
         if plan.held
         else device_for(connection, task, plan.parent_device, now, setting=plan.setting, runtime=plan.runtime)
     )
+    # ADR-1882 amendment of 2026-12-23: a review child of the second program that no device of its program takes now
+    # falls back - its attempt is an ordinary child of the task on the base's `review2_model`
+    # (a held attempt waits for its hold as an ordinary child, then is placed as any)
+    fallback = _fallback(connection, plan) if plan.combined and device is None else None
+    if fallback is not None and not plan.held:
+        device = device_for(connection, task, plan.parent_device, now, setting=plan.setting)
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
         " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at)"
         " SELECT %s, task_id, org_id, wg_id, owner_id, %s, NULL, parent_session_id, origin_operation_id, depth,"
-        " 'requested', agent_kind, %s, triggered_by, github_identity, agent_profile, requested_model,"
+        " 'requested', agent_kind, %s, triggered_by, github_identity, agent_profile, COALESCE(%s, requested_model),"
         " requested_by_role, subagent_setting_model, %s, %s, %s FROM hub.session WHERE id = %s",
-        (child, device, now, plan.first, hold, None if device is None else now, plan.refused),
+        (
+            child,
+            device,
+            now,
+            None if fallback is None else fallback.model,
+            plan.first,
+            hold,
+            None if device is None else now,
+            plan.refused,
+        ),
     )
-    if plan.combined:
+    if fallback is not None:
+        review2_fallback.record(connection, task.id, fallback, now, _operation_of(connection, plan.refused))
+    elif plan.combined:
         # a review child of the second program (ADR-1882): the attempt is the same child, so it keeps the refused
-        # one's own combination - read before the task's pin by its access, device state, relay and scope
+        # one's own combination - read before the task's pin by its access, device state and relay
         connection.execute(
             "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
             " created_at) SELECT %s, agent_program, provider_family, access_kind, model_id, %s"
