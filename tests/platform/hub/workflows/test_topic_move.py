@@ -240,6 +240,58 @@ def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     assert _held(desk, tasks) == [a1] * 3
 
 
+def test_a_status_live_again_leaves_the_move_and_its_new_tasks_are_not_pending(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step moved the last task of a status but has not probed it empty yet, and the topic goes back to the
+    workflow that has it: the status is live for the topic again, so it leaves the move's list with its cursor - a task
+    a person gives it now is no task to move, and the read does not count it as pending."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    old, (a1, _a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
+    assert moves.run(_context(desk)) == 2
+    assert desk.rows("SELECT statuses FROM hub.topic_move WHERE topic_id = %s", subject) == [([UUID(a1)],)]
+    assert assign(desk, subject, old.id, {own[0]: a1}).status_code == 200
+    late = _tasks(desk, subject, a1, 1)
+    assert desk.rows("SELECT statuses, cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [
+        ([UUID(own[0])], None)
+    ]
+    read = _read(desk, subject)["move"]
+    assert (read["state"], read["pending"], read["pending_more"]) == ("running", 2, False)
+    _drain(desk)
+    assert _held(desk, [*tasks, *late]) == [a1] * 3
+    assert _read(desk, subject)["move"]["pending"] == 0
+
+
+def test_a_status_whose_archive_is_taken_back_leaves_the_move(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same for an archive taken back once its tasks moved: the status leaves the move's list."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    flow, (a1, a2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    _tasks(desk, subject, a1, 2)
+    gone = next(item for item in flow.statuses if item["status_id"] == a1)
+    gone["archived"], gone["move_to"] = True, a2
+    response = flow.put()
+    assert response.status_code == 200, response.text
+    assert moves.run(_context(desk)) == 2
+    assert desk.rows("SELECT statuses FROM hub.topic_move WHERE topic_id = %s", subject) == [([UUID(a1)],)]
+    del gone["archived"], gone["move_to"]
+    response = flow.put()
+    assert response.status_code == 200, response.text
+    late = _tasks(desk, subject, a1, 1)
+    assert desk.rows("SELECT statuses, cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [([], None)]
+    assert _read(desk, subject)["move"]["pending"] == 0
+    _drain(desk)
+    assert _held(desk, late) == [a1]
+
+
 NO_FIGURES = {"moved": None, "pending": None, "pending_more": None}
 """The counts of a move as a caller who does not read every workgroup of the organization gets them (invariant 2)."""
 
