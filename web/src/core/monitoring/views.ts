@@ -138,6 +138,11 @@ export const VIEW_PATTERNS = {
     '/o/:org/topics',
     '/o/:org/topics/all',
     '/o/:org/topics/:topic',
+    // the organization's configuration of work management (WM-19a): the issue types and the resolutions
+    '/o/:org/settings/issue-types',
+    '/o/:org/settings/issue-types/all',
+    '/o/:org/settings/resolutions',
+    '/o/:org/settings/resolutions/all',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)

@@ -1,0 +1,72 @@
+// Parts shared by the configuration pages of work management (WM-19a): the name of a configured object as the reader
+// sees it, the line that says what an action did, and what a page shows to a reader who cannot open the organization's
+// configuration (invariant 16).
+import { useEffect, useRef } from 'react';
+import type { ConfigName } from '../../../core/work/config';
+import { useI18n } from '../../i18n';
+import '../../../core/i18n/lazy/workconfig';
+
+/** A field of a dialog (the capture form's look). */
+export const INPUT = 'min-h-11 w-full rounded border border-gray-300 px-2';
+
+/** A section of a page with its heading. */
+export const SECTION = 'flex min-w-0 flex-col gap-2';
+export const SECTION_TITLE = 'text-lg font-semibold text-theme-text';
+
+/** The text of a name: the sealed name, or the page's words for a row without one or one this browser cannot open. */
+export function nameText(name: ConfigName | undefined, t: (key: string) => string, area: 'types' | 'resolutions') {
+  if (name?.kind === 'named') return name.name;
+  return t(name?.kind === 'locked' ? `workconfig.${area}.locked` : `workconfig.${area}.unnamed`);
+}
+
+/** What an action of the page did: said politely when it is done, as an alert when it failed. */
+export interface Notice {
+  readonly tone: 'done' | 'failed';
+  readonly text: string;
+  /** Take the focus: the control the action came from went (a row that left the list). */
+  readonly focus?: boolean;
+  /** A new notice of the same text is said again. */
+  readonly seq: number;
+}
+
+/** The line of a notice (`Notice`). With `focus` it catches the focus when the focus fell to the page's body - the row
+ *  whose menu was used left the list or moved -, after every render until it did; a focus the person moved elsewhere is
+ *  never taken. */
+export function NoticeLine({ notice, testId }: { readonly notice: Notice | null; readonly testId: string }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  // the notice whose focus was caught: a later render never takes it again for it
+  const caught = useRef(0);
+  useEffect(() => {
+    if (notice?.focus !== true || caught.current === notice.seq) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    line.current?.focus();
+    caught.current = notice.seq;
+  });
+  if (notice === null) return null;
+  return (
+    <p
+      ref={line}
+      key={notice.seq}
+      tabIndex={-1}
+      className={`text-sm outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ${
+        notice.tone === 'failed' ? 'text-theme-danger-text' : 'text-theme-text-body'
+      }`}
+      role={notice.tone === 'failed' ? 'alert' : 'status'}
+      data-testid={testId}
+      data-tone={notice.tone}
+    >
+      {notice.text}
+    </p>
+  );
+}
+
+/** What a page shows to a reader whose verified log gives no right on the organization's scope (invariant 16). */
+export function NotOpen({ testId }: { readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <p className="text-sm text-theme-text-body" data-testid={testId}>
+      {t('workconfig.not-open')}
+    </p>
+  );
+}
