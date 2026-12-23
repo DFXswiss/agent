@@ -1,7 +1,7 @@
 // U-WEB-hub-table (ADR-906 section 6, invariant 7; WM-25a): the task overview's table while the hub has work management
 // on sends its ranges over values the hub holds - the number, the creation and the last activity - as clauses of the
 // hub part of a query, joined with the query field, and shows the hub's rows without a second filter; its sorts stay
-// the browser's (no order for the hub, hub-call-inventory V-PR2181); while the switch is off it works as before.
+// the browser's (no order for the hub, hub-call-inventory V16); while the switch is off it works as before.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';

@@ -281,7 +281,7 @@ The table:
   every other column sorts the loaded rows in the client and offers "load all" (the bounded scan of ADR-086 with its
   count).
   [ADR-906](906-work-management.md) (invariant 7, work package WM-25) makes a sort over a value the hub holds the hub's;
-  the web client sends it once the hub's order of a query part answers within 100 ms (hub-call-inventory `V-PR2181`).
+  the web client sends it once the hub's order of a query part answers within 100 ms (hub-call-inventory `V16`).
 - **Filter per column**: codes and IDs go to the hub as today (status, urgency, person, topic); sealed columns (title,
   repository, labels, custom fields) filter the opened values in the client with the bounded scan; an integer or date
   field takes a range, a choice field one or more options, a yes/no field yes, no or empty.

@@ -314,7 +314,7 @@ export const hubOrder = (sort: TableSort | null): string | null =>
 // zone that every list request names (`core/work/zone.ts`), and counted by the counters as well. Over a sealed value - a
 // date or integer custom field - it stays the browser's (D-906-11). While the switch is off every range filters the
 // loaded rows as before. The sorts stay as they are: the hub's order of a query part does not answer within 100 ms on
-// a workgroup of 100,000 tasks (hub-call-inventory `V-PR2181`), so the table sends none until the hub's repair.
+// a workgroup of 100,000 tasks (hub-call-inventory `V16`), so the table sends none until the hub's repair.
 
 /** The column → the hub field a range over it compares (`checkRange` decides the form of its bounds). */
 export const HUB_RANGE_FIELDS: Readonly<Record<string, string>> = {
