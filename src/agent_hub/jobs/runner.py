@@ -17,7 +17,8 @@ owner of its statements. The jobs share the general pool of connections with the
 (`agent_hub.db.pool.GENERAL_POOL_MAX`), so the runner has at most `JOB_WORKERS_MAX` threads, half of that pool: with
 one connection per pass the jobs never hold every connection, as the 12 threads of a host of 8 cores did. The bound
 counts every pass that still runs, also one a stop left behind after its grace period, and no job runs two passes at
-once (`JobRunner._admit`). A pass that
+once (`JobRunner._admit`, which reserves the pass's slot in the same hold of the lock, also for callers on several
+event loops). A stopped runner keeps no thread, also after a direct `run_once` that a stop left waiting. A pass that
 holds two connections at once can take more; the bound does not count that, and whether a job does it is not measured.
 
 **Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
@@ -159,6 +160,9 @@ class JobRunner:
         self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
         """The passes that wait to be admitted (`_admit`), woken when a pass ends or the runner stops."""
         self._passes_lock = threading.Lock()  # a pass leaves the set on its own thread
+        self._stopped = False
+        """True from the end of a `stop` until the next `start`: threads made meanwhile (for a direct `run_once`) are
+        ended by the last such pass (`_pass`)."""
 
     @property
     def executor(self) -> ThreadPoolExecutor:
@@ -173,21 +177,39 @@ class JobRunner:
         return await self._pass(job, stoppable=False)
 
     async def _pass(self, job: Job, *, stoppable: bool) -> bool:
-        """`run_once`; a loop's pass (`stoppable`) that waits to be admitted gives up when the runner stops (False)."""
-        if not await self._admit(job, stoppable=stoppable):
+        """`run_once`; a loop's pass (`stoppable`) that waits to be admitted gives up when the runner stops (False).
+        A direct pass that ends after a stop, with no start since, ends the threads made after the stop once no pass
+        runs any more (`_stopped`), so a stopped runner keeps no thread."""
+        slot = await self._admit(job, stoppable=stoppable)
+        if slot is None:
             return False
         try:
             with timing.attributed(job.name):
                 context = contextvars.copy_context()
-                future: Future[object] = self.executor.submit(context.run, job.run, self._context)
-                with self._passes_lock:
-                    self._passes[future] = job.name
+                future = self._submit(slot, job, context)
                 future.add_done_callback(self._ended)
                 await asyncio.wrap_future(future)
         except Exception:
             LOG.error("job %s failed", job.name, exc_info=True)
             return False
+        finally:
+            if self._stopped and not stoppable:
+                self._end_threads(wait=True)  # joins only when no pass runs, so never behind a running pass
         return True
+
+    def _submit(self, slot: Future[object], job: Job, context: contextvars.Context) -> Future[object]:
+        """Hand the admitted pass to the threads; under the lock its pass's future takes the place of the slot
+        `_admit` reserved, so no other caller is admitted in between, also not one of another event loop's thread. A
+        hand-over the threads refuse frees the slot and wakes the waiters."""
+        try:
+            future: Future[object] = self.executor.submit(context.run, job.run, self._context)
+        except BaseException:
+            self._ended(slot)
+            raise
+        with self._passes_lock:
+            del self._passes[slot]
+            self._passes[future] = job.name
+        return future
 
     def _admits(self, name: str) -> bool:
         """True when a pass of job `name` may begin (under `_passes_lock`): fewer passes run than the runner has
@@ -197,18 +219,20 @@ class JobRunner:
         running = [job for future, job in self._passes.items() if not future.done()]
         return len(running) < self.workers and name not in running
 
-    async def _admit(self, job: Job, *, stoppable: bool) -> bool:
-        """Wait, without blocking the event loop, until `_admits` lets a pass of `job` in; False when `stoppable` and
-        the runner stopped meanwhile. The check and the submit of `_pass` follow without an await between them, so
-        no other pass of this loop slips in; a pass that ends on its thread wakes the waiters (`_ended`)."""
+    async def _admit(self, job: Job, *, stoppable: bool) -> Future[object] | None:
+        """Wait, without blocking the event loop, until `_admits` lets a pass of `job` in, and reserve its slot in
+        `_passes` in the same hold of the lock (a future that is not done until `_submit` replaces it); None when
+        `stoppable` and the runner stopped meanwhile. A pass that ends on its thread wakes the waiters (`_ended`)."""
         loop = asyncio.get_running_loop()
         while True:
             if stoppable and self._stop.is_set():
-                return False
+                return None
             woken = asyncio.Event()
             with self._passes_lock:
                 if self._admits(job.name):
-                    return True
+                    slot: Future[object] = Future()
+                    self._passes[slot] = job.name
+                    return slot
                 waiter = (loop, woken)
                 self._waiters.append(waiter)
             try:
@@ -276,12 +300,15 @@ class JobRunner:
         """Start one loop per job (on the running loop). The hub starts its runner once per process (`app` lifespan:
         `prepare`, `start`, `stop` at shutdown); a start after a stop whose grace period expired is allowed and safe:
         each new pass waits (`_admit`) until the stuck pass of its job ended and a worker of the bound is free."""
+        self._stopped = False
         self._stop.clear()
         self._tasks = [asyncio.create_task(self._loop(job), name=f"agent-hub-job-{job.name}") for job in self.jobs]
 
     async def stop(self, grace_seconds: float = STOP_GRACE_SECONDS) -> None:
         """Stop the loops; a job still running after the grace period is cancelled (its thread finishes alone). Then
-        the runner's threads end: at once when every pass ended, else each after its pass, without a wait here."""
+        the runner's threads end: at once when every pass ended, else each after its pass, without a wait here. A
+        direct `run_once` that still waits for admission is not cancelled: its caller gets its pass once a worker is
+        free, on threads that the last direct pass after the stop ends again (`_stopped`)."""
         self._stop.set()
         self._wake()  # a loop that waits to be admitted ends at once
         tasks, self._tasks = self._tasks, []
@@ -293,3 +320,4 @@ class JobRunner:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
         self._end_threads(wait=not pending)
+        self._stopped = True

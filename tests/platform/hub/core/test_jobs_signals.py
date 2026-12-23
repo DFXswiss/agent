@@ -555,7 +555,29 @@ def test_a_direct_pass_admitted_after_the_stop_leaves_no_thread() -> None:
     assert order == ["a", "b"]
     assert runner._executor is None, "the threads made for b after the stop were not ended"
     assert wait_until_gone(began) == []
-    assert len({thread.name for thread in began}) == 2  # b ran on threads made after the stop
+    assert began[0] is not began[1]  # b ran on threads made after the stop
+
+
+def test_a_hand_over_the_threads_refuse_frees_its_slot(caplog: pytest.LogCaptureFixture) -> None:
+    """Threads that refuse a pass (as a shut down executor does) make the pass fail like a failing job (logged, False)
+    and free the slot its admission reserved, so the next pass of the job is admitted."""
+
+    class Refusing(ThreadPoolExecutor):
+        def submit(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+    runs: list[int] = []
+    job = Job("test.refused", 3600, lambda _context: runs.append(1))
+    runner = JobRunner([job], None, workers=1)
+    runner._executor = Refusing(max_workers=1)
+    assert asyncio.run(runner.run_once(job)) is False
+    assert "job test.refused failed" in caplog.text
+    assert runner._passes == {}
+    runner._end_threads(wait=True)
+    assert asyncio.run(runner.run_once(job)) is True  # on threads of its own again
+    asyncio.run(runner.stop())
+    assert runs == [1]
+    assert runner._executor is None
 
 
 def test_the_admission_reserves_its_slot_before_the_hand_over() -> None:
